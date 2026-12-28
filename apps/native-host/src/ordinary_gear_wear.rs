@@ -25,8 +25,87 @@ pub(crate) struct Request {
 fn code(item: u32) -> i64 {
     if item == u32::MAX { 0 } else { i64::from(item) }
 }
+// Narrow original old auxiliary/magic-stone rows. This does not expand the
+// independent bag, mail, vault or unlock catalogs.
+const ORDINARY_EXTRA_WEAR: [(i64, i32, u16, u8); 10] = [
+    (440000, 18, 22, 60),
+    (440001, 18, 22, 60),
+    (440005, 18, 22, 65),
+    (440006, 18, 22, 65),
+    (440373, 18, 22, 70),
+    (440374, 18, 22, 70),
+    (450000, 19, 23, 65),
+    (450001, 19, 23, 65),
+    (450126, 19, 23, 70),
+    (450127, 19, 23, 70),
+];
+fn extra_wear_rule(item: i64) -> Option<(ArmorRule, u8)> {
+    ORDINARY_EXTRA_WEAR.iter().find(|r| r.0 == item).map(|r| {
+        (
+            ArmorRule {
+                internal: r.1,
+                actor: r.2,
+            },
+            r.3,
+        )
+    })
+}
+fn wear_rule(item: i64) -> Option<ArmorRule> {
+    ordinary_armor_catalog::lookup(item).or_else(|| extra_wear_rule(item).map(|r| r.0))
+}
+fn wear_actor(actor: u16) -> Option<i32> {
+    match actor {
+        22 => Some(18),
+        23 => Some(19),
+        _ => ordinary_armor_catalog::by_actor(actor),
+    }
+}
+fn ordinary_wear(item: u32) -> bool {
+    ordinary_gear(code(item)) || extra_wear_rule(code(item)).is_some()
+}
 fn ordinary_or_empty(item: u32) -> bool {
-    code(item) == 0 || ordinary_gear(code(item))
+    code(item) == 0 || ordinary_wear(item)
+}
+fn extra_wear_slot_eligible(
+    state: &Value,
+    level: u8,
+    internal: i32,
+    incoming: i64,
+    positions: [i32; 2],
+) -> bool {
+    let bit = match internal {
+        18 => 1,
+        19 => 2,
+        _ => return true,
+    };
+    // Require a present, legitimate saved slot flag plus actual raw level.
+    // Neither a request nor an equipped item can establish this flag.
+    if state["ex_equip_slot_stat"]
+        .as_i64()
+        .is_none_or(|flags| !(0..=255).contains(&flags) || flags & bit == 0)
+        || incoming > 0 && extra_wear_rule(incoming).is_none_or(|(_, minimum)| level < minimum)
+    {
+        return false;
+    }
+    // The admitted source group is nonrepairable and nonperiodic.
+    if state["durability"]
+        .get(internal.to_string())
+        .is_some_and(|v| !v.is_null())
+    {
+        return false;
+    }
+    for slot in positions {
+        let key = slot.to_string();
+        if state["durability"].get(&key).is_some_and(|v| !v.is_null())
+            || state["equipment_craft"]
+                .get(&key)
+                .and_then(|v| v.get("GrowthUntil"))
+                .is_some_and(|v| !v.is_null() && v.as_i64() != Some(0))
+        {
+            return false;
+        }
+    }
+    true
 }
 pub(crate) fn parse(body: &[u8]) -> Option<Request> {
     if body.len() != 28 || !matches!((body[0], body[11]), (0, 3 | 17) | (3 | 17, 0)) {
@@ -45,7 +124,7 @@ pub(crate) fn parse(body: &[u8]) -> Option<Request> {
     // independent guards. An auto destination has no client snapshot.
     (ordinary_or_empty(r.first_code)
         && (r.second == u16::MAX || ordinary_or_empty(r.second_code))
-        && (ordinary_gear(code(r.first_code)) || ordinary_gear(code(r.second_code))))
+        && (ordinary_wear(r.first_code) || ordinary_wear(r.second_code)))
     .then_some(r)
 }
 pub(crate) struct Context<'a> {
@@ -317,12 +396,12 @@ fn plan(
         .copied()
         .unwrap_or((position, 0, 0));
     if auto && !worn_first {
-        let Some(rule) = ordinary_armor_catalog::lookup(incoming.1) else {
+        let Some(rule) = wear_rule(incoming.1) else {
             return Ok(Plan::Reject(false));
         };
         actor = rule.actor;
     }
-    let Some(internal) = ordinary_armor_catalog::by_actor(actor) else {
+    let Some(internal) = wear_actor(actor) else {
         return Ok(Plan::Reject(false));
     };
     let worn_key = 65536 + internal;
@@ -338,12 +417,22 @@ fn plan(
     if code(request.first_code) != first || (!auto && code(request.second_code) != second) {
         return Ok(Plan::Reject(true));
     }
-    if ![incoming.1, outgoing].iter().all(|&i| {
-        i == 0 || ordinary_armor_catalog::lookup(i).is_some_and(|rule| rule.internal == internal)
-    }) || (incoming.1 > 0 && incoming.2 != 1)
+    if ![incoming.1, outgoing]
+        .iter()
+        .all(|&i| i == 0 || wear_rule(i).is_some_and(|rule| rule.internal == internal))
+        || (incoming.1 > 0 && incoming.2 != 1)
         || !exact_bag(&state, position, incoming.1)
         || (outgoing > 0 && crate::craft::growth_expired(&state, worn_key, outgoing, now))
     {
+        return Ok(Plan::Reject(false));
+    }
+    if !extra_wear_slot_eligible(
+        &state,
+        row.level,
+        internal,
+        incoming.1,
+        [position, worn_key],
+    ) {
         return Ok(Plan::Reject(false));
     }
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
@@ -556,5 +645,73 @@ pub(crate) fn execute(
                 packets,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod ordinary_extra_wear_tests {
+    use super::*;
+    #[test]
+    fn ordinary_extra_wear_pinned_metadata_and_scope() {
+        let catalog = crate::skill_switch_projection::SkillSwitchCatalog::pinned().unwrap();
+        for &(id, internal, actor, minimum) in &ORDINARY_EXTRA_WEAR {
+            assert_eq!(wear_actor(actor), Some(internal));
+            assert_eq!(wear_rule(id), Some(ArmorRule { internal, actor }));
+            assert_eq!(
+                catalog.known_equipment_rule(id),
+                Some([internal, i32::from(minimum), 9, 64, 0])
+            );
+            assert_eq!(crate::period_inventory::classify(id), 0);
+            assert_eq!(crate::repair_catalog::max_durability(id as u32).unwrap(), 0);
+            assert!(!ordinary_gear(id));
+        }
+        assert_eq!(wear_actor(25), None);
+        assert!(extra_wear_rule(0).is_none());
+    }
+    #[test]
+    fn ordinary_extra_wear_requires_existing_real_slot() {
+        let positions = [9, 65554];
+        assert!(!extra_wear_slot_eligible(
+            &json!({}),
+            100,
+            18,
+            440000,
+            positions
+        ));
+        assert!(!extra_wear_slot_eligible(
+            &json!({"ex_equip_slot_stat":2}),
+            100,
+            18,
+            440000,
+            positions
+        ));
+        assert!(!extra_wear_slot_eligible(
+            &json!({"ex_equip_slot_stat":1}),
+            59,
+            18,
+            440000,
+            positions
+        ));
+        assert!(extra_wear_slot_eligible(
+            &json!({"ex_equip_slot_stat":1}),
+            60,
+            18,
+            440000,
+            positions
+        ));
+        assert!(!extra_wear_slot_eligible(
+            &json!({"ex_equip_slot_stat":1,"equipment_craft":{"9":{"GrowthUntil":1}}}),
+            60,
+            18,
+            440000,
+            positions
+        ));
+        assert!(!extra_wear_slot_eligible(
+            &json!({"ex_equip_slot_stat":1,"durability":{"9":1}}),
+            60,
+            18,
+            440000,
+            positions
+        ));
     }
 }
