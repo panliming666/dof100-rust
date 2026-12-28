@@ -1,7 +1,7 @@
 name: Synthetic independent card storage stages
 on:
   push:
-    branches: [feat/prd-card-stage-store-synthetic]
+    branches: [feat/prd-card-stage-store-synthetic, feat/prd-card-stage-fault-synthetic]
     paths:
       - apps/native-host/tests/synthetic_card_stage_storage.rs
       - .github/workflows/prd-card-stage-store-synthetic.yml
