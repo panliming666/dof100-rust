@@ -18,7 +18,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -44,6 +44,63 @@ pub struct NativeGameConfig {
     pub public_address: Ipv4Addr,
     pub relay_port: u16,
     pub roster_slots: u16,
+}
+
+/// Fixed diagnostic categories for the explicit local startup preflight.
+/// No underlying source/configuration error contents are reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeGamePreflightError {
+    Configuration,
+    Activity,
+    Operating,
+    Resource,
+}
+impl std::fmt::Display for NativeGamePreflightError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Configuration => "native preflight: invalid game configuration",
+            Self::Activity => "native preflight: invalid activity configuration",
+            Self::Operating => {
+                "native preflight: unsupported or unavailable operating configuration"
+            }
+            Self::Resource => "native preflight: required game resources unavailable",
+        })
+    }
+}
+impl std::error::Error for NativeGamePreflightError {}
+
+fn startup_activity_schedule(
+    activity_file: Option<PathBuf>,
+    journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
+) -> io::Result<crate::live_activity_schedule::LiveActivitySchedule> {
+    crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
+    crate::live_activity_schedule::LiveActivitySchedule::new(
+        activity_file,
+        journey_schedule_override,
+    )
+}
+
+fn validate_startup_config(address: SocketAddr, config: &NativeGameConfig) -> io::Result<()> {
+    if !address.ip().is_loopback() || config.relay_port == 0 || config.roster_slots > 50 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native local listener configuration",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_startup_operating(store: &NativeMysqlStore) -> io::Result<()> {
+    let operating = store.native_document("operating-settings-v1").map_err(db)?;
+    let pickup_rules =
+        crate::ordinary3_session::factory_pickup_rules(operating.as_ref()).map_err(db)?;
+    if !pickup_rules.as_array().is_some_and(Vec::is_empty) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native factory profile requires empty pickup rules",
+        ));
+    }
+    Ok(())
 }
 
 struct NativeActivityInput {
@@ -112,6 +169,24 @@ impl Drop for PeerOwnership<'_> {
     }
 }
 impl NativeGameServer {
+    /// Run the same local game configuration and resource checks as
+    /// startup, without accepting connections or starting services.
+    pub fn preflight_local_startup(
+        store: &NativeMysqlStore,
+        address: SocketAddr,
+        config: &NativeGameConfig,
+        activity_file: Option<PathBuf>,
+    ) -> Result<(), NativeGamePreflightError> {
+        startup_activity_schedule(activity_file, None)
+            .map_err(|_| NativeGamePreflightError::Activity)?;
+        validate_startup_config(address, config)
+            .map_err(|_| NativeGamePreflightError::Configuration)?;
+        validate_startup_operating(store).map_err(|_| NativeGamePreflightError::Operating)?;
+        crate::town_movement::resume::TownResumeCatalog::pinned()
+            .map_err(|_| NativeGamePreflightError::Resource)?;
+        Ok(())
+    }
+
     pub fn peer_delivery_failures(&self) -> u32 {
         self.peer_delivery_failures.load(Ordering::Acquire)
     }
@@ -215,30 +290,11 @@ impl NativeGameServer {
             file: activity_file,
             journey: journey_schedule_override,
         } = activity;
-        crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
-        let journey_schedule = crate::live_activity_schedule::LiveActivitySchedule::new(
-            activity_file.clone(),
-            journey_schedule_override.clone(),
-        )?;
-        if !listener.local_addr()?.ip().is_loopback()
-            || config.relay_port == 0
-            || config.roster_slots > 50
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "native local listener configuration",
-            ));
-        }
+        let journey_schedule =
+            startup_activity_schedule(activity_file.clone(), journey_schedule_override.clone())?;
+        validate_startup_config(listener.local_addr()?, &config)?;
         listener.set_nonblocking(true)?;
-        let operating = store.native_document("operating-settings-v1").map_err(db)?;
-        let pickup_rules =
-            crate::ordinary3_session::factory_pickup_rules(operating.as_ref()).map_err(db)?;
-        if !pickup_rules.as_array().is_some_and(Vec::is_empty) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "native factory profile requires empty pickup rules",
-            ));
-        }
+        validate_startup_operating(&store)?;
         let town_resume = crate::town_movement::resume::TownResumeCatalog::pinned().map_err(db)?;
         let stop = Arc::new(AtomicBool::new(false));
         let peer_delivery_failures = Arc::new(AtomicU32::new(0));
