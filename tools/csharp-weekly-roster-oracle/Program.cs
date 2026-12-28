@@ -159,9 +159,9 @@ foreach(byte[] body in new byte[][]{[0],[27],[]}){
     var row=store.FindCharacter(current.Id)!;
     using var broken=new FaultStream();var host=new GameServer(config,store,log,new AuthPending());
     var actor=Session(broken,"Town",true,row);register.Invoke(host,[actor]);
-    string before=Physical();bool failed=false;
-    try{await Dispatch(host,actor,broken,781,body);}catch(IOException){failed=true;}
-    if(!failed||broken.Attempts!=1||broken.ToArray().Length!=0||!actor.TransportFailed||Physical()!=before)throw new InvalidOperationException("Original weekly roster send fault");
+    string before=Physical();bool sendFailed=false;
+    try{await Dispatch(host,actor,broken,781,body);}catch(IOException){sendFailed=true;}
+    if(!sendFailed||broken.Attempts!=1||broken.ToArray().Length!=0||!actor.TransportFailed||Physical()!=before)throw new InvalidOperationException("Original weekly roster send fault");
     faults++;
 }
 if(cases.Count!=70||positive!=24||silent!=14||failed!=32||faults!=3)throw new InvalidOperationException("Original coverage");
