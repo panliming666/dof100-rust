@@ -3527,6 +3527,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // The source outer dispatch rejects a retired selected owner
                 // before C393 and skin handlers. Their unselected shapes
                 // remain the responsibility of the command handlers.
+                if matches!(packet.key.opcode, 118 | 119 | 1530) {
+                    // Account privacy edits are authorized only for the active
+                    // owner. A retired selected socket receives no edit result.
+                    continue;
+                }
                 let denial = if packet.key.opcode == 44 {
                     crate::pet_rename::item_use_rejection(&packet.body)
                 } else if packet.key.opcode == 510 {
@@ -6104,6 +6109,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                118 | 119 | 1530 if current_town_owner(&session, services)? => {
+                    let owner = session.selected.as_ref().expect("current owner");
+                    let outcome = crate::social_state::execute_block_edit(
+                        &services.store,
+                        owner,
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
                 }
                 120 if session.account.is_some() => {
                     if let Some(row) = session.selected.as_ref() {
