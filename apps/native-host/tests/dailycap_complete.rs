@@ -268,6 +268,16 @@ fn verify_characters(actual: &Value, expected: &Value, label: &str) {
 #[test]
 #[ignore = "actual C# and Rust ordinary warm daily hand-in; Actions only"]
 fn source_dailycap_complete() {
+    run_dailycap_fixture(false);
+}
+
+#[test]
+#[ignore = "actual completed daily tasks normalize at the service-day boundary; Actions only"]
+fn source_dailycap_rollover() {
+    run_dailycap_fixture(true);
+}
+
+fn run_dailycap_fixture(rollover: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_DAILYCAP_COMPLETE_JSON").unwrap()).unwrap(),
     )
@@ -309,18 +319,23 @@ fn source_dailycap_complete() {
     seed(&mut sql, &source);
     let entries = source["Entries"].as_array().unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 7);
+    assert_eq!(cases.len(), if rollover { 2 } else { 7 });
     let owner = source["Owner"].as_str().unwrap();
     let clock = Arc::new(Clock(AtomicU64::new(0)));
     let mut evidence = Vec::new();
-    for (label, start, end) in [
-        ("partial", 0, 1),
-        ("fault", 1, 2),
-        ("first", 2, 4),
-        ("second", 4, 5),
-        ("unbranched", 5, 6),
-        ("fresh", 6, 7),
-    ] {
+    let plan: &[(&str, usize, usize)] = if rollover {
+        &[("first", 0, 1), ("second", 1, 2)]
+    } else {
+        &[
+            ("partial", 0, 1),
+            ("fault", 1, 2),
+            ("first", 2, 4),
+            ("second", 4, 5),
+            ("unbranched", 5, 6),
+            ("fresh", 6, 7),
+        ]
+    };
+    for &(label, start, end) in plan {
         let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
         let login = entries.iter().find(|e| e["Label"] == label).unwrap();
         let entered = entries
@@ -453,7 +468,209 @@ fn source_dailycap_complete() {
         drop(game);
         drop(auth);
     }
+    if rollover {
+        let mut days = Vec::new();
+        let records = source["Rollovers"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        for entry in records {
+            days.push(verify_rollover(
+                &mut sql,
+                &config,
+                clock.clone(),
+                entries,
+                owner,
+                entry,
+            ));
+        }
+        assert_eq!(evidence.len(), 2);
+        std::fs::write(std::env::var("RUST_DAILYCAP_COMPLETE_EVIDENCE").unwrap(),serde_json::to_vec(&json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":evidence,"Rollovers":days})).unwrap()).unwrap();
+        println!("NATIVE_DAILYCAP_ROLLOVER_PASS handins=2 service-days=2 future-protection=true");
+        return;
+    }
     assert_eq!(evidence.len(), 7);
     std::fs::write(std::env::var("RUST_DAILYCAP_COMPLETE_EVIDENCE").unwrap(),serde_json::to_vec(&json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":evidence})).unwrap()).unwrap();
     println!("NATIVE_DAILYCAP_COMPLETE_PASS cases=7 ordinary-warm=true fresh-relogin=true");
+}
+
+fn row_at(snapshot: &Value, slot: u16) -> CharacterRecord {
+    snapshot["Characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| serde_json::from_str::<CharacterRecord>(v.as_str().unwrap()).unwrap())
+        .find(|r| r.slot == slot)
+        .unwrap()
+}
+fn assert_day_state(actual: &CharacterRecord, expected: &CharacterRecord) {
+    assert_eq!(
+        (actual.id, &actual.account_id, actual.level),
+        (expected.id, &expected.account_id, expected.level)
+    );
+    let actual = actual.state().unwrap();
+    let expected = expected.state().unwrap();
+    for key in [
+        "quest_daily_day",
+        "fatigue_day",
+        "fatigue",
+        "completed_quests",
+        "accepted_quests",
+        "epic_hunt_counts",
+        "inventory",
+        "level",
+        "exp",
+        "gold",
+    ] {
+        assert_eq!(actual[key], expected[key], "service-day {key}");
+    }
+}
+fn adventure_earned(world: &Value, owner: &str) -> (Value, Value) {
+    let globals: Value = serde_json::from_str(world["Globals"].as_str().unwrap()).unwrap();
+    let account = &globals["AdventureAccounts"][owner];
+    (
+        account["Extra"].clone(),
+        account["MasteryByCharacter"].clone(),
+    )
+}
+fn verify_rollover(
+    sql: &mut Conn,
+    config: &impl Fn() -> NativeMysqlConfig,
+    clock: Arc<Clock>,
+    entries: &[Value],
+    owner: &str,
+    entry: &Value,
+) -> Value {
+    let label = entry["Label"].as_str().unwrap();
+    let slot = entry["Slot"].as_u64().unwrap() as u16;
+    let boundary = entry["Boundary"].as_u64().unwrap();
+    let expected_before: CharacterRecord =
+        serde_json::from_value(entry["RowBefore"].clone()).unwrap();
+    let expected_after: CharacterRecord =
+        serde_json::from_value(entry["RowAfter"].clone()).unwrap();
+    let login = entries
+        .iter()
+        .find(|e| e["Label"] == format!("rollover-{label}"))
+        .unwrap();
+    let selected = entries
+        .iter()
+        .find(|e| e["Label"] == format!("rollover-{label}-entry"))
+        .unwrap();
+    let mut snapshots = Vec::new();
+    let mut frames = Vec::new();
+    // First enter one second before the exact source China 06:00.
+    // Then advance the injected normal host clock without modifying storage.
+    // Restart at the same day, then as an earlier clock to exercise the
+    // original future-date protection with the saved receipt.
+    for (step, at) in [
+        ("live", boundary - 1000),
+        ("same-day-rejoin", boundary),
+        ("earlier-clock-rejoin", boundary - 1000),
+    ] {
+        clock.0.store(at, Ordering::SeqCst);
+        let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
+        let pending = Arc::new(PendingLogins::default());
+        let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_addr = auth_listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            auth_listener,
+            Arc::new(AuthService::new(store.clone(), pending.clone())),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            store.clone(),
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        let mut client = quest_connect(auth_addr, address, owner, login);
+        let mut view = quest_barrier(&mut client, 4, &slot.to_le_bytes(), 2);
+        assert!(view.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+        assert!(view.iter().any(|f| f[..3] == [0, 227, 6]));
+        quest_barrier(&mut client, 1715, &[0; 16], 1);
+        let before = snapshot(sql);
+        assert_eq!(
+            adventure_earned(&before, owner),
+            adventure_earned(&entry["Before"], owner),
+            "earned account XP must survive {step}"
+        );
+        if step == "live" {
+            assert_day_state(&row_at(&before, slot), &expected_before);
+            clock.0.store(boundary, Ordering::SeqCst);
+            view = quest_barrier(&mut client, 469, &[], 2);
+            assert_eq!(
+                view.iter()
+                    .filter(|f| f[0] == 0 && matches!(op(f), 342 | 21))
+                    .map(|f| op(f))
+                    .collect::<Vec<_>>(),
+                [342, 21]
+            );
+            let after = snapshot(sql);
+            assert_day_state(&row_at(&after, slot), &expected_after);
+            let others = |snapshot: &Value| {
+                snapshot["Characters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|v| {
+                        let row: CharacterRecord =
+                            serde_json::from_str(v.as_str().unwrap()).unwrap();
+                        row.slot != slot
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                others(&before),
+                others(&after),
+                "unselected character writes"
+            );
+            assert_eq!(
+                adventure_earned(&before, owner),
+                adventure_earned(&after, owner)
+            );
+            let again = quest_barrier(&mut client, 469, &[], 2);
+            assert!(
+                !again
+                    .iter()
+                    .any(|f| f[0] == 0 && matches!(op(f), 36 | 342 | 21))
+            );
+            assert_day_state(&row_at(&snapshot(sql), slot), &expected_after);
+        } else {
+            assert_day_state(&row_at(&before, slot), &expected_after);
+        }
+        for opcode in [342, 21] {
+            let source = selected["Selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|f| {
+                    let bytes = decode(f);
+                    bytes[0] == 0 && op(&bytes) == opcode
+                })
+                .expect("original actual post-reset quest projection");
+            let actual = view
+                .iter()
+                .rev()
+                .find(|f| f[0] == 0 && op(f) == opcode)
+                .expect("native reset quest projection");
+            compare_frame(actual, source);
+        }
+        snapshots.push(json!({"Step":step,"State":snapshot(sql)}));
+        frames.push(json!({"Step":step,"Frames":encode(&view)}));
+        client.send(3, &[0]);
+        assert_eq!(client.frame()[..3], [1, 3, 0]);
+        drop(client);
+        drop(game);
+        drop(auth);
+    }
+    json!({"Label":label,"Boundary":boundary,"Snapshots":snapshots,"Frames":frames})
 }
