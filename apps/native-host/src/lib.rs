@@ -15,6 +15,7 @@ pub mod arad_roster;
 pub mod arad_state;
 pub mod auth;
 pub mod auth_http;
+mod avatar_dye;
 pub mod avatar_inventory;
 pub mod bag_delete;
 pub mod career_preview;
