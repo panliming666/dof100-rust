@@ -309,3 +309,66 @@ mod tests {
         assert!(SettingsEdit::parse(439, &counted(&[0; 511])).unwrap().is_none());
     }
 }
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    use crate::store::AccountRecord;
+    use serde_json::{Value, json};
+
+    #[test]
+    #[ignore = "requires actual pinned C# settings planner output from Actions"]
+    fn native_settings_source_parity() {
+        let file = std::env::var("CSHARP_SETTINGS_JSON").unwrap();
+        let source: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+        );
+        let rows = source["Cases"].as_array().unwrap();
+        assert_eq!(rows.len(), 28);
+        let raw = |v: &Value| STANDARD.decode(v.as_str().unwrap()).unwrap();
+        for case in rows {
+            let before = json!({"NativeOptions":{"owner":case["Before"].clone()}});
+            let opcode = u16::try_from(case["Opcode"].as_u64().unwrap()).unwrap();
+            let role = case["Role"].as_u64().map(|v| u16::try_from(v).unwrap());
+            let change = SettingsEdit::parse(opcode, &raw(&case["Body"])).ok().flatten();
+            let updated = change
+                .as_ref()
+                .and_then(|edit| with_edit(&before, "owner", role, edit).unwrap());
+            assert_eq!(updated.is_some(), case["Changed"].as_bool().unwrap(), "{}",case["Name"]);
+            let globals = updated.unwrap_or(before);
+            let account = &globals["NativeOptions"]["owner"];
+            assert_eq!(account, &case["After"], "{}", case["Name"]);
+            assert_eq!(crate::game::account_options(Some(account)).unwrap(), raw(&case["AccountMessage"]));
+            let snapshot = NativeAccountSnapshot {
+                revision: 0,
+                globals,
+                account: AccountRecord {
+                    id: "owner".to_owned(),
+                    created: 0,
+                    password_hash: None,
+                    other: Default::default(),
+                },
+                characters: Vec::new(),
+            };
+            for (id, job, prefix) in [(7,0,"Ordinary"),(8,10,"Creator")] {
+                let row = CharacterRecord {
+                    id,
+                    account_id: "owner".to_owned(),
+                    slot: 0,
+                    name: String::new(),
+                    level: 1,
+                    job,
+                    state_json: "{}".to_owned(),
+                    favorite_slot: 0,
+                    other: Default::default(),
+                };
+                let (values, keys)=character_options(&snapshot,&row).unwrap();
+                assert_eq!(values,raw(&case[format!("{prefix}Values").as_str()]),"{}",case["Name"]);
+                assert_eq!(keys,raw(&case[format!("{prefix}Bindings").as_str()]),"{}",case["Name"]);
+            }
+        }
+        println!("NATIVE_SETTINGS_SOURCE_PASS cases={} account-and-character-displays=true", rows.len());
+    }
+}

@@ -8,6 +8,7 @@ on:
       - 'apps/native-host/src/store/native_options.rs'
       - 'apps/native-host/src/store.rs'
       - 'apps/native-host/src/game.rs'
+      - 'tools/csharp-native-settings-oracle/**'
       - '.github/workflows/rust-native-settings.yml'
   workflow_dispatch:
 
@@ -23,7 +24,7 @@ env:
 jobs:
   character-settings:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,6 +40,27 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked character_options::tests -- --nocapture 2>&1 | tee artifacts/character-settings/unit.log
           grep -F 'test result: ok. 3 passed; 0 failed;' artifacts/character-settings/unit.log
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compare settings values and account or character display with pinned CSharp
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = '68d38fbd5e2a26e6cbef6a500325a27299ddac1f'
+          git -C .csharp-reference rev-parse HEAD > artifacts/character-settings/source-commit.txt
+          export CSHARP_SETTINGS_JSON="$GITHUB_WORKSPACE/artifacts/character-settings/source.json"
+          dotnet run --project tools/csharp-native-settings-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_SETTINGS_JSON" 2>&1 | tee artifacts/character-settings/source.log
+          grep -F 'CSHARP_NATIVE_SETTINGS_PASS cases=28' artifacts/character-settings/source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline character_options::source_tests::native_settings_source_parity -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/parity.log
+          grep -F 'NATIVE_SETTINGS_SOURCE_PASS cases=28 account-and-character-displays=true' artifacts/character-settings/parity.log
+          sha256sum "$CSHARP_SETTINGS_JSON" > artifacts/character-settings/source.sha256
       - name: Settings persistence against isolated local MySQL
         shell: bash
         run: |
