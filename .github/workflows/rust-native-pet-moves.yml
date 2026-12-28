@@ -49,7 +49,7 @@ jobs:
           printf '%s\n' "$SOURCE_COMMIT" > artifacts/pet-moves/source-commit.txt
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
-          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/pet_moves.rs apps/native-host/src/game_pet_moves_proof.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/skill_switch_projection.rs
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/pet_moves.rs apps/native-host/src/game_pet_moves_proof.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/skill_switch_projection.rs apps/native-host/src/town_entry.rs
           python3 tools/metadata/project_pet_moves.py "$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" apps/native-host/resources/native-entry/pet-moves.json --check
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
       - name: Actual source pet moves and native TCP parity

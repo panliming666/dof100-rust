@@ -95,7 +95,7 @@ async Task Select(byte index){
     var frames=await Dispatch(game,actor,wire,4,[index,0]);
     if(!frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidOperationException("Source select "+index);
     var detail=frames.Where(f=>f[0]==0&&(BitConverter.ToUInt16(f,1)==105||
-        BitConverter.ToUInt16(f,1)==13&&f[16] is 3 or 7)).ToArray();
+        BitConverter.ToUInt16(f,1)==13&&f[16] is 3 or 7 or 47)).ToArray();
     if(!detail.Any(f=>BitConverter.ToUInt16(f,1)==105)||!detail.Any(f=>BitConverter.ToUInt16(f,1)==13&&f[16]==7))throw new InvalidOperationException("Missing pet selection packets "+index);
     selections.Add(new{Index=index,Frames=detail,After=Snapshot()});
 }

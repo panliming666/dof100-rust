@@ -294,9 +294,42 @@ fn plan(row: &CharacterRecord, r: Request) -> Result<Option<Plan>, StoreError> {
         destination: if r.to == 3 { second } else { target as u16 },
     }))
 }
-/// The original pet C19 refresh also resends list 47. Project only existing
-/// known raw153 rows; never create, normalize the saved copy or modify jade state.
-fn existing_jades(state: &Value) -> Result<Vec<u8>, StoreError> {
+/// Existing serial-bound quest references only; never grant or advance a task.
+pub(crate) fn validate_pet_quest_serial(state: &Value) -> Result<(), StoreError> {
+    let Some(value) = state.get("pet_quest_serial").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    for (key, serial) in value.as_object().ok_or_else(invalid)? {
+        let quest = key.parse::<u32>().map_err(|_| invalid())?;
+        if quest.to_string() != *key
+            || !matches!(
+                quest,
+                2102 | 2104
+                    | 2105
+                    | 2108
+                    | 2109
+                    | 2110
+                    | 2111
+                    | 2112
+                    | 20624
+                    | 20625
+                    | 20626
+                    | 20627
+                    | 20628
+            )
+            || serial
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .is_none_or(|id| id == 0)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+/// C4 and pet C19 resend list 47. Project only existing known raw153 rows;
+/// never create, normalize the saved copy or modify jade state.
+pub(crate) fn existing_jades(state: &Value) -> Result<Vec<u8>, StoreError> {
     let mut body = vec![47, 0, 0];
     let Some(values) = state.get("jade_inventory").filter(|v| !v.is_null()) else {
         return Ok(body);
@@ -304,6 +337,14 @@ fn existing_jades(state: &Value) -> Result<Vec<u8>, StoreError> {
     let catalog = Catalog::pinned()?;
     let mut rows = BTreeMap::new();
     for value in values.as_array().ok_or_else(invalid)? {
+        let fields = value.as_object().ok_or_else(invalid)?;
+        if fields.len() != 3
+            || fields
+                .keys()
+                .any(|key| !matches!(key.as_str(), "Slot" | "ItemId" | "Raw"))
+        {
+            return Err(invalid());
+        }
         let slot = value
             .get("Slot")
             .and_then(Value::as_u64)
@@ -496,6 +537,17 @@ mod tests {
     use super::*;
     #[test]
     fn unknown_or_unrecognized_owned_copy_is_not_moved() {
+        assert!(
+            validate_pet_quest_serial(&serde_json::json!({"pet_quest_serial":{"2102":1001}}))
+                .is_ok()
+        );
+        assert!(
+            validate_pet_quest_serial(&serde_json::json!({"pet_quest_serial":{"999":1001}}))
+                .is_err()
+        );
+        assert!(
+            validate_pet_quest_serial(&serde_json::json!({"pet_quest_serial":{"2102":0}})).is_err()
+        );
         for raw in [
             serde_json::json!({"Slot":0,"Item":4294967294u32,"Serial":42}),
             serde_json::json!({"Slot":0,"Item":63001,"Serial":42,"Locked":true}),

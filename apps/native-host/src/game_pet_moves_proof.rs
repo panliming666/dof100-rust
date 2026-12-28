@@ -246,7 +246,9 @@ fn actual_csharp_pet_moves_tcp() {
     let compare_selection = |value: &Value, frames: Vec<Vec<u8>>| {
         let actual = frames
             .iter()
-            .filter(|f| f[..3] == [0, 105, 0] || f[..3] == [0, 13, 0] && matches!(f[16], 3 | 7))
+            .filter(|f| {
+                f[..3] == [0, 105, 0] || f[..3] == [0, 13, 0] && matches!(f[16], 3 | 7 | 47)
+            })
             .collect::<Vec<_>>();
         let expected = value["Frames"].as_array().unwrap();
         assert_eq!(actual.len(), expected.len(), "pet selection count");
