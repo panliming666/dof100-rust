@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 mod arad;
 mod entry;
 mod journey;
+mod local_gold_trade;
 mod native_options;
 mod ordinary3;
 mod rename;
@@ -15,6 +16,9 @@ mod session;
 pub use arad::PreparedAradOverview;
 pub use entry::PreparedTownEntry;
 pub use journey::{JourneyDocument, PreparedJourney, PreparedJourneyProjection};
+pub use local_gold_trade::{
+    LocalGoldTrade, LocalGoldTradeReceipt, LocalTradeActor, LocalTradeError,
+};
 pub use roles::CharacterRecord;
 pub(crate) use roles::fatigue_day;
 pub use selection::PreparedSelectionStage;

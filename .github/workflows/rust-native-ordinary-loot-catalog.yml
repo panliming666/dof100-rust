@@ -1,0 +1,172 @@
+name: Native ordinary dungeon loot catalog isolation
+
+on:
+  push:
+    branches: ['feat/prd-combat-dungeons']
+    paths:
+      - 'apps/native-host/src/ordinary3_combat.rs'
+      - 'apps/native-host/src/ordinary_catalog.rs'
+      - 'apps/native-host/tests/ordinary3_combat.rs'
+      - 'apps/native-host/tests/ordinary3_card_dispatch_transaction.rs'
+      - 'tools/csharp-auth-oracle/FocusedOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryThreeCardNetworkOracle.cs'
+      - 'tools/csharp-auth-oracle/Program.cs'
+      - '.github/workflows/rust-native-ordinary-loot-catalog.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-loot-catalog-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  ordinary-loot-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check exact revisions and pinned ordinary catalog fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ordinary-loot-catalog
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          printf '%s\n' "$RUST_COMMIT" > artifacts/ordinary-loot-catalog/rust-commit.txt
+          printf '%s\n' "$SOURCE_COMMIT" > artifacts/ordinary-loot-catalog/source-commit.txt
+          python3 - <<'PY'
+          import json, hashlib, os
+          from pathlib import Path
+          root = Path('apps/native-host/resources/native-entry')
+          paths = [root / 'ordinary3-combat-catalog.json'] + [root / f'ordinary{i}-source-catalog.json' for i in (5, 6, 7, 8, 9, 1000)]
+          evidence = {}
+          for path in paths:
+              raw = path.read_bytes()
+              data = json.loads(raw)
+              assert data['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              evidence[path.name] = hashlib.sha256(raw).hexdigest()
+          Path('artifacts/ordinary-loot-catalog/fixtures-hashes.json').write_text(json.dumps(evidence, indent=2) + '\n')
+          PY
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+      - name: Test only ordinary loot catalog affected targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_combat ordinary_catalog_ -- --nocapture 2>&1 | tee artifacts/ordinary-loot-catalog/test.log
+          grep -F 'RUST_ORDINARY_CATALOG_PROVIDER_PASS placements=344' artifacts/ordinary-loot-catalog/test.log
+          grep -F 'RUST_ORDINARY3_LOOT_SOURCE_PASS cases=172' artifacts/ordinary-loot-catalog/test.log
+          grep -F '3 passed; 0 failed' artifacts/ordinary-loot-catalog/test.log
+          cargo +1.88.0 check --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_card_dispatch_transaction 2>&1 | tee artifacts/ordinary-loot-catalog/companion-check.log
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify affected ordinary combat through isolated native host
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          PROFILE=ordinary-loot
+          evidence="$GITHUB_WORKSPACE/artifacts/ordinary-loot-catalog"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-focus-$PROFILE-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          # Numeric suffixes preserve the existing source/test schema guards.
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          card_db="dnf100_card_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$preview_db" "$card_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export FOCUSED_RUST_COMMIT="$RUST_COMMIT"
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --focused "$PROFILE" "$evidence/source.json" 2>&1 | tee "$evidence/source.log"
+          grep -F "CSHARP_FOCUSED_${PROFILE^^}_SOURCE_PASS" "$evidence/source.log"
+          grep -F 'CSHARP_FOCUSED_SOURCE_COMPLETE' "$evidence/source.log"
+          export CSHARP_AUTH_SOURCE_JSON="$evidence/source.json"
+          export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_CARD_TEST_DATABASE="$card_db"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          src = Path(os.environ['CSHARP_AUTH_SOURCE_JSON'])
+          sidecar = Path(os.environ['CSHARP_ENTRY_METADATA_JSON'])
+          data = json.loads(src.read_bytes())
+          focus = data['Focused']
+          assert focus['Profile'] == 'ordinary-loot'
+          assert focus['Complete'] is True
+          assert focus['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert focus['RustCommit'] == os.environ['RUST_COMMIT']
+          assert focus['Components'] == ['OrdinaryThreeCombat','OrdinaryThreeCombatFlow','OrdinaryThreeNetworkFailures','OrdinaryThreeCardNetwork']
+          assert focus['MetadataSha256'] == hashlib.sha256(sidecar.read_bytes()).hexdigest()
+          assert data['Game']['InitialAccount']
+          for key in ('DungeonFive','DungeonSix','DungeonSeven','DungeonEight','DungeonNine','DungeonThousand'):
+              family = data['Game']['OrdinaryThreeCardNetwork'][key]
+              assert family['Metadata'] and family['Directory']
+          src.with_name('source-hashes.json').write_text(json.dumps({p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [src, sidecar]}, indent=2) + '\n')
+          PY
+          parity() {
+            local target="$1" case_name="$2" marker="$3"
+            local log="$evidence/${case_name##*::}.log"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+            grep -F "$marker" "$log"
+          }
+          parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books RUST_ORDINARY3_LOOT_SOURCE_PASS
+          parity ordinary3_combat actual_csharp_ordinary_three_combat_ground_experience_wear_and_clear RUST_ORDINARY3_COMBAT_CORE_SOURCE_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_ordinary_combat_independent_stages_host_tcp NATIVE_ORDINARY_COMBAT_STAGE_HOST_TCP_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_five_complete_tcp NATIVE_ORDINARY_DUNGEON5_TCP_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_six_complete_tcp NATIVE_ORDINARY_DUNGEON6_TCP_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_seven_complete_tcp NATIVE_ORDINARY_DUNGEON7_TCP_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_eight_complete_tcp NATIVE_ORDINARY_DUNGEON8_TCP_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_nine_complete_tcp NATIVE_ORDINARY_DUNGEON9_TCP_PASS
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_dungeon_thousand_complete_tcp NATIVE_ORDINARY_DUNGEON1000_TCP_PASS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ordinary-loot-catalog-${{ github.sha }}
+          path: artifacts/ordinary-loot-catalog
+          if-no-files-found: error

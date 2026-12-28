@@ -193,12 +193,16 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
-fn loot_catalog(level: i32) -> Result<&'static Catalog, StoreError> {
-    if level == 5 {
+fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError> {
+    // Dungeon identity owns the monster-specific item/book provider. The
+    // monster level selects rates within that catalog, not another dungeon.
+    if crate::ordinary_catalog::monster_level(dungeon).map(i32::from) != Some(level) {
+        return Err(invalid());
+    }
+    if dungeon == 3 {
         return catalog();
     }
-    let (index, route) =
-        crate::ordinary_catalog::additional_for_level(level).ok_or_else(invalid)?;
+    let (index, route) = crate::ordinary_catalog::additional(dungeon).ok_or_else(invalid)?;
     static DATA: [OnceLock<Result<Catalog, StoreError>>;
         crate::ordinary_catalog::ADDITIONAL_COUNT] =
         [const { OnceLock::new() }; crate::ordinary_catalog::ADDITIONAL_COUNT];
@@ -231,6 +235,7 @@ pub fn combat_metadata() -> Result<Value, StoreError> {
 }
 #[derive(Clone, Copy)]
 pub struct LootContext {
+    pub dungeon: u32,
     pub level: i32,
     pub kind: i32,
     pub difficulty: i32,
@@ -303,7 +308,7 @@ pub fn roll_loot(
     if context.equipment_percent < 0 || context.world_percent < 0 {
         return Err(invalid());
     }
-    let data = loot_catalog(context.level)?;
+    let data = loot_catalog(context.dungeon, context.level)?;
     let rules = &data.rules;
     let mut loot = Vec::new();
     let min = 1.max(context.level - rules.range[1]);
@@ -522,8 +527,13 @@ fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn ground_death(level: u8, actor: u16, drops: &[RoomGroundDrop]) -> Result<Vec<u8>, StoreError> {
-    let items = &loot_catalog(i32::from(level))?.items;
+fn ground_death(
+    dungeon: u32,
+    level: u8,
+    actor: u16,
+    drops: &[RoomGroundDrop],
+) -> Result<Vec<u8>, StoreError> {
+    let items = &loot_catalog(dungeon, i32::from(level))?.items;
     let mut body = actor.to_le_bytes().to_vec();
     body.extend(
         u16::try_from(drops.len())
@@ -650,7 +660,7 @@ fn plan39_core(
     out.packets.push(entry_packet(
         0,
         38,
-        ground_death(monster.level, actor as u16, &ground)?,
+        ground_death(runtime.dungeon_id, monster.level, actor as u16, &ground)?,
     ));
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
     let mut amount = u64::from(crate::tutorial_combat::monster_experience(
@@ -736,6 +746,7 @@ pub fn plan39(
     plan39_core(snapshot, row, body, context, |monster| {
         roll_loot(
             &LootContext {
+                dungeon: context.runtime.dungeon_id,
                 level: i32::from(monster.level),
                 kind: i32::from(monster.kind),
                 difficulty: i32::from(context.runtime.dungeon_difficulty),

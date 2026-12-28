@@ -14,8 +14,8 @@ internal static class NativeFocusedOracle
     internal static async Task Run(string profile,string outputPath)
     {
         if(profile=="resume"){await NativeTownResumeFocusedOracle.Run(outputPath);return;}
-        if(profile is not("selection" or "combat" or "cards"))
-            throw new ArgumentException("Focused profile must be selection, combat or cards.");
+        if(profile is not("selection" or "combat" or "cards" or "ordinary-loot"))
+            throw new ArgumentException("Focused profile must be selection, combat, cards or ordinary-loot.");
         string? rustCommit=Environment.GetEnvironmentVariable("FOCUSED_RUST_COMMIT");
         if(rustCommit!=null&&!Regex.IsMatch(rustCommit,"^[0-9a-f]{40}$"))
             throw new InvalidOperationException("Focused Rust commit must be an exact lowercase Git SHA.");
@@ -89,6 +89,14 @@ internal static class NativeFocusedOracle
                 Add("OrdinaryThreePickupNetworkFailures",await NativeOrdinaryThreeNetworkOracle.ReadPickupFailures(connection,log,directory,prototype));
                 Add("OrdinaryThreePickupLoadFailures",await NativeOrdinaryThreeNetworkOracle.ReadPickupLoadFailures(connection,log,directory,prototype));
                 Add("OrdinaryThreeNetworkGuards",await NativeOrdinaryThreeNetworkOracle.ReadGuards(connection,log,directory,prototype));
+                break;
+            case "ordinary-loot":
+                // Only the source oracle families needed by the dungeon-owned
+                // loot catalog and registered base-route host verification.
+                Add("OrdinaryThreeCombat",NativeOrdinaryThreeCombatOracle.Metadata());
+                Add("OrdinaryThreeCombatFlow",await NativeOrdinaryThreeCombatOracle.Read(connection,log,directory,prototype));
+                Add("OrdinaryThreeNetworkFailures",await NativeOrdinaryThreeNetworkOracle.ReadFailures(connection,log,directory,prototype));
+                Add("OrdinaryThreeCardNetwork",await NativeOrdinaryThreeCardNetworkOracle.ReadRegisteredDungeonBases(connection,log,directory,prototype));
                 break;
             case "cards":
                 var settlement=await NativeOrdinaryThreeSettlementOracle.Read(connection,log,directory,prototype);

@@ -1,5 +1,6 @@
 //! Original direct C33 arrival for a limited set of already-open ordinary story objectives.
-//! No quest completion, reward, movement retry, or scenario admission is added.
+//! Also records plain ordinary town NPC meetings; no quest completion, reward,
+//! movement retry, or scenario admission is added.
 use crate::{
     quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
     quests::{NativeQuestCatalog, accepted_ids, ids},
@@ -116,9 +117,129 @@ fn target(body: &[u8]) -> Option<Target> {
     TARGETS.into_iter().find(|t| t.id == quest)
 }
 
+// Explicit ordinary destinations from GameServer.NpcQuests.cs. Only
+// catalog meetings without item costs, event-step completion, or another
+// specialized handler are in this tranche.
+fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
+    match id {
+        3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
+        3161 | 3165 | 3167 | 3176 => Some(&[(40, 0), (40, 3)]),
+        3166 | 3184 | 3186 | 3289 | 3329 => Some(&[(39, 0)]),
+        3172 | 3180 | 3195 => Some(&[(40, 0)]),
+        _ => None,
+    }
+}
+
+fn npc_target(body: &[u8]) -> Option<u32> {
+    if !matches!(body.len(), 6 | 7) || body[..2] != [33, 0] {
+        return None;
+    }
+    let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
+    npc_locations(id).map(|_| id)
+}
+
 /// Preserve other C33 requests and the source outer malformed-length silence.
 pub(crate) fn request(body: &[u8]) -> bool {
-    target(body).is_some()
+    target(body).is_some() || npc_target(body).is_some()
+}
+
+/// Match the source first-contact restriction before recording a durable
+/// dialogue flag. Same already-ready meeting is a read, not another save.
+/// None denotes rejection. Some(None) denotes a successful read-only retry.
+fn plan_npc(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+) -> Result<Option<Option<CharacterRecord>>, StoreError> {
+    let Some(id) = npc_target(body) else {
+        return Ok(None);
+    };
+    if body.last() != Some(&0)
+        || runtime.phase != "Town"
+        || !npc_locations(id).is_some_and(|loc| loc.contains(&(runtime.town, runtime.area)))
+        || !runtime.accepted_quests.contains(&id)
+    {
+        return Ok(None);
+    }
+    let catalog = NativeQuestCatalog::pinned()?;
+    let progress = NativeQuestProgressCatalog::pinned()?;
+    let mut state = row.state()?;
+    let accepted = accepted_ids(&state)?;
+    let done = ids(&state, "completed_quests")?;
+    // These independent epic meetings are not an automatic child step.
+    if !progress.is_npc_objective(id)
+        || !accepted.contains(&id)
+        || done.contains(&id)
+        || !catalog.character_eligible_state(row, &state, id, &accepted, &done.into_iter().collect())?
+        || !catalog.effective_accepted(row, false)?.contains(&id)
+    {
+        return Ok(None);
+    }
+    if state
+        .get("npc_quest_ready")
+        .and_then(|flags| flags.get(id.to_string()))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return Ok(Some(None));
+    }
+    if !state.get("npc_quest_ready").is_some_and(Value::is_object) {
+        state["npc_quest_ready"] = json!({});
+    }
+    state["npc_quest_ready"][id.to_string()] = json!(true);
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(Some(Some(next)))
+}
+
+fn execute_npc(
+    store: &NativeMysqlStore,
+    scope: &Scope<'_>,
+) -> Result<Option<PreparedSessionCommand>, StoreError> {
+    let (Some(row), Some(account), Some(authority)) = (scope.row, scope.account, scope.authority)
+    else {
+        return Ok(None);
+    };
+    if !scope.current || row.account_id != account {
+        return Ok(None);
+    }
+    let attempt = (|| {
+        let snapshot = store.account_snapshot(account)?;
+        if crate::selection_session::fixed_view_revision(&snapshot, account)?
+            != authority.fixed_revision
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == row.id && r.account_id == account)
+            .ok_or(StoreError::RevisionConflict)?;
+        use crate::selection_switch::{commit_projection, source_selected_physical};
+        if source_selected_physical(&snapshot, &authority.row)? != *before
+            || (row != before && source_selected_physical(&snapshot, row)? != *before)
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        match plan_npc(before, scope.runtime, scope.body)? {
+            None => Ok(None),
+            Some(None) => Ok(Some(PreparedSessionCommand {
+                snapshot: snapshot.clone(),
+                character: before.clone(),
+                packets: Vec::new(),
+            })),
+            Some(Some(next)) => {
+                let candidate = commit_projection(&snapshot, before, &next, scope.now)?;
+                store
+                    .save_native_character_no_cera_delta_stage(&snapshot, &candidate)
+                    .map(Some)
+            }
+        }
+    })();
+    match attempt {
+        Err(StoreError::RevisionConflict | StoreError::Unavailable) => Ok(None),
+        other => other,
+    }
 }
 
 pub(crate) struct Scope<'a> {
@@ -137,6 +258,9 @@ pub(crate) fn execute(
     store: &NativeMysqlStore,
     scope: Scope<'_>,
 ) -> Result<Option<PreparedSessionCommand>, StoreError> {
+    if npc_target(scope.body).is_some() {
+        return execute_npc(store, &scope);
+    }
     let (Some(row), Some(account), Some(authority)) = (scope.row, scope.account, scope.authority)
     else {
         return Ok(None);
@@ -219,7 +343,10 @@ pub(crate) fn execute(
 }
 
 pub(crate) fn ack(body: &[u8]) -> [u8; 7] {
-    let quest = target(body).expect("scoped direct arrival").id;
+    let quest = target(body)
+        .map(|t| t.id)
+        .or_else(|| npc_target(body))
+        .expect("scoped ordinary quest dialogue or arrival");
     let mut ack = [0; 7];
     ack[0] = 1;
     ack[1..3].copy_from_slice(&(quest as u16).to_le_bytes());
@@ -239,4 +366,179 @@ pub(crate) fn active(
         now,
     )?
     .active561()
+}
+
+
+#[cfg(test)]
+mod npc_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn character(id: u32) -> CharacterRecord {
+        CharacterRecord {
+            id: 7,
+            account_id: "npc-test".to_owned(),
+            slot: 0,
+            name: "role".to_owned(),
+            level: 100,
+            job: 0,
+            state_json: json!({
+                "accepted_quests": [id],
+                "completed_quests": [],
+                "npc_quest_ready": {"123": true},
+                "gold": 42,
+                "unknown": {"preserve": [1, 2]}
+            }).to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+    fn meeting(id: u32, final_flag: u8) -> Vec<u8> {
+        let mut body = vec![33, 0];
+        body.extend((id as u16).to_le_bytes());
+        body.extend([0, final_flag]);
+        body
+    }
+
+    #[test]
+    fn every_plain_meeting_records_only_its_flag_and_retries_without_mutation() {
+        for id in [3159, 3181, 3221, 3222, 3330, 3161, 3165, 3167, 3176, 3166,
+            3184, 3186, 3289, 3329, 3172, 3180, 3195] {
+            let row = character(id);
+            let body = meeting(id, 0);
+            assert!(request(&body));
+            for &(town, area) in npc_locations(id).unwrap() {
+                let runtime = RoomRuntime {
+                    phase: "Town".to_owned(),
+                    town,
+                    area,
+                    accepted_quests: vec![id],
+                    ..RoomRuntime::default()
+                };
+                let saved = plan_npc(&row, &runtime, &body).unwrap().unwrap().unwrap();
+                let mut expected = row.state().unwrap();
+                expected["npc_quest_ready"][id.to_string()] = json!(true);
+                assert_eq!(saved.state().unwrap(), expected);
+                assert!(plan_npc(&saved, &runtime, &body).unwrap().unwrap().is_none());
+                let mut wrong_location = runtime.clone();
+                wrong_location.town = 999;
+                assert!(plan_npc(&row, &wrong_location, &body).unwrap().is_none());
+                assert!(plan_npc(&row, &runtime, &meeting(id, 1)).unwrap().is_none());
+                let mut wrong_phase = runtime.clone();
+                wrong_phase.phase = "Dungeon".to_owned();
+                assert!(plan_npc(&row, &wrong_phase, &body).unwrap().is_none());
+                let mut not_active = runtime.clone();
+                not_active.accepted_quests.clear();
+                assert!(plan_npc(&row, &not_active, &body).unwrap().is_none());
+                let mut completed = row.clone();
+                let mut state = row.state().unwrap();
+                state["completed_quests"] = json!([id]);
+                completed.state_json = state.to_string();
+                assert!(plan_npc(&completed, &runtime, &body).unwrap().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_and_cost_or_event_meetings_stay_outside_scope() {
+        for id in [0, 3173, 3609, 6420, 8925, 30000] {
+            assert!(!request(&meeting(id, 0)));
+        }
+    }
+
+
+    #[test]
+    #[ignore = "isolated MySQL transaction and retry; Actions only"]
+    fn durable_plain_meeting_rejects_wrong_owner_and_old_revision() {
+        use crate::store::{AccountRecord, NativeMysqlConfig};
+        use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+        let database = std::env::var("RUST_NPC_MEET_DATABASE").unwrap();
+        assert!(database.starts_with("dnf100_npc_meet_"));
+        let password = std::env::var("RUST_NPC_MEET_PASSWORD").unwrap();
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database.clone()))
+                .user(Some("cn100_audit"))
+                .pass(Some(password.clone())),
+        )
+        .unwrap();
+        let store = NativeMysqlStore::initialize_empty(
+            NativeMysqlConfig::local(
+                "127.0.0.1:33360".parse().unwrap(),
+                &database,
+                "cn100_audit",
+                password,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let row = character(3159);
+        let account = AccountRecord {
+            id: row.account_id.clone(),
+            created: 1798300000,
+            password_hash: None,
+            other: BTreeMap::new(),
+        };
+        sql.exec_drop(
+            "INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,0,:row)",
+            params! {"id"=>&account.id,"row"=>serde_json::to_string(&account).unwrap()},
+        )
+        .unwrap();
+        sql.exec_drop(
+            "INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,0,:row)",
+            params! {"id"=>row.id,"owner"=>&row.account_id,"slot"=>row.slot,"name"=>&row.name,"row"=>serde_json::to_string(&row).unwrap()},
+        )
+        .unwrap();
+        let before = store.account_snapshot(&account.id).unwrap();
+        let authority = RequestedRoster::from_physical(&before, &row).unwrap();
+        let runtime = RoomRuntime {
+            phase: "Town".to_owned(),
+            town: 39,
+            area: 4,
+            accepted_quests: vec![3159],
+            ..RoomRuntime::default()
+        };
+        let body = meeting(3159, 0);
+        let run = |row: &CharacterRecord, view: &RequestedRoster, current: bool| {
+            execute(&store, Scope {
+                row: Some(row),
+                account: Some(&account.id),
+                current,
+                authority: Some(view),
+                runtime: &runtime,
+                body: &body,
+                now: 1798300000,
+            }).unwrap()
+        };
+        assert!(run(&row, &authority, false).is_none());
+        assert_eq!(store.world_revision().unwrap(), before.revision);
+        sql.query_drop("CREATE TRIGGER npc_meet_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='npc-test-only'").unwrap();
+        assert!(run(&row, &authority, true).is_none());
+        sql.query_drop("DROP TRIGGER npc_meet_fault").unwrap();
+        let fault = store.account_snapshot(&account.id).unwrap();
+        assert_eq!(fault.revision, before.revision);
+        assert_eq!(fault.characters, before.characters);
+        assert_eq!(fault.globals, before.globals);
+
+        let saved = run(&row, &authority, true).unwrap();
+        let after = store.account_snapshot(&account.id).unwrap();
+        assert_eq!(after.revision, before.revision + 1);
+        assert_eq!(after.characters, vec![saved.character.clone()]);
+        let mut want = row.state().unwrap();
+        want["npc_quest_ready"]["3159"] = json!(true);
+        assert_eq!(saved.character.state().unwrap(), want);
+        assert!(run(&row, &authority, true).is_none());
+        assert_eq!(store.world_revision().unwrap(), after.revision);
+
+        let fresh = RequestedRoster::from_physical(&after, &saved.character).unwrap();
+        assert!(run(&saved.character, &fresh, true).is_some());
+        let retried = store.account_snapshot(&account.id).unwrap();
+        assert_eq!(retried.revision, after.revision);
+        assert_eq!(retried.characters, after.characters);
+        assert_eq!(retried.globals, after.globals);
+        println!("NPC_MEETING_SQL_PASS good=1 rejected=2 save_fault=1 retry=1");
+    }
 }

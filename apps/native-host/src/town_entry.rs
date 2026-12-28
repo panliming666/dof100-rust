@@ -195,7 +195,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         // an object can restore a public location after ordinary C4 admission.
         "last_public_town",
         "pending_story_card_mail",
-        "skin_choices_cn",  // only the implemented type3 scope, checked below
+        "skin_choices_cn",  // source categories 0–4, checked below
         "character_rename", // ordinary validated, durable C135 state
         "earring_trade_day",
         "earring_trade_count",
@@ -204,9 +204,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "npc_favor_cn",
     ];
     crate::character_rename::validate_archive(&state)?;
-    if !crate::skins::emote_only_role_choices(&state)
-        || !(1..=100).contains(&row.level)
-        || row.job > 15
+    if !crate::skins::known_role_choices(&state) || !(1..=100).contains(&row.level) || row.job > 15
     {
         return Err(invalid());
     }
