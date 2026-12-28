@@ -422,8 +422,12 @@ fn actual_source_ordinary_aura_tcp_sql() {
                 expected_id
             );
             let inventory = selected_inventory(actual);
-            assert_eq!(inventory.iter().filter(|f| f[16] == 1).count(), 1);
-            assert_eq!(inventory.iter().filter(|f| f[16] == 3).count(), 1);
+            // Preserve the original list-1 head and the actual avatar
+            // snapshot separately, even for an empty sibling bag.
+            assert_eq!(
+                inventory.iter().map(|f| f[16]).collect::<Vec<_>>(),
+                vec![1, 1, 3]
+            );
             frames += compare_frames(&inventory, &case["Frames"]);
         } else if opcode == 7 {
             assert!(actual.iter().any(|f| f[0] == 1 && op(f) == 7 && f[16] == 1));

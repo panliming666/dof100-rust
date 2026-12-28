@@ -160,11 +160,18 @@ async Task Select(string label,string name,int index){
         throw new InvalidDataException("Original actual selected role");
     var inventory=SelectedInventory(frames);
     Console.WriteLine("AURA_CASE "+name+"-inventory-avatar");
-    if(inventory.Count(f=>f[16]==1)!=1)
-        throw new InvalidDataException("Original avatar view");
+    // Original TownBurst first emits the empty list-1 inventory head,
+    // then its actual avatar bag snapshot, then the worn list. On an empty
+    // sibling bag the first two bodies can be identical; keep both frames.
+    if(inventory.Count(f=>f[16]==1)!=2)
+        throw new InvalidDataException("Original inventory head and avatar view");
     Console.WriteLine("AURA_CASE "+name+"-inventory-worn");
     if(inventory.Count(f=>f[16]==3)!=1)
         throw new InvalidDataException("Original worn view");
+    Console.WriteLine("AURA_CASE "+name+"-inventory-order");
+    if(!inventory.Select(f=>f[16]).SequenceEqual(new byte[]{1,1,3})||
+       !inventory[0].AsSpan(16).SequenceEqual(Packets.ItemHead13()))
+        throw new InvalidDataException("Original inventory head/avatar/worn ordering");
     Console.WriteLine("AURA_CASE "+name+"-capture");
     cases.Add(new{Name=name,Label=label,Opcode=(ushort)4,Body=new byte[]{(byte)index,0},Frames=inventory,Before=before,After=Capture(),Selection=true,Fault=false,Saved=false});
 }
