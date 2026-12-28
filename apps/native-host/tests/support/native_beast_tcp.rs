@@ -181,3 +181,6 @@ fn normal_native_visual_set_and_relogin() {
     host.stop();
     println!("NATIVE_BEAST_LOCAL_SELF_PASS actions=6 relogins=2 archive_unchanged=true");
 }
+
+#[path = "avatar_option_tcp.rs"]
+mod avatar_option_tcp;
