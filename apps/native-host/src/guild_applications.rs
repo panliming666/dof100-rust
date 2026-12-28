@@ -1035,3 +1035,30 @@ pub(crate) fn management_notice(
         _ => Ok(None),
     }
 }
+
+pub(crate) struct MemberPanel {
+    pub view: GuildView,
+    pub members: Vec<Value>,
+}
+pub(crate) fn member_panel(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    now: i64,
+) -> Result<Option<MemberPanel>, StoreError> {
+    if !current(snapshot, row) {
+        return Ok(None);
+    }
+    let Some(book) = book(snapshot)? else {
+        return Ok(None);
+    };
+    let Some(view) = view(&book, row, roster, &snapshot.globals, now)? else {
+        return Ok(None);
+    };
+    let members = view
+        .members
+        .iter()
+        .map(|r| member(&book, r, now))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(MemberPanel { view, members }))
+}

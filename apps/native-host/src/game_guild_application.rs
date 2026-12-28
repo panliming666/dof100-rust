@@ -1023,3 +1023,79 @@ pub(super) fn management_chat(
         }
     }
 }
+
+pub(super) fn member_panel(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let fail = |writer: &mut SharedWriter| send(writer, 1, opcode, &[0, 106, 0]);
+    if !current_town_owner(session, services)? {
+        session.guild_creation.clear();
+        return fail(writer);
+    }
+    let row = session.selected.as_ref().expect("current guild panel");
+    let (snapshot, roster) = services
+        .store
+        .account_snapshot_with_all_characters(&row.account_id)
+        .map_err(db)?;
+    let now = (now / 1000) as i64;
+    let Some(panel) = app::member_panel(&snapshot, row, &roster, now).map_err(db)? else {
+        return fail(writer);
+    };
+    let all = peers(services)?;
+    let runtime = online_runtime(&all, session.guild_circles.clone());
+    match opcode {
+        74 | 339 => {
+            if !body.is_empty()
+                && (body.len() != 4
+                    || i64::from(i32::from_le_bytes(body.try_into().expect("validated length")))
+                        != guild::n(&panel.view.group, "Id").map_err(db)?)
+            {
+                return fail(writer);
+            }
+            if opcode == 339 {
+                send(writer, 1, opcode, &[1])?;
+            }
+            publish(
+                writer,
+                &crate::guild_packets::application_show(row, &panel.view, now, &runtime)
+                    .map_err(db)?,
+            )?;
+            session.guild_circles = panel.view.group["Extension"]["Circles"].clone();
+            Ok(())
+        }
+        140 => {
+            if body.len() < 4 || !app::padding(body, 4) {
+                return fail(writer);
+            }
+            let reference =
+                u32::from_le_bytes(body[..4].try_into().expect("validated length"));
+            publish(
+                writer,
+                &crate::guild_packets::application_show(row, &panel.view, now, &runtime)
+                    .map_err(db)?,
+            )?;
+            session.guild_circles = panel.view.group["Extension"]["Circles"].clone();
+            publish(
+                writer,
+                &crate::guild_packets::member_pages(&panel, reference, &runtime).map_err(db)?,
+            )
+        }
+        67 | 139 | 141 | 1447 | 1448 => {
+            if body.len() > 8 {
+                return fail(writer);
+            }
+            send(
+                writer,
+                1,
+                opcode,
+                &crate::guild_packets::members_legacy(&panel, opcode, &runtime).map_err(db)?,
+            )
+        }
+        _ => fail(writer),
+    }
+}

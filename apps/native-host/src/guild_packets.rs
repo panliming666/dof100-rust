@@ -554,3 +554,138 @@ pub(crate) fn management_show(
         .filter(|p| !matches!(p.opcode, 308 | 58 | 488) && (rank || p.opcode != 127))
         .collect())
 }
+
+const PANEL_GROUP: u8 = 99;
+const PANEL_CHANNEL: u8 = 14;
+fn panel_grade(view: &GuildView, row: &CharacterRecord) -> Result<u8, StoreError> {
+    if i64::from(row.id) == n(&view.group, "Leader")? {
+        return Ok(1);
+    }
+    let grade = view.group["Extension"]["Grades"]
+        .get(row.id.to_string())
+        .map_or(Some(4), Value::as_u64)
+        .ok_or_else(invalid)?;
+    u8::try_from(grade).map_err(|_| invalid())
+}
+pub(crate) fn member_pages(
+    panel: &crate::guild::application::MemberPanel,
+    reference: u32,
+    runtime: &GuildRuntime,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let view = &panel.view;
+    let mut representatives: BTreeMap<&str, u16> = BTreeMap::new();
+    for row in &view.members {
+        representatives
+            .entry(&row.account_id)
+            .and_modify(|id| *id = (*id).min(row.id))
+            .or_insert(row.id);
+    }
+    let mut pages = Vec::new();
+    for (index, rows) in view.members.chunks(64).enumerate() {
+        let mut out = vec![1];
+        u32v(&mut out, n(&view.group, "Id")?);
+        if index == 0 {
+            text(&mut out, s(&view.group, "Name")?, 30)?;
+            out.extend((view.members.len() as u16).to_le_bytes());
+        }
+        out.extend((rows.len() as u16).to_le_bytes());
+        for (row, member) in rows.iter().zip(&panel.members[index * 64..]) {
+            let live = runtime.online.contains(&row.id);
+            u32v(&mut out, i64::from(row.id));
+            text(&mut out, &row.name, 30)?;
+            text(&mut out, s(member, "Memo")?, 30)?;
+            out.extend(u16::from(row.level).to_le_bytes());
+            out.extend([
+                row.job,
+                crate::skills::normalized_grow(row)?,
+                PANEL_GROUP,
+                0,
+                if live { PANEL_CHANNEL } else { 255 },
+                0,
+                0,
+                panel_grade(view, row)?,
+            ]);
+            u32v(&mut out, 0);
+            let representative = representatives[row.account_id.as_str()];
+            u32v(&mut out, i64::from(representative));
+            out.push(u8::from(row.id == representative));
+            text(&mut out, "", 30)?;
+            out.extend([u8::from(!live), PANEL_GROUP, 0, 0]);
+            u32v(&mut out, n(member, "Points")?);
+            u32v(&mut out, 0);
+            u32v(&mut out, n(member, "Total")?.clamp(0, i64::from(u32::MAX)));
+            out.extend([0, 0]);
+        }
+        out.extend(reference.to_le_bytes());
+        pages.push(EntryPacket {
+            class: 1,
+            opcode: if index == 0 { 140 } else { 141 },
+            body: out,
+            compressed: false,
+        });
+    }
+    Ok(pages)
+}
+pub(crate) fn members_legacy(
+    panel: &crate::guild::application::MemberPanel,
+    opcode: u16,
+    runtime: &GuildRuntime,
+) -> Result<Vec<u8>, StoreError> {
+    let view = &panel.view;
+    let mut out = vec![1];
+    u32v(&mut out, n(&view.group, "Id")?);
+    if matches!(opcode, 1447 | 1448) {
+        if opcode == 1447 {
+            out.extend((view.members.len() as u16).to_le_bytes());
+            out.extend((view.members.len() as u16).to_le_bytes());
+            for row in &view.members {
+                out.push(PANEL_GROUP);
+                text(&mut out, &row.name, 49)?;
+                out.extend([
+                    panel_grade(view, row)?,
+                    row.level,
+                    u8::from(runtime.online.contains(&row.id)),
+                ]);
+            }
+        } else {
+            out.extend([0, 0]);
+        }
+        return Ok(out);
+    }
+    let first = opcode == 67;
+    if first {
+        text(&mut out, s(&view.group, "Name")?, 30)?;
+        out.extend((view.members.len() as u16).to_le_bytes());
+    }
+    out.extend((if first { view.members.len() as u16 } else { 0 }).to_le_bytes());
+    if first {
+        for (row, member) in view.members.iter().zip(&panel.members) {
+            let live = runtime.online.contains(&row.id);
+            let online_id = if live { row.id } else { 0 };
+            u32v(&mut out, i64::from(row.id));
+            text(&mut out, &row.name, 30)?;
+            text(&mut out, "", 20)?;
+            out.extend(online_id.to_le_bytes());
+            out.extend([
+                row.job,
+                crate::skills::normalized_grow(row)?,
+                row.level,
+                u8::from(live),
+                if live { PANEL_CHANNEL } else { 255 },
+                panel_grade(view, row)?,
+                u8::from(live),
+                PANEL_GROUP,
+            ]);
+            u32v(&mut out, n(member, "Points")?);
+            u32v(&mut out, n(member, "Monthly")?);
+            out.push(0);
+            text(&mut out, s(member, "Memo")?, 30)?;
+            out.extend([0, PANEL_GROUP, 0, u8::from(live)]);
+            out.extend([0; 14]);
+        }
+    }
+    if opcode == 141 {
+        u32v(&mut out, 0);
+    }
+    Ok(out)
+}
