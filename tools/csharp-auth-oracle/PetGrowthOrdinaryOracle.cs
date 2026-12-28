@@ -20,7 +20,13 @@ internal static class NativeOrdinaryPetGrowthOracle
         (63078,63077),(63080,63079),(63082,63081),(63088,63087),(63090,63089),
         (63092,63091),(63094,63093),(63096,63095),(63098,63097),(63100,63099),
         (63102,63101),(63104,63103),(63106,63105),(63108,63107),(63110,63109),
-        (63112,63111),(63114,63113)
+        (63112,63111),(63114,63113),
+        (63144,63143),(63146,63145),(63148,63147),(63150,63149),(63152,63151),
+        (63154,63153),(63156,63155),(63164,63163),(63166,63165),(63168,63167),
+        (63170,63169),(63172,63171),(63174,63173),(63176,63175),(63178,63177),
+        (63198,63209),(63199,63210),(63245,63244),(63246,63247),(63248,63249),
+        (63270,63271),(63272,63273),(63274,63275),(63276,63277),(63278,63279),
+        (63280,63281),(63282,63283),(63284,63285),(63286,63287),(63288,63289)
     ];
     private static object Metadata()
     {
@@ -59,7 +65,7 @@ internal static class NativeOrdinaryPetGrowthOracle
            PetProgress.Grow(row,row.StateJson,101,0)!=row.StateJson)
             throw new InvalidOperationException("Original pure growth rule changed");
         }
-        Console.WriteLine("CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=37 thresholds=55");
+        Console.WriteLine("CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=67 thresholds=55");
     }
     internal static async Task Run(string output)
     {
