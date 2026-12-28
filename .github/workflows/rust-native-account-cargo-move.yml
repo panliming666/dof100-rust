@@ -1,7 +1,7 @@
 name: Native account cargo move source parity
 on:
   push:
-    branches: ['feat/prd-inventory-account-ordinary-gear', 'feat/prd-inventory-material-account', 'feat/prd-inventory-capped-account', 'feat/prd-m2-account-items', 'feat/prd-m2-account-gold-boundary', 'feat/prd-m2-account-fixed-token', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-account-recovery', 'feat/prd-inventory-account-ordinary-gear', 'feat/prd-inventory-material-account', 'feat/prd-inventory-capped-account', 'feat/prd-m2-account-items', 'feat/prd-m2-account-gold-boundary', 'feat/prd-m2-account-fixed-token', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-account-cargo-move-oracle/**'
@@ -51,8 +51,12 @@ jobs:
           export RUST_ACCOUNT_MOVE_LOGIN_PASSWORD="$(openssl rand -hex 24)"
           export RUST_ACCOUNT_MOVE_OTHER_ACCOUNT="acpeer_$(openssl rand -hex 4)"
           export RUST_ACCOUNT_MOVE_OTHER_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_ACCOUNT_MOVE_TEST_MAC="$(openssl rand -hex 6)"
+          export RUST_ACCOUNT_MOVE_OTHER_MAC="$(openssl rand -hex 6)"
           echo "::add-mask::$RUST_ACCOUNT_MOVE_OTHER_ACCOUNT"
           echo "::add-mask::$RUST_ACCOUNT_MOVE_OTHER_PASSWORD"
+          echo "::add-mask::$RUST_ACCOUNT_MOVE_TEST_MAC"
+          echo "::add-mask::$RUST_ACCOUNT_MOVE_OTHER_MAC"
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"
           echo "::add-mask::$password"
           echo "::add-mask::$RUST_ACCOUNT_MOVE_SQL_USER"
@@ -60,7 +64,7 @@ jobs:
           echo "::add-mask::$RUST_ACCOUNT_MOVE_LOGIN_PASSWORD"
           # The GitHub console mask does not redact tee artifacts. Scrub
           # these temporary credentials before writing any diagnostic log.
-          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_SQL_USER/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_OTHER_ACCOUNT/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_OTHER_PASSWORD/[redacted]/g"; }
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_SQL_USER/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_OTHER_ACCOUNT/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_OTHER_PASSWORD/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_TEST_MAC/[redacted]/g" -e "s/$RUST_ACCOUNT_MOVE_OTHER_MAC/[redacted]/g"; }
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-account-cargo-move-XXXXXX")"
           label="native-account-cargo-move-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
@@ -82,8 +86,8 @@ jobs:
           export RUST_ACCOUNT_MOVE_GEAR_CATALOG="$GITHUB_WORKSPACE/apps/native-host/resources/native-entry/ordinary-gear-mail-catalog.tsv.gz"
           export CSHARP_ACCOUNT_MOVE_SOURCE_JSON="$fixture_dir/source.json"
           dotnet run --project tools/csharp-account-cargo-move-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ACCOUNT_MOVE_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_MOVE_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases=73$' "$fixture_dir/source.log"
-          echo 'CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases=73'
+          grep -q '^CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases=87$' "$fixture_dir/source.log"
+          echo 'CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases=87'
           grep -q '^CSHARP_ACCOUNT_CARGO_ORDINARY_GEAR_CATALOG_PASS templates=2834$' "$fixture_dir/source.log"
           echo 'CSHARP_ACCOUNT_CARGO_ORDINARY_GEAR_CATALOG_PASS templates=2834'
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_moves actual_csharp_account_cargo_moves_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_MOVE_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; grep -E '^ACCOUNT_MOVE_PHASE [a-z-]+$|^ACCOUNT_MOVE_FRAME expected=[a-z-]+ observed=[a-z-]+$|^ACCOUNT_MOVE_LENGTH_EQUAL (true|false)$|^ACCOUNT_MOVE_READ_FAILURE [A-Za-z]+$|^ACCOUNT_MOVE_FIELD [a-z_]+$|^ACCOUNT_MOVE_STATE_VALUE_EQUAL (true|false)$|^ACCOUNT_MOVE_ROLE_METADATA_EQUAL (true|false)$' "$fixture_dir/rust.log" | tail -8 || true; exit 1; }

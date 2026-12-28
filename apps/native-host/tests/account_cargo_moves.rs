@@ -115,7 +115,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_ACCOUNT_MOVE_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 73);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 87);
     let name = std::env::var("RUST_ACCOUNT_MOVE_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_acmove_rust_")
@@ -127,6 +127,8 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     let other_account = std::env::var("RUST_ACCOUNT_MOVE_OTHER_ACCOUNT").unwrap();
     let login_password = std::env::var("RUST_ACCOUNT_MOVE_LOGIN_PASSWORD").unwrap();
     let other_password = std::env::var("RUST_ACCOUNT_MOVE_OTHER_PASSWORD").unwrap();
+    let owner_mac = std::env::var("RUST_ACCOUNT_MOVE_TEST_MAC").unwrap();
+    let other_mac = std::env::var("RUST_ACCOUNT_MOVE_OTHER_MAC").unwrap();
     fn random_suffix(value: &str, prefix: &str, n: usize) -> bool {
         value.strip_prefix(prefix).is_some_and(|v| {
             v.len() == n
@@ -137,6 +139,8 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     assert!(random_suffix(&sql_user, "cn100_audit_", 12));
     assert!(random_suffix(&test_account, "acmove_", 8));
     assert!(random_suffix(&other_account, "acpeer_", 8));
+    assert!(random_suffix(&owner_mac, "", 12) && random_suffix(&other_mac, "", 12));
+    assert_ne!(owner_mac, other_mac);
     assert!(
         random_suffix(&password, "", 48)
             && random_suffix(&login_password, "", 48)
@@ -199,10 +203,10 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     .unwrap();
     let connect = |account: &str| {
         let (pw, mac) = if account == test_account {
-            (login_password.as_str(), "aabbccddee10")
+            (login_password.as_str(), owner_mac.as_str())
         } else {
             assert!(account == other_account);
-            (other_password.as_str(), "aabbccddee11")
+            (other_password.as_str(), other_mac.as_str())
         };
         let login = serde_json::json!({"account":account,"password":pw,"mac":mac});
         assert_eq!(
@@ -430,8 +434,8 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert_eq!(compared, 146);
-    assert_eq!(selected_frames, 14);
+    assert_eq!(compared, 176);
+    assert_eq!(selected_frames, 19);
     println!(
         "NATIVE_ACCOUNT_CARGO_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}"
     );

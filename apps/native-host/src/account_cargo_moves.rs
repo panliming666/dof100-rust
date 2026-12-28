@@ -20,8 +20,14 @@ fn invalid() -> StoreError {
 fn ordinary_gear(item: i64) -> bool {
     crate::ordinary_armor_catalog::lookup(item).is_some()
 }
+// Source account policy explicitly lists these ordinary recovery stacks
+// as free. The tutorial recovery template 8474 is trade-bound.
+fn shared_recovery(item: i64) -> bool {
+    matches!(item, 1107 | 1113)
+}
 fn deposit_binding(item: i64) -> bool {
     ordinary_gear(item)
+        || shared_recovery(item)
         || matches!(
             item,
             1065 | 6002 | 6004 | 3027 | 3028 | 3030 | 3142 | 3151 | 3156
@@ -35,6 +41,7 @@ fn plain_range(item: i64) -> Option<i32> {
     }
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
+        _ if shared_recovery(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
@@ -483,8 +490,16 @@ fn plan(
     } else {
         131072 + source_slot
     };
-    let newly_cataloged = crate::plain_material_catalog::lookup(item).is_some()
-        && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156);
+    let recovery = shared_recovery(item);
+    let newly_cataloged = recovery
+        || (crate::plain_material_catalog::lookup(item).is_some()
+            && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156));
+    if recovery
+        && (crate::period_inventory::classify(item) != 0
+            || (deposit && !allowed_bag(&state, item, source_slot)))
+    {
+        return Ok(None);
+    }
     if newly_cataloged
         && (from.2 > cap
             || !exact_triple(&state, !deposit, from)
@@ -711,7 +726,7 @@ pub fn execute(
     // Gold belongs to the separate GM wallet panel in this source revision.
     // A gameplay C19 list12 request for template 0 is an item-move failure,
     // not an invented gold transfer operation.
-    if item == 0 {
+    if item == 0 || item == 8474 {
         return Ok(Some(reject()));
     }
     if plain_range(item).is_none() {
@@ -848,6 +863,15 @@ mod ordinary_shared_gear_tests {
 
     #[test]
     fn exact_source_and_empty_target_are_mandatory() {
+        for item in [1107, 1113] {
+            assert!(shared_recovery(item));
+            assert!(deposit_binding(item));
+            assert_eq!(plain_range(item), Some(65));
+            assert_eq!(crate::period_inventory::classify(item), 0);
+            assert!(!redirect_material(item));
+        }
+        assert!(!deposit_binding(8474));
+        assert!(plain_range(8474).is_none());
         let original = json!({"inventory":[[25,14000,1]],"personal_cargo_items":[],
             "durability":{"25":11},"equipment_craft":{"25":{"Item":14000,"Upgrade":2}}});
         let account = json!({"Capacity":8,"Gold":0,"Items":[]});
