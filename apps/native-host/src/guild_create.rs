@@ -66,6 +66,7 @@ pub(crate) enum Action {
     Native,
     Chat,
     LeaveChat,
+    DisbandChat,
 }
 #[derive(Default)]
 pub(crate) struct Intent(Option<PreparedIntent>);
