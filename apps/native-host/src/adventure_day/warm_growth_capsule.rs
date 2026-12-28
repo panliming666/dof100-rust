@@ -154,7 +154,7 @@ pub fn warm_growth_capsule(
     packets.extend(
         crate::quest_accept::snapshot_packets(&planned, &candidate, now)?
             .into_iter()
-            .filter(|p| matches!(p.opcode, 561 | 21)),
+            .filter(|p| matches!(p.opcode, 561 | 342 | 21)),
     );
     let mut notices = Vec::new();
     let mut progress_count = 0;
