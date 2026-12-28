@@ -127,7 +127,7 @@ fn actual_csharp_town_resume_movement_admission_and_publication_boundaries() {
     };
     let mut db = sql();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 18);
     let (mut before_scene, mut after_scene, mut frames, mut transport_failures) = (0, 0, 0, 0);
     for case in cases {
         seed(&mut db, case);
@@ -257,6 +257,16 @@ fn actual_csharp_town_resume_movement_admission_and_publication_boundaries() {
         assert_eq!(observed, expected_frames.len());
         assert_eq!(execution.packets_written, expected_frames.len());
         assert_eq!(execution.publish_error.is_some(), transport_failure);
+        if case["Variant"] == 17 {
+            assert_eq!(case["Opcode"], 36);
+            assert_eq!(case["FailedPublishOpcode"], 24);
+            assert_eq!(expected_frames.len(), 1);
+            assert_eq!(boundary, Some(RememberBoundary::BeforeScene));
+            assert_eq!(
+                store.world_revision().unwrap(),
+                case["BeforeRevision"].as_i64().unwrap() + 1
+            );
+        }
         if boundary == Some(RememberBoundary::AfterScene) && !transport_failure {
             after_scene += 1;
         }
@@ -305,8 +315,8 @@ fn actual_csharp_town_resume_movement_admission_and_publication_boundaries() {
             .is_err()
         );
     }
-    assert_eq!((before_scene, after_scene), (8, 3));
-    assert_eq!((frames, transport_failures), (21, 3));
+    assert_eq!((before_scene, after_scene), (9, 3));
+    assert_eq!((frames, transport_failures), (22, 4));
     // Source's full public table is the authority; the old 38-only paths retain
     // their previous opt-in boundary until the host explicitly chooses resume.
     assert!(catalog.contains_public_region(39, 0));
@@ -315,7 +325,7 @@ fn actual_csharp_town_resume_movement_admission_and_publication_boundaries() {
     assert!(!catalog.contains_public_region(u32::MAX, 0));
     assert_eq!(source["Metadata"]["Regions"].as_array().unwrap().len(), 92);
     println!(
-        "RUST_TOWN_RESUME_MOVEMENT_SOURCE_PASS cases=17 admission=7 frames={frames} transport-failures={transport_failures} before-scene={before_scene} after-scene={after_scene} physical-selected=separate source=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+        "RUST_TOWN_RESUME_MOVEMENT_SOURCE_PASS cases=18 admission=7 frames={frames} transport-failures={transport_failures} before-scene={before_scene} after-scene={after_scene} physical-selected=separate source=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
 }
 
