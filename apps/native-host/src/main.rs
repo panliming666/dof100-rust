@@ -103,6 +103,51 @@ fn local_initialize_database() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn local_operating_profile_read() -> Result<(), Box<dyn Error>> {
+    const INVALID: &str = "native operating profile: unsupported or invalid factory profile";
+    let config = local_database_config()
+        .map_err(|_| "native operating profile: invalid local database configuration")?;
+    let store = NativeMysqlStore::open(config)
+        .map_err(|_| "native operating profile: local database unavailable")?;
+    let document = store
+        .native_document("operating-settings-v1")
+        .map_err(|_| "native operating profile: unavailable")?;
+    let pickup = dof100_native_host::ordinary3_session::factory_pickup_rules(document.as_ref())
+        .map_err(|_| INVALID)?;
+    if !pickup.as_array().is_some_and(Vec::is_empty) {
+        return Err(INVALID.into());
+    }
+
+    let mut revision = 0;
+    if let Some(value) = document.as_ref() {
+        let object = value.as_object().ok_or(INVALID)?;
+        let mut fields = std::collections::BTreeSet::new();
+        for (key, value) in object {
+            let key = key.to_ascii_lowercase();
+            if !matches!(key.as_str(), "revision" | "pickup" | "offers")
+                || !fields.insert(key.clone())
+            {
+                return Err(INVALID.into());
+            }
+            if key == "revision" {
+                revision = value
+                    .as_i64()
+                    .filter(|&number| number >= 0)
+                    .ok_or(INVALID)?;
+            }
+        }
+    }
+    // No raw rule, offer, unknown field, document row or player information
+    // is returned. Only the supported empty local factory profile is readable.
+    let source = if document.is_some() {
+        "persisted"
+    } else {
+        "default"
+    };
+    println!("Native operating profile: {source} revision={revision} pickup_rules=0 offers=0");
+    Ok(())
+}
+
 fn local_storage_check() -> Result<(), Box<dyn Error>> {
     local_storage_target().map_err(|_| "native storage check: invalid local target")?;
     println!("Native storage configuration: ok (local 100 edition MySQL target; no connection)");
@@ -204,11 +249,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Result<Vec<_>, _>>()?;
     if args == ["--help"] {
         println!(
-            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nExplicit local database initialization (existing empty selected schema only, no service started):\n  --initialize-db (alias: initialize-db; never overwrites or automatically cleans up)\nForeground local host (existing default or explicit run):\n  run\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal storage target validation (no credentials or database connection):\n  --check-storage-config (alias: check-storage-config)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
+            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nExplicit local database initialization (existing empty selected schema only, no service started):\n  --initialize-db (alias: initialize-db; never overwrites or automatically cleans up)\nForeground local host (existing default or explicit run):\n  run\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal read-only factory operating profile (configured local database; no rule contents):\n  --read-operating-profile\nLocal storage target validation (no credentials or database connection):\n  --check-storage-config (alias: check-storage-config)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
         return Ok(());
     }
     match args.as_slice() {
+        [command] if command == "--read-operating-profile" => {
+            return local_operating_profile_read();
+        }
         [command] if command == "--initialize-db" || command == "initialize-db" => {
             return local_initialize_database();
         }
