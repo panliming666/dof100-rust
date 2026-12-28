@@ -57,8 +57,8 @@ pub(crate) struct Context<'a> {
 }
 pub(crate) struct Outcome {
     pub(crate) prepared: Option<PreparedSessionCommand>,
-    // Only a real committed non-weapon change supplies its predecessor for
-    // the restricted hero-only suffix. Slot 11 can also change the collection.
+    // Only a real commit in the restricted hero-only scope supplies its
+    // predecessor. Level-qualified collection weapon changes remain excluded.
     pub(crate) committed_before: Option<NativeAccountSnapshot>,
     pub(crate) packets: Vec<EntryPacket>,
 }
@@ -119,17 +119,21 @@ fn stored_worn(state: &Value) -> Option<Vec<(i32, i64)>> {
         })
         .collect()
 }
-// The source's collectible member branch may publish an additional
-// Adventure profile when the main-hand item changes. Keep all main-hand
-// changes outside the two-notice power-only projection, conservatively.
-fn main_hand_unchanged(before: &CharacterRecord, after: &CharacterRecord) -> bool {
+// The source's collectible member branch starts at level 90 and can
+// publish an additional Adventure profile. Restrict newly admitted
+// main-hand changes to the strictly non-collectible low-level case.
+// The established post-save warm projection still owns the same-owner,
+// existing-hero, actual power delta and unrelated-state guards.
+fn hero_suffix_scope(before: &CharacterRecord, after: &CharacterRecord) -> bool {
     let Some(old) = before.state().ok().and_then(|state| stored_worn(&state)) else {
         return false;
     };
     let Some(new) = after.state().ok().and_then(|state| stored_worn(&state)) else {
         return false;
     };
-    old.iter().find(|(slot, _)| *slot == 11) == new.iter().find(|(slot, _)| *slot == 11)
+    let main_hand_changed =
+        old.iter().find(|(slot, _)| *slot == 11) != new.iter().find(|(slot, _)| *slot == 11);
+    !main_hand_changed || (before.level == after.level && (1..90).contains(&after.level))
 }
 
 fn exact_bag(state: &Value, slot: i32, item: i64) -> bool {
@@ -568,7 +572,7 @@ pub(crate) fn execute(
             else {
                 return resync(r, &snapshot, physical, c.now);
             };
-            let committed_before = main_hand_unchanged(physical, &row).then_some(snapshot);
+            let committed_before = hero_suffix_scope(physical, &row).then_some(snapshot);
             Ok(Outcome {
                 prepared: Some(saved),
                 committed_before,
@@ -598,22 +602,29 @@ mod hero_suffix_scope_tests {
     }
 
     #[test]
-    fn hero_suffix_excludes_main_hand_changes() {
-        // Only a raw slot comparison, not admission or actual item creation.
-        let before = row(json!([[11, 1], [12, 2]]));
-        assert!(main_hand_unchanged(
-            &before,
-            &row(json!([[11, 1], [12, 3]]))
-        ));
-        assert!(!main_hand_unchanged(
-            &before,
-            &row(json!([[11, 4], [12, 2]]))
-        ));
-        assert!(!main_hand_unchanged(&before, &row(json!([[12, 2]]))));
-        assert!(!main_hand_unchanged(
-            &before,
-            &row(json!([[11, 1], [11, 1]]))
-        ));
-        assert!(main_hand_unchanged(&row(json!([])), &row(json!([[12, 2]]))));
+    fn hero_suffix_only_admits_low_level_main_hand_changes() {
+        // Only post-save scope classification, never admission, inventory
+        // creation or hero initialization.
+        let mut before = row(json!([[11, 1], [12, 2]]));
+        let mut nonweapon = row(json!([[11, 1], [12, 3]]));
+        let mut weapon = row(json!([[11, 4], [12, 2]]));
+        let mut unequipped = row(json!([[12, 2]]));
+        let mut invalid = row(json!([[11, 1], [11, 1]]));
+        for level in [1, 89, 90, 100] {
+            before.level = level;
+            nonweapon.level = level;
+            weapon.level = level;
+            unequipped.level = level;
+            invalid.level = level;
+            assert!(hero_suffix_scope(&before, &nonweapon));
+            assert_eq!(hero_suffix_scope(&before, &weapon), level < 90);
+            assert_eq!(hero_suffix_scope(&before, &unequipped), level < 90);
+            assert_eq!(hero_suffix_scope(&unequipped, &weapon), level < 90);
+            assert!(!hero_suffix_scope(&before, &invalid));
+            assert!(!hero_suffix_scope(&invalid, &weapon));
+        }
+        before.level = 1;
+        assert!(!hero_suffix_scope(&before, &weapon));
+        assert!(hero_suffix_scope(&row(json!([])), &row(json!([[12, 2]]))));
     }
 }
