@@ -64,7 +64,8 @@ internal static class NativeQuestCatalogDisplayOracle
         var metadata=JsonSerializer.SerializeToElement(NativeQuestMetadata.Read());
         if(metadata.GetProperty("Rows").GetArrayLength()!=2941)throw new InvalidDataException("Original merged directory cardinality");
         var activity=new ActivityControl(Path.Combine(directory,"quest-display-activity-off"));
-        if(activity.VisibleEventIds().Count()!=0)throw new InvalidOperationException("No activity opened");
+        ushort[] permanent=[414,462,482,2449];
+        if(activity.Read().MasterEnabled||!activity.VisibleEventIds().SequenceEqual(permanent))throw new InvalidOperationException("Original master-off permanent raid display only");
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
         var daily=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;
         var reconcile=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",Private)!;
@@ -95,6 +96,7 @@ internal static class NativeQuestCatalogDisplayOracle
             async Task<byte[][]> Select()
             {
                 var game=new GameServer(fixture.Config,store,log,new AuthPending());using var wire=new MemoryStream();
+                if(game.Activities.Read().MasterEnabled||!game.Activities.VisibleEventIds().SequenceEqual(permanent))throw new InvalidOperationException("Original ordinary selection master-off only");
                 var session=new GameSession{Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="Roster",Stream=wire,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
                 byte[] body=BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==row.Id)));
                 try{
@@ -118,7 +120,7 @@ internal static class NativeQuestCatalogDisplayOracle
             displays.Add(new{Job=job,Level=displayLevel,Now=now,Account=account,BeforeRole=before,BeforeWorld=beforeWorld,BeforeRevision=beforeRev,BeforeDocuments=docs,AfterRole=after,Available=availableAfter,Frame21=expected});
         }
         if(profiles.Count!=1584||displays.Count!=16)throw new InvalidDataException("Incomplete ordinary display matrix");
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rust,Metadata=metadata,Profiles=profiles,Displays=displays}));
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rust,Metadata=metadata,VisibleEvents=permanent,Profiles=profiles,Displays=displays}));
         Console.WriteLine("CSHARP_QUEST_CATALOG_DISPLAY_PASS rows=2941 profiles=1584 careers=16 actual-C4=16 no-task-write=true activity=off");
     }
 }

@@ -236,9 +236,10 @@ fn actual_csharp_quest_catalog_display() {
     assert_eq!(source["Metadata"], metadata);
     assert_eq!(metadata["Rows"].as_array().unwrap().len(), 2941);
     let catalog = NativeQuestCatalog::pinned().unwrap();
-    let empty = BTreeSet::new();
+    let permanent: BTreeSet<u16> = serde_json::from_value(source["VisibleEvents"].clone()).unwrap();
+    assert_eq!(permanent, BTreeSet::from([414, 462, 482, 2449]));
     let environment = QuestEnvironment {
-        visible_events: &empty,
+        visible_events: &permanent,
         sanctuary_week: -1,
     };
     let profiles = source["Profiles"].as_array().unwrap();
