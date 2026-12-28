@@ -172,6 +172,8 @@ pub enum OrdinaryStage {
     AdventureDay(crate::adventure_day::Stage),
     AdventurePublish,
     SettlementRevive32,
+    SettlementPetSave,
+    SettlementPetPublish,
     SettlementAdopted,
     SettlementExperienceSave,
     SettlementResult,

@@ -192,8 +192,8 @@ where
     C: FnMut() -> SettlementClock,
     R: LootRandom,
 {
-    let before = result.state.character.clone();
-    let old_snapshot = result.state.snapshot.clone();
+    let mut before = result.state.character.clone();
+    let mut old_snapshot = result.state.snapshot.clone();
     let mut base = result.state.runtime.clone();
     if !context.command.current_owner {
         return publish(
@@ -221,7 +221,6 @@ where
     if base.phase != "Dungeon"
         || !crate::ordinary_catalog::base_boss(base.dungeon_id, base.map_id)
             .map_err(|error| fault(OrdinaryStage::Guard, error))?
-        || base.entry_pet_serial != 0
         || context.activities_master_enabled
         || context.guild_present
         || context.opal_active
@@ -241,6 +240,8 @@ where
     {
         return Err(fault(OrdinaryStage::Guard, StoreError::InvalidRecord));
     }
+    let pending_pet = crate::pet_growth_ordinary::prepare(&old_snapshot, &before, &base)
+        .map_err(|error| fault(OrdinaryStage::Guard, error))?;
     let mut failed_revive_transport = None;
     if base.player_dead {
         base.player_dead = false;
@@ -267,6 +268,36 @@ where
         }
     }
     result.state.runtime.settlement_published = true;
+    // Original RecordSettlementProgress is its own source CAS before normal
+    // character EXP and card publication. A null source save is observed once;
+    // it never creates a second attempt from a repeated completed clear.
+    let pet_resolved = if let Some(pending) = pending_pet {
+        let pet_time = clock();
+        let stage =
+            crate::pet_growth_ordinary::apply(store, &old_snapshot, &before, pending, pet_time.now)
+                .map_err(|error| fault(OrdinaryStage::SettlementPetSave, error))?;
+        if let Some(error) = stage.save_failure {
+            result
+                .caught
+                .push(fault(OrdinaryStage::SettlementPetSave, error));
+        }
+        result.state.snapshot = stage.snapshot;
+        result.state.character = stage.row;
+        before = result.state.character.clone();
+        old_snapshot = result.state.snapshot.clone();
+        if !stage.packets.is_empty() {
+            publish(
+                result,
+                OrdinaryStage::SettlementPetPublish,
+                stage.packets,
+                publisher,
+            )?;
+        }
+        Some(stage.token)
+    } else {
+        None
+    };
+
     if base.cards.round.is_none() {
         let draw = draw_round(before.level, base.cards.card_equipment, random)
             .map_err(|error| fault(OrdinaryStage::SettlementAdopted, error))?;
@@ -305,13 +336,24 @@ where
         guild_solo: context.guild_solo,
         store_ok,
     };
-    let pending = plan46(
-        &old_snapshot,
-        &before,
-        context.command.body,
-        &make_context(false),
-        random,
-    )
+    let pending = if let Some(token) = &pet_resolved {
+        crate::ordinary3_settlement::plan46_after_pet(
+            &old_snapshot,
+            &before,
+            context.command.body,
+            &make_context(false),
+            random,
+            token,
+        )
+    } else {
+        plan46(
+            &old_snapshot,
+            &before,
+            context.command.body,
+            &make_context(false),
+            random,
+        )
+    }
     .map_err(|error| fault(OrdinaryStage::SettlementExperienceSave, error))?;
     let candidate = pending.candidate.as_ref().ok_or_else(|| {
         fault(
@@ -328,13 +370,24 @@ where
     let saved = store
         .save_ordinary3_experience(&old_snapshot, candidate, globals, pending.requires_save)
         .map_err(|error| fault(OrdinaryStage::SettlementExperienceSave, error))?;
-    let complete = plan46(
-        &old_snapshot,
-        &before,
-        context.command.body,
-        &make_context(true),
-        random,
-    )
+    let complete = if let Some(token) = &pet_resolved {
+        crate::ordinary3_settlement::plan46_after_pet(
+            &old_snapshot,
+            &before,
+            context.command.body,
+            &make_context(true),
+            random,
+            token,
+        )
+    } else {
+        plan46(
+            &old_snapshot,
+            &before,
+            context.command.body,
+            &make_context(true),
+            random,
+        )
+    }
     .map_err(|error| fault(OrdinaryStage::SettlementResult, error))?;
     result.state.snapshot = saved.snapshot;
     // ClearExp zero keeps Selected even if the physical file has a newer
