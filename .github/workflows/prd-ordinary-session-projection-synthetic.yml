@@ -1,0 +1,24 @@
+name: Synthetic ordinary session projection
+on:
+  push:
+    branches: [feat/prd-ordinary-session-projection-synthetic]
+    paths:
+      - apps/native-host/src/room_session.rs
+      - .github/workflows/prd-ordinary-session-projection-synthetic.yml
+permissions:
+  contents: read
+jobs:
+  synthetic-ordinary-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/room_session.rs
+      - name: Test synthetic internal session projection only
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --locked --lib synthetic_ordinary_session_projection_test

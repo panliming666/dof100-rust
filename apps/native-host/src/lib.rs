@@ -50,6 +50,7 @@ mod expert_machine;
 mod expert_production;
 mod expert_recipe;
 pub mod festival;
+mod forge_zero;
 pub mod game;
 pub mod guild;
 pub mod guild_packets;

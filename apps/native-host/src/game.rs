@@ -340,6 +340,7 @@ struct Session {
     entry_quest_pending: bool,
     guild_circles: Value,
     guild_creation: crate::guild::create::Intent,
+    guild_grade_receipts: guild_application_delivery::GradeReceipts,
     room_runtime: crate::room_loading::RoomRuntime,
     scene_guild: u32,
     scene_circle: u32,
@@ -833,6 +834,11 @@ fn visible_adventure_profile(
     let Some(viewer) = session.endpoint.binding().map_err(db)? else {
         return Ok(None);
     };
+    if session.selected.as_ref().is_none_or(|row| {
+        row.id != viewer.character || row.account_id != viewer.account
+    }) {
+        return Ok(None);
+    }
     let resolve = || -> io::Result<Option<(u32, crate::online_delivery::OwnerBinding)>> {
         let subject = services
             .town_presence
@@ -3826,6 +3832,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         entry_quest_pending: false,
         guild_circles: Value::Null,
         guild_creation: crate::guild::create::Intent::default(),
+        guild_grade_receipts: guild_application_delivery::GradeReceipts::new()?,
         room_runtime: crate::room_loading::RoomRuntime {
             phase: "Connected".to_owned(),
             ..Default::default()
@@ -3959,6 +3966,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            session.guild_grade_receipts.observe(packet.sequence)?;
             guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
@@ -7904,6 +7912,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                126 | 740 | 741 => {
+                    guild_application_delivery::grade(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 67 | 74 | 139 | 140 | 141 | 339 | 1447 | 1448 => {
                     guild_application_delivery::member_panel(
                         &mut writer,
@@ -9257,6 +9275,57 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .fetch_add(failures, Ordering::AcqRel);
                     }
                 }
+                430 => {
+                    let context = crate::forge_zero::Context {
+                        current: current_town_owner(&session, services)?
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0,
+                        phase: &session.room_runtime.phase,
+                        position: crate::town_movement::resume::Position {
+                            town: session.room_runtime.town,
+                            area: session.room_runtime.area,
+                            x: session.room_runtime.x,
+                            y: session.room_runtime.y,
+                            dir: session.room_runtime.dir,
+                        },
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    let outcome = crate::forge_zero::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                    if outcome.worn {
+                        let failures = services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town presence lock"))?
+                            .refresh_actor(
+                                &services.store,
+                                peer,
+                                ((now / 1000) as i64, services.clock.monotonic_millis()?),
+                            )?;
+                        services
+                            .peer_delivery_failures
+                            .fetch_add(failures, Ordering::AcqRel);
+                    }
+                }
                 205 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
@@ -9853,6 +9922,9 @@ mod game_expert_production_proof;
 #[cfg(test)]
 #[path = "game_expert_recipe_proof.rs"]
 mod game_expert_recipe_proof;
+#[cfg(test)]
+#[path = "game_forge_zero_proof.rs"]
+mod game_forge_zero_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;

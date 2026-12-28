@@ -1062,3 +1062,219 @@ pub(crate) fn member_panel(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Some(MemberPanel { view, members }))
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GradeAction {
+    Assign { name: String, grade: u8 },
+    Permissions { grade: u8, mask: u32 },
+    Name { grade: u8, label: String },
+}
+pub(crate) fn parse_grade(opcode: u16, body: &[u8]) -> Result<Option<GradeAction>, StoreError> {
+    Ok(match opcode {
+        126 if body.len() >= 7 && body[0] == 99 => {
+            let mut at = 1;
+            read_text(body, &mut at, 30)?
+                .filter(|_| at == body.len() - 1)
+                .map(|name| GradeAction::Assign {
+                    name,
+                    grade: body[at],
+                })
+        }
+        740 if body.len() == 5 => Some(GradeAction::Permissions {
+            grade: body[0],
+            mask: u32::from_le_bytes(body[1..].try_into().map_err(|_| invalid())?),
+        }),
+        741 if body.len() >= 6 => {
+            let mut at = 1;
+            read_text(body, &mut at, 23)?
+                .filter(|_| at == body.len())
+                .map(|label| GradeAction::Name {
+                    grade: body[0],
+                    label,
+                })
+        }
+        _ => None,
+    })
+}
+pub(crate) struct GradeOutcome {
+    pub saved: Option<PreparedSessionCommand>,
+    pub guild: i64,
+    pub previous_circles: Value,
+}
+fn grade_mask(group: &Value, grade: u8) -> Result<u64, StoreError> {
+    let default = match grade {
+        1 => 0x1ffffe,
+        2 => (1 << 4) | (1 << 5) | (1 << 7) | (1 << 10) | (1 << 14) | (1 << 15) | (1 << 18),
+        3 => (1 << 5) | (1 << 14) | (1 << 15),
+        4 => (1 << 14) | (1 << 15),
+        5 => 1 << 14,
+        _ => 0,
+    };
+    if grade == 1 {
+        return Ok(default);
+    }
+    group["Extension"]["Permissions"]
+        .get(grade.to_string())
+        .map_or(Some(default), Value::as_u64)
+        .filter(|mask| *mask <= u64::from(u32::MAX))
+        .ok_or_else(invalid)
+}
+fn grade_label(group: &Value, grade: u8) -> Result<&str, StoreError> {
+    let defaults = [
+        "会长",
+        "副会长",
+        "优秀会员",
+        "普通会员",
+        "新进会员",
+        "临时会员",
+    ];
+    group["Extension"]["GradeNames"]
+        .get(grade.to_string())
+        .map_or(Some(defaults[usize::from(grade - 1)]), Value::as_str)
+        .ok_or_else(invalid)
+}
+pub(crate) struct GradeRequest<'a> {
+    pub action: GradeAction,
+    pub receipt: &'a str,
+    pub input: &'a str,
+    pub now: i64,
+}
+pub(crate) fn grade_change(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    request: GradeRequest<'_>,
+) -> Result<Result<GradeOutcome, String>, StoreError> {
+    let GradeRequest {
+        action,
+        receipt,
+        input,
+        now,
+    } = request;
+    let reject = |message: &str| Ok(Err(message.to_owned()));
+    if !current(snapshot, row) {
+        return reject("公会或角色资料已变化。");
+    }
+    let Some(mut book) = book(snapshot)? else {
+        return reject("公会或角色资料已变化。");
+    };
+    let Some(actor_member) = book["People"].get(row.id.to_string()) else {
+        return reject("公会或角色资料已变化。");
+    };
+    let id = n(actor_member, "Guild")?;
+    let Some(mut group) = book["Groups"].get(id.to_string()).cloned() else {
+        return reject("公会或角色资料已变化。");
+    };
+    if receipt.is_empty() || receipt.len() > 160 || input.len() > 4096 {
+        return reject("请求编号无效。");
+    }
+    let previous_circles = group["Extension"]["Circles"].clone();
+    if let Some(replay) = group["Extension"]["Receipts"].get(receipt) {
+        return if s(replay, "Input")? == input {
+            Ok(Ok(GradeOutcome {
+                saved: None,
+                guild: id,
+                previous_circles,
+            }))
+        } else {
+            reject("请求编号已用于其他操作。")
+        };
+    }
+    super::advance(&mut group, now)?;
+    let grade = match &action {
+        GradeAction::Assign { grade, .. }
+        | GradeAction::Permissions { grade, .. }
+        | GradeAction::Name { grade, .. } => *grade,
+    };
+    if !(2..=5).contains(&grade) {
+        return reject("职位编号无效。");
+    }
+    match action {
+        GradeAction::Assign { name, grade } => {
+            let people = map(&book["People"])?;
+            let Some(target) = roster.iter().find(|r| {
+                r.name == name
+                    && people
+                        .get(&r.id.to_string())
+                        .is_some_and(|m| n(m, "Guild") == Ok(id))
+            }) else {
+                return reject("当前职位没有任命权限。");
+            };
+            let actor_grade = member_grade(&group, row.id)?;
+            if authorized_group(&book, row, 1 << 11)?.is_none()
+                || i64::from(target.id) == n(&group, "Leader")?
+                || target.id == row.id
+                || actor_grade >= u64::from(grade)
+                || actor_grade >= member_grade(&group, target.id)?
+            {
+                return reject("当前职位没有任命权限。");
+            }
+            group["Extension"]["Grades"][target.id.to_string()] = json!(grade);
+            group["Extension"]["Circles"]
+                .as_object_mut()
+                .ok_or_else(invalid)?
+                .retain(|_, circle| n(circle, "Leader") != Ok(i64::from(target.id)));
+        }
+        GradeAction::Permissions { grade, mask } => {
+            if n(&group, "Leader")? != i64::from(row.id) {
+                return reject("仅会长可以修改职位设置。");
+            }
+            if ((u64::from(mask) ^ grade_mask(&group, grade)?) & !0x1fdcb2) != 0 {
+                return reject("包含不可编辑的权限。");
+            }
+            group["Extension"]["Permissions"][grade.to_string()] = json!(mask);
+        }
+        GradeAction::Name { grade, label } => {
+            if n(&group, "Leader")? != i64::from(row.id) {
+                return reject("仅会长可以修改职位设置。");
+            }
+            if !valid_line(&label, 23)? {
+                return reject("职位名为空、过长或重复。");
+            }
+            for other in 1..=5 {
+                if other != grade && grade_label(&group, other)? == label {
+                    return reject("职位名为空、过长或重复。");
+                }
+            }
+            group["Extension"]["GradeNames"][grade.to_string()] = json!(label);
+        }
+    }
+    let revision = n(&group["Extension"], "Revision")?;
+    let Some(revision) = revision.checked_add(1) else {
+        return reject("本次操作未保存，请刷新后重试。");
+    };
+    group["Extension"]["Revision"] = json!(revision);
+    group["Extension"]["Receipts"][receipt] =
+        json!({"Input":input,"Message":"职位设置已保存。","Value":0});
+    book["Groups"][id.to_string()] = group;
+    let Some(saved) = save(store, snapshot, row, roster, book, now)? else {
+        return reject("本次操作未保存，请刷新后重试。");
+    };
+    Ok(Ok(GradeOutcome {
+        saved: Some(saved),
+        guild: id,
+        previous_circles,
+    }))
+}
+
+pub(crate) fn grade_display(view: &GuildView) -> Result<u8, StoreError> {
+    u8::try_from(member_grade(&view.group, view.character)?).map_err(|_| invalid())
+}
+pub(crate) fn scene_identity(view: &GuildView) -> Result<(u32, u32), StoreError> {
+    let circle = map(&view.group["Extension"]["Circles"])?
+        .values()
+        .find(|c| {
+            c["Members"].as_array().is_some_and(|ids| {
+                ids.iter()
+                    .any(|id| id.as_u64() == Some(u64::from(view.character)))
+            })
+        })
+        .map(|c| n(c, "Id"))
+        .transpose()?
+        .unwrap_or(0);
+    Ok((
+        u32::try_from(n(&view.group, "Id")?).map_err(|_| invalid())?,
+        u32::try_from(circle).map_err(|_| invalid())?,
+    ))
+}

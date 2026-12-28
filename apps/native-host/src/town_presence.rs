@@ -149,6 +149,32 @@ fn area_users(owner: &Member, peers: &[&Member]) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 impl TownPresence {
+    /// Refresh only the committed game-guild scene of this same current town
+    /// owner. The ordinary actor projection retains all other visible fields.
+    pub(crate) fn guild_actor_summary(
+        &mut self,
+        store: &NativeMysqlStore,
+        binding: &OwnerBinding,
+        identity: (u32, u32),
+        now: i64,
+        tick: i64,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
+        let Some(member) = self
+            .members
+            .values_mut()
+            .find(|member| &member.binding == binding && member.current())
+        else {
+            return Ok(None);
+        };
+        member.guild = identity;
+        for peer in self.party_peers.values_mut() {
+            if &peer.binding == binding && peer.current() {
+                peer.guild = identity;
+            }
+        }
+        let [summary, _] = actors(store, member, now, tick)?;
+        Ok(Some(summary))
+    }
     /// A visiting profile may name only a current subject actually
     /// published in this viewer's public town view. Account identity and
     /// generation are server-owned, never supplied in the request.
