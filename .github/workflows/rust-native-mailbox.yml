@@ -1,7 +1,7 @@
 name: Native mailbox source parity
 on:
   push:
-    branches: ['feat/prd-inventory-broad-gear-mail', 'feat/prd-inventory-plain-gear-catalog-mail', 'feat/prd-inventory-plain-gear-mail', 'feat/prd-inventory-pet-food-catalog-mail', 'feat/prd-inventory-pet-food-mail', 'feat/prd-inventory-raw-stone-mail', 'feat/prd-inventory-material-mail', 'feat/prd-inventory-capped-mail', 'feat/prd-m2-assets', 'feat/prd-m2-mail-wallet', 'feat/prd-m2-cera-modes', 'feat/prd-m2-mail-plain', 'integration/prd-*-candidate-*', 'ci/journey-mail-wave3-*']
+    branches: ['feat/prd-inventory-recovery-mail', 'feat/prd-inventory-broad-gear-mail', 'feat/prd-inventory-plain-gear-catalog-mail', 'feat/prd-inventory-plain-gear-mail', 'feat/prd-inventory-pet-food-catalog-mail', 'feat/prd-inventory-pet-food-mail', 'feat/prd-inventory-raw-stone-mail', 'feat/prd-inventory-material-mail', 'feat/prd-inventory-capped-mail', 'feat/prd-m2-assets', 'feat/prd-m2-mail-wallet', 'feat/prd-m2-cera-modes', 'feat/prd-m2-mail-plain', 'integration/prd-*-candidate-*', 'ci/journey-mail-wave3-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-mailbox-oracle/**'
@@ -39,28 +39,31 @@ jobs:
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test mailbox_commands --locked --offline -- -D warnings
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib plain_material_catalog::tests
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib mailbox_commands::gear_mail_tests::ordinary_gear_mail_catalog
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib mailbox_commands::gear_mail_tests
       - name: Actual CSharp and native TCP mailbox against separate schemas
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p artifacts/mailbox
           test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
-          git rev-parse HEAD > artifacts/mailbox/rust-sha.txt
-          git -C .csharp-reference rev-parse HEAD > artifacts/mailbox/source-sha.txt
           export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
           password="$(openssl rand -hex 24)"
           export RUST_MAILBOX_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
           export RUST_MAILBOX_TEST_ACCOUNT="mailbox_$(openssl rand -hex 4)"
           export RUST_MAILBOX_LOGIN_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_MAILBOX_TEST_MAC="$(openssl rand -hex 6)"
+          export RUST_MAILBOX_OTHER_ACCOUNT="mailforeign_$(openssl rand -hex 4)"
+          export RUST_MAILBOX_OTHER_PASSWORD="$(openssl rand -hex 24)"
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"
           echo "::add-mask::$password"
           echo "::add-mask::$RUST_MAILBOX_SQL_USER"
           echo "::add-mask::$RUST_MAILBOX_TEST_ACCOUNT"
           echo "::add-mask::$RUST_MAILBOX_LOGIN_PASSWORD"
+          echo "::add-mask::$RUST_MAILBOX_TEST_MAC"
+          echo "::add-mask::$RUST_MAILBOX_OTHER_ACCOUNT"
+          echo "::add-mask::$RUST_MAILBOX_OTHER_PASSWORD"
           # The GitHub console mask does not redact tee artifacts. Scrub
           # these temporary credentials before writing any diagnostic log.
-          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_MAILBOX_SQL_USER/[redacted]/g" -e "s/$RUST_MAILBOX_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_MAILBOX_LOGIN_PASSWORD/[redacted]/g"; }
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_MAILBOX_SQL_USER/[redacted]/g" -e "s/$RUST_MAILBOX_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_MAILBOX_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_MAILBOX_TEST_MAC/[redacted]/g" -e "s/$RUST_MAILBOX_OTHER_ACCOUNT/[redacted]/g" -e "s/$RUST_MAILBOX_OTHER_PASSWORD/[redacted]/g"; }
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-mailbox-XXXXXX")"
           label="native-mailbox-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
@@ -81,14 +84,12 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_MAILBOX_SOURCE_JSON="$fixture_dir/source.json"
           export RUST_MAILBOX_GEAR_CATALOG="$GITHUB_WORKSPACE/apps/native-host/resources/native-entry/ordinary-gear-mail-catalog.tsv.gz"
-          dotnet run --project tools/csharp-mailbox-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAILBOX_SOURCE_JSON" 2>&1 | redact | tee artifacts/mailbox/source.log
-          grep -q 'CSHARP_PLAIN_MAIL_GEAR_CATALOG_PASS templates=2834 accessories=195 weapons=1152 armor=1487' artifacts/mailbox/source.log
-          grep -q 'CSHARP_MAILBOX_SOURCE_PASS cases=73' artifacts/mailbox/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test mailbox_commands actual_csharp_mailbox_open_state_and_failure_through_tcp -- --ignored --exact --nocapture 2>&1 | redact | tee artifacts/mailbox/rust.log
-          grep -q 'NATIVE_MAILBOX_TCP_CSHARP_PASS' artifacts/mailbox/rust.log
-          grep -q 'test result: ok. 1 passed' artifacts/mailbox/rust.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: native-mailbox-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/mailbox
+          dotnet run --project tools/csharp-mailbox-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAILBOX_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^MAILBOX_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          grep -q 'CSHARP_PLAIN_MAIL_GEAR_CATALOG_PASS templates=2834 accessories=195 weapons=1152 armor=1487' "$fixture_dir/source.log"
+          grep -q 'CSHARP_MAILBOX_SOURCE_PASS cases=80' "$fixture_dir/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test mailbox_commands actual_csharp_mailbox_open_state_and_failure_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^MAILBOX_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
+          grep -q 'NATIVE_MAILBOX_TCP_CSHARP_PASS' "$fixture_dir/rust.log"
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
+          echo 'CSHARP_MAILBOX_SOURCE_PASS cases=80'
+          grep -E '^NATIVE_MAILBOX_TCP_CSHARP_PASS frames=[0-9]+$' "$fixture_dir/rust.log"
+          echo 'test result: ok. 1 passed'

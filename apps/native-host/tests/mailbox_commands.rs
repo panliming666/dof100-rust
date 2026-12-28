@@ -78,7 +78,7 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_MAILBOX_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 73);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 80);
     let prototype: CharacterRecord = serde_json::from_value(fixture["Role"].clone()).unwrap();
     let name = std::env::var("RUST_MAILBOX_TEST_DATABASE").unwrap();
     assert!(
@@ -89,6 +89,9 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     let sql_user = std::env::var("RUST_MAILBOX_SQL_USER").unwrap();
     let account = std::env::var("RUST_MAILBOX_TEST_ACCOUNT").unwrap();
     let login_password = std::env::var("RUST_MAILBOX_LOGIN_PASSWORD").unwrap();
+    let other_account = std::env::var("RUST_MAILBOX_OTHER_ACCOUNT").unwrap();
+    let other_password = std::env::var("RUST_MAILBOX_OTHER_PASSWORD").unwrap();
+    let mac = std::env::var("RUST_MAILBOX_TEST_MAC").unwrap();
     fn random_suffix(value: &str, prefix: &str, n: usize) -> bool {
         value.strip_prefix(prefix).is_some_and(|v| {
             v.len() == n
@@ -99,6 +102,11 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     assert!(random_suffix(&sql_user, "cn100_audit_", 12));
     assert!(random_suffix(&account, "mailbox_", 8));
     assert!(random_suffix(&login_password, "", 48) && random_suffix(&password, "", 48));
+    assert!(
+        random_suffix(&other_account, "mailforeign_", 8) && random_suffix(&other_password, "", 48)
+    );
+    assert_ne!(account, other_account);
+    assert!(random_suffix(&mac, "", 12));
     assert!(prototype.account_id == account);
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
@@ -152,6 +160,23 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         .unwrap()
         .unwrap();
     assert_eq!(sibling.id, source_sibling.id);
+    let source_other: CharacterRecord = serde_json::from_value(fixture["Other"].clone()).unwrap();
+    assert_eq!(source_other.account_id, other_account);
+    assert!(
+        store
+            .create_account(
+                &other_account,
+                &hash_csharp_password(&other_password).unwrap(),
+                (now / 1000) as i64
+            )
+            .unwrap()
+    );
+    let other_name = NativeEncodedRoleName::from_decoded(name_profile, &source_other.name).unwrap();
+    let other = store
+        .create_character(&other_account, &other_name, 0, 0, 50, (now / 1000) as i64)
+        .unwrap()
+        .unwrap();
+    assert_eq!(other.id, source_other.id);
     // Source created a legal material tab with only its last slot free.
     // Seed exactly that original physical role before either host selects.
     {
@@ -169,6 +194,12 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
             .exec_drop(
                 "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id",
                 params! {"row"=>fixture["Role"].to_string(),"id"=>prototype.id},
+            )
+            .unwrap();
+        fixture_sql
+            .exec_drop(
+                "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id",
+                params! {"row"=>fixture["Other"].to_string(),"id"=>other.id},
             )
             .unwrap();
     }
@@ -189,7 +220,10 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     let auth = AuthService::new(store.clone(), pending.clone());
     assert_eq!(
         auth.login(
-            &serde_json::to_vec(&serde_json::json!({"account":account,"password":login_password,"mac":"aabbccddee10"})).unwrap(),
+            &serde_json::to_vec(
+                &serde_json::json!({"account":account,"password":login_password,"mac":mac})
+            )
+            .unwrap(),
             now
         )
         .unwrap()
@@ -218,7 +252,7 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     client(
         &mut stream,
         585,
-        &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
+        &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
     );
     client(&mut stream, 8, &[]);
     drain(&mut stream);
@@ -226,6 +260,7 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     drain(&mut stream);
     let mut compared = 0;
     for c in fixture["Cases"].as_array().unwrap() {
+        println!("MAILBOX_CASE {}", c["Name"].as_str().unwrap());
         clock
             .0
             .store(c["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
@@ -288,6 +323,13 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
             "persisted mail headers {}",
             c["Name"]
         );
+        let others = store.characters(&other_account).unwrap();
+        let actual_other = others.iter().find(|r| r.id == other.id).unwrap();
+        assert_eq!(
+            actual_other.state().unwrap(),
+            source_other.state().unwrap(),
+            "independent original recipient state"
+        );
         let rows = store.characters(&role.account_id).unwrap();
         let row = rows.iter().find(|r| r.id == role.id).unwrap();
         let sibling = rows.iter().find(|r| r.id == sibling.id).unwrap();
@@ -319,6 +361,11 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
                 c["Name"]
             );
         }
+        assert_eq!(
+            sibling.state().unwrap()["inventory"],
+            expected_sibling.state().unwrap()["inventory"],
+            "other role original inventory"
+        );
         assert_eq!(
             row.state().unwrap()["inventory"],
             expected.state().unwrap()["inventory"],

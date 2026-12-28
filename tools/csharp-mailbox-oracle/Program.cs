@@ -17,6 +17,10 @@ bool RandomSuffix(string value,string prefix,int n)=>value.StartsWith(prefix)&&v
 var sqlUser=Required("RUST_MAILBOX_SQL_USER");
 var account=Required("RUST_MAILBOX_TEST_ACCOUNT");
 var loginPassword=Required("RUST_MAILBOX_LOGIN_PASSWORD");
+var otherAccount=Required("RUST_MAILBOX_OTHER_ACCOUNT");
+var otherPassword=Required("RUST_MAILBOX_OTHER_PASSWORD");
+if(!RandomSuffix(otherAccount,"mailforeign_",8)||!RandomSuffix(otherPassword,"",48)||otherAccount==account)
+    throw new InvalidOperationException("Independent isolated mail owner required");
 if (!RandomSuffix(sqlUser,"cn100_audit_",12)||!RandomSuffix(account,"mailbox_",8)||!RandomSuffix(loginPassword,"",48)||!RandomSuffix(options.Password,"",48))
     throw new InvalidOperationException("Invalid isolated credentials");
 if (options.Server != "127.0.0.1" || options.Port != 33360 || options.UserID != sqlUser ||
@@ -34,8 +38,11 @@ if (store.Counts() != (0, 0) || !store.CreateAccount(account, loginPassword))
 var role = store.CreateCharacter(account, "邮箱测试", 0, 0, 0)!;
 if(role == null) throw new InvalidOperationException("Source create failed");
 var sibling=store.CreateCharacter(account, "邮箱同账号", 0, 1, 0) ?? throw new InvalidOperationException("Source sibling creation");
+if(!store.CreateAccount(otherAccount,otherPassword))throw new InvalidOperationException("Independent mail owner creation failed");
+var other=store.CreateCharacter(otherAccount,"邮箱异户",0,0,0)??throw new InvalidOperationException("Independent recipient creation failed");
 var seed=JsonNode.Parse(role.StateJson)!.AsObject();
-var bag=seed["inventory"]!.AsArray();for(int i=bag.Count-1;i>=0;i--){var slot=bag[i]![0]!.GetValue<int>();if(slot is >=121 and <=152 or 235)bag.RemoveAt(i);}
+var bag=seed["inventory"]!.AsArray();for(int i=bag.Count-1;i>=0;i--){var slot=bag[i]![0]!.GetValue<int>();if(slot is >=121 and <=152 or 235 or 90 or 91)bag.RemoveAt(i);}
+bag.Add(new JsonArray(90,1107,int.MaxValue-4L));bag.Add(new JsonArray(91,8474,1));
 bag.Add(new JsonArray(121,10002610,997));bag.Add(new JsonArray(122,10002617,990));
 bag.Add(new JsonArray(123,2680313,997));bag.Add(new JsonArray(124,3019,2));bag.Add(new JsonArray(235,3227,4));
 for(int slot=125;slot<152;slot++)bag.Add(new JsonArray(slot,3142,10));
@@ -94,7 +101,7 @@ Console.WriteLine($"CSHARP_PLAIN_MAIL_GEAR_CATALOG_PASS templates={admittedGear}
 for(int i=bag.Count-1;i>=0;i--){int slot=bag[i]![0]!.GetValue<int>();if(slot is >=9 and <=64)bag.RemoveAt(i);}
 for(int slot=9;slot<=24;slot++)bag.Add(new JsonArray(slot,plainGear,1));
 long gearExpiry=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+604800;
-seed["inventory_locks"]=new JsonObject{["9"]=true,["38"]=true};
+seed["inventory_locks"]=new JsonObject{["9"]=true,["38"]=true,["91"]=true};
 seed["durability"]=new JsonObject{["9"]=10,["10"]=8};
 seed["equipment_craft"]=new JsonObject{["9"]=new JsonObject{["Item"]=plainGear,["Upgrade"]=3},
     ["10"]=new JsonObject{["Item"]=plainGear,["GrowthUntil"]=gearExpiry}};
@@ -187,7 +194,26 @@ for(int j=0;j<representatives.Length;j++){
     ulong id=(ulong)(110+j);
     var message=Letter(id,role.Id,now-(long)id,now+100000,item:representatives[j]);message["Items"]![0]!["Count"]=1L;mails.Add(message);
 }
-var state = new JsonObject {["NextId"]=118,["Mails"]=mails,["BotGoldPool"]=5000000000L};
+foreach(long item in new long[]{8474,1107,1113}){
+    if(!RegularPotions.Items.TryGetValue(item,out var potion)||potion.Keep||potion.Title!=0||potion.Second!=0||
+       RegularPotions.RequiresSeparateAction(item)||CharStore.CategoryRange(item)!=(65,120)||
+       (long)cap.Invoke(null,[item])! !=int.MaxValue||CharStore.SeparateCopies(item)||CharStore.VoucherDays(item)!=0||
+       CharStore.DailyShopItem(item)||CharStore.SpecialWeekly(item)||CharStore.MondayCashItem(item)||CharStore.MonthlyCashItem(item)||
+       (bool)typeof(CharStore).GetMethod("RaidWeeklyItem",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!||
+       (bool)typeof(CharStore).GetMethod("SharedStone",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!||
+       AdventureRules.Currency(item)!=TeamCurrency.None||JadeInventory.IsJade(item)||JadeInventory.IsCompass(item)||
+       CharStore.IsRune(item)||CharStore.IsTalisman(item)||PetProgress.Known(item)||GiftCatalog.IsCreatureArtifact(item)||
+       GiftCatalog.IsCreatureConsumable(item)||CharStore.AvatarWornSlot(item)>=0||MedalDaphne.Dedicated(item)||
+       (string)stoneName.Invoke(null,[item])! != $"物品 {item}" ||
+       (string)stoneFailureName.Invoke(null,[item])! != $"物品 {item}")
+        throw new InvalidOperationException("Original recovery attachment eligibility/name changed");
+}
+foreach(var (id,item,count) in new (ulong Id,long Item,long Count)[]{(118,8474,3),(119,1107,4),(120,1113,5),(121,8474,2),(122,1113,2147483648L),(123,1107,1),(124,1107,1),(125,1113,1)}){
+    var message=Letter(id,id==124?sibling.Id:id==125?other.Id:role.Id,now-(long)id,id==123?now-1:now+100000,item:item);
+    if(id==125)message["ToAccount"]=otherAccount;
+    message["Items"]![0]!["Count"]=count;mails.Add(message);
+}
+var state = new JsonObject {["NextId"]=126,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 if (store.ReadNativeDocument("auction-mailbox") != null) throw new InvalidOperationException("Fresh source mailbox required");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(state));
 var game = new GameServer(config,store,log,new AuthPending());
@@ -225,6 +251,7 @@ byte[] State(ushort value,params ulong[] ids)
 byte[] Extract(params ulong[] ids){var b=new List<byte>(BitConverter.GetBytes((uint)ids.Length));foreach(ulong id in ids)b.AddRange(BitConverter.GetBytes(id));return b.ToArray();}
 async Task Check(string name,ushort op,byte[] body,bool fault=false,bool worldFault=false,bool reselect=false)
 {
+    Console.WriteLine("MAILBOX_CASE "+name);
     if(reselect){await Call(7,[]);await Call(4,[0,0]);if(!(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[session])!)throw new InvalidOperationException("Source reselect failed");}
     long before=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var oldRevision=Revision();var worldBefore=WorldRevision();
@@ -241,6 +268,7 @@ async Task Check(string name,ushort op,byte[] body,bool fault=false,bool worldFa
         observed=(now+100000)-BitConverter.ToUInt32(page,offset);
         if(observed<before||observed>after)throw new InvalidOperationException("Source remaining seconds not within command clock");
     }
+    if(!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(other),JsonSerializer.SerializeToNode(store.FindCharacter(other.Id))))throw new InvalidOperationException("Independent recipient changed");
     cases.Add(new {Name=name,Opcode=op,Body=body,Now=observed,Frames=frames,Fault=fault,
         Document=Document(),BeforeRevision=oldRevision,AfterRevision=Revision(),WorldFault=worldFault,Reselect=reselect,WorldDelta=WorldRevision()-worldBefore,Selected=store.FindCharacter(role.Id),Sibling=store.FindCharacter(sibling.Id)});
 }
@@ -317,7 +345,19 @@ await Check("plain-gear-last-copy",95,Extract(101001));
 await Check("plain-gear-full-retained",95,Extract(102001));
 await Check("plain-gear-reselect-expired-foreign",95,Extract(99001,101001,103001,104001),reselect:true);
 await Check("plain-gear-catalog-full-and-stale",95,Extract(105001,106001,107001,108001,109001),reselect:true);
+await Check("recovery-world-fault",95,Extract(118001),worldFault:true);
+await Check("recovery-locked-old-new-stack",95,Extract(118001));
+await Check("recovery-hp-exact-cap",95,Extract(119001));
+await Check("recovery-mp-new-stack",95,Extract(120001));
+await Check("recovery-second-original-stack",95,Extract(121001));
+await Check("recovery-invalid-count",95,Extract(122001));
+await Check("recovery-repeat-expired-foreign",95,Extract(118001,119001,120001,121001,123001,124001,125001),reselect:true);
 var finalRole=store.FindCharacter(role.Id)!;
+var recoveryBag=CharStore.GetInventory(finalRole);
+if(recoveryBag.Where(r=>r.ItemId==8474).Sum(r=>r.Count)!=6||recoveryBag.Where(r=>r.ItemId==1107).Sum(r=>r.Count)!=int.MaxValue||
+   recoveryBag.Where(r=>r.ItemId==1113).Sum(r=>r.Count)!=5||!recoveryBag.Any(r=>r.Slot==91&&r.ItemId==8474&&r.Count==1)||
+   !recoveryBag.Any(r=>r.Slot==90&&r.ItemId==1107&&r.Count==int.MaxValue))
+    throw new InvalidOperationException("Recovery mail original asset/lock conservation");
 var finalGear=CharStore.GetInventory(finalRole).Where(r=>r.ItemId==plainGear).ToArray();
 var finalGearState=JsonNode.Parse(finalRole.StateJson)!;
 foreach(var (slot,gear) in new (int Slot,long Gear)[]{(33,10400),(34,10403),(35,10419),(36,10425),(37,10425)}){
@@ -361,10 +401,10 @@ if(CharStore.GetInventory(finalRole).Where(r=>r.ItemId==10002610).Sum(r=>r.Count
    CharStore.GetInventory(finalRole).Where(r=>r.ItemId==3227).Sum(r=>r.Count)!=8)
     throw new InvalidOperationException("Source finite attachment conservation changed");
 var finalMails=JsonNode.Parse(Document().GetRawText())!["Mails"]!.AsArray();
-foreach(ulong id in new ulong[]{70,72,74,75,80,82,84,87,89,90,92,95,97,98,100,102,104,109})
+foreach(ulong id in new ulong[]{70,72,74,75,80,82,84,87,89,90,92,95,97,98,100,102,104,109,122,124,125})
     if(finalMails.Single(m=>m!["Id"]!.GetValue<ulong>()==id)!["Items"]![0]!["Claimed"]!.GetValue<bool>())
         throw new InvalidOperationException("Source failed finite attachment became claimed");
 
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {Role=role,Sibling=sibling,Initial=initial,InitialRevision=initialRevision,Cases=cases}));
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {Role=role,Sibling=sibling,Other=other,Initial=initial,InitialRevision=initialRevision,Cases=cases}));
 Console.WriteLine($"CSHARP_MAILBOX_SOURCE_PASS cases={cases.Count}");
