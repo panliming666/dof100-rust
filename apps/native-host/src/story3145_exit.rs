@@ -62,16 +62,20 @@ pub(crate) fn validate_reselect_archive(row: &CharacterRecord) -> Result<(), Sto
         && !crate::quests::ids(&state, "completed_quests")?.contains(&3145)
         && state.get("wisdom_map_ready") == Some(&serde_json::json!({"3145": true}));
     // The pinned source's actual C34 removes the readiness key, retains the
-    // consumed card receipt, and permits an ordinary re-selection. The only
-    // later archive admitted here is its actually observed 4873 meeting-ready
-    // state, never a completed 4873 or an unobserved story branch.
+    // consumed card receipt, and permits an ordinary re-selection. The
+    // following observed archives stop at the completed 4873 hand-in before
+    // a new story is accepted. Active 3146 and later branches remain closed.
     let handed_in = state.get("completed_quests") == Some(&serde_json::json!([3145]))
         && state.get("wisdom_map_ready") == Some(&serde_json::json!({}));
     let no_active_quest = state.get("accepted_quests") == Some(&serde_json::json!([]))
         && empty_pending(&state, "npc_quest_ready");
     let next_meeting_ready = state.get("accepted_quests") == Some(&serde_json::json!([4873]))
         && state.get("npc_quest_ready") == Some(&serde_json::json!({"4873": true}));
-    if !(story_ready || handed_in && (no_active_quest || next_meeting_ready)) {
+    let meeting_handed_in = state.get("accepted_quests") == Some(&serde_json::json!([]))
+        && state.get("completed_quests") == Some(&serde_json::json!([3145, 4873]))
+        && state.get("wisdom_map_ready") == Some(&serde_json::json!({}))
+        && state.get("npc_quest_ready") == Some(&serde_json::json!({}));
+    if !(story_ready || handed_in && (no_active_quest || next_meeting_ready) || meeting_handed_in) {
         return Err(invalid());
     }
     Ok(())
@@ -337,5 +341,60 @@ mod tests {
         unproven.as_object_mut().unwrap().remove("npc_quest_ready");
         row.state_json = unproven.to_string();
         assert!(validate_reselect_archive(&row).is_err());
+    }
+
+    #[test]
+    fn completed_meeting_archive_rejects_unobserved_shapes() {
+        // Negative parser cases only; actual source and native selection
+        // provide the positive hand-in evidence.
+        let completed = json!({
+            "tutorial_finished": true,
+            "accepted_quests": [],
+            "completed_quests": [3145, 4873],
+            "wisdom_map_ready": {},
+            "npc_quest_ready": {},
+            "story_clear_entry": 101,
+            "dungeon_reward_receipts": {"card:101": true}
+        });
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic".into(),
+            slot: 0,
+            name: "synthetic".into(),
+            level: 3,
+            job: 9,
+            state_json: String::new(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        for (field, value) in [
+            ("accepted_quests", json!([3146])),
+            ("accepted_quests", json!([3146, 3157])),
+            ("accepted_quests", json!([4873])),
+            ("completed_quests", json!([4873, 3145])),
+            ("completed_quests", json!([3145, 4873, 3146])),
+            ("completed_quests", json!([3145, 4873, 4873])),
+            ("wisdom_map_ready", json!({"3146": true})),
+            ("wisdom_map_ready", Value::Null),
+            ("npc_quest_ready", json!({"4873": true})),
+            ("npc_quest_ready", Value::Null),
+            ("tutorial_finished", json!(false)),
+            ("story_clear_entry", json!(0)),
+            ("dungeon_reward_receipts", json!({"card:101": false})),
+            ("dungeon_reward_receipts", json!({"card:102": true})),
+            ("pending_story_cards", json!({"card:101": {}})),
+            ("pending_story_card_mail", json!({"card:101": 1})),
+        ] {
+            let mut altered = completed.clone();
+            altered[field] = value;
+            row.state_json = altered.to_string();
+            assert!(validate_reselect_archive(&row).is_err());
+        }
+        for field in ["wisdom_map_ready", "npc_quest_ready"] {
+            let mut altered = completed.clone();
+            altered.as_object_mut().unwrap().remove(field);
+            row.state_json = altered.to_string();
+            assert!(validate_reselect_archive(&row).is_err());
+        }
     }
 }
