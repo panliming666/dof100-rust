@@ -14,8 +14,9 @@ use std::sync::Arc;
 
 const TICKET: u32 = 2660834;
 const COSTUME: u32 = 39000;
-// Every additional non-event native source ticket is used exactly once.
-const ADDITIONAL: [(u16, u32, u16, u32, u8); 8] = [
+// Every additional non-event native source ticket is used exactly once in
+// the primary table, then each original supplemental grade is exercised.
+const ADDITIONAL: [(u16, u32, u16, u32, u8); 11] = [
     (66, 490019056, 3, 39032, 1),
     (67, 490707646, 3, 39032, 2),
     (68, 2660452, 4, 39085, 1),
@@ -24,6 +25,9 @@ const ADDITIONAL: [(u16, u32, u16, u32, u8); 8] = [
     (71, 490707647, 4, 39085, 4),
     (72, 490706391, 5, 401500166, 2),
     (73, 490707648, 5, 401500166, 3),
+    (74, 490019056, 6, 39020, 2),
+    (75, 2660452, 7, 39028, 3),
+    (76, 2660834, 8, 39404, 1),
 ];
 fn own_row(store: &NativeMysqlStore, owner: &str) -> CharacterRecord {
     let snapshot = store.account_snapshot(owner).unwrap();
@@ -107,7 +111,7 @@ fn native_costume_option_open_commit_repeat_relogin() {
     bag.retain(|item| {
         item[0]
             .as_u64()
-            .is_none_or(|slot| !(65..=73).contains(&slot))
+            .is_none_or(|slot| !(65..=76).contains(&slot))
     });
     bag.push(json!([65, TICKET, 2]));
     bag.extend(
@@ -122,6 +126,10 @@ fn native_costume_option_open_commit_repeat_relogin() {
         [3, 39032, 3, 0, 1, 0],
         [4, 39085, 3, 0, 1, 0],
         [5, 401500166, 3, 0, 1, 1],
+        [6, 39020, 3, 0, 1, 0],
+        [7, 39028, 3, 0, 1, 0],
+        [8, 39404, 3, 0, 1, 0],
+        [9, 41081, 3, 0, 1, 0],
     ]);
     state["avatar_dyes"] = json!({"1":{"Item":COSTUME,"Period":3,"Started":0,"Color":3}});
     row.state_json = state.to_string();
@@ -183,6 +191,17 @@ fn native_costume_option_open_commit_repeat_relogin() {
         &mut seq,
         451,
         &change_at(72, 490706391, 3, 39032, 1),
+    );
+    let denied = drain_to_idle(&mut stream);
+    assert!(denied.iter().any(|f| body_is(f, 1, 451, &[0, 17, 0])));
+    assert!(own_row(&store, owner) == saved);
+    // This genuine rare supplemental copy has option 25 only for job 9,
+    // not the current job 0. The ticket used here must remain available.
+    request(
+        &mut stream,
+        &mut seq,
+        451,
+        &change_at(75, 2660452, 9, 41081, 25),
     );
     let denied = drain_to_idle(&mut stream);
     assert!(denied.iter().any(|f| body_is(f, 1, 451, &[0, 17, 0])));
@@ -262,10 +281,17 @@ fn native_costume_option_open_commit_repeat_relogin() {
         state["avatar_inventory"][4],
         json!([5, 401500166, 3, 0, 1, 3])
     );
+    assert_eq!(state["avatar_inventory"][5], json!([6, 39020, 3, 0, 1, 2]));
+    assert_eq!(state["avatar_inventory"][6], json!([7, 39028, 3, 0, 1, 3]));
+    assert_eq!(state["avatar_inventory"][7], json!([8, 39404, 3, 0, 1, 1]));
+    assert_eq!(
+        state["avatar_inventory"][8],
+        original["avatar_inventory"][8]
+    );
     assert!(state["inventory"].as_array().unwrap().iter().all(|entry| {
         !entry[0]
             .as_u64()
-            .is_some_and(|slot| (66..=73).contains(&slot))
+            .is_some_and(|slot| (66..=76).contains(&slot))
     }));
     request(&mut stream, &mut seq, 451, &change(2));
     let denied = drain_to_idle(&mut stream);
@@ -274,6 +300,6 @@ fn native_costume_option_open_commit_repeat_relogin() {
     drop(stream);
     host.stop();
     println!(
-        "NATIVE_AVATAR_OPTION_LOCAL_PASS commits=9 denied=4 relogins=1 retained_other_copy=true"
+        "NATIVE_AVATAR_OPTION_LOCAL_PASS commits=12 denied=5 relogins=1 retained_other_copy=true"
     );
 }
