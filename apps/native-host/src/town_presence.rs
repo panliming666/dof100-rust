@@ -734,7 +734,15 @@ impl TownPresence {
                 && online.get(&invite.to.binding.character) == Some(&invite.to_peer)
         });
         self.members
-            .retain(|id, m| online.get(&m.binding.character) == Some(id));
+            .retain(|id, m| m.current() && online.get(&m.binding.character) == Some(id));
+        // Views are disposable, owner-bound projections. Keep the still-current
+        // owner's peer history for the next differential scene refresh, but do
+        // not retain a view belonging to a departed or replaced owner.
+        self.views.retain(|id, view| {
+            self.members
+                .get(id)
+                .is_some_and(|member| member.binding == view.owner)
+        });
         self.party_peers
             .retain(|id, m| m.current() && online.get(&m.binding.character) == Some(id));
     }
@@ -942,5 +950,107 @@ impl TownPresence {
             }
         }
         Ok(failures)
+    }
+}
+
+#[cfg(test)]
+mod owner_cleanup_tests {
+    use super::*;
+    use std::net::{TcpListener, TcpStream};
+
+    fn member(name: &str, character: u16) -> (Member, TcpStream) {
+        // Private ephemeral loopback transport only; no server or application
+        // protocol is started and no messages are sent.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let endpoint = Arc::new(PeerEndpoint::new(server).unwrap());
+        endpoint.bind(Some((name, character))).unwrap();
+        let binding = endpoint.binding().unwrap().unwrap();
+        (
+            Member {
+                binding,
+                endpoint,
+                town: 1,
+                area: 1,
+                x: 0,
+                y: 0,
+                dir: 0,
+                guild: (0, 0),
+                door_sent: 0,
+            },
+            client,
+        )
+    }
+
+    fn view(member: &Member) -> View {
+        View {
+            town: member.town,
+            area: member.area,
+            owner: member.binding.clone(),
+            peers: BTreeSet::from([30]),
+        }
+    }
+
+    #[test]
+    fn retains_current_owner_and_prunes_departed_projection() {
+        let (current, _current_transport) = member("synthetic-current", 11);
+        let (departed, _departed_transport) = member("synthetic-departed", 12);
+        let mut presence = TownPresence::default();
+        presence.members.insert(1, current.clone());
+        presence.members.insert(2, departed.clone());
+        presence.views.insert(1, view(&current));
+        presence.views.insert(2, view(&departed));
+        departed.endpoint.bind(None).unwrap();
+
+        presence.retain_online(&BTreeMap::from([(11, 1), (12, 2)]));
+        assert_eq!(presence.members.len(), 1);
+        assert_eq!(presence.members[&1].binding, current.binding);
+        assert_eq!(presence.views.len(), 1);
+        assert_eq!(presence.views[&1].owner, current.binding);
+        assert_eq!(presence.views[&1].peers, BTreeSet::from([30]));
+    }
+
+    #[test]
+    fn owner_generation_change_keeps_current_member_not_old_view() {
+        let (old, _transport) = member("synthetic-owner", 21);
+        let old_view = view(&old);
+        old.endpoint.bind(None).unwrap();
+        old.endpoint.bind(Some(("synthetic-owner", 21))).unwrap();
+        let mut current = old.clone();
+        current.binding = old.endpoint.binding().unwrap().unwrap();
+        assert_ne!(old.binding, current.binding);
+
+        let (unrelated, _unrelated_transport) = member("synthetic-other", 22);
+        let mut presence = TownPresence::default();
+        presence.members.insert(1, current.clone());
+        presence.views.insert(1, old_view);
+        presence.members.insert(2, unrelated.clone());
+        presence.views.insert(2, view(&unrelated));
+
+        presence.retain_online(&BTreeMap::from([(21, 1), (22, 2)]));
+        assert_eq!(presence.members.len(), 2);
+        assert_eq!(presence.members[&1].binding, current.binding);
+        assert!(!presence.views.contains_key(&1));
+        assert_eq!(presence.views[&2].owner, unrelated.binding);
+        assert_eq!(presence.views[&2].peers, BTreeSet::from([30]));
+    }
+
+    #[test]
+    fn stale_online_mapping_and_orphan_view_do_not_remove_other_owner() {
+        let (old, _old_transport) = member("synthetic-old", 31);
+        let (current, _current_transport) = member("synthetic-current", 32);
+        let mut presence = TownPresence::default();
+        presence.members.insert(1, old.clone());
+        presence.views.insert(1, view(&old));
+        presence.members.insert(2, current.clone());
+        presence.views.insert(2, view(&current));
+        presence.views.insert(3, view(&old));
+
+        presence.retain_online(&BTreeMap::from([(31, 4), (32, 2)]));
+        assert_eq!(presence.members.len(), 1);
+        assert_eq!(presence.views.len(), 1);
+        assert_eq!(presence.members[&2].binding, current.binding);
+        assert_eq!(presence.views[&2].owner, current.binding);
     }
 }
