@@ -97,12 +97,25 @@ async Task Select(byte index){
     selections.Add(new{Index=index,Frames=detail,After=Snapshot()});
 }
 byte[] Enchant(int recipe,ushort a,ushort b,ushort? id=null)=>[..BitConverter.GetBytes(id??(ushort)actor.Selected!.Id),..BitConverter.GetBytes(recipe),2,0,..BitConverter.GetBytes(a),0,..BitConverter.GetBytes(b)];
+string _storeInfo(CharRow current)=>JsonSerializer.Serialize(new{
+    current.Id,current.Level, Job=ExpertJobs.Current(current), State=ExpertJobs.State(current),
+    Inventory=CharStore.GetInventory(current).Select(i=>new{i.Slot,i.ItemId,i.Count}),
+    Craft=CharStore.GetCraftState(current),
+    CardAllowed=CharStore.AllowedBagPosition(current,3600,234),
+    TargetSlot=EquipmentMetadata.WornSlot(101011020),TargetAllowed=WeaponCraftCN.AllowEnchant(101011020),
+    Locks=JsonNode.Parse(current.StateJson)!["inventory_locks"],
+    Gold=CharStore.GetGold(current)
+});
 async Task Step(string name,byte[] body,int count,bool saved=false,bool sqlFault=false,bool random=false){
     long rev=Revision();string raw=Physical();var before=Snapshot();
     if(sqlFault)Sql("CREATE TRIGGER expert_enchant_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated expert enchant failure'");
     byte[][] frames;
     try{frames=await Dispatch(game,actor,wire,593,body);}finally{if(sqlFault)Sql("DROP TRIGGER expert_enchant_fault");}
-    if(frames.Length!=count)throw new InvalidOperationException($"Source frame count {name}: {frames.Length} expected {count}");
+    if(frames.Length!=count){
+        var current=actor.Selected!;
+        Console.Error.WriteLine($"Unexpected source frame {_storeInfo(current)}");
+        throw new InvalidOperationException($"Source frame count {name}: {frames.Length} expected {count}");
+    }
     if(saved){if(Revision()!=rev+1)throw new InvalidOperationException("Source commit "+name);commits++;}
     else if(Physical()!=raw)throw new InvalidOperationException("Rejected/readonly source mutated "+name);
     if(random){int gain=JsonNode.Parse(actor.Selected!.StateJson)!["expert_job"]!["exp"]!.GetValue<int>();if(gain is <3 or >6)throw new InvalidOperationException("Source random enchant gain "+gain);}
@@ -119,8 +132,8 @@ await Step("wrong-part",Enchant(10015132,235,9),1);
 await Step("forbidden-equipment",Enchant(10015132,234,10),1);
 await Step("locked-equipment",Enchant(10015132,234,11),1);
 await Step("locked-card",Enchant(10015132,236,9),1);
-await Step("sql-failure",Enchant(10015132,234,9),1,sqlFault:true);
 await Step("apply-existing-equipment-reversed",Enchant(10015132,9,234),8,true);
+await Step("sql-failure",Enchant(10015132,234,9),1,sqlFault:true);
 await Select(1);await Step("below-guaranteed",Enchant(10015132,234,9),1);
 await Select(2);await Step("no-uses",Enchant(10015132,234,9),1);
 await Select(3);await Step("wrong-profession",Enchant(10015132,234,9),1);
