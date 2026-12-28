@@ -58,6 +58,25 @@ impl VerifiedNativeNameProfile {
         Ok(raw)
     }
 
+    /// Native social fields can legitimately be empty (such as clearing a
+    /// remark) but must still have a canonical representation and no controls.
+    pub fn decode_optional_text(
+        self,
+        raw: &[u8],
+        maximum: usize,
+    ) -> Result<String, NativeEncodedNameError> {
+        use NativeEncodedNameError as E;
+        if raw.len() > maximum {
+            return Err(E::InvalidLength);
+        }
+        let t = table()?;
+        let decoded = t.decode(raw)?;
+        if decoded.encode_utf16().any(|u| flag(&t.control, u)) {
+            return Err(E::Control);
+        }
+        Ok(decoded)
+    }
+
     /// Canonical native text with the source's .NET Char control and blank
     /// checks. The caller owns the explicit packet-specific byte limit.
     pub fn decode_nonblank_text(

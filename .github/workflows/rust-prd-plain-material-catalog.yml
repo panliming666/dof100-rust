@@ -4,6 +4,7 @@ on:
     branches: ['feat/prd-inventory-material-catalog']
     paths:
       - 'tools/csharp-plain-material-catalog/**'
+      - 'apps/native-host/resources/native-entry/plain-material-catalog.tsv.gz'
       - '.github/workflows/rust-prd-plain-material-catalog.yml'
   workflow_dispatch:
 permissions:
@@ -47,6 +48,8 @@ jobs:
           dotnet run --no-build --project tools/csharp-plain-material-catalog/Oracle.csproj "-p:CSharpSourceRoot=$source_root" -- "$source_root/account-cargo-policy.json.gz" "$target/catalog.repeat.tsv" > "$target/repeat.log"
           cmp "$target/catalog.tsv" "$target/catalog.repeat.tsv"
           sha256sum "$target/catalog.tsv" > "$target/catalog.sha256"
+          embedded=apps/native-host/resources/native-entry/plain-material-catalog.tsv.gz
+          if [[ -f "$embedded" ]]; then gzip -dc "$embedded" | cmp - "$target/catalog.tsv"; fi
           # Compact deterministic public metadata transport in the build log.
           # The artifact remains the authoritative source for the same bytes.
           gzip -n -c "$target/catalog.tsv" | base64 -w0 | fold -w 4000 | awk '{printf "CATALOG_CHUNK_%05d:%s\n",NR,$0}'

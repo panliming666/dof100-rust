@@ -344,6 +344,7 @@ struct Session {
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
     rename_replay: Option<crate::character_rename::Replay>,
+    order_replay: Option<crate::character_order::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
 }
 impl Session {
@@ -3349,6 +3350,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         previous_event_skill: None,
         recent_emotes: Vec::new(),
         rename_replay: None,
+        order_replay: None,
         terranium_window: None,
     };
     let mut command_guard = None;
@@ -3525,6 +3527,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // The source outer dispatch rejects a retired selected owner
                 // before C393 and skin handlers. Their unselected shapes
                 // remain the responsibility of the command handlers.
+                if matches!(packet.key.opcode, 118 | 119 | 1530) {
+                    // Account privacy edits are authorized only for the active
+                    // owner. A retired selected socket receives no edit result.
+                    continue;
+                }
                 let denial = if packet.key.opcode == 44 {
                     crate::pet_rename::item_use_rejection(&packet.body)
                 } else if packet.key.opcode == 510 {
@@ -6103,6 +6110,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                118 | 119 | 1530 if current_town_owner(&session, services)? => {
+                    let owner = session.selected.as_ref().expect("current owner");
+                    let outcome = crate::social_state::execute_block_edit(
+                        &services.store,
+                        owner,
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
                 120 if session.account.is_some() => {
                     if let Some(row) = session.selected.as_ref() {
                         let context = crate::tutorial_bootstrap::TutorialBootstrapContext {
@@ -6221,6 +6254,65 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         packet.key.opcode,
                         &packet.body,
+                    )?;
+                }
+                295 => {
+                    let mut success = false;
+                    if session.selected.is_none()
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Connected" | "Roster" | "CharacterList"
+                        )
+                        && let Some(owner) = session.account.clone()
+                        && let Some(request) =
+                            crate::character_order::OrderRequest::read(&packet.body)
+                    {
+                        if let Some(replay) = &session.order_replay
+                            && replay.sequence == packet.sequence
+                            && replay.account == owner
+                            && replay.request == request
+                        {
+                            success = replay.success;
+                        } else {
+                            let mut cache = true;
+                            match services.store.change_character_order(
+                                &owner,
+                                &session.roster,
+                                &session.roster_authority,
+                                &request,
+                            ) {
+                                Ok(Some(snapshot)) => {
+                                    session.adopt_roster_snapshot(&snapshot);
+                                    session.owner_snapshot = Some(snapshot);
+                                    success = true;
+                                }
+                                Ok(None) => {}
+                                Err(
+                                    StoreError::Unavailable
+                                    | StoreError::RevisionConflict
+                                    | StoreError::InvalidRecord,
+                                ) => cache = false,
+                                Err(error) => return Err(db(error)),
+                            }
+                            if cache {
+                                session.order_replay = Some(crate::character_order::Replay {
+                                    sequence: packet.sequence,
+                                    account: owner,
+                                    request,
+                                    success,
+                                });
+                            }
+                        }
+                    }
+                    send(
+                        &mut writer,
+                        1,
+                        295,
+                        if success {
+                            &[1, 0, 0, 0, 0, 0, 0, 0]
+                        } else {
+                            &[0, 19, 0, 0, 0, 0, 0, 0]
+                        },
                     )?;
                 }
                 135 => {
@@ -7151,3 +7243,7 @@ mod game_weekly_roster_proof;
 #[cfg(test)]
 #[path = "game_character_settings_proof.rs"]
 mod game_character_settings_proof;
+
+#[cfg(test)]
+#[path = "game_role_order_proof.rs"]
+mod game_role_order_proof;
