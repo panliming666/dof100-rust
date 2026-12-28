@@ -931,20 +931,38 @@ fn place_pet_food(state: &mut Value, item: i64, count: i64) -> Result<(), ClaimI
 // Source-confirmed ordinary non-myth equipment, already present in the
 // recipient's letter. Do not interpret raw or transfer records, generated
 // attributes, or unidentified/timed templates as ordinary fresh objects.
-const PLAIN_MAIL_GEAR: i64 = 10401;
+// Pinned source group: worn type 13, rarity 0/1, [free], max durability
+// 33 and no dedicated/period family. The two sealed rarity-2 templates
+// 10416 and 10420 are intentionally excluded, not generalized.
+fn plain_gear_template(item: i64) -> bool {
+    matches!(item,10400..=10415|10417..=10419|10421..=10425)
+        && crate::period_inventory::classify(item) == 0
+}
+fn gear_mail_durability(item: i64) -> Option<u16> {
+    if !plain_gear_template(item) {
+        return None;
+    }
+    crate::repair_catalog::max_durability(item as u32)
+        .ok()
+        .filter(|&n| n == 33)
+}
 fn plain_gear(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
     items(mail).len() == 1
-        && number(a, "ItemId") == PLAIN_MAIL_GEAR
+        && gear_mail_durability(number(a, "ItemId")).is_some()
         && a["RawItem"].is_null()
         && a["Transfer"].is_null()
         && a["GmGear"].is_null()
         && !online_mail(mail)
 }
-fn place_plain_gear(state: &Value, bag: &mut Vec<(i32, i64, i64)>, count: i64) -> bool {
+fn place_plain_gear(state: &Value, bag: &mut Vec<(i32, i64, i64)>, item: i64, count: i64) -> bool {
     let end = 40 + crate::tutorial_flags::expansion(state);
     let used = bag.iter().map(|r| r.0).collect::<BTreeSet<_>>();
-    if count <= 0 || count > i64::from(end - 8) || used.len() != bag.len() {
+    if gear_mail_durability(item).is_none()
+        || count <= 0
+        || count > i64::from(end - 8)
+        || used.len() != bag.len()
+    {
         return false;
     }
     let free = (9..=end)
@@ -954,7 +972,7 @@ fn place_plain_gear(state: &Value, bag: &mut Vec<(i32, i64, i64)>, count: i64) -
     if free.len() != count as usize {
         return false;
     }
-    bag.extend(free.into_iter().map(|slot| (slot, PLAIN_MAIL_GEAR, 1)));
+    bag.extend(free.into_iter().map(|slot| (slot, item, 1)));
     true
 }
 fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
@@ -1106,7 +1124,7 @@ fn mail_candidate(
             continue;
         }
         if plain_gear(mail, i) {
-            if !place_plain_gear(&state, &mut bag, count) {
+            if !place_plain_gear(&state, &mut bag, item, count) {
                 return Ok(Err(ClaimIssue {
                     item,
                     tab: 9,
@@ -1137,13 +1155,7 @@ fn mail_candidate(
     if bag_changed {
         let Some(received) =
             crate::tutorial_flags::write_received_untimed(&projected, state, &bag, now, |item| {
-                if item == PLAIN_MAIL_GEAR {
-                    crate::repair_catalog::max_durability(PLAIN_MAIL_GEAR as u32)
-                        .ok()
-                        .filter(|&n| n == 33)
-                } else {
-                    plain_range(item).map(|_| 0)
-                }
+                gear_mail_durability(item).or_else(|| plain_range(item).map(|_| 0))
             })?
         else {
             return Ok(Err(issue("背包变动未能保存，请稍后重试")));
@@ -1636,4 +1648,26 @@ fn claim_mail_inner(
         prepared,
         packets: out,
     }))
+}
+
+#[cfg(test)]
+mod gear_mail_tests {
+    use super::*;
+    #[test]
+    fn ordinary_gear_mail_catalog() {
+        let admitted = (10400..=10425)
+            .filter(|&i| plain_gear_template(i))
+            .collect::<Vec<_>>();
+        assert_eq!(admitted.len(), 24);
+        for item in admitted {
+            assert_eq!(gear_mail_durability(item), Some(33));
+            let row = fresh_row(item, 1).unwrap();
+            assert_eq!(&row[2..6], &(item as u32).to_le_bytes());
+            assert_eq!(&row[6..10], &999999998u32.to_le_bytes());
+            assert_eq!(row[13], 1);
+        }
+        for item in [0, 10416, 10420, 10399, 10426, 10302653, 490022652] {
+            assert_eq!(gear_mail_durability(item), None);
+        }
+    }
 }

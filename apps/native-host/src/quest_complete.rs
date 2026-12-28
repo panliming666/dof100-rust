@@ -86,6 +86,20 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
                 sel: Vec::new(),
             }),
         );
+        // Same original hand-in material, distinct district EXP and level.
+        data.quests.insert(
+            13053,
+            Some(Reward {
+                lv: 85,
+                exp: 724212,
+                diff: 50,
+                epic: 0,
+                ign: 0,
+                gold: -1,
+                fix: vec![vec![10163959, 15, -1, -1]],
+                sel: Vec::new(),
+            }),
+        );
         data.item_cats.insert(10163959, 3);
         Ok(data)
     })
@@ -330,7 +344,7 @@ fn plan(
     let progress = NativeQuestProgressCatalog::pinned()?;
     if (row.level >= 100 && id != 6595)
         || !data.quests.contains_key(&id)
-        || (id != 13050 && !quests.manual_acceptance_scope(id))
+        || (!matches!(id, 13050 | 13053) && !quests.manual_acceptance_scope(id))
         || (progress.is_npc_objective(id) && phase != "Town")
     {
         return Ok(None);
@@ -497,7 +511,7 @@ fn plan(
     quests.append_accept_steps(&mut active, &done.iter().copied().collect());
     next["accepted_quests"] = json!(active);
     next["completed_quests"] = json!(done);
-    if id == 13050 {
+    if matches!(id, 13050 | 13053) {
         let day = dof100_domain::FatigueDay::from_unix_seconds(now).ordinal();
         next["quest_daily_day"] = json!(crate::store::fatigue_day(day));
     }

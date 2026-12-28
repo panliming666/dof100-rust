@@ -711,31 +711,41 @@ where
     // Original district hunt credit is committed before N38 and experience.
     // Only the full planner's newly confirmed enemy branch may reach here.
     result.state.runtime.kills = planned.runtime.kills;
-    if matches!(original_runtime.dungeon_id, 101..=104) {
+    if let Some(district) = crate::ordinary_catalog::district(original_runtime.dungeon_id) {
         let actor = u32::from_le_bytes(
             context.body[..4]
                 .try_into()
                 .map_err(|_| failure(OrdinaryStage::HuntSave, StoreError::InvalidRecord))?,
         );
         if let Some((monster, boss)) =
-            crate::ordinary3_combat::gate19_hunt_target(&original_runtime, actor)
+            crate::ordinary3_combat::district_hunt_target(&original_runtime, actor)
                 .map_err(|error| failure(OrdinaryStage::HuntSave, error))?
         {
             let physical = selected_authority(&result.state.snapshot, &before, false)
                 .map_err(|error| failure(OrdinaryStage::HuntSave, error))?;
             let quests = crate::quests::NativeQuestCatalog::pinned()
                 .map_err(|error| failure(OrdinaryStage::HuntSave, error))?;
-            if let Some(updated) = quests
-                .hunt_kill_13050(
+            let updated = match district.auto_quest {
+                13050 => quests.hunt_kill_13050(
                     &physical,
                     original_runtime.dungeon_id,
                     i32::from(original_runtime.dungeon_difficulty),
                     monster,
                     true,
                     boss,
-                )
-                .map_err(|error| failure(OrdinaryStage::HuntSave, error))?
-            {
+                ),
+                13053 => quests.hunt_kill_13053(
+                    &physical,
+                    original_runtime.dungeon_id,
+                    i32::from(original_runtime.dungeon_difficulty),
+                    monster,
+                    true,
+                    boss,
+                ),
+                _ => Err(StoreError::InvalidRecord),
+            }
+            .map_err(|error| failure(OrdinaryStage::HuntSave, error))?;
+            if let Some(updated) = updated {
                 let now = clock();
                 let candidate = crate::ordinary3_pickup::commit_candidate(
                     &result.state.snapshot,

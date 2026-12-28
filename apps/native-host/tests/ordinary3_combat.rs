@@ -376,7 +376,7 @@ fn gate19_extended_registered_provider_resources() {
     verify_registered_provider_resources(&[103, 104], 148);
 }
 
-fn verify_gate19_actual_source_loot_tapes(expected: &[(u32, usize)], total: usize) {
+fn verify_district_actual_source_loot_tapes(expected: &[(u32, usize)], total: usize, region: &str) {
     use dof100_native_host::ordinary_catalog::additional;
     let root = std::path::PathBuf::from(std::env::var("GATE19_SOURCE_DIR").unwrap());
     let mut cases_checked = 0;
@@ -421,17 +421,32 @@ fn verify_gate19_actual_source_loot_tapes(expected: &[(u32, usize)], total: usiz
         }
     }
     assert_eq!(cases_checked, total);
-    println!("RUST_GATE19_LOOT_TAPES_PASS cases={cases_checked} draws={draws_checked}");
+    println!("RUST_{region}_LOOT_TAPES_PASS cases={cases_checked} draws={draws_checked}");
 }
 
 #[test]
 #[ignore = "actual original Gate19 provider tapes, generated in focused Actions only"]
 fn gate19_actual_source_loot_tapes() {
-    verify_gate19_actual_source_loot_tapes(&[(101, 1320), (102, 1200)], 2520);
+    verify_district_actual_source_loot_tapes(&[(101, 1320), (102, 1200)], 2520, "GATE19");
 }
 
 #[test]
 #[ignore = "actual original Gate19 extended provider tapes, generated in focused Actions only"]
 fn gate19_extended_actual_source_loot_tapes() {
-    verify_gate19_actual_source_loot_tapes(&[(103, 930), (104, 1290)], 2220);
+    verify_district_actual_source_loot_tapes(&[(103, 930), (104, 1290)], 2220, "GATE19");
+}
+
+#[test]
+fn gate32_registered_provider_resources() {
+    verify_registered_provider_resources(&[190, 191, 192, 193, 194], 539);
+}
+
+#[test]
+#[ignore = "actual original Gate32 provider tapes, generated in focused Actions only"]
+fn gate32_actual_source_loot_tapes() {
+    verify_district_actual_source_loot_tapes(
+        &[(190, 1590), (191, 1650), (192, 1320), (193, 1575), (194, 1950)],
+        8085,
+        "GATE32",
+    );
 }

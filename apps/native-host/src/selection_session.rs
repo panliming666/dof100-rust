@@ -755,6 +755,44 @@ where
         false,
         publisher,
     )?;
+    town_burst(store, result, context, entropy, clock, publisher, false)?;
+    let completed = selected(result)?.clone();
+    result
+        .state
+        .runtime
+        .apply_ordinary_selection(
+            previous,
+            &completed,
+            context.channel_reconnect,
+            context.room_type,
+        )
+        .map_err(|e| fault(SelectionServiceStage::Complete, e))?;
+    result.state.entry_quest_sync_pending = true;
+    result.completed = true;
+    publish(
+        result,
+        SelectionServiceStage::Complete,
+        Vec::new(),
+        false,
+        publisher,
+    )
+}
+/// Shared production TownBurst stages. An already selected current actor
+/// reuses exactly the same staged persistence and framing, but keeps its
+/// current destination and never enters the C4 registration/reset stages.
+fn town_burst<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut SelectionSessionResult,
+    context: &SelectionContext<'_>,
+    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
+    clock: &mut C,
+    publisher: &mut P,
+    repeated: bool,
+) -> Result<(), SelectionFault>
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
     let packets = selection_packets::town_prelude(selected(result)?)
         .map_err(|e| fault(SelectionServiceStage::Ozma, e))?;
     publish(
@@ -773,9 +811,26 @@ where
     ] {
         character_stage(store, result, stage, context, clock(), publisher)?;
     }
-    let packets =
+    let mut packets =
         selection_packets::town_area(view(result, context)?, packet_context(context, clock()))
             .map_err(|e| fault(SelectionServiceStage::Area, e))?;
+    if repeated {
+        let location = crate::town_exit::location_packets(
+            selected(result)?,
+            &result.state.runtime.movement_view().location,
+        );
+        if packets.len() < 2
+            || location.len() != 2
+            || packets[0].opcode != 23
+            || packets[1].opcode != 24
+        {
+            return Err(fault(
+                SelectionServiceStage::Area,
+                StoreError::InvalidRecord,
+            ));
+        }
+        drop(packets.splice(..2, location));
+    }
     publish(
         result,
         SelectionServiceStage::Area,
@@ -815,26 +870,71 @@ where
     )?;
     mail(store, result, context, clock, publisher)?;
     tail(store, result, context, entropy, clock, publisher)?;
-    let completed = selected(result)?.clone();
-    result
-        .state
-        .runtime
-        .apply_ordinary_selection(
-            previous,
-            &completed,
-            context.channel_reconnect,
-            context.room_type,
+    Ok(())
+}
+
+/// Reuse the TownBurst only for an already validated live ordinary solo
+/// actor. The caller owns the location and success ACK boundary.
+pub(crate) fn execute_repeat_town<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    mut clock: C,
+    mut publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    let mut result = SelectionSessionResult {
+        state,
+        completed: false,
+        close_transport: false,
+        failure: None,
+        caught: Vec::new(),
+    };
+    let mut forward = |mut publication: SelectionPublication,
+                       current: &mut SelectionSessionState| {
+        // C4 alone sends channel-reconnect readiness after TownBurst.
+        publication
+            .packets
+            .retain(|p| !(p.class == 0 && p.opcode == 1));
+        publisher(publication, current)
+    };
+    let outcome = (|| {
+        if result.state.runtime.phase != "Town"
+            || selected(&result)?.id != context.target
+            || physical_selected(&result)? != *cached(&result)?
+        {
+            return Err(fault(
+                SelectionServiceStage::Guard,
+                StoreError::InvalidRecord,
+            ));
+        }
+        town_burst(
+            store,
+            &mut result,
+            context,
+            None,
+            &mut clock,
+            &mut forward,
+            true,
+        )?;
+        result.state.runtime.town_avatar_refresh_pending = false;
+        result.completed = true;
+        publish(
+            &mut result,
+            SelectionServiceStage::Complete,
+            Vec::new(),
+            false,
+            &mut forward,
         )
-        .map_err(|e| fault(SelectionServiceStage::Complete, e))?;
-    result.state.entry_quest_sync_pending = true;
-    result.completed = true;
-    publish(
-        result,
-        SelectionServiceStage::Complete,
-        Vec::new(),
-        false,
-        publisher,
-    )
+    })();
+    if let Err(error) = outcome {
+        result.close_transport = true;
+        result.failure = Some(error);
+    }
+    result
 }
 /// TownBurstAsync delivers reserved story card mail after Ozma and before
 /// fragment recovery and town-area publication. Reuse the independent SQL

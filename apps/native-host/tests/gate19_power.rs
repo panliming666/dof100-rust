@@ -231,14 +231,18 @@ fn gate19_power_hit_receipt_and_failed_material_save_are_independent() {
     );
 }
 
-#[test]
-fn gate19_extended_source_object_budgets_and_receipts() {
-    for (dungeon, level, power_total) in [(103, 83, 23), (104, 84, 44)] {
-        let (mut snapshot, mut row) = fixture(vec![[121, 3341, 2]]);
+fn verify_district_source_object_budgets_and_receipts(
+    maps: &[(u32, u8, usize)],
+    item: i64,
+    weight: i64,
+    quest: u32,
+) {
+    for &(dungeon, level, power_total) in maps {
+        let (mut snapshot, mut row) = fixture(vec![[121, item, 2]]);
         row.level = level;
         let mut state = row.state().unwrap();
         state["level"] = json!(level);
-        state["accepted_quests"] = json!([13050]);
+        state["accepted_quests"] = json!([quest]);
         row.state_json = state.to_string();
         snapshot.characters = vec![row.clone()];
         let (_, route) = dof100_native_host::ordinary_catalog::additional(dungeon).unwrap();
@@ -247,11 +251,11 @@ fn gate19_extended_source_object_budgets_and_receipts() {
             phase: "Dungeon".to_owned(),
             dungeon_id: dungeon,
             dungeon_entered_at_ticks: 1,
-            accepted_quests: vec![13050],
+            accepted_quests: vec![quest],
             ..Default::default()
         };
         let mut miss = Draw {
-            value: 1500,
+            value: weight,
             calls: 0,
         };
         let mut seen = 0;
@@ -262,7 +266,7 @@ fn gate19_extended_source_object_budgets_and_receipts() {
             current.map_id = map;
             let before = current.clone();
             let mut hit = Draw {
-                value: 1499,
+                value: weight - 1,
                 calls: 0,
             };
             let success = plan_gate19_power(
@@ -280,7 +284,7 @@ fn gate19_extended_source_object_budgets_and_receipts() {
             .unwrap()
             .unwrap();
             let saved = success.candidate.unwrap().state().unwrap();
-            assert_eq!(saved["inventory"], json!([[121, 3341, 3]]));
+            assert_eq!(saved["inventory"], json!([[121, item, 3]]));
             assert_eq!(
                 saved["dungeon_reward_receipts"][format!("power:1:{map}:{code}:1")],
                 true
@@ -344,4 +348,30 @@ fn gate19_extended_source_object_budgets_and_receipts() {
         }
         assert_eq!((seen, miss.calls), (power_total, power_total));
     }
+}
+
+#[test]
+fn gate19_extended_source_object_budgets_and_receipts() {
+    verify_district_source_object_budgets_and_receipts(
+        &[(103, 83, 23), (104, 84, 44)],
+        3341,
+        1500,
+        13050,
+    );
+}
+
+#[test]
+fn gate32_source_object_budgets_and_receipts() {
+    verify_district_source_object_budgets_and_receipts(
+        &[
+            (190, 88, 15),
+            (191, 88, 14),
+            (192, 88, 12),
+            (193, 89, 11),
+            (194, 89, 11),
+        ],
+        10099829,
+        2600,
+        13053,
+    );
 }

@@ -500,3 +500,31 @@ pub(crate) fn login(
     }
     Ok(out)
 }
+
+/// Source GuildCommand(Create): wallet, creation identity, then the shared
+/// guild show packet sequence (never login or pending-application packets).
+pub(crate) fn created(
+    row: &CharacterRecord,
+    view: &GuildView,
+    now: i64,
+    runtime: &GuildRuntime,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let gold = row
+        .state()?
+        .get("gold")
+        .and_then(Value::as_u64)
+        .ok_or_else(invalid)?;
+    let mut wallet = vec![0; 156];
+    wallet[1] = 1;
+    wallet[9..13].copy_from_slice(&(gold as u32).to_le_bytes());
+    let mut body = Vec::new();
+    u32v(&mut body, n(&view.group, "Id")?);
+    text(&mut body, s(&view.group, "Name")?, 30)?;
+    let mut out = vec![p(14, wallet), p(71, body)];
+    out.extend(
+        login(row, row, view, Vec::new(), "", now, runtime)?
+            .into_iter()
+            .filter(|packet| !matches!(packet.opcode, 308 | 58 | 488)),
+    );
+    Ok(out)
+}

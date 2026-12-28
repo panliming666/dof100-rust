@@ -187,6 +187,7 @@ dependencies = [
  "dof100-wire",
  "flate2",
  "getrandom",
+ "icu_properties",
  "mysql",
  "pbkdf2",
  "serde",

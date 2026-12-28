@@ -25,6 +25,16 @@ pub const DUNGEON103: &[u8] =
     include_bytes!("../resources/native-entry/ordinary103-source-catalog.json");
 pub const DUNGEON104: &[u8] =
     include_bytes!("../resources/native-entry/ordinary104-source-catalog.json");
+pub const DUNGEON190: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary190-source-catalog.json");
+pub const DUNGEON191: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary191-source-catalog.json");
+pub const DUNGEON192: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary192-source-catalog.json");
+pub const DUNGEON193: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary193-source-catalog.json");
+pub const DUNGEON194: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary194-source-catalog.json");
 pub const DIRECTORY: &[u8] =
     include_bytes!("../resources/native-entry/ordinary-source-directory.json");
 
@@ -35,7 +45,7 @@ pub struct AdditionalBase {
     pub monster_level: u8,
     pub metadata: &'static [u8],
 }
-pub const ADDITIONAL_COUNT: usize = 10;
+pub const ADDITIONAL_COUNT: usize = 15;
 const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
     AdditionalBase {
         dungeon: 5,
@@ -87,6 +97,31 @@ const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
         monster_level: 84,
         metadata: DUNGEON104,
     },
+    AdditionalBase {
+        dungeon: 190,
+        monster_level: 88,
+        metadata: DUNGEON190,
+    },
+    AdditionalBase {
+        dungeon: 191,
+        monster_level: 88,
+        metadata: DUNGEON191,
+    },
+    AdditionalBase {
+        dungeon: 192,
+        monster_level: 88,
+        metadata: DUNGEON192,
+    },
+    AdditionalBase {
+        dungeon: 193,
+        monster_level: 89,
+        metadata: DUNGEON193,
+    },
+    AdditionalBase {
+        dungeon: 194,
+        monster_level: 89,
+        metadata: DUNGEON194,
+    },
 ];
 pub fn additional(dungeon: u32) -> Option<(usize, &'static AdditionalBase)> {
     ADDITIONAL
@@ -119,10 +154,49 @@ pub fn source_directory() -> Result<&'static Value, StoreError> {
 pub fn native_ordinary(dungeon: u32) -> bool {
     dungeon == 3 || additional(dungeon).is_some()
 }
+/// Source-proven ordinary district metadata. This does not admit any
+/// unregistered circulation, quest route, or additional map in a district.
+pub(crate) struct OrdinaryDistrict {
+    pub town: u32,
+    pub gate: u32,
+    pub minimum: u8,
+    pub finished: u32,
+    pub finished_name: &'static str,
+    pub auto_quest: u32,
+    pub power_item: i64,
+    pub power_weight: i64,
+}
+
+pub(crate) fn district(dungeon: u32) -> Option<OrdinaryDistrict> {
+    match dungeon {
+        101..=104 => Some(OrdinaryDistrict {
+            town: 14,
+            gate: 19,
+            minimum: 81,
+            finished: 3697,
+            finished_name: "再次前往天界",
+            auto_quest: 13050,
+            power_item: 3341,
+            power_weight: 1500,
+        }),
+        190..=194 => Some(OrdinaryDistrict {
+            town: 22,
+            gate: 32,
+            minimum: 85,
+            finished: 3779,
+            finished_name: "胜利之后",
+            auto_quest: 13053,
+            power_item: 10099829,
+            power_weight: 2600,
+        }),
+        _ => None,
+    }
+}
+
 /// Only the locations with explicitly registered ordinary base routes are
 /// admitted to the native ordinary gate selector synchronization.
 pub(crate) fn native_gate_location(town: u32, area: u32) -> bool {
-    matches!((town, area), (38, 2) | (14, 2))
+    matches!((town, area), (38, 2) | (14, 2) | (22, 2))
 }
 
 pub fn base_map(dungeon: u32, map: u32) -> Result<bool, StoreError> {
