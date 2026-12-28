@@ -249,14 +249,9 @@ pub fn warm_owner_overview(
     Ok(Some(packets))
 }
 
-
 /// Source ordinary Arad skill edit restricted to the already-initialized
 /// owner state. Each command works on a copy and changes only this account.
-fn arad_skill_points(
-    body: &[u8],
-    saved: [i32; 4],
-    team_level: i32,
-) -> Option<[i32; 4]> {
+fn arad_skill_points(body: &[u8], saved: [i32; 4], team_level: i32) -> Option<[i32; 4]> {
     if !matches!(body.len(), 6 | 8) {
         return None;
     }
@@ -306,22 +301,27 @@ pub fn warm_arad_skill_edit(
     };
     state.skills = points;
     let mut next_data = data;
-    next_data["AradState"] = json!(
-        serde_json::to_string(&state).map_err(|_| StoreError::InvalidRecord)?
-    );
+    next_data["AradState"] =
+        json!(serde_json::to_string(&state).map_err(|_| StoreError::InvalidRecord)?);
     next_data = account_challenges(Some(previous), &next_data, now)?;
     let next = globals(snapshot, next_data);
-    let physical = snapshot.characters.iter()
+    let physical = snapshot
+        .characters
+        .iter()
         .find(|r| r.id == row.id && r.account_id == row.account_id)
         .ok_or(StoreError::InvalidRecord)?;
-    let notification = packet(1878, AradOverview {
-        state: &state,
-        characters: &snapshot.characters,
-        team_level: level,
-        team_coins: cache.progress.coins,
-        today: crate::journey::service_day(now)?,
-        region: 0,
-    }.skills()?);
+    let notification = packet(
+        1878,
+        AradOverview {
+            state: &state,
+            characters: &snapshot.characters,
+            team_level: level,
+            team_coins: cache.progress.coins,
+            today: crate::journey::service_day(now)?,
+            region: 0,
+        }
+        .skills()?,
+    );
     let mut body_ack = vec![1];
     body_ack.extend_from_slice(&body[..4]);
     let saved = store.save_ordinary3_adventure(snapshot, physical, &next)?;
@@ -348,16 +348,28 @@ mod warm_arad_skill_tests {
     }
     #[test]
     fn source_skill_set_reset_and_invalid_values() {
-        assert_eq!(arad_skill_points(&edit(0, 2), [0; 4], 3), Some([2,0,0,0]));
-        assert_eq!(arad_skill_points(&edit(1, 1), [2,0,0,0], 3), Some([2,1,0,0]));
-        assert_eq!(arad_skill_points(&edit(1, 2), [2,0,0,0], 3), None);
-        assert_eq!(arad_skill_points(&edit(0, -1), [0;4], 40), None);
-        assert_eq!(arad_skill_points(&edit(0, 41), [0;4], 40), None);
-        assert_eq!(arad_skill_points(&edit(5, 0), [0;4], 40), None);
-        assert_eq!(arad_skill_points(&edit(0, 2)[..6], [0;4], 40), None);
-        assert_eq!(arad_skill_points(&edit(4, 1)[..6], [2,0,0,0], 3), None);
-        assert_eq!(arad_skill_points(&edit(4, 0)[..6], [2,1,0,0], 3), Some([0;4]));
-        assert_eq!(arad_skill_points(&edit(4, 65536), [2,1,0,0], 3), Some([0;4]));
+        assert_eq!(
+            arad_skill_points(&edit(0, 2), [0; 4], 3),
+            Some([2, 0, 0, 0])
+        );
+        assert_eq!(
+            arad_skill_points(&edit(1, 1), [2, 0, 0, 0], 3),
+            Some([2, 1, 0, 0])
+        );
+        assert_eq!(arad_skill_points(&edit(1, 2), [2, 0, 0, 0], 3), None);
+        assert_eq!(arad_skill_points(&edit(0, -1), [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(0, 41), [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(5, 0), [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(0, 2)[..6], [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(4, 1)[..6], [2, 0, 0, 0], 3), None);
+        assert_eq!(
+            arad_skill_points(&edit(4, 0)[..6], [2, 1, 0, 0], 3),
+            Some([0; 4])
+        );
+        assert_eq!(
+            arad_skill_points(&edit(4, 65536), [2, 1, 0, 0], 3),
+            Some([0; 4])
+        );
     }
 }
 

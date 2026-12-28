@@ -66,7 +66,6 @@ impl Client {
         packet[7..11].copy_from_slice(&checksum.to_le_bytes());
         self.stream.write_all(&packet).unwrap();
     }
-
 }
 fn op(frame: &[u8]) -> u16 {
     u16::from_le_bytes(frame[1..3].try_into().unwrap())
@@ -99,19 +98,32 @@ fn arad_barrier(client: &mut Client, opcode: u16, body: &[u8], notices: usize) -
         frames.push(f);
         if hit {
             seen += 1;
-            if seen == notices { return frames; }
+            if seen == notices {
+                return frames;
+            }
         }
     }
     panic!("ordinary Arad barrier missing");
 }
 
-fn arad_connect(auth_address: SocketAddr, address: SocketAddr, owner: &str, login: &Value) -> Client {
+fn arad_connect(
+    auth_address: SocketAddr,
+    address: SocketAddr,
+    owner: &str,
+    login: &Value,
+) -> Client {
     let reply = http_login(auth_address, &decode(&login["Body"]));
     assert_eq!(reply, decode(&login["Response"]));
     let stream = TcpStream::connect(address).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
     stream.set_nodelay(true).unwrap();
-    let mut c = Client { stream, outbound: 0, inbound: 0 };
+    let mut c = Client {
+        stream,
+        outbound: 0,
+        inbound: 0,
+    };
     assert_eq!(c.frame()[..3], [1, 1, 0]);
     let body: Value = serde_json::from_slice(&decode(&login["Body"])).unwrap();
     let mut report = vec![0; 8];
@@ -120,23 +132,27 @@ fn arad_connect(auth_address: SocketAddr, address: SocketAddr, owner: &str, logi
     c.send(8, &[]);
     let mut seen = false;
     for _ in 0..30 {
-        let f=c.frame();
-        if f[..3]==[0,2,0] {seen=true;}
-        if f[..3]==[0,231,6] {break;}
+        let f = c.frame();
+        if f[..3] == [0, 2, 0] {
+            seen = true;
+        }
+        if f[..3] == [0, 231, 6] {
+            break;
+        }
     }
     assert!(seen);
-    let mut mid=(owner.len() as u32).to_le_bytes().to_vec();
+    let mut mid = (owner.len() as u32).to_le_bytes().to_vec();
     mid.extend_from_slice(owner.as_bytes());
     mid.push(0);
     mid.extend_from_slice(&0u32.to_le_bytes());
     mid.push(0);
     mid.extend_from_slice(&0u32.to_le_bytes());
     mid.extend_from_slice(&512u32.to_le_bytes());
-    mid.extend_from_slice(&[0;526]);
-    c.send(1,&mid);
-    let f=c.frame();
-    assert_eq!(&f[..3], &[1,1,0]);
-    assert_eq!(f[16],1);
+    mid.extend_from_slice(&[0; 526]);
+    c.send(1, &mid);
+    let f = c.frame();
+    assert_eq!(&f[..3], &[1, 1, 0]);
+    assert_eq!(f[16], 1);
     c
 }
 fn snapshot(sql: &mut Conn) -> Value {
@@ -239,51 +255,107 @@ fn encode(frames: &[Vec<u8>]) -> Vec<String> {
 #[test]
 #[ignore = "actual C# and Rust ordinary warm Arad skill edit; Actions only"]
 fn source_arad_skill_edit() {
-    let source: Value=serde_json::from_slice(&std::fs::read(std::env::var("CSHARP_ARAD_SKILL_EDIT_JSON").unwrap()).unwrap()).unwrap();
-    assert_eq!(source["SourceCommit"],"68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
-    assert_eq!(source["RustCommit"],std::env::var("RUST_COMMIT").unwrap());
-    assert_eq!(source["Complete"],true);
-    let database=std::env::var("RUST_ARAD_SKILL_EDIT_DATABASE").unwrap();
-    assert!(database.strip_prefix("dnf100_arad_skills_rust_").is_some_and(|s|!s.is_empty()&&s.bytes().all(|b|b.is_ascii_digit())));
-    let password=std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
-    let config=|| NativeMysqlConfig::local("127.0.0.1:33360".parse().unwrap(),&database,"cn100_audit",password.clone()).unwrap();
-    let store=NativeMysqlStore::initialize_empty(config()).unwrap();
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("CSHARP_ARAD_SKILL_EDIT_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    assert_eq!(source["Complete"], true);
+    let database = std::env::var("RUST_ARAD_SKILL_EDIT_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_arad_skills_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            "cn100_audit",
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = NativeMysqlStore::initialize_empty(config()).unwrap();
     drop(store);
-    let mut sql=Conn::new(OptsBuilder::new().ip_or_hostname(Some("127.0.0.1")).tcp_port(33360).prefer_socket(false).db_name(Some(database.clone())).user(Some("cn100_audit")).pass(Some(password.clone()))).unwrap();
-    seed(&mut sql,&source);
-    let entries=source["Entries"].as_array().unwrap();
-    let cases=source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(),13);
-    let owner=source["Owner"].as_str().unwrap();
-    let clock=Arc::new(Clock(AtomicU64::new(0)));
-    let mut evidence=Vec::new();
-    for (label,start,end) in [("first",0,12),("fresh",12,13)] {
-        let store=Arc::new(NativeMysqlStore::open(config()).unwrap());
-        let login=entries.iter().find(|e| e["Label"]==label).unwrap();
-        let entered=entries.iter().find(|e|e["Label"]==format!("{label}-entry")).unwrap();
-        clock.0.store(login["Now"].as_u64().unwrap(),Ordering::SeqCst);
-        let pending=Arc::new(PendingLogins::default());
-        let auth_listener=TcpListener::bind("127.0.0.1:0").unwrap();
-        let auth_addr=auth_listener.local_addr().unwrap();
-        let auth=AuthHttpServer::start_with_clock(auth_listener,Arc::new(AuthService::new(store.clone(),pending.clone())),clock.clone()).unwrap();
-        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
-        let address=listener.local_addr().unwrap();
-        let game=NativeGameServer::start_with_clock(listener,store.clone(),pending,NativeGameConfig{public_address:Ipv4Addr::LOCALHOST,relay_port:20181,roster_slots:50},clock.clone()).unwrap();
-        let mut client=arad_connect(auth_addr,address,owner,login);
-        clock.0.store(entered["Now"].as_u64().unwrap(),Ordering::SeqCst);
-        let selection=arad_barrier(&mut client,4,&[0,0],2);
-        assert!(selection.iter().any(|f|f[..3]==[1,4,0]&&f[16]==1));
-        assert!(selection.iter().any(|f|f[..3]==[0,227,6]));
-        arad_barrier(&mut client,1715,&[0;16],1);
-        if label=="first" { arad_barrier(&mut client,1395,&0u16.to_le_bytes(),1); }
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database.clone()))
+            .user(Some("cn100_audit"))
+            .pass(Some(password.clone())),
+    )
+    .unwrap();
+    seed(&mut sql, &source);
+    let entries = source["Entries"].as_array().unwrap();
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 13);
+    let owner = source["Owner"].as_str().unwrap();
+    let clock = Arc::new(Clock(AtomicU64::new(0)));
+    let mut evidence = Vec::new();
+    for (label, start, end) in [("first", 0, 12), ("fresh", 12, 13)] {
+        let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
+        let login = entries.iter().find(|e| e["Label"] == label).unwrap();
+        let entered = entries
+            .iter()
+            .find(|e| e["Label"] == format!("{label}-entry"))
+            .unwrap();
+        clock
+            .0
+            .store(login["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let pending = Arc::new(PendingLogins::default());
+        let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_addr = auth_listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            auth_listener,
+            Arc::new(AuthService::new(store.clone(), pending.clone())),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            store.clone(),
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        let mut client = arad_connect(auth_addr, address, owner, login);
+        clock
+            .0
+            .store(entered["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let selection = arad_barrier(&mut client, 4, &[0, 0], 2);
+        assert!(selection.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+        assert!(selection.iter().any(|f| f[..3] == [0, 227, 6]));
+        arad_barrier(&mut client, 1715, &[0; 16], 1);
+        if label == "first" {
+            arad_barrier(&mut client, 1395, &0u16.to_le_bytes(), 1);
+        }
         let mut closed = false;
         for case in &cases[start..end] {
-            let name=case["Label"].as_str().unwrap();
-            clock.0.store(case["Now"].as_u64().unwrap(),Ordering::SeqCst);
-            let before=snapshot(&mut sql);
-            let old_world: Value=serde_json::from_str(before["Globals"].as_str().unwrap()).unwrap();
-            let source_world: Value=serde_json::from_str(case["Before"]["Globals"].as_str().unwrap()).unwrap();
-            assert_eq!(old_world,source_world,"original warm world {name}");
+            let name = case["Label"].as_str().unwrap();
+            clock
+                .0
+                .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
+            let before = snapshot(&mut sql);
+            let old_world: Value =
+                serde_json::from_str(before["Globals"].as_str().unwrap()).unwrap();
+            let source_world: Value =
+                serde_json::from_str(case["Before"]["Globals"].as_str().unwrap()).unwrap();
+            assert_eq!(old_world, source_world, "original warm world {name}");
             let actual = if case["Fault"] == true {
                 sql.query_drop("CREATE TRIGGER arad_skill_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='arad skill fixture save failure'").unwrap();
                 client.send(1795, &decode(&case["Body"]));
@@ -291,39 +363,61 @@ fn source_arad_skill_edit() {
                 let mut frames = Vec::new();
                 for _ in 0..500 {
                     match client.try_frame() {
-                        Ok(f) if f[0]==0 && op(&f)==402 => break,
+                        Ok(f) if f[0] == 0 && op(&f) == 402 => break,
                         Ok(f) => frames.push(f),
-                        Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof|io::ErrorKind::ConnectionReset|io::ErrorKind::ConnectionAborted) => {closed=true;break;}
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::UnexpectedEof
+                                    | io::ErrorKind::ConnectionReset
+                                    | io::ErrorKind::ConnectionAborted
+                            ) =>
+                        {
+                            closed = true;
+                            break;
+                        }
                         Err(error) => panic!("Arad fault connection {error}"),
                     }
                 }
                 sql.query_drop("DROP TRIGGER arad_skill_fault").unwrap();
-                assert_eq!(closed,case["Closed"].as_bool().unwrap());
+                assert_eq!(closed, case["Closed"].as_bool().unwrap());
                 frames
             } else {
-                let mut frames=arad_barrier(&mut client,1795,&decode(&case["Body"]),1);
-                let barrier=frames.pop().unwrap();
-                assert_eq!(&barrier[..3],&[0,146,1]);
+                let mut frames = arad_barrier(&mut client, 1795, &decode(&case["Body"]), 1);
+                let barrier = frames.pop().unwrap();
+                assert_eq!(&barrier[..3], &[0, 146, 1]);
                 frames
             };
-            compare_list(&actual,&case["Frames"],name);
-            let after=snapshot(&mut sql);
-            assert_eq!(after["Revision"].as_i64().unwrap()-before["Revision"].as_i64().unwrap(),case["After"]["Revision"].as_i64().unwrap()-case["Before"]["Revision"].as_i64().unwrap());
-            let new_world: Value=serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
-            let expected: Value=serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-            assert_eq!(new_world,expected,"actual account skill world {name}");
-            for field in ["Characters","Accounts","Documents"] {assert_eq!(before[field],after[field],"unrelated physical {field} {name}");}
-            evidence.push(json!({"Label":name,"Frames":encode(&actual),"Before":before,"After":after}));
+            compare_list(&actual, &case["Frames"], name);
+            let after = snapshot(&mut sql);
+            assert_eq!(
+                after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                case["After"]["Revision"].as_i64().unwrap()
+                    - case["Before"]["Revision"].as_i64().unwrap()
+            );
+            let new_world: Value =
+                serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
+            let expected: Value =
+                serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
+            assert_eq!(new_world, expected, "actual account skill world {name}");
+            for field in ["Characters", "Accounts", "Documents"] {
+                assert_eq!(
+                    before[field], after[field],
+                    "unrelated physical {field} {name}"
+                );
+            }
+            evidence
+                .push(json!({"Label":name,"Frames":encode(&actual),"Before":before,"After":after}));
         }
         if !closed {
-            client.send(3,&[0]);
-            assert_eq!(client.frame()[..3],[1,3,0]);
+            client.send(3, &[0]);
+            assert_eq!(client.frame()[..3], [1, 3, 0]);
         }
         drop(client);
         drop(game);
         drop(auth);
     }
-    assert_eq!(evidence.len(),13);
+    assert_eq!(evidence.len(), 13);
     std::fs::write(std::env::var("RUST_ARAD_SKILL_EDIT_EVIDENCE").unwrap(),serde_json::to_vec(&json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":evidence})).unwrap()).unwrap();
     println!("NATIVE_ARAD_SKILL_EDIT_PASS cases=13 ordinary-warm=true fresh-relogin=true");
 }
