@@ -243,8 +243,15 @@ try{
             var hero=OwnedHero(oldArad,prior.Id);
             int priorPower=hero["BasePower"]!.GetValue<int>();
             var oldAccount=Account(priorWorld);
+            // The original login and campaign dates have different epochs.
+            // Observe the same real instant using both original formulas.
+            var observedAt=DateTimeOffset.UtcNow;
+            int loginDay=DateOnly.FromDateTime(observedAt.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date).DayNumber;
+            int campaignDay=checked((int)((observedAt.ToUnixTimeSeconds()+2*3600)/86400));
             Need(game.IsOnline(prior.Id)&&prior.Id==first.Id&&prior.AccountId==viewer&&prior.Level==1&&
-                priorPower>0&&oldArad["Campaign"]!["Day"]!.GetValue<int>()==CharStore.AdventureServiceDay()&&
+                priorPower>0&&oldAccount["LoginDay"]!.GetValue<int>()==loginDay&&
+                oldArad["Campaign"]!["Day"]!.GetValue<int>()==campaignDay&&
+                oldArad["Campaign"]!["Week"]!.GetValue<int>()==campaignDay/7&&
                 oldArad["Campaign"]!["Runs"] is JsonArray{Count:0}&&
                 !oldArad["TutorialGift"]!.GetValue<bool>()&&oldAccount["Coins"]!.GetValue<int>()==0);
             phase="existing-ordinary-armor";
