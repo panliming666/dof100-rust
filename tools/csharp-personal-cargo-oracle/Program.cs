@@ -37,12 +37,22 @@ foreach(var (item,start,cap) in new (long Item,int Start,long Capacity)[]{(26803
     if((long)capacity.Invoke(null,[item])! !=cap||CharStore.CategoryRange(item).Start!=start||!CharStore.IsPlainMoveMaterial(item)||!AccountCargoPolicy.Allows(item,false))
         throw new InvalidOperationException("Pinned catalog representative changed "+item);
 }
+foreach(long item in new long[]{8474,1107,1113}){
+    if(!RegularPotions.Items.TryGetValue(item,out var potion)||potion.Keep||potion.Title!=0||potion.Second!=0||
+       RegularPotions.RequiresSeparateAction(item)||CharStore.CategoryRange(item)!=(65,120)||
+       (long)capacity.Invoke(null,[item])! !=int.MaxValue||CharStore.SeparateCopies(item)||CharStore.VoucherDays(item)!=0||
+       CharStore.DailyShopItem(item)||CharStore.SpecialWeekly(item)||CharStore.MondayCashItem(item)||CharStore.MonthlyCashItem(item)||
+       (bool)typeof(CharStore).GetMethod("RaidWeeklyItem",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!||
+       (bool)typeof(CharStore).GetMethod("SharedStone",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!)
+        throw new InvalidOperationException("Ordinary recovery source metadata changed");
+}
 var seed=JsonNode.Parse(role.StateJson)!.AsObject();
 var bag=seed["inventory"]!.AsArray();
 for(int i=bag.Count-1;i>=0;i--){
     int slot=bag[i]![0]!.GetValue<int>();
-    if(slot is 12 or 13 or 14 or 15 or 16 or 25 or 26 or 27 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or >=121 and <=134 or >=235 and <=236)bag.RemoveAt(i);
+    if(slot is 12 or 13 or 14 or 15 or 16 or 25 or 26 or 27 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or >=80 and <=84 or >=121 and <=134 or >=235 and <=236)bag.RemoveAt(i);
 }
+bag.Add(new JsonArray(80,8474,6));bag.Add(new JsonArray(81,1107,8));bag.Add(new JsonArray(82,1113,9));bag.Add(new JsonArray(83,1113,2));
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));
 bag.Add(new JsonArray(125,10002610,1000));bag.Add(new JsonArray(126,10002610,10));bag.Add(new JsonArray(128,10002617,30));
 bag.Add(new JsonArray(130,2680313,1000));bag.Add(new JsonArray(131,2680313,5));bag.Add(new JsonArray(132,3019,7));bag.Add(new JsonArray(235,3227,12));
@@ -67,7 +77,7 @@ seed["equipment_craft"]=new JsonObject{["12"]=new JsonObject{["Item"]=10401,["Up
     ["14"]=new JsonObject{["Item"]=10401,["GrowthUntil"]=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000},
     ["131076"]=new JsonObject{["Item"]=10401,["Upgrade"]=1}};
 seed["change_ability"]=new JsonObject{["12"]=new JsonArray(10401,65537),["131076"]=new JsonArray(10401,65538)};
-seed["inventory_locks"]=new JsonObject{["15"]=true,["71"]=true,["72"]=true,["131077"]=true};
+seed["inventory_locks"]=new JsonObject{["15"]=true,["71"]=true,["72"]=true,["131077"]=true,["83"]=true};
 const int prototype=10302653;
 long deadlineA=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000;
 long deadlineB=deadlineA+3600,deadlineC=deadlineA+7200,expired=deadlineA-72000;
@@ -234,6 +244,23 @@ await Check("catalog-expert-deposit",Move(0,235,3227,5,2,7),success:true);
 await Check("catalog-expert-redirect",Move(2,7,3227,2,0,236),success:true);
 if(BagCount(235,3227)!=9||BagCount(236,3227)!=0||CargoCount(7,3227)!=3)
     throw new InvalidOperationException("Source catalog expert material conservation");
+await Check("recovery-drain-existing",Move(2,7,3227,3,0,235),success:true);
+await Check("recovery-locked-source",Move(0,83,1113,1,2,7),success:false);
+await Check("recovery-closed-cargo",Move(0,80,8474,1,2,8),success:false);
+await Check("recovery-rollback",Move(0,80,8474,2,2,7),fault:true,success:false);
+await Check("recovery-partial-deposit",Move(0,80,8474,2,2,7),success:true);
+await Check("recovery-stale-count",Move(0,80,8474,99,2,7),success:false);
+await Check("recovery-wrong-bag-tab",Move(2,7,8474,1,0,121),success:false);
+await Check("recovery-empty-explicit-withdraw",Move(2,7,8474,1,0,84),success:true);
+await Check("recovery-return-existing",Move(2,7,8474,1,0,80),reselect:true,success:true);
+if(BagCount(80,8474)!=5||BagCount(84,8474)!=1||CargoCount(7,8474)!=0)throw new InvalidOperationException("Recovery partial conservation");
+await Check("recovery-hp-deposit",Move(0,81,1107,8,2,7),success:true);
+await Check("recovery-hp-withdraw",Move(2,7,1107,8,0,81),success:true);
+await Check("recovery-mp-deposit",Move(0,82,1113,9,2,7),success:true);
+await Check("recovery-mp-incompatible-lock",Move(2,7,1113,1,0,83),success:false);
+await Check("recovery-mp-withdraw",Move(2,7,1113,9,0,82),success:true);
+if(BagCount(81,1107)!=8||BagCount(82,1113)!=9||BagCount(83,1113)!=2||CargoCount(7,1113)!=0)
+    throw new InvalidOperationException("Recovery HP/MP final conservation");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_PERSONAL_CARGO_SOURCE_PASS cases={cases.Count}");

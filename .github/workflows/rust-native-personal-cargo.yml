@@ -1,7 +1,7 @@
 name: Native personal cargo source parity
 on:
   push:
-    branches: ['feat/prd-inventory-personal-gear-consistency', 'feat/prd-inventory-material-personal', 'feat/prd-inventory-capped-cargo', 'feat/prd-m2-personal-cargo', 'feat/prd-m2-personal-gear', 'feat/prd-m2-personal-expiry', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-personal-recovery', 'feat/prd-inventory-personal-gear-consistency', 'feat/prd-inventory-material-personal', 'feat/prd-inventory-capped-cargo', 'feat/prd-m2-personal-cargo', 'feat/prd-m2-personal-gear', 'feat/prd-m2-personal-expiry', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-cargo-oracle/**'
@@ -49,14 +49,16 @@ jobs:
           export RUST_PERSONAL_CARGO_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
           export RUST_PERSONAL_CARGO_TEST_ACCOUNT="personal_$(openssl rand -hex 4)"
           export RUST_PERSONAL_CARGO_LOGIN_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_PERSONAL_CARGO_TEST_MAC="$(openssl rand -hex 6)"
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"
           echo "::add-mask::$password"
           echo "::add-mask::$RUST_PERSONAL_CARGO_SQL_USER"
           echo "::add-mask::$RUST_PERSONAL_CARGO_TEST_ACCOUNT"
           echo "::add-mask::$RUST_PERSONAL_CARGO_LOGIN_PASSWORD"
+          echo "::add-mask::$RUST_PERSONAL_CARGO_TEST_MAC"
           # The GitHub console mask does not redact tee artifacts. Scrub
           # these temporary credentials before writing any diagnostic log.
-          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_SQL_USER/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_LOGIN_PASSWORD/[redacted]/g"; }
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_SQL_USER/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_TEST_MAC/[redacted]/g"; }
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-personal-cargo-XXXXXX")"
           label="native-personal-cargo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
@@ -77,8 +79,8 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_PERSONAL_CARGO_SOURCE_JSON="$fixture_dir/source.json"
           dotnet run --project tools/csharp-personal-cargo-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_PERSONAL_CARGO_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_PERSONAL_CARGO_SOURCE_PASS cases=73$' "$fixture_dir/source.log"
-          echo 'CSHARP_PERSONAL_CARGO_SOURCE_PASS cases=73'
+          grep -q '^CSHARP_PERSONAL_CARGO_SOURCE_PASS cases=87$' "$fixture_dir/source.log"
+          echo 'CSHARP_PERSONAL_CARGO_SOURCE_PASS cases=87'
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_commands actual_csharp_personal_cargo_moves_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
           grep -E '^NATIVE_PERSONAL_CARGO_TCP_CSHARP_PASS frames=[0-9]+$' "$fixture_dir/rust.log"
           grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"

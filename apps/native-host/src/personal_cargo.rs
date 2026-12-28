@@ -206,10 +206,17 @@ fn move_range(item: i64) -> Option<i32> {
     }
 }
 
+// The source explicitly identifies these three normal tutorial/Elvengard
+// recovery stacks. They are not plain-material redirects or shared pools.
+fn ordinary_recovery(item: i64) -> bool {
+    matches!(item, 8474 | 1107 | 1113)
+}
+
 /// Pinned ordinary non-instance stacks from the source ordinary3 catalog.
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 => Some(65),
+        _ if ordinary_recovery(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
@@ -652,8 +659,16 @@ pub fn plan_plain_move(
     } else {
         131072 + source_slot
     };
-    let newly_cataloged = crate::plain_material_catalog::lookup(item).is_some()
-        && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156);
+    let recovery = ordinary_recovery(item);
+    let newly_cataloged = recovery
+        || (crate::plain_material_catalog::lookup(item).is_some()
+            && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156));
+    if recovery
+        && (crate::period_inventory::classify(item) != 0
+            || (deposit && !allowed_bag(&state, item, source_slot)))
+    {
+        return Ok(None);
+    }
     // Only ordinary, exact rows with no unknown positional metadata are
     // broadened by the generated catalog. Leave ambiguous old data intact.
     if newly_cataloged
@@ -963,6 +978,13 @@ mod ordinary_gear_consistency_tests {
     use serde_json::json;
     #[test]
     fn known_catalog_and_opaque_instance_boundary() {
+        for item in [8474, 1107, 1113] {
+            assert!(ordinary_recovery(item));
+            assert_eq!(plain_range(item), Some(65));
+            assert_eq!(crate::period_inventory::classify(item), 0);
+            assert!(!redirect_material(item));
+        }
+        assert!(!ordinary_recovery(10302653));
         for item in [10401, 14000, 20000, 27000] {
             assert!(ordinary_gear(item));
         }

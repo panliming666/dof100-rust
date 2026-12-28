@@ -40,7 +40,7 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
-      - name: Verify revisions and run only ordinary guild circle lifecycle private access and replay in isolated databases
+      - name: Verify revisions and run only ordinary party lifecycle and realtime in isolated databases
         shell: bash
         run: |
           set -euo pipefail

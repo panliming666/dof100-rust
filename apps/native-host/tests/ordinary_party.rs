@@ -388,9 +388,17 @@ fn source_views_and_authorized_local_party_lifecycle() {
     );
     assert_eq!(fatigue(), before - 1);
     ack(&a.exchange(37, &[]), 37, &[1]);
-    assert!(!a.exchange(166, &[]).iter().any(|f| f[0] == 0 && op(f) == 153));
+    assert!(
+        !a.exchange(166, &[])
+            .iter()
+            .any(|f| f[0] == 0 && op(f) == 153)
+    );
     let _ = e.exchange(7, &[]);
-    assert!(!e.exchange(166, &[]).iter().any(|f| f[0] == 0 && op(f) == 153));
+    assert!(
+        !e.exchange(166, &[])
+            .iter()
+            .any(|f| f[0] == 0 && op(f) == 153)
+    );
     let _ = e.select_town(0);
     view(&mut e, &source["Solo"]);
     println!(
