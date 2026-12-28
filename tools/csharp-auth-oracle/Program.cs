@@ -79,6 +79,7 @@ if(args.Length==2&&args[0]=="--skill-reset"){
 
 if(args.Length==2&&args[0]=="--ordinary-catalog"){NativeOrdinaryCatalogOracle.Export(args[1]);return;}
 if(args.Length==2&&args[0]=="--gate19-catalog"){NativeGate19CatalogOracle.Export(args[1]);return;}
+if(args.Length==2&&args[0]=="--gate19-extended-catalog"){NativeGate19CatalogOracle.ExportExtended(args[1]);return;}
 if(args.Length==2&&args[0]=="--entry-metadata"){
     string path=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
     File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{Tutorial=NativeTutorialMetadata.Read(),Premium=NativePremiumMetadata.Read(),RoomLoading=NativeRoomLoadingMetadata.Read(),RoomTransition=NativeRoomTransitionOracle.Metadata(),Combat=NativeTutorialCombatOracle.ReadMetadata(),TownExit=NativeTownExitOracle.Metadata(),SkillSwitch=NativeSkillSwitchMetadata.Read(),TownMovement=NativeTownMovementOracle.Metadata(),OrdinaryThreeRoom=NativeOrdinaryThreeRoomOracle.Metadata(),OrdinaryThreeCombat=NativeOrdinaryThreeCombatOracle.Metadata(),Journey=NativeJourneyMetadata.Read(),Selection=NativeSelectionMetadata.Read(),OrdinaryThreeSettlement=NativeOrdinaryThreeSettlementOracle.Metadata(),StoryHunt=NativeStoryHuntMetadata.Read(),OrdinaryThreeCardClaim=NativeOrdinaryThreeCardClaimOracle.Metadata()}));

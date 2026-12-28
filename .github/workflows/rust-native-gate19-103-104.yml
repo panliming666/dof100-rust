@@ -1,0 +1,113 @@
+name: Gate19 103-104 source catalog focused
+
+on:
+  push:
+    branches: ['feat/prd-gate19-103-104']
+    paths:
+      - 'tools/csharp-auth-oracle/Gate19CatalogOracle.cs'
+      - 'tools/csharp-auth-oracle/Program.cs'
+      - 'tools/csharp-auth-oracle/FocusedOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryThreeCardNetworkOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryCatalogOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryThreeCombatOracle.cs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/town_movement.rs'
+      - 'apps/native-host/src/ordinary_catalog.rs'
+      - 'apps/native-host/src/ordinary3_entry.rs'
+      - 'apps/native-host/src/ordinary3_combat.rs'
+      - 'apps/native-host/src/ordinary3_pickup.rs'
+      - 'apps/native-host/src/ordinary3_session.rs'
+      - 'apps/native-host/src/quests/auto_13050.rs'
+      - 'apps/native-host/src/ordinary3_settlement.rs'
+      - 'apps/native-host/src/ordinary3_settlement_session.rs'
+      - 'apps/native-host/tests/gate19_power.rs'
+      - 'apps/native-host/tests/ordinary3_combat.rs'
+      - 'apps/native-host/tests/ordinary3_card_dispatch_transaction.rs'
+      - 'apps/native-host/resources/native-entry/ordinary103-source-catalog.json'
+      - 'apps/native-host/resources/native-entry/ordinary104-source-catalog.json'
+      - '.github/workflows/rust-native-gate19-103-104.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: gate19-103-104-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  gate19-source-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Export only original Gate19 map and admission observations
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/gate19-103-104
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --gate19-extended-catalog "$GITHUB_WORKSPACE/artifacts/gate19-103-104/catalog.json" 2>&1 | tee artifacts/gate19-103-104/source.log
+          grep -F 'CSHARP_GATE19_EXTENDED_CATALOG_PASS maps=2 admission-checks=18 original-source=true read-only=true' artifacts/gate19-103-104/source.log
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          data = json.loads(Path('artifacts/gate19-103-104/catalog.json').read_bytes())
+          assert data['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert data['Schema'] == 1
+          assert (data['Town'], data['Area']) == (14, 2)
+          assert [m['Dungeon'] for m in data['Maps']] == [103, 104]
+          for m in data['Maps']:
+              assert m['Gate']['Id'] == m['Door']['Gate'] == 19
+              assert m['Gate']['Finished'] == 3697
+              assert [c['Denial'] for c in m['Checks'][:4]] == ['character','gate','level','area-quest']
+              assert all(c['Denial'] is None for c in m['Checks'][4:])
+              assert m['Rooms'] and len(m['Checks']) == 9
+          for dungeon, power, level, actors in ((103,23,83,62),(104,44,84,86)):
+              d=json.loads(Path(f'artifacts/gate19-103-104/ordinary{dungeon}-source-catalog.json').read_bytes())
+              assert d['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              assert (d['Dungeon'],d['Level'],d['OriginTown'],d['OriginArea']) == (dungeon,level,14,2)
+              assert d['Door']['Gate']==19 and d['Door']['FixedDifficulty']==-1
+              assert [row['Difficulty'] for row in d['DifficultyBodies']]==list(range(5))
+              assert len(d['Rooms'])==9 and sum(len(m['Actors']) for m in d['Maps'])==actors
+              assert all(a['Level']==level and a['Kind'] in (0,3) and a['Special']==0 and not a['Friend'] for m in d['Maps'] for a in m['Actors'])
+              assert sum(a['Boss'] for m in d['Maps'] for a in m['Actors'])==1
+              assert d['EntryRule'] is None
+              assert sum(row['Count'] for row in d['PowerObjects'])==power
+              assert d['PowerReward']=={'Item':3341,'Weight':1500}
+              assert {3330,3331,3341} <= {item['Item'] for item in d['Items']}
+              stones=d['StoryStones']
+              assert [r['Difficulty'] for r in stones]==list(range(5))
+              assert len({(r['Map'],r['Actor'],r['Monster']) for r in stones})==1
+              for diff,row in enumerate(stones):
+                  assert row['Rows']==[
+                      {'Item':3330,'Count':[1,2,3,4,4][diff],'Rate':[300000,300000,300000,600000,600000][diff]},
+                      {'Item':3331,'Count':[1,2,3,4,2][diff],'Rate':[50000,150000,200000,250000,250000][diff]}]
+              tapes=json.loads(Path(f'artifacts/gate19-103-104/ordinary{dungeon}-loot-tapes.json').read_bytes())
+              assert len(tapes['Cases'])==actors*15
+          PY
+          sha256sum artifacts/gate19-103-104/catalog.json artifacts/gate19-103-104/ordinary103-source-catalog.json artifacts/gate19-103-104/ordinary104-source-catalog.json > artifacts/gate19-103-104/catalog.sha256
+          printf '%s\n' "$SOURCE_COMMIT" > artifacts/gate19-103-104/source-commit.txt
+          printf '%s\n' "$RUST_COMMIT" > artifacts/gate19-103-104/rust-commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gate19-103-104-source-${{ github.sha }}
+          path: artifacts/gate19-103-104/
+          if-no-files-found: error

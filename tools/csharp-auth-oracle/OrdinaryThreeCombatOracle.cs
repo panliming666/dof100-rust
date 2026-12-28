@@ -46,7 +46,7 @@ internal static class NativeOrdinaryThreeCombatOracle
     // gets original seeded/minimum/maximum tapes per difficulty.
     internal static object Gate19LootTapes(uint dungeon)
     {
-        if(dungeon is not(101 or 102))throw new ArgumentOutOfRangeException(nameof(dungeon));
+        if(dungeon is not(101 or 102 or 103 or 104))throw new ArgumentOutOfRangeException(nameof(dungeon));
         var cases=new List<object>();
         foreach(uint map in Packets.DungeonRooms(dungeon))
         foreach(var actor in Packets.BaseRoomMonsters(map))

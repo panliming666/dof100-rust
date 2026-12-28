@@ -128,16 +128,19 @@ internal static class NativeOrdinaryCatalogOracle
     }
 
     // Gate 19 uses the original no-active-quest base room variants. The
-    // probe proved both complete base maps have uniform level 82 and no
+    // probe checks the complete base maps have uniform source levels and no
     // special/friend actors; preserve all five source difficulty bodies.
     internal static object MapGate19(uint dungeon)
     {
         uint[] codes = dungeon switch {
             101 => [11230u, 11231u],
             102 => [16111u, 16112u],
+            103 => [15102u, 15103u],
+            104 => [10673u, 10674u],
             _ => throw new ArgumentOutOfRangeException(nameof(dungeon))
         };
-        var result = JsonSerializer.SerializeToNode(Map(dungeon,82,14,2))!.AsObject();
+        int level=dungeon switch { 101 or 102 => 82, 103 => 83, 104 => 84, _ => throw new ArgumentOutOfRangeException(nameof(dungeon)) };
+        var result = JsonSerializer.SerializeToNode(Map(dungeon,level,14,2))!.AsObject();
         result["OriginTown"] = 14;
         result["OriginArea"] = 2;
         result["DifficultyBodies"] = JsonSerializer.SerializeToNode(Enumerable.Range(0,5)
