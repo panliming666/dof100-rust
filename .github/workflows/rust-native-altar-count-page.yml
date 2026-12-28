@@ -99,7 +99,7 @@ jobs:
           dotnet run --project tools/csharp-altar-count-page-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ALTAR_COUNT_PAGE_JSON" 2>&1 | tee "$evidence/source.log"
           grep -F 'CSHARP_ALTAR_COUNT_PAGE_PASS cases=12 boundaries=2 TCP=actual SQL=actual' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test altar_count_page_tcp --locked --offline -- source_altar_count_page_tcp --ignored --exact --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_ALTAR_COUNT_PAGE_PASS cases=12 frames=38 boundaries=2 TCP=actual SQL=actual writer=component' "$evidence/rust.log"
+          grep -F 'NATIVE_ALTAR_COUNT_PAGE_PASS cases=12 frames=71 boundaries=2 TCP=actual SQL=actual writer=component' "$evidence/rust.log"
           python3 - <<'PY'
           import base64,hashlib,json,os,zlib,struct
           from pathlib import Path
@@ -122,14 +122,14 @@ jobs:
           assert src['Complete'] and rust['Complete']
           for d in (src,rust):assert d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT']
           assert len(src['Sessions'])==6 and len(src['Preludes'])==12 and len(src['Cases'])==12 and len(src['Boundaries'])==2 and len(rust['Observations'])==14
-          assert sum(len(e['Frames']) for e in src['Cases'])==38
+          assert sum(len(e['Frames']) for e in src['Cases'])==71
           for a,b in zip(src['Cases'],rust['Observations'][:12]):
               assert a['Name']==b['Case'] and a['Before']==a['After'] and b['NativeBefore']==b['NativeAfter']
               assert payloads(a['Frames'])==payloads(b['NativeFrames'])
           for a,b in zip(src['Boundaries'],rust['Observations'][12:]):
               assert a['Index']==b['Boundary'] and a['Before']==a['After'] and b['NativeBefore']==b['NativeAfter']
               assert payloads(a['Frames'])==payloads(b['Prefix']) and payloads(a['Frames']+[a['FailedFrame']])==payloads(b['Attempted'])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':12,'boundaries':2,'frames':38,'scope':'own ordinary Town38 Area5 altar count display only; no entry, reward or state write','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':12,'boundaries':2,'frames':71,'scope':'own ordinary Town38 Area5 altar count display only; no entry, reward or state write','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_ALTAR_COUNT_PAGE_INDEPENDENT_PASS',proof)
           PY

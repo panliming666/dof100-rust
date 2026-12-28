@@ -109,7 +109,7 @@ async Task ReadPage(NativeClient c,int slot,string name,byte[] body,bool altar){
     var def=defs[slot];var used=def.Day==CharStore.DungeonCountsDay(DateTimeOffset.UtcNow)?(def.Infinite,def.Ultimate):(0,0);
     var wanted=new List<(uint,byte)>();if(altar&&def.Level>=60)wanted.Add((11006,(byte)Math.Max(0,3-used.Item1)));if(altar&&def.Level>=65)wanted.Add((11007,(byte)Math.Max(0,3-used.Item2)));
     if(!counts.Select(f=>(Dungeon(f),f[20])).SequenceEqual(wanted)||counts.Any(f=>f[21]!=255))throw new InvalidDataException("Original altar independent count projection "+name);
-    if(!frames.Select(Opcode).SequenceEqual(wanted.Select(_=>(ushort)537).Concat(new ushort[]{15,27}))||frames[^2][0]!=1||!frames[^2][16..].SequenceEqual(new byte[]{1,1,0}))throw new InvalidDataException("Original C15 order "+name+" "+string.Join(",",frames.Select(Opcode)));
+    if(!frames.Select(Opcode).SequenceEqual((altar?new ushort[]{561,342,21}:Array.Empty<ushort>()).Concat(wanted.Select(_=>(ushort)537)).Concat(new ushort[]{15,27}))||frames[^2][0]!=1||!frames[^2][16..].SequenceEqual(new byte[]{1,1,0}))throw new InvalidDataException("Original C15 order "+name+" "+string.Join(",",frames.Select(Opcode)));
     cases.Add(new{Name=name,Slot=slot,Role=id,Body=body,Now=now,Before=before,After=after,BeforeRuntime=prior,AfterRuntime=Runtime(s),Frames=frames,AtAltar=altar});
 }
 try{
@@ -133,11 +133,11 @@ try{
         await(Task)dispatch.Invoke(game,[stream,sess,"altar-display-setup",(ushort)36,TownBody])!;
         await(Task)dispatch.Invoke(game,[stream,sess,"altar-display-setup",(ushort)36,AltarBody])!;
         if(sess.Phase!="Town"||sess.Town!=38||sess.Area!=5||sess.Selected?.Id!=roles[slot].Id||sess.SpecialRunKind!=0)throw new InvalidDataException("Source boundary setup not actual own normal altar page");
-        var before=Capture();var prior=Runtime(sess);long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();stream.Reset(fail);bool thrown=false;
+        var before=Capture();var prior=Runtime(sess);long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();stream.Reset(3+fail);bool thrown=false;
         try{await(Task)dispatch.Invoke(game,[stream,sess,"altar-display-fault",(ushort)15,Array.Empty<byte>()])!;}catch(IOException){thrown=true;}
         var after=Capture();
-        if(!thrown||!sess.TransportFailed||stream.Successful.Count!=fail||stream.FailedFrame==null||!CountFrame(stream.FailedFrame)||Dungeon(stream.FailedFrame)!=(uint)(11006+fail)||!Equal(before,after)||JsonSerializer.Serialize(prior)!=JsonSerializer.Serialize(Runtime(sess)))throw new InvalidDataException("Source exact altar send boundary "+fail);
-        boundaries.Add(new{Index=fail,Role=roles[slot].Id,Now=now,Before=before,After=after,BeforeRuntime=prior,AfterRuntime=Runtime(sess),Frames=stream.Successful.ToArray(),FailedFrame=stream.FailedFrame});
+        if(!thrown||!sess.TransportFailed||stream.Successful.Count!=3+fail||stream.FailedFrame==null||!CountFrame(stream.FailedFrame)||Dungeon(stream.FailedFrame)!=(uint)(11006+fail)||!Equal(before,after)||JsonSerializer.Serialize(prior)!=JsonSerializer.Serialize(Runtime(sess)))throw new InvalidDataException("Source exact altar send boundary "+fail);
+        boundaries.Add(new{Index=fail,FaultAt=3+fail,Role=roles[slot].Id,Now=now,Before=before,After=after,BeforeRuntime=prior,AfterRuntime=Runtime(sess),Frames=stream.Successful.ToArray(),FailedFrame=stream.FailedFrame});
         unregister.Invoke(game,[sess]);
     }
 }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}

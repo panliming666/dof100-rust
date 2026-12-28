@@ -412,7 +412,8 @@ fn source_altar_count_page_tcp() {
         let projected = plan(&owner_snapshot, Some(&row), 15, &[], &context).unwrap();
         assert_eq!(projected.character, Some(row));
         assert_eq!(projected.runtime, runtime);
-        let fail = b["Index"].as_u64().unwrap() as usize;
+        let fail = b["FaultAt"].as_u64().unwrap() as usize;
+        assert_eq!(fail, b["Index"].as_u64().unwrap() as usize + 3);
         let mut writer = NativeServerWriter::new(FaultWriter {
             fail,
             attempted: Vec::new(),
@@ -442,7 +443,7 @@ fn source_altar_count_page_tcp() {
         compare_frame(writer.attempted.last().unwrap(), &b["FailedFrame"]);
         let after = snapshot(&mut sql);
         assert_eq!(before, after, "failed read-only publication cannot write");
-        observations.push(json!({"Boundary":fail,"NativeBefore":before,"NativeAfter":after,"Prefix":enc(&writer.prefix),"Attempted":enc(&writer.attempted)}));
+        observations.push(json!({"Boundary":b["Index"],"NativeBefore":before,"NativeAfter":after,"Prefix":enc(&writer.prefix),"Attempted":enc(&writer.attempted)}));
     }
     game.stop();
     auth.stop();

@@ -794,8 +794,10 @@ fn plan_inner(
         }
         if runtime.location.phase == "Town"
             && runtime.location.town == 38
-            && runtime.location.area == 2
+            && matches!(runtime.location.area, 2 | 5)
         {
+            // Both original normal story gates refresh the existing selected
+            // role's quest view before C15. This is only the volatile view.
             runtime.location.accepted_quests = crate::quests::accepted_ids(&row.state()?)?;
             let source =
                 crate::inventory::runtime_row(snapshot.ok_or_else(invalid)?, row, context.now)?;
