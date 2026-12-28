@@ -71,27 +71,51 @@ fn local_database_config() -> Result<NativeMysqlConfig, Box<dyn Error>> {
     )?)
 }
 
+fn local_network_setting(key: &str, default: &str) -> Result<String, Box<dyn Error>> {
+    match env::var(key) {
+        Ok(value) => Ok(value),
+        Err(env::VarError::NotPresent) => Ok(default.to_owned()),
+        Err(env::VarError::NotUnicode(_)) => Err("native local network configuration".into()),
+    }
+}
+
 fn local_game_config() -> Result<(SocketAddr, SocketAddr, NativeGameConfig), Box<dyn Error>> {
-    let auth_address: SocketAddr = env::var("DNF100_AUTH_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:5052".into())
-        .parse()?;
-    let game_address: SocketAddr = env::var("DNF100_GAME_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:10019".into())
-        .parse()?;
+    let auth_address: SocketAddr = local_network_setting("DNF100_AUTH_BIND", "127.0.0.1:5052")?
+        .parse()
+        .map_err(|_| "native local network configuration")?;
+    let game_address: SocketAddr = local_network_setting("DNF100_GAME_BIND", "127.0.0.1:10019")?
+        .parse()
+        .map_err(|_| "native local network configuration")?;
     if !auth_address.ip().is_loopback() || !game_address.ip().is_loopback() {
         return Err("native host listeners require loopback addresses".into());
     }
-    let public_address: Ipv4Addr = env::var("DNF100_PUBLIC_ADDRESS")
-        .unwrap_or_else(|_| "127.0.0.1".into())
-        .parse()?;
+    // The local 100 edition accepts only the source loopback advertised address.
+    // A different address requires a separately designed deployment mode.
+    if local_network_setting("DNF100_PUBLIC_ADDRESS", "127.0.0.1")? != "127.0.0.1" {
+        return Err("native local advertised address requires 127.0.0.1".into());
+    }
     let game_config = NativeGameConfig {
-        public_address,
-        relay_port: setting("DNF100_RELAY_PORT")?.parse()?,
-        roster_slots: env::var("DNF100_ROSTER_SLOTS")
-            .unwrap_or_else(|_| "50".into())
-            .parse()?,
+        public_address: Ipv4Addr::LOCALHOST,
+        relay_port: setting("DNF100_RELAY_PORT")?
+            .parse()
+            .map_err(|_| "native local network configuration")?,
+        roster_slots: local_network_setting("DNF100_ROSTER_SLOTS", "50")?
+            .parse()
+            .map_err(|_| "native local network configuration")?,
     };
     Ok((auth_address, game_address, game_config))
+}
+
+fn local_network_check() -> Result<(), Box<dyn Error>> {
+    let (_, _, game) =
+        local_game_config().map_err(|_| "native network check: invalid local configuration")?;
+    // Keep the same limits required by native startup; this command neither
+    // opens a database nor binds, probes, or starts a listener.
+    if game.relay_port == 0 || game.roster_slots > 50 {
+        return Err("native network check: invalid local configuration".into());
+    }
+    println!("Native network configuration: ok (local loopback only; no service started)");
+    Ok(())
 }
 
 fn local_preflight() -> Result<(), Box<dyn Error>> {
@@ -134,11 +158,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] {
         println!(
-            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
+            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
         return Ok(());
     }
     match args.as_slice() {
+        [command] if command == "--check-network-config" || command == "check-network-config" => {
+            return local_network_check();
+        }
         [command] if command == "--status" || command == "status" => {
             println!(
                 "Native runtime status: {}",
