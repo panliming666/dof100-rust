@@ -1,0 +1,25 @@
+name: Native local address policy
+on:
+  push:
+    branches: [feat/prd-native-local-address]
+    paths:
+      - apps/native-host/src/main.rs
+      - apps/native-host/tests/native_local_address.rs
+      - .github/workflows/prd-native-local-address.yml
+permissions:
+  contents: read
+jobs:
+  isolated-local-address:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/main.rs apps/native-host/tests/native_local_address.rs
+      - name: Check local address configuration only
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --locked --test native_local_address
