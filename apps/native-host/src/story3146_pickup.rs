@@ -70,17 +70,15 @@ pub(crate) fn confirmed_keys(
     Ok((expected == observed).then_some(expected))
 }
 
-/// Reconcile only the real original store result, after the existing
-/// independent physical pickup save succeeds. No failed or replayed save
-/// can add to this live set; no reward is created by this helper.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn confirm_saved(
+/// Validate the exact planned delta before any store call. The returned
+/// candidate ledger never leaves this module without a successful actual
+/// physical save; callers can only use the read-only preflight result.
+fn planned_delta(
     before: &NativeAccountSnapshot,
     row: &CharacterRecord,
     original: &RoomRuntime,
     current_owner: bool,
     key: u32,
-    saved: &NativeAccountSnapshot,
     candidate: &CharacterRecord,
     planned: &RoomRuntime,
 ) -> Result<Story3146PickupLedger, StoreError> {
@@ -94,14 +92,12 @@ pub(crate) fn confirm_saved(
         || before_drop.picked
         || before_drop.map != original.map_id
         || before_drop.count <= 0
+        || before_drop.item < 0
         || !after_drop.picked
         || (before_drop.item != 0 && after_drop.slot < 0)
         || !keys.insert(typed)
-        || saved.revision <= before.revision
-        || saved.account.id != row.account_id
         || candidate.id != row.id
         || candidate.account_id != row.account_id
-        || !saved.characters.iter().any(|actual| actual == candidate)
         || planned.dungeon_entered_at_ticks != original.dungeon_entered_at_ticks
         || planned.map_id != original.map_id
         || planned.active_dungeon_route != original.active_dungeon_route
@@ -133,4 +129,83 @@ pub(crate) fn confirm_saved(
         entry: original.dungeon_entered_at_ticks,
         keys,
     })
+}
+
+/// Strict zero-write preflight, not a transferable authorization or grant.
+pub(crate) fn confirm_plan(
+    before: &NativeAccountSnapshot, row: &CharacterRecord, original: &RoomRuntime,
+    current_owner: bool, key: u32, candidate: &CharacterRecord, planned: &RoomRuntime,
+) -> Result<(), StoreError> {
+    planned_delta(before,row,original,current_owner,key,candidate,planned).map(|_| ())
+}
+
+/// Reconcile only the real original store result, after the existing
+/// independent physical pickup save succeeds. No failed or replayed save
+/// can add to this live set; no reward is created by this helper.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn confirm_saved(
+    before: &NativeAccountSnapshot, row: &CharacterRecord, original: &RoomRuntime,
+    current_owner: bool, key: u32, saved: &NativeAccountSnapshot,
+    candidate: &CharacterRecord, planned: &RoomRuntime,
+) -> Result<Story3146PickupLedger, StoreError> {
+    if saved.revision <= before.revision
+        || saved.account.id != row.account_id
+        || !saved.characters.iter().any(|actual| actual == candidate)
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    planned_delta(before,row,original,current_owner,key,candidate,planned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::AccountRecord;
+    use std::collections::BTreeMap;
+
+    // Detached values for negative/read-only checks only. No admitted
+    // source route, actual actor, ground, save or reward is constructed.
+    fn detached() -> (NativeAccountSnapshot, CharacterRecord, RoomRuntime) {
+        let row = CharacterRecord {
+            id: 7, account_id: "detached".into(), slot: 0, name: "detached".into(),
+            level: 3, job: 9, favorite_slot: 0,
+            state_json: serde_json::json!({"dungeon_reward_receipts":{"pickup:2:7":true}}).to_string(),
+            other: BTreeMap::new(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 1, globals: serde_json::json!({}),
+            account: AccountRecord {
+                id: row.account_id.clone(), created: 0, password_hash: None, other: BTreeMap::new(),
+            }, characters: vec![row.clone()],
+        };
+        let runtime = RoomRuntime {
+            phase: "Dungeon".into(), dungeon_id: 3, siroco_chain_quest: 3146,
+            material_run_paid: true, dungeon_entered_at_ticks: 2, ..RoomRuntime::default()
+        };
+        (snapshot,row,runtime)
+    }
+
+    #[test]
+    fn detached_raw_receipt_neither_reconstructs_ground_nor_live_commit() {
+        let (snapshot,row,runtime) = detached();
+        assert_eq!(confirmed_keys(&snapshot,&row,&runtime,true).unwrap(), Some(BTreeSet::new()));
+        assert_eq!(confirmed_keys(&snapshot,&row,&runtime,false).unwrap(), None);
+        let mut other = row.clone();
+        other.id = 8;
+        assert_eq!(confirmed_keys(&snapshot,&other,&runtime,true).unwrap(), None);
+        assert!(confirm_plan(&snapshot,&row,&runtime,true,7,&row,&runtime).is_err());
+        assert!(confirm_saved(&snapshot,&row,&runtime,true,7,&snapshot,&row,&runtime).is_err());
+        assert!(runtime.story3146_pickup_ledger.is_none());
+        assert!(runtime.ground_drops.is_empty());
+    }
+
+    #[test]
+    fn serialized_receipt_ledger_cannot_be_restored_as_live_evidence() {
+        let (_,_,runtime) = detached();
+        let mut json = serde_json::to_value(runtime).unwrap();
+        assert!(json.get("Story3146PickupLedger").is_none());
+        json["Story3146PickupLedger"] = serde_json::json!({"untrusted":true});
+        let restored: RoomRuntime = serde_json::from_value(json).unwrap();
+        assert!(restored.story3146_pickup_ledger.is_none());
+    }
 }

@@ -850,3 +850,22 @@ pub fn plan_gate19_power(
     out.candidate = Some(candidate);
     Ok(Some(out))
 }
+
+// The exact public fixed-source placement artifact, not a base fallback.
+#[cfg(test)]
+mod story3146_pickup_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn source_story_rules_cover_exact_own_items_without_changing_base_catalog() {
+        let story = story3146_pickup_catalog().unwrap();
+        let base = catalog(3).unwrap();
+        let story_ids = story.items.iter().map(|item| item.item).collect::<BTreeSet<_>>();
+        let base_ids = base.items.iter().map(|item| item.item).collect::<BTreeSet<_>>();
+        assert_eq!(story_ids.len(), 202);
+        assert_eq!(base_ids.len(), 211);
+        assert_eq!(story_ids.intersection(&base_ids).count(), 201);
+        assert_eq!(story_ids.difference(&base_ids).count(), 1);
+        assert!(catalog(0).is_err());
+    }
+}

@@ -1271,6 +1271,14 @@ where
         let key = u32::from_le_bytes(context.body.get(..4)
             .ok_or_else(|| failure(OrdinaryStage::Guard,StoreError::InvalidRecord))?
             .try_into().map_err(|_| failure(OrdinaryStage::Guard,StoreError::InvalidRecord))?);
+        if !plan.packets.iter().any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body == [1])
+            || plan.packets.iter().any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body != [1])
+        {
+            return Err(failure(OrdinaryStage::PickupSave,StoreError::InvalidRecord));
+        }
+        crate::story3146_pickup::confirm_plan(
+            &result.state.snapshot,&row,&original,context.current_owner,key,candidate,&plan.runtime,
+        ).map_err(|error| failure(OrdinaryStage::PickupSave,error))?;
         let globals = plan.candidate_globals.as_ref()
             .ok_or_else(|| failure(OrdinaryStage::PickupSave,StoreError::InvalidRecord))?;
         match store.save_ordinary3_pickup(&result.state.snapshot,candidate,globals) {
