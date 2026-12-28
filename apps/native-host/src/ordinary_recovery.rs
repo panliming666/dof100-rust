@@ -24,6 +24,13 @@ fn rule(item: u32) -> Option<(u8, i64)> {
         1107 => Some((6, 0)),
         1113 => Some((6, 1)),
         8 => Some((1, 2)),
+        // Fixed ExpertSupplies.Pvf ordinary alchemy medicines only. All four
+        // have the original 10-second, nonpersistent, no-title rule. The
+        // existing use path neither creates a product nor server HP/MP.
+        1110 => Some((36, 0)),
+        1111 => Some((46, 0)),
+        1116 => Some((36, 1)),
+        1117 => Some((46, 1)),
         // Permanent ordinary Remy from the fixed source declaration. This
         // only admits use of the same already-held stack, never acquisition.
         2660671 => {
@@ -656,6 +663,49 @@ mod tests {
             .is_none()
         );
         assert!(rule(490008888).is_none()); // original event item remains closed
+    }
+
+    #[test]
+    fn existing_ordinary_alchemy_products_follow_source_hp_mp_groups() {
+        use dof100_domain::native_expert_recipe_metadata::original_expert_recipe_metadata;
+        // Already-held pure document shapes, not a profession qualification
+        // or a newly produced or granted stack. The normal consume planner
+        // remains responsible for the same original physical row.
+        let products = crate::expert_production::product_metadata().unwrap();
+        for (item, level, group, recipe, rank) in [
+            (1110, 36, 0, 2600149, 1),
+            (1111, 46, 0, 2600151, 2),
+            (1116, 36, 1, 2600150, 1),
+            (1117, 46, 1, 2600152, 2),
+        ] {
+            let meta = original_expert_recipe_metadata(recipe).unwrap();
+            assert_eq!((meta.profession, meta.rank, meta.product, meta.count), (2, rank, item, 1));
+            let item_key = item.to_string();
+            let original = &products["Products"][item_key.as_str()];
+            assert_eq!(original["Start"], 65);
+            assert_eq!(original["End"], 120);
+            assert_eq!(original["Capacity"], i32::MAX);
+            assert_eq!(original["Separate"], false);
+            assert_eq!(rule(item), Some((level, group)));
+            assert_eq!(rule(item).unwrap().1, rule(if group == 0 { 8474 } else { 1113 }).unwrap().1);
+            let request = Request {slot:65,instance:1,item};
+            let state = json!({"inventory":[[65,item,2],[66,8,1]],"gold":7});
+            let existing = row(level,state.clone());
+            let (next,left) = plan(&existing,request,1800000000).unwrap().unwrap();
+            let mut expected = state.clone();
+            expected["inventory"][0][2] = json!(1);
+            assert_eq!(left,1);
+            assert_eq!(next.state().unwrap(),expected);
+            assert_eq!(existing.state().unwrap(),state);
+            assert!(plan(&row(level-1,state.clone()),request,1800000000).unwrap().is_none());
+            let mut locked = state;
+            locked["inventory_locks"] = json!({"65":true});
+            assert!(plan(&row(level,locked),request,1800000000).unwrap().is_none());
+            assert!(plan(&row(level,json!({"inventory":[[177,item,1]]})),Request{slot:177,..request},1800000000).unwrap().is_none());
+        }
+        for summon in [2600029, 2681922, 2600154, 10015717] {
+            assert!(rule(summon).is_none());
+        }
     }
 
     #[test]

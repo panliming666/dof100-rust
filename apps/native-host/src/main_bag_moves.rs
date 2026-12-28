@@ -134,16 +134,17 @@ fn unmapped(state: &Value, cargo: bool) -> bool {
     })
 }
 pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack) -> bool {
-    // The two source group-2 supplies are admitted only to this existing
-    // consumable route, not independent move, warehouse, or mailbox catalogs.
-    let allowed = if matches!(stack.1, 8 | 2660671) {
+    // The two group-2 supplies and four source ordinary alchemy products
+    // are admitted only to this existing consumable route, not independent
+    // move, warehouse, or mailbox catalogs.
+    let allowed = if matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117) {
         ((3..=8).contains(&stack.0)
             || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&stack.0))
             && !crate::tutorial_flags::locked(state, stack.0)
     } else {
         allowed_bag(state, stack.1, stack.0)
     };
-    (ordinary_recovery(stack.1) || matches!(stack.1, 8 | 2660671))
+    (ordinary_recovery(stack.1) || matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117))
         && crate::period_inventory::classify(stack.1) == 0
         && stack.2 > 0
         && stack.2 <= stack_cap(stack.1)
