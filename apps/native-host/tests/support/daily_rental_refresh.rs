@@ -507,3 +507,6 @@ mod epic_catalog_tcp;
 
 #[path = "epic_liquid_tcp.rs"]
 mod epic_liquid_tcp;
+
+#[path = "compass_display_tcp.rs"]
+mod compass_display_tcp;

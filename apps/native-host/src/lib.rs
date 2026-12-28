@@ -35,6 +35,7 @@ pub(crate) mod character_order;
 pub(crate) mod character_rename;
 pub mod closed_market;
 mod collect_box;
+mod compass_display;
 pub mod completion_projection;
 pub mod craft;
 pub mod daily_fatigue;
