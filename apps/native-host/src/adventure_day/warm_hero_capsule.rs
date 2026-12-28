@@ -71,8 +71,8 @@ fn plan(
     {
         return Ok(None);
     }
-    unit.exp = (i64::from(unit.exp) + i64::from(count) * i64::from(CAPSULE_EXP))
-        .min(i64::from(max)) as i32;
+    unit.exp = (i64::from(unit.exp) + i64::from(count) * i64::from(CAPSULE_EXP)).min(i64::from(max))
+        as i32;
     // No unverified level reward or other asset is awarded by this operation.
     if catalog.unit_level(unit) >= 10 {
         return Ok(None);
