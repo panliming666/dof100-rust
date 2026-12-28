@@ -190,8 +190,6 @@ fn compare_frame(actual: &[u8], source: &Value) {
     assert_eq!(actual, expected);
 }
 
-
-
 fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -> Client {
     let suffix = if source["Label"] == "subject" {
         "2"
@@ -201,7 +199,10 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
     let account = std::env::var(format!("CN100_TEST_GAME_OWNER{suffix}")).unwrap();
     let password = std::env::var(format!("CN100_TEST_GAME_PASSWORD{suffix}")).unwrap();
     let mac = std::env::var(format!("CN100_TEST_GAME_MAC{suffix}")).unwrap();
-    assert!(source["Account"] == account, "expected generated fixture identity");
+    assert!(
+        source["Account"] == account,
+        "expected generated fixture identity"
+    );
     let body =
         serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
     let reply = http_login(auth_address, &body);
@@ -347,7 +348,9 @@ fn source_adventure_public() {
         let opcode = step["Opcode"].as_u64().unwrap() as u16;
         let now = step["Now"].as_u64().unwrap();
         clock.0.store(now, Ordering::SeqCst);
-        clock.1.store(1_000_000 + now - first_time, Ordering::SeqCst);
+        clock
+            .1
+            .store(1_000_000 + now - first_time, Ordering::SeqCst);
         if step["Disconnect"] == true {
             drop(clients.remove(label).unwrap());
             std::thread::sleep(Duration::from_millis(1200));
