@@ -110,6 +110,7 @@ pub mod premium_reconcile;
 pub mod premium_state;
 pub mod private_chat;
 mod privilege_view;
+mod purgatory_select;
 mod purgatory_transfer;
 pub mod purify;
 pub mod quest_abandon;
