@@ -1063,6 +1063,56 @@ pub(super) fn management_chat(
     }
 }
 
+pub(super) fn readonly_chat(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    command: app::ReadOnlyChat,
+    now: u64,
+) -> io::Result<()> {
+    let Some(binding) = membership_town_binding(session, services)? else {
+        return Ok(());
+    };
+    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
+        return Ok(());
+    };
+    let now = (now / 1000) as i64;
+    let Some(panel) = app::member_panel(&snapshot, &row, &roster, now).map_err(db)? else {
+        return publish(
+            writer,
+            &feedback(
+                "请先加入公会。",
+                matches!(command, app::ReadOnlyChat::Status),
+            )
+            .map_err(db)?,
+        );
+    };
+    match command {
+        app::ReadOnlyChat::Members => {
+            // Source only returns the member text to the current requester.
+            for line in app::member_chat_lines(&panel).map_err(db)? {
+                publish(writer, &feedback(&line, false).map_err(db)?)?;
+            }
+        }
+        app::ReadOnlyChat::Status => {
+            let message = match app::guild_status_chat(&panel.view, &row, now).map_err(db)? {
+                Ok(message) => message,
+                Err(message) => return publish(writer, &feedback(message, true).map_err(db)?),
+            };
+            let all = peers(services)?;
+            let runtime = online_runtime(&all, session.guild_circles.clone());
+            publish(
+                writer,
+                &crate::guild_packets::application_show(&row, &panel.view, now, &runtime)
+                    .map_err(db)?,
+            )?;
+            session.guild_circles = panel.view.group["Extension"]["Circles"].clone();
+            publish(writer, &feedback(&message, true).map_err(db)?)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn member_panel(
     writer: &mut SharedWriter,
     session: &mut Session,

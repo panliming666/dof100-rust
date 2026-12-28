@@ -1,4 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_encoded_name::{
+    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
 use dof100_native_host::{
     auth::{AuthService, PendingLogins},
     auth_http::HostClock,
@@ -211,6 +214,74 @@ fn enter_ordinary(client: &mut Client) {
     assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
     ack(&client.exchange(37, &[]), 37, &[1]);
 }
+fn chat_request(mode: u8, text: &str) -> Vec<u8> {
+    let encoded = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .unwrap()
+        .encode_text(text)
+        .unwrap();
+    let mut body = vec![mode, 0, 0, 0, 0, 0, 0];
+    body.extend((encoded.len() as u32).to_le_bytes());
+    body.extend(encoded);
+    body
+}
+fn chat_line(kind: u8, encoded: &Value) -> Vec<u8> {
+    let data = decode(encoded);
+    let mut body = vec![kind];
+    body.extend((data.len() as u32).to_le_bytes());
+    body.extend(data);
+    body
+}
+fn chat_silent(frames: &[Vec<u8>]) {
+    assert!(
+        !frames
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 12 | 70 | 488))
+    );
+}
+fn chat_view(
+    client: &mut Client,
+    store: &NativeMysqlStore,
+    mode: u8,
+    status: bool,
+    source: &Value,
+) {
+    let text = if status {
+        "公会信息"
+    } else {
+        "公会成员"
+    };
+    let frames = query(client, store, 17, &chat_request(mode, text));
+    assert!(body(&frames, 1, 17).is_none());
+    assert!(body(&frames, 0, 12).is_none());
+    let messages = frames
+        .iter()
+        .filter(|f| f[0] == 0 && op(f) == 488)
+        .map(|f| f[16..].to_vec())
+        .collect::<Vec<_>>();
+    if status {
+        assert_eq!(
+            messages,
+            vec![
+                chat_line(2, &source["Status"]),
+                chat_line(3, &source["Status"])
+            ]
+        );
+        if source["Info"].is_null() {
+            assert!(body(&frames, 0, 70).is_none());
+        } else {
+            assert_eq!(body(&frames, 0, 70).unwrap(), decode(&source["Info"]));
+        }
+    } else {
+        let expected = source["Members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| chat_line(2, line))
+            .collect::<Vec<_>>();
+        assert_eq!(messages, expected);
+        assert!(body(&frames, 0, 70).is_none());
+    }
+}
 #[test]
 #[ignore = "pinned C# guild read-only panels and pagination; isolated native TCP/MySQL"]
 fn source_guild_member_panels_pagination_and_privacy() {
@@ -286,6 +357,42 @@ fn source_guild_member_panels_pagination_and_privacy() {
     let (mut guest, _) = open(&auth, address, "panel_guest", "aabbccddee13", now);
     panels(&mut owner, &store, &source["Online"]);
     panels(&mut member, &store, &source["Member"]);
+    let views = &source["ChatViews"];
+    assert_eq!(views.as_object().unwrap().len(), 5);
+    for client in [&mut owner, &mut member, &mut other, &mut guest] {
+        let _ = client.probe();
+    }
+    chat_view(&mut owner, &store, 2, false, &views["Owner"]);
+    chat_view(&mut owner, &store, 2, true, &views["Owner"]);
+    for client in [&mut member, &mut other, &mut guest] {
+        chat_silent(&client.probe());
+    }
+    chat_view(&mut member, &store, 3, false, &views["Member"]);
+    chat_view(&mut member, &store, 3, true, &views["Member"]);
+    for client in [&mut owner, &mut other, &mut guest] {
+        chat_silent(&client.probe());
+    }
+    chat_view(&mut other, &store, 2, false, &views["Other"]);
+    chat_view(&mut other, &store, 2, true, &views["Other"]);
+    chat_view(&mut guest, &store, 2, false, &views["Guest"]);
+    chat_view(&mut guest, &store, 2, true, &views["Guest"]);
+    for client in [&mut owner, &mut member] {
+        chat_silent(&client.probe());
+    }
+    let mut malformed = chat_request(2, "公会成员");
+    malformed.push(0);
+    chat_silent(&query(&mut owner, &store, 17, &malformed));
+    let _ = owner.exchange(7, &[]);
+    chat_silent(&query(&mut owner, &store, 17, &chat_request(2, "公会信息")));
+    let _ = owner.select_town(1);
+    chat_view(&mut owner, &store, 2, false, &views["Alt"]);
+    chat_view(&mut owner, &store, 3, true, &views["Alt"]);
+    let _ = owner.exchange(7, &[]);
+    let _ = owner.select_town(0);
+    for client in [&mut owner, &mut member, &mut other, &mut guest] {
+        let _ = client.probe();
+    }
+
     for (client, opcode, request) in [
         (&mut owner, 74, 2u32.to_le_bytes().to_vec()),
         (&mut other, 339, 1u32.to_le_bytes().to_vec()),
@@ -321,6 +428,8 @@ fn source_guild_member_panels_pagination_and_privacy() {
     let _ = guest.probe();
     for client in [&mut owner, &mut member] {
         let _ = client.probe();
+        chat_silent(&query(client, &store, 17, &chat_request(2, "公会成员")));
+        chat_silent(&query(client, &store, 17, &chat_request(3, "公会信息")));
         let mut page = 0xa1b2c3d4u32.to_le_bytes().to_vec();
         page.extend([0; 3]);
         let requests = [
@@ -359,6 +468,6 @@ fn source_guild_member_panels_pagination_and_privacy() {
         );
     }
     println!(
-        "GUILD_PANEL_NATIVE_PASS members=67 pages=2 privacy=true persistence=true sender_town=true guard_queries=16"
+        "GUILD_PANEL_NATIVE_PASS members=67 pages=2 privacy=true persistence=true sender_town=true guard_queries=16 chat_views=5 chat_aliases=10"
     );
 }

@@ -8473,6 +8473,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                17 if crate::guild::application::readonly_chat(&packet.body)
+                    .map_err(db)?
+                    .is_some() =>
+                {
+                    let command = crate::guild::application::readonly_chat(&packet.body)
+                        .map_err(db)?
+                        .expect("checked guild read-only command");
+                    guild_application_delivery::readonly_chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        command,
+                        now,
+                    )?;
+                }
                 17 if crate::private_chat::is_named(&packet.body) => {
                     private_chat_delivery::run(
                         &mut writer,
