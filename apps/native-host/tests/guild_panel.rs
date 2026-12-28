@@ -162,15 +162,14 @@ fn query(client: &mut Client, store: &NativeMysqlStore, code: u16, body: &[u8]) 
         before,
         "query C{code} changed revision"
     );
-    assert_eq!(
-        store.world_globals().unwrap(),
-        globals,
+    assert!(
+        store.world_globals().unwrap() == globals,
         "query C{code} changed globals"
     );
     let (_, after) = store
         .account_snapshot_with_all_characters(&client.account)
         .unwrap();
-    assert_eq!(after, roster, "query C{code} changed roster");
+    assert!(after == roster, "query C{code} changed roster");
     frames
 }
 fn expected_info(frames: &[Vec<u8>], panel: &Value) {
@@ -198,6 +197,19 @@ fn panels(client: &mut Client, store: &NativeMysqlStore, panel: &Value) {
         let frames = query(client, store, opcode, &[]);
         ack(&frames, opcode, &decode(&legacy["Body"]));
     }
+}
+fn enter_ordinary(client: &mut Client) {
+    for (op, body) in [
+        (1715, &[][..]),
+        (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5][..]),
+        (35, &[194, 1, 74, 1, 2, 0, 0][..]),
+        (36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5][..]),
+    ] {
+        let _ = client.exchange(op, body);
+    }
+    let entered = client.exchange(16, &[3, 0, 0, 0, 0]);
+    assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
+    ack(&client.exchange(37, &[]), 37, &[1]);
 }
 #[test]
 #[ignore = "pinned C# guild read-only panels and pagination; isolated native TCP/MySQL"]
@@ -302,6 +314,51 @@ fn source_guild_member_panels_pagination_and_privacy() {
     let _ = member.probe();
     panels(&mut owner, &store, &source["Online"]);
     let expected: Value = serde_json::from_str(initial["Globals"].as_str().unwrap()).unwrap();
-    assert_eq!(store.world_globals().unwrap()["Guilds"], expected["Guilds"]);
-    println!("GUILD_PANEL_NATIVE_PASS members=67 pages=2 privacy=true persistence=true");
+    assert!(store.world_globals().unwrap()["Guilds"] == expected["Guilds"]);
+    enter_ordinary(&mut owner);
+    enter_ordinary(&mut member);
+    let _ = other.probe();
+    let _ = guest.probe();
+    for client in [&mut owner, &mut member] {
+        let _ = client.probe();
+        let mut page = 0xa1b2c3d4u32.to_le_bytes().to_vec();
+        page.extend([0; 3]);
+        let requests = [
+            (74, vec![]),
+            (339, 1u32.to_le_bytes().to_vec()),
+            (140, page),
+            (67, vec![]),
+            (139, vec![]),
+            (141, vec![]),
+            (1447, vec![]),
+            (1448, vec![]),
+        ];
+        for (opcode, request) in requests {
+            let frames = query(client, &store, opcode, &request);
+            ack(&frames, opcode, &[0, 106, 0]);
+            assert_eq!(
+                frames
+                    .iter()
+                    .filter(|f| f[0] == 1 && op(f) == opcode)
+                    .count(),
+                1
+            );
+            assert!(
+                !frames
+                    .iter()
+                    .any(|f| f[0] == 0 && matches!(op(f), 70 | 127 | 1912 | 1914))
+            );
+        }
+    }
+    for client in [&mut other, &mut guest] {
+        let frames = client.probe();
+        assert!(
+            !frames
+                .iter()
+                .any(|f| f[0] == 0 && matches!(op(f), 70 | 127 | 1912 | 1914))
+        );
+    }
+    println!(
+        "GUILD_PANEL_NATIVE_PASS members=67 pages=2 privacy=true persistence=true sender_town=true guard_queries=16"
+    );
 }

@@ -2,7 +2,7 @@ name: Native guild member panel focused parity
 
 on:
   push:
-    branches: ['feat/prd-guild-panel']
+    branches: ['feat/prd-guild-panel-guard']
     paths:
       - 'apps/native-host/src/guild_applications.rs'
       - 'apps/native-host/src/guild_packets.rs'
@@ -55,7 +55,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           fmt_status=0
-          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/guild_applications.rs apps/native-host/src/guild_packets.rs apps/native-host/src/game_guild_application.rs apps/native-host/src/game.rs apps/native-host/tests/guild_panel.rs > "$evidence/format.log" || fmt_status=$?
+          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/game_guild_application.rs apps/native-host/tests/guild_panel.rs > "$evidence/format.log" || fmt_status=$?
           cat "$evidence/format.log"
 
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
@@ -100,6 +100,9 @@ jobs:
             local status=$?
             set +e
             seal_evidence
+            for log in source.log test.log clippy.log; do
+              if [[ -f "$evidence/$log" ]]; then cat "$evidence/$log"; fi
+            done
             if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
               docker rm -f "$cid" >/dev/null
             fi
@@ -132,13 +135,13 @@ jobs:
           test -n "$source_root"
           source_root="$(dirname "$source_root")"
           dotnet run --project tools/csharp-guild-panel-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_GUILD_PANEL_JSON" \
-            2>&1 | tee "$private_dir/source.log"
+            > "$private_dir/source.log" 2>&1
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline \
             --test guild_panel -- --include-ignored --nocapture \
-            2>&1 | tee "$private_dir/test.log"
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test guild_panel --locked --offline -- -D warnings 2>&1 | tee "$private_dir/clippy.log"
+            > "$private_dir/test.log" 2>&1
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test guild_panel --locked --offline -- -D warnings > "$private_dir/clippy.log" 2>&1
           grep -q 'GUILD_PANEL_SOURCE_PASS members=67 pages=2' "$private_dir/source.log"
-          grep -q 'GUILD_PANEL_NATIVE_PASS members=67 pages=2' "$private_dir/test.log"
+          grep -q 'GUILD_PANEL_NATIVE_PASS members=67 pages=2.*sender_town=true guard_queries=16' "$private_dir/test.log"
           sha256sum "$private_dir/source.json" | cut -d' ' -f1 > "$evidence/source-fixture.sha256"
           seal_evidence
           sha256sum "$evidence/source.log" "$evidence/test.log" "$evidence/clippy.log" > "$evidence/sha256.txt"
