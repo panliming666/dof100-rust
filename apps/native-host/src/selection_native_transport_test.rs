@@ -1481,7 +1481,10 @@ fn actual_csharp_warm_adventure_overview_tcp() {
                 .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
             let before = roster_status_transport_raw(&mut sql);
             let warm = current_store.account_snapshot(&owner).unwrap();
-            assert!(warm.globals == case["Globals"], "source/native warm world {label}");
+            assert!(
+                warm.globals == case["Globals"],
+                "source/native warm world {label}"
+            );
             let expected_rows: Vec<CharacterRecord> =
                 serde_json::from_value(case["Rows"].clone()).unwrap();
             assert_eq!(warm.characters.len(), expected_rows.len());
