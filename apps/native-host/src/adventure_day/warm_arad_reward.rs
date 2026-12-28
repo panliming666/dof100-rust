@@ -149,7 +149,10 @@ pub fn warm_arad_reward(
     // This command's source UpdateAdventureProgress sends a coin-only
     // N1337 before PublishAdventure refreshes the challenge/profile.
     // Ordinary C34 uses a different post-dispatch publication order.
-    if let Some(index) = packets.iter().position(|p| p.class == 0 && p.opcode == 1337) {
+    if let Some(index) = packets
+        .iter()
+        .position(|p| p.class == 0 && p.opcode == 1337)
+    {
         let progress = packets.remove(index);
         packets.insert(0, progress);
     }
