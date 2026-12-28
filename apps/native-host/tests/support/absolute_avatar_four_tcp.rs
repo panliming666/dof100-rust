@@ -1048,3 +1048,220 @@ fn native_avatar_move_current_owner() {
         "NATIVE_AVATAR_MOVE_OWN_PASS commits=2 denied=4 visual_cleared=true attributes_preserved=true relogins=1"
     );
 }
+
+fn dye_form(source: u16, target: u16) -> [u8; 4] {
+    let mut body = [0; 4];
+    body[..2].copy_from_slice(&source.to_le_bytes());
+    body[2..].copy_from_slice(&target.to_le_bytes());
+    body
+}
+fn dye_receipt(frames: &[Vec<u8>], target: u16, color: u16) -> bool {
+    let mut body = vec![1];
+    body.extend(target.to_le_bytes());
+    body.extend(4u32.to_le_bytes());
+    body.extend(color.to_le_bytes());
+    body.extend([0; 2]);
+    frames
+        .iter()
+        .any(|f| f.len() >= 16 && f[0] == 1 && opcode(f) == 490 && f[16..] == body)
+}
+fn dye_denied(frames: &[Vec<u8>]) -> bool {
+    frames
+        .iter()
+        .any(|f| f.len() >= 16 && f[0] == 1 && opcode(f) == 490 && f[16..] == [0, 17, 0])
+}
+fn dye_count(state: &serde_json::Value, slot: i32, item: u32) -> i64 {
+    state["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r[0] == slot && r[1] == item)
+        .map_or(0, |r| r[2].as_i64().unwrap())
+}
+// Source mode-zero own appearance starts the eight avatar parts after
+// its variable encoded name. Check actual head item and color row.
+fn own_dyed_head(frame: &[u8], avatar: u32, color: u16) -> bool {
+    if frame.len() < 16 || frame[0] != 0 || opcode(frame) != 2 {
+        return false;
+    }
+    let body = &frame[16..];
+    if body.len() < 157 || body[0] != 0 {
+        return false;
+    }
+    let name_len = u32::from_le_bytes(body[147..151].try_into().unwrap()) as usize;
+    let Some(at) = 157usize.checked_add(name_len) else {
+        return false;
+    };
+    let Some(row) = body.get(at..at.saturating_add(13)) else {
+        return false;
+    };
+    body.get(at - 1) == Some(&14)
+        && row[0] == 0
+        && row[1..5] == avatar.to_le_bytes()
+        && row[5..9] == 4u32.to_le_bytes()
+        && row[9..11] == color.to_le_bytes()
+}
+#[test]
+#[ignore = "ordinary isolated existing own dye and wear fixture; Actions only"]
+fn native_dye_current_owner() {
+    let database = std::env::var("CN100_DYE_FIXTURE_DATABASE").unwrap();
+    assert!(database.strip_prefix("dye_fixture_").is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+    }));
+    let username = std::env::var("CN100_DYE_FIXTURE_DB_USER").unwrap();
+    let password = std::env::var("CN100_DYE_FIXTURE_DB_PASSWORD").unwrap();
+    let port: u16 = std::env::var("CN100_DYE_FIXTURE_DB_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let config = NativeMysqlConfig::local(
+        (std::net::Ipv4Addr::LOCALHOST, port).into(),
+        &database,
+        &username,
+        password.clone(),
+    )
+    .unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
+    let now = 1_798_300_800_000u64;
+    let seconds = (now / 1000) as i64;
+    let owner = "dye_fixture_owner";
+    let registration = AuthService::new(store.clone(), Arc::new(PendingLogins::default()));
+    assert_eq!(
+        registration
+            .register(
+                &serde_json::to_vec(
+                    &json!({"account":owner,"password":synthetic_fixture::login_secret()})
+                )
+                .unwrap(),
+                seconds,
+            )
+            .unwrap()
+            .status,
+        200
+    );
+    let name = NativeEncodedRoleName::from_decoded(
+        VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap(),
+        "DyeA",
+    )
+    .unwrap();
+    let mut row = store
+        .create_character(owner, &name, 0, 0, 50, seconds)
+        .unwrap()
+        .unwrap();
+    let mut state = row.state().unwrap();
+    let dye = 490704669u32;
+    let eraser = 490704668u32;
+    let avatar = 39000u32;
+    let mut bag = state["inventory"].as_array().cloned().unwrap_or_default();
+    bag.retain(|r| r[0] != 65 && r[0] != 66);
+    bag.push(json!([65, dye, 2]));
+    bag.push(json!([66, eraser, 1]));
+    bag.sort_by_key(|r| r[0].as_i64().unwrap());
+    state["inventory"] = json!(bag);
+    state["avatar_inventory"] = json!([
+        [1, avatar, 3, 0, 1, 2],
+        [2, avatar, 1, seconds - 7 * 86400, 1, 2],
+        [3, avatar, 3, 0, 1, 2]
+    ]);
+    state["avatar_locks"] = json!({"3":false});
+    row.state_json = state.to_string();
+    let before = snapshot(&store, owner);
+    store
+        .save_native_character_no_cera_delta_stage(&before, &row)
+        .unwrap();
+    let account = snapshot(&store, owner).account;
+    let (host, mut stream, mut seq, _) = join(store.clone(), &account, "b00000000001", now);
+    let original = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    let original_state = original.characters[0].state().unwrap();
+    assert_eq!(dye_count(&original_state, 65, dye), 2);
+    assert_eq!(dye_count(&original_state, 66, eraser), 1);
+    // Wrong target, actual expired and actual locked instances each leave
+    // the source dye and complete authoritative record untouched.
+    for target in [2, 3, 9] {
+        request(&mut stream, &mut seq, 490, &dye_form(65, target));
+        assert!(dye_denied(&drain_to_idle(&mut stream)));
+        same("dye_invalid", &original, &snapshot(&store, owner));
+    }
+    request(&mut stream, &mut seq, 490, &dye_form(65, 1));
+    assert!(dye_receipt(&drain_to_idle(&mut stream), 1, 24));
+    let dyed = snapshot(&store, owner);
+    let dyed_state = dyed.characters[0].state().unwrap();
+    assert_eq!(
+        dyed_state["avatar_inventory"],
+        original_state["avatar_inventory"]
+    );
+    assert_eq!(
+        dyed_state["avatar_dyes"]["1"],
+        json!({"Item":avatar,"Period":3,"Started":0,"Color":24})
+    );
+    assert_eq!(dye_count(&dyed_state, 65, dye), 1);
+    assert_eq!(dye_count(&dyed_state, 66, eraser), 1);
+    assert_eq!(dyed.revision, original.revision + 1);
+    assert_eq!(dyed.globals, original.globals);
+    request(&mut stream, &mut seq, 490, &dye_form(65, 1));
+    assert!(dye_denied(&drain_to_idle(&mut stream)));
+    same("dye_replay", &dyed, &snapshot(&store, owner));
+    // Wear the original dyed instance and relog while still wearing it.
+    request(
+        &mut stream,
+        &mut seq,
+        19,
+        &avatar_move_form((1, 1, avatar), (3, 0, u32::MAX)),
+    );
+    let frames = drain_to_idle(&mut stream);
+    assert!(avatar_move_ack(&frames, true));
+    assert!(frames.iter().any(|f| own_dyed_head(f, avatar, 24)));
+    let worn = snapshot(&store, owner);
+    let worn_state = worn.characters[0].state().unwrap();
+    assert_eq!(
+        worn_state["avatar_dyes"]["65536"],
+        dyed_state["avatar_dyes"]["1"]
+    );
+    assert!(worn_state["avatar_dyes"].get("1").is_none());
+    assert_eq!(worn.revision, dyed.revision + 1);
+    assert_eq!(worn.globals, dyed.globals);
+    drop(stream);
+    host.stop();
+    let (host, mut stream, mut seq, entry) = join(store.clone(), &account, "b00000000002", now);
+    assert!(entry.iter().any(|f| own_dyed_head(f, avatar, 24)));
+    let reloaded = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    assert_eq!(
+        reloaded.characters[0].state().unwrap()["avatar_dyes"],
+        worn_state["avatar_dyes"]
+    );
+    request(
+        &mut stream,
+        &mut seq,
+        19,
+        &avatar_move_form((3, 0, avatar), (1, 1, u32::MAX)),
+    );
+    assert!(avatar_move_ack(&drain_to_idle(&mut stream), true));
+    let returned = snapshot(&store, owner);
+    let returned_state = returned.characters[0].state().unwrap();
+    assert_eq!(returned_state["avatar_dyes"], dyed_state["avatar_dyes"]);
+    assert_eq!(
+        returned_state["avatar_inventory"],
+        dyed_state["avatar_inventory"]
+    );
+    request(&mut stream, &mut seq, 490, &dye_form(66, 1));
+    assert!(dye_receipt(&drain_to_idle(&mut stream), 1, 0));
+    let erased = snapshot(&store, owner);
+    let erased_state = erased.characters[0].state().unwrap();
+    assert!(erased_state.get("avatar_dyes").is_none());
+    assert_eq!(
+        erased_state["avatar_inventory"],
+        original_state["avatar_inventory"]
+    );
+    assert_eq!(dye_count(&erased_state, 65, dye), 1);
+    assert_eq!(dye_count(&erased_state, 66, eraser), 0);
+    assert_eq!(erased.revision, returned.revision + 1);
+    assert_eq!(erased.globals, returned.globals);
+    request(&mut stream, &mut seq, 490, &dye_form(66, 1));
+    assert!(dye_denied(&drain_to_idle(&mut stream)));
+    same("dye_erase_replay", &erased, &snapshot(&store, owner));
+    drop(stream);
+    host.stop();
+    println!(
+        "NATIVE_DYE_OWN_PASS dyes=2 moves=2 denied=5 relogins=1 exact_consumption=true tint_preserved=true"
+    );
+}

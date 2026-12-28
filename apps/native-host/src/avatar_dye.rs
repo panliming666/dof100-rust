@@ -176,6 +176,20 @@ struct Plan {
     material: i64,
     color: u16,
 }
+// The lenient display reader may skip an invalid historical row. Never
+// consume material when the physical target is ambiguous, even if only one
+// of the duplicate rows happens to be renderable.
+fn unique_physical_target(state: &Value, target: i32) -> bool {
+    state
+        .get("avatar_inventory")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter()
+                .filter(|row| row.get(0).and_then(Value::as_i64) == Some(i64::from(target)))
+                .count()
+                == 1
+        })
+}
 fn plan(
     row: &CharacterRecord,
     source: u16,
@@ -198,7 +212,9 @@ fn plan(
     let original = bag[at];
     let avatars = crate::avatar_inventory::read_bag(&state);
     let target = i32::from(target);
-    if avatars.iter().filter(|a| a.slot == target).count() != 1 {
+    if !unique_physical_target(&state, target)
+        || avatars.iter().filter(|a| a.slot == target).count() != 1
+    {
         return Ok(None);
     }
     let Some(avatar) = avatars.iter().find(|a| a.slot == target && a.count == 1) else {
@@ -388,4 +404,42 @@ pub(crate) fn catalog_digest() -> (usize, String, Vec<u8>) {
         format!("{:X}", hash.finalize()),
         data.colors.to_vec(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn raw_target_must_be_unique_before_consumption() {
+        let original = json!({"avatar_inventory":[[1,39000,3,0,1,0],[2,39000,3,0,1,0]]});
+        assert!(unique_physical_target(&original, 1));
+        assert!(!unique_physical_target(&original, 3));
+        let mut duplicated = original.clone();
+        duplicated["avatar_inventory"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([1, 39000, 0, 0, 1, 0]));
+        assert_eq!(
+            crate::avatar_inventory::read_bag(&duplicated)
+                .iter()
+                .filter(|a| a.slot == 1)
+                .count(),
+            1
+        );
+        assert!(!unique_physical_target(&duplicated, 1));
+        duplicated["inventory"] = json!([[65, FIRST + 1, 1]]);
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic-owner".into(),
+            slot: 0,
+            name: "DyeA".into(),
+            level: 50,
+            job: 0,
+            favorite_slot: 0,
+            other: Default::default(),
+            state_json: duplicated.to_string(),
+        };
+        assert!(plan(&row, 65, 1, 1_798_300_800).unwrap().is_none());
+        assert_eq!(row.state().unwrap(), duplicated);
+    }
 }
