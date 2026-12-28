@@ -65,6 +65,9 @@ impl Client {
         self.try_frame().unwrap()
     }
     fn send(&mut self, opcode: u16, body: &[u8]) {
+        self.try_send(opcode, body).unwrap();
+    }
+    fn try_send(&mut self, opcode: u16, body: &[u8]) -> io::Result<()> {
         let mut packet = vec![1];
         packet.extend(opcode.to_le_bytes());
         packet.extend((13u32 + body.len() as u32).to_le_bytes());
@@ -264,8 +267,7 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
 }
 
 fn scope(frame: &[u8], opcode: u16) -> bool {
-    frame[0] == 1 && op(frame) == opcode
-        || frame[0] == 0 && matches!(op(frame), 1878 | 1879)
+    frame[0] == 1 && op(frame) == opcode || frame[0] == 0 && matches!(op(frame), 1878 | 1879)
 }
 
 fn peer_notice(frame: &[u8]) -> bool {
@@ -305,7 +307,12 @@ fn snapshot_world(snapshot: &Value) -> Value {
 }
 
 fn arad_state(world: &Value, owner: &str) -> Value {
-    serde_json::from_str(world["AdventureAccounts"][owner]["AradState"].as_str().unwrap()).unwrap()
+    serde_json::from_str(
+        world["AdventureAccounts"][owner]["AradState"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap()
 }
 
 fn check_heroes(frame: &[u8], region: u8) {
@@ -482,11 +489,18 @@ fn source_arad_dual_prefs() {
             }
             result
         } else {
-            (clients.get_mut(label).unwrap().exchange(opcode, &body), false)
+            (
+                clients.get_mut(label).unwrap().exchange(opcode, &body),
+                false,
+            )
         };
         let actual: Vec<_> = frames.into_iter().filter(|f| scope(f, opcode)).collect();
         let expected = step["Frames"].as_array().unwrap();
-        assert_eq!(actual.len(), expected.len(), "preference owner frame count {name}");
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "preference owner frame count {name}"
+        );
         for (frame, want) in actual.iter().zip(expected) {
             compare_frame(frame, want, name);
         }
@@ -498,10 +512,17 @@ fn source_arad_dual_prefs() {
                 all
             };
             let expected_peer = step["PeerFrames"].as_array().unwrap();
-            assert_eq!(actual_peer.len(), expected_peer.len(), "peer notice count {name}");
+            assert_eq!(
+                actual_peer.len(),
+                expected_peer.len(),
+                "peer notice count {name}"
+            );
             for (frame, want) in actual_peer.iter().zip(expected_peer) {
                 compare_frame(frame, want, name);
-                assert!(peer_notice(frame), "unexpected preference peer frame {name}");
+                assert!(
+                    peer_notice(frame),
+                    "unexpected preference peer frame {name}"
+                );
                 peer_notices += 1;
             }
         }
@@ -529,7 +550,10 @@ fn source_arad_dual_prefs() {
             "source preference revision {name}"
         );
         if source_delta == 0 {
-            assert!(before == after, "failed or repeated preference wrote {name}");
+            assert!(
+                before == after,
+                "failed or repeated preference wrote {name}"
+            );
         }
         if was_closed {
             assert!(step["Fault"] == true);

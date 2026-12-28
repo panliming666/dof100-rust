@@ -98,9 +98,11 @@ impl DualWarm {
             return Ok(());
         }
         for proof in [&self.own, &self.peer] {
-            let Some(physical) = snapshot.characters.iter().find(|r| {
-                r.id == proof.binding.character && r.account_id == proof.binding.account
-            }) else {
+            let Some(physical) = snapshot
+                .characters
+                .iter()
+                .find(|r| r.id == proof.binding.character && r.account_id == proof.binding.account)
+            else {
                 return Ok(());
             };
             let Ok(runtime) = crate::selection_switch::source_selected_runtime(snapshot, physical)
@@ -249,8 +251,7 @@ pub(super) fn overview(
         .ok()
         .flatten());
     }
-    Ok(dual_plan(session, services, snapshot, row, cache, now, live)?
-        .map(|(_, packets)| packets))
+    Ok(dual_plan(session, services, snapshot, row, cache, now, live)?.map(|(_, packets)| packets))
 }
 
 pub(super) fn edit(
@@ -271,8 +272,7 @@ pub(super) fn edit(
     {
         return rejected(writer);
     }
-    let (Some(row), Ok(Some(cache))) =
-        (session.selected.as_ref(), session.endpoint.adventure())
+    let (Some(row), Ok(Some(cache))) = (session.selected.as_ref(), session.endpoint.adventure())
     else {
         return rejected(writer);
     };
@@ -283,8 +283,7 @@ pub(super) fn edit(
     let dual = if live.iter().all(|(_, peer)| *peer == session.peer) {
         None
     } else {
-        let Some((dual, _)) =
-            dual_plan(session, services, &snapshot, row, &cache, now, live)?
+        let Some((dual, _)) = dual_plan(session, services, &snapshot, row, &cache, now, live)?
         else {
             return rejected(writer);
         };

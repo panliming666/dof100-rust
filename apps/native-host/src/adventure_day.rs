@@ -320,7 +320,8 @@ pub(crate) fn warm_shared_preference_safe(
     let mut state = AradAccountState::read_native(data["AradState"].as_str())?;
     match opcode {
         1795 => {
-            let Some(points) = arad_skill_points(body, state.skills, i32::from(cache.progress.level))
+            let Some(points) =
+                arad_skill_points(body, state.skills, i32::from(cache.progress.level))
             else {
                 return Ok(false);
             };
