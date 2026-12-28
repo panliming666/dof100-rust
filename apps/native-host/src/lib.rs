@@ -114,6 +114,7 @@ pub mod room_session;
 pub mod room_transition;
 pub mod roster;
 pub(crate) mod roster_image;
+mod rune_moves;
 pub mod selection_accepted;
 pub mod selection_allowance;
 pub mod selection_fragments;
