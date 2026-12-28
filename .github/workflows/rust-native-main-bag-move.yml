@@ -1,7 +1,7 @@
 name: Native main bag move source parity
 on:
   push:
-    branches: ['feat/prd-inventory-weapon-catalog', 'feat/prd-inventory-accessory-catalog', 'feat/prd-inventory-armor-catalog', 'feat/prd-inventory-gear-wear', 'feat/prd-inventory-gear-bag-move', 'feat/prd-inventory-material-catalog', 'feat/prd-inventory-capped-stack', 'feat/prd-m2-main-bag-move', 'feat/prd-m2-main-bag-fixed-token', 'feat/prd-m2-main-bag-fixed-token-d9', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-main-recovery', 'feat/prd-inventory-weapon-catalog', 'feat/prd-inventory-accessory-catalog', 'feat/prd-inventory-armor-catalog', 'feat/prd-inventory-gear-wear', 'feat/prd-inventory-gear-bag-move', 'feat/prd-inventory-material-catalog', 'feat/prd-inventory-capped-stack', 'feat/prd-m2-main-bag-move', 'feat/prd-m2-main-bag-fixed-token', 'feat/prd-m2-main-bag-fixed-token-d9', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-main-bag-move-oracle/**'
@@ -44,23 +44,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p artifacts/main-bag-move
           test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
-          git rev-parse HEAD > artifacts/main-bag-move/rust-sha.txt
-          git -C .csharp-reference rev-parse HEAD > artifacts/main-bag-move/source-sha.txt
           export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
           password="$(openssl rand -hex 24)"
           export RUST_MAIN_BAG_MOVE_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
           export RUST_MAIN_BAG_MOVE_TEST_ACCOUNT="bagmove_$(openssl rand -hex 4)"
           export RUST_MAIN_BAG_MOVE_LOGIN_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_MAIN_BAG_MOVE_TEST_MAC="$(openssl rand -hex 6)"
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"
           echo "::add-mask::$password"
           echo "::add-mask::$RUST_MAIN_BAG_MOVE_SQL_USER"
           echo "::add-mask::$RUST_MAIN_BAG_MOVE_TEST_ACCOUNT"
           echo "::add-mask::$RUST_MAIN_BAG_MOVE_LOGIN_PASSWORD"
+          echo "::add-mask::$RUST_MAIN_BAG_MOVE_TEST_MAC"
           # The GitHub console mask does not redact tee artifacts. Scrub
           # these temporary credentials before writing any diagnostic log.
-          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_MAIN_BAG_MOVE_SQL_USER/[redacted]/g" -e "s/$RUST_MAIN_BAG_MOVE_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_MAIN_BAG_MOVE_LOGIN_PASSWORD/[redacted]/g"; }
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_MAIN_BAG_MOVE_SQL_USER/[redacted]/g" -e "s/$RUST_MAIN_BAG_MOVE_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_MAIN_BAG_MOVE_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_MAIN_BAG_MOVE_TEST_MAC/[redacted]/g"; }
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-main-bag-XXXXXX")"
           label="native-main-bag-move-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
@@ -80,16 +79,14 @@ jobs:
           export RUST_MAIN_BAG_MOVE_TEST_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_MAIN_BAG_MOVE_SOURCE_JSON="$fixture_dir/source.json"
-          dotnet run --project tools/csharp-main-bag-move-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAIN_BAG_MOVE_SOURCE_JSON" 2>&1 | redact | tee artifacts/main-bag-move/source.log
-          grep -q 'CSHARP_ORDINARY_ARMOR_CATALOG_PASS templates=1487' artifacts/main-bag-move/source.log
-          grep -q 'CSHARP_ORDINARY_ACCESSORY_CATALOG_PASS templates=195' artifacts/main-bag-move/source.log
-          grep -q 'CSHARP_ORDINARY_WEAPON_CATALOG_PASS templates=1152 job_masks=7 jobs=16 branches=2' artifacts/main-bag-move/source.log
-          grep -q 'CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases=116' artifacts/main-bag-move/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_moves actual_csharp_main_bag_moves_through_tcp -- --ignored --exact --nocapture 2>&1 | redact | tee artifacts/main-bag-move/rust.log
-          grep -q 'NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS' artifacts/main-bag-move/rust.log
-          grep -q 'test result: ok. 1 passed' artifacts/main-bag-move/rust.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: native-main-bag-move-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/main-bag-move
+          dotnet run --project tools/csharp-main-bag-move-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAIN_BAG_MOVE_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^MAIN_BAG_MOVE_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          grep -q 'CSHARP_ORDINARY_ARMOR_CATALOG_PASS templates=1487' "$fixture_dir/source.log"
+          grep -q 'CSHARP_ORDINARY_ACCESSORY_CATALOG_PASS templates=195' "$fixture_dir/source.log"
+          grep -q 'CSHARP_ORDINARY_WEAPON_CATALOG_PASS templates=1152 job_masks=7 jobs=16 branches=2' "$fixture_dir/source.log"
+          grep -q 'CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases=129' "$fixture_dir/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_moves actual_csharp_main_bag_moves_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^MAIN_BAG_MOVE_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
+          grep -q 'NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS' "$fixture_dir/rust.log"
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
+          echo 'CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases=129'
+          grep -E '^NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS frames=[0-9]+ reselect=[0-9]+$' "$fixture_dir/rust.log"
+          echo 'test result: ok. 1 passed'

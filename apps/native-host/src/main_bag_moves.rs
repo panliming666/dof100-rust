@@ -12,9 +12,15 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 const PROTOTYPE: i64 = 10302653;
+// Exactly the source's ordinary tutorial/Elvengard restoration stacks.
+// A bag move does not consume a potion, apply effects or redirect ownership.
+fn ordinary_recovery(item: i64) -> bool {
+    matches!(item, 8474 | 1107 | 1113)
+}
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
+        _ if ordinary_recovery(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
@@ -496,9 +502,23 @@ fn plan(
     // metadata. Do not infer how an old custom instance or opaque slot map
     // should be transferred. Existing fully verified explicit families retain
     // their previous independent behavior.
+    let recovery = ordinary_recovery(a.1) || ordinary_recovery(b.1);
+    if recovery
+        && [a, b].iter().any(|stack| {
+            stack.1 > 0
+                && (!ordinary_recovery(stack.1)
+                    || crate::period_inventory::classify(stack.1) != 0
+                    || stack.2 <= 0
+                    || stack.2 > stack_cap(stack.1)
+                    || !allowed_bag(&state, stack.1, stack.0))
+        })
+    {
+        return Ok(Plan::Reject(false));
+    }
     let newly_cataloged = |item| {
-        crate::plain_material_catalog::lookup(item).is_some()
-            && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+        ordinary_recovery(item)
+            || (crate::plain_material_catalog::lookup(item).is_some()
+                && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156))
     };
     let clean_slot = |stack: ItemStack| {
         if stack.1 > 0 {
