@@ -148,7 +148,6 @@ fn exchange_tints(
 }
 struct Plan {
     row: CharacterRecord,
-    moved: u32,
     destination: u16,
     worn_actor: Option<u8>,
     changed: Vec<u16>,
@@ -390,7 +389,6 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     next.state_json = state.to_string();
     Ok(Some(Plan {
         row: next,
-        moved: moved as u32,
         destination,
         worn_actor,
         changed,
@@ -459,7 +457,7 @@ pub(crate) fn execute(
     };
     let mut ack = vec![1, r.first_list];
     ack.extend(r.first.to_le_bytes());
-    ack.extend(plan.moved.to_le_bytes());
+    ack.extend(r.count.to_le_bytes());
     ack.push(r.second_list);
     ack.extend(plan.destination.to_le_bytes());
     let mut packets = vec![packet(1, 19, ack)];
