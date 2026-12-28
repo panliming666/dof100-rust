@@ -1,0 +1,117 @@
+name: Gate32 190-194 source catalog focused
+
+on:
+  push:
+    branches: ['feat/prd-gate32-190-194']
+    paths:
+      - 'tools/csharp-auth-oracle/Gate32CatalogOracle.cs'
+      - 'tools/csharp-auth-oracle/Program.cs'
+      - 'tools/csharp-auth-oracle/FocusedOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryThreeCardNetworkOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryCatalogOracle.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryThreeCombatOracle.cs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/town_movement.rs'
+      - 'apps/native-host/src/ordinary_catalog.rs'
+      - 'apps/native-host/src/ordinary3_entry.rs'
+      - 'apps/native-host/src/ordinary3_combat.rs'
+      - 'apps/native-host/src/ordinary3_pickup.rs'
+      - 'apps/native-host/src/ordinary3_session.rs'
+      - 'apps/native-host/src/quests/auto_13050.rs'
+      - 'apps/native-host/src/ordinary3_settlement.rs'
+      - 'apps/native-host/src/ordinary3_settlement_session.rs'
+      - 'apps/native-host/tests/gate19_power.rs'
+      - 'apps/native-host/tests/ordinary3_combat.rs'
+      - 'apps/native-host/tests/ordinary3_card_dispatch_transaction.rs'
+      - 'apps/native-host/resources/native-entry/ordinary190-source-catalog.json'
+      - 'apps/native-host/resources/native-entry/ordinary191-source-catalog.json'
+      - 'apps/native-host/resources/native-entry/ordinary192-source-catalog.json'
+      - 'apps/native-host/resources/native-entry/ordinary193-source-catalog.json'
+      - 'apps/native-host/resources/native-entry/ordinary194-source-catalog.json'
+      - '.github/workflows/rust-native-gate32-190-194.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: gate32-190-194-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  gate19-source-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Export only original Gate32 map and admission observations
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/gate32-190-194
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --gate32-catalog "$GITHUB_WORKSPACE/artifacts/gate32-190-194/catalog.json" 2>&1 | tee artifacts/gate32-190-194/source.log
+          grep -F 'CSHARP_GATE32_CATALOG_PASS maps=5 admission-checks=45 auto-entry-checks=25 original-source=true read-only=true' artifacts/gate32-190-194/source.log
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          data = json.loads(Path('artifacts/gate32-190-194/catalog.json').read_bytes())
+          assert data['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert data['Schema'] == 1
+          assert (data['Town'], data['Area']) == (22, 2)
+          assert [m['Dungeon'] for m in data['Maps']] == [190, 191, 192, 193, 194]
+          for m in data['Maps']:
+              assert m['Gate']['Id'] == m['Door']['Gate'] == 32
+              assert m['Gate']['Finished'] == 3779
+              assert [c['Denial'] for c in m['Checks'][:4]] == ['character','gate','level','area-quest']
+              assert all(c['Denial'] is None for c in m['Checks'][4:])
+              assert m['Rooms'] and len(m['Checks']) == 9
+          assert len(data['AutoEntry'])==25
+          for dungeon, power, level, actors, rooms in ((190,15,88,106,16),(191,14,88,110,14),(192,12,88,88,12),(193,11,89,105,13),(194,11,89,130,15)):
+              d=json.loads(Path(f'artifacts/gate32-190-194/ordinary{dungeon}-source-catalog.json').read_bytes())
+              assert d['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              assert (d['Dungeon'],d['Level'],d['OriginTown'],d['OriginArea']) == (dungeon,level,22,2)
+              assert d['Door']['Gate']==32 and d['Door']['FixedDifficulty']==-1
+              assert [row['Difficulty'] for row in d['DifficultyBodies']]==list(range(5))
+              assert len(d['Rooms'])==rooms and sum(len(m['Actors']) for m in d['Maps'])==actors
+              assert all(a['Level']==level and a['Kind'] in (0,3) and a['Special']==0 and not a['Friend'] for m in d['Maps'] for a in m['Actors'])
+              assert sum(a['Boss'] for m in d['Maps'] for a in m['Actors'])==1
+              assert d['EntryRule'] is None
+              assert sum(row['Count'] for row in d['PowerObjects'])==power
+              assert d['PowerReward']=={'Item':10099829,'Weight':2600}
+              assert {3330,3331,10099829} <= {item['Item'] for item in d['Items']}
+              stones=d['StoryStones']
+              assert [r['Difficulty'] for r in stones]==list(range(5))
+              assert len({(r['Map'],r['Actor'],r['Monster']) for r in stones})==1
+              for diff,row in enumerate(stones):
+                  assert row['Rows']==[
+                      {'Item':3330,'Count':[1,2,3,4,4][diff],'Rate':[300000,300000,300000,600000,600000][diff]},
+                      {'Item':3331,'Count':[1,2,3,4,2][diff],'Rate':[50000,150000,200000,250000,250000][diff]}]
+              tapes=json.loads(Path(f'artifacts/gate32-190-194/ordinary{dungeon}-loot-tapes.json').read_bytes())
+              assert len(tapes['Cases'])==actors*15
+          PY
+          sha256sum artifacts/gate32-190-194/catalog.json artifacts/gate32-190-194/ordinary*-source-catalog.json > artifacts/gate32-190-194/catalog.sha256
+          printf '%s\n' "$SOURCE_COMMIT" > artifacts/gate32-190-194/source-commit.txt
+          printf '%s\n' "$RUST_COMMIT" > artifacts/gate32-190-194/rust-commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gate32-190-194-source-${{ github.sha }}
+          path: artifacts/gate32-190-194/
+          if-no-files-found: error
