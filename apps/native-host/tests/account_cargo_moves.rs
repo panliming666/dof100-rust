@@ -86,9 +86,26 @@ fn normalized(mut row: CharacterRecord) -> CharacterRecord {
     row
 }
 fn compare(got: &[u8], exp: &[u8], name: &Value) {
-    assert_eq!(&got[..7], &exp[..7], "frame key/length {name}");
-    assert_eq!(&got[13..], &exp[13..], "frame body {name}");
-    assert_eq!(dof100_wire::checksum(&got[11..]).to_le_bytes(), got[7..11]);
+    fn category(b: &[u8]) -> &'static str {
+        match (b[0], u16::from_le_bytes([b[1], b[2]]), b.get(16).copied()) {
+            (1, 19, Some(1)) => "move-success",
+            (1, 19, Some(0)) => "move-reject",
+            (0, 13, Some(0)) => "bag-view",
+            (0, 13, Some(12)) => "shared-view",
+            _ => "other",
+        }
+    }
+    if got[..7] != exp[..7] || got[13..] != exp[13..] {
+        println!(
+            "ACCOUNT_MOVE_FRAME expected={} observed={}",
+            category(exp),
+            category(got)
+        );
+        println!("ACCOUNT_MOVE_LENGTH_EQUAL {}", got.len() == exp.len());
+    }
+    assert!(got[..7] == exp[..7], "frame key/length {name}");
+    assert!(got[13..] == exp[13..], "frame body {name}");
+    assert!(dof100_wire::checksum(&got[11..]).to_le_bytes() == got[7..11]);
 }
 
 #[test]
@@ -289,12 +306,21 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         if case["Fault"].as_bool().unwrap() {
             sql.query_drop("CREATE TRIGGER account_move_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='account move rollback fixture'").unwrap();
         }
+        println!("ACCOUNT_MOVE_PHASE command");
         client(&mut stream, 19, &decode(&case["Body"]));
         for exp in case["Frames"].as_array().unwrap() {
-            let got = frame(&mut stream).unwrap();
+            println!("ACCOUNT_MOVE_PHASE frame");
+            let got = match frame(&mut stream) {
+                Ok(got) => got,
+                Err(e) => {
+                    println!("ACCOUNT_MOVE_READ_FAILURE {:?}", e.kind());
+                    panic!("response frame read");
+                }
+            };
             compare(&got, &decode(exp), &case["Name"]);
             compared += 1;
         }
+        println!("ACCOUNT_MOVE_PHASE extra-frame");
         stream
             .set_read_timeout(Some(Duration::from_millis(300)))
             .unwrap();
@@ -313,6 +339,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         if case["Fault"].as_bool().unwrap() {
             sql.query_drop("DROP TRIGGER account_move_fault").unwrap();
         }
+        println!("ACCOUNT_MOVE_PHASE world");
         assert_eq!(
             store.world_revision().unwrap() - world_before,
             case["After"]["Revision"].as_i64().unwrap()
@@ -320,6 +347,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             "world delta {}",
             case["Name"]
         );
+        println!("ACCOUNT_MOVE_PHASE cargo");
         let after_world = world(&mut sql);
         for owner in [test_account.as_str(), other_account.as_str()] {
             assert_eq!(
@@ -353,6 +381,23 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             let expected: CharacterRecord =
                 serde_json::from_value(case["After"][key].clone()).unwrap();
             let actual = role(&mut sql, expected.id);
+            println!("ACCOUNT_MOVE_PHASE role");
+            let a = actual.state().unwrap();
+            let e = expected.state().unwrap();
+            for field in [
+                "inventory",
+                "personal_cargo_items",
+                "durability",
+                "unsealed",
+                "equipment_craft",
+                "change_ability",
+                "adventure_item_expiry",
+                "inventory_locks",
+            ] {
+                if a[field] != e[field] {
+                    println!("ACCOUNT_MOVE_FIELD {field}");
+                }
+            }
             assert_eq!(
                 normalized(actual),
                 normalized(expected),
@@ -378,8 +423,8 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert_eq!(compared, 116);
-    assert_eq!(selected_frames, 7);
+    assert_eq!(compared, 146);
+    assert_eq!(selected_frames, 14);
     println!(
         "NATIVE_ACCOUNT_CARGO_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}"
     );
