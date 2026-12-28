@@ -8,6 +8,7 @@ pub mod adventure_account;
 pub mod adventure_day;
 mod adventure_name;
 pub mod adventure_session;
+mod weekly_display;
 pub mod amplify;
 pub mod arad_catalog;
 pub mod arad_packets;
