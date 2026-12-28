@@ -1,6 +1,7 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
 pub mod account_cargo;
 pub mod account_cargo_moves;
+pub mod activity_control;
 pub mod activity_routes;
 pub mod adventure;
 pub mod adventure_account;

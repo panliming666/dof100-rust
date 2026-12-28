@@ -1,0 +1,76 @@
+name: Native activity configuration focused parity
+
+on:
+  push:
+    branches: ['feat/prd-social-events-ops']
+    paths:
+      - 'apps/native-host/src/activity_control.rs'
+      - 'apps/native-host/src/journey_schedule.rs'
+      - 'apps/native-host/tests/activity_control.rs'
+      - 'tools/csharp-activity-control-oracle/**'
+      - '.github/workflows/rust-native-activity-control.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-activity-control-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+
+jobs:
+  activity-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: ${{ env.SOURCE_COMMIT }}
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Generate exact local activity configuration evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/activity-control
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/activity-control/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/activity-control/source-commit.txt
+          source_root="$(find "$GITHUB_WORKSPACE/.csharp-reference/100CN" -type f -name FreshRoot.csproj -print -quit)"
+          test -n "$source_root"
+          source_root="$(dirname "$source_root")"
+          dotnet run --project tools/csharp-activity-control-oracle/Oracle.csproj \
+            -p:CSharpSourceRoot="$source_root" -- "$GITHUB_WORKSPACE/artifacts/activity-control/source.json" \
+            2>&1 | tee artifacts/activity-control/source.log
+      - name: Run activity configuration tests only
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          export CSHARP_ACTIVITY_CONTROL_JSON="$GITHUB_WORKSPACE/artifacts/activity-control/source.json"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline \
+            --test activity_control -- --include-ignored --nocapture \
+            2>&1 | tee artifacts/activity-control/test.log
+          grep -q ACTIVITY_CONTROL_SOURCE_PASS artifacts/activity-control/source.log
+          grep -q ACTIVITY_CONTROL_CSHARP_PARITY_PASS artifacts/activity-control/test.log
+          sha256sum artifacts/activity-control/source.json artifacts/activity-control/test.log > artifacts/activity-control/sha256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: activity-control-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/activity-control/
+          if-no-files-found: error
