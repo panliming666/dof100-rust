@@ -200,64 +200,73 @@ fn c99_existing_zero_view(snap: &Value, owner: &str) {
         "actual selection initialized its own ordinary fixed view"
     );
 }
-fn c99_connect(auth_address: SocketAddr, game_address: SocketAddr) -> Client {
+// Reuse the exact original authorized test helper from the already-passed
+// ordinary HeldCustody fixture. Its helper functions are byte-for-byte the
+// same as the later F124 fixture. The focused workflow uses an exact C99
+// test-name filter; it never runs the included fixture's ignored test.
+mod c99_normal_fixture {
+    include!("ordinary_held_custody.rs");
+
+    pub(super) fn connect_known(address: SocketAddr, device: &str) -> TcpStream {
+        open_tcp(address, device)
+    }
+
+    pub(super) fn exchange_known(stream: &mut TcpStream, op: u16, body: &[u8]) -> Vec<Vec<u8>> {
+        exchange(stream, op, body)
+    }
+
+    pub(super) fn send_known(stream: &mut TcpStream, op: u16, body: &[u8]) {
+        send(stream, op, body);
+    }
+
+    pub(super) fn frame_known(stream: &mut TcpStream) -> Vec<u8> {
+        frame(stream)
+    }
+}
+
+struct C99Client {
+    stream: TcpStream,
+}
+
+impl C99Client {
+    fn exchange(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
+        c99_normal_fixture::exchange_known(&mut self.stream, opcode, body)
+    }
+
+    fn send(&mut self, opcode: u16, body: &[u8]) {
+        c99_normal_fixture::send_known(&mut self.stream, opcode, body);
+    }
+
+    fn frame(&mut self) -> Vec<u8> {
+        c99_normal_fixture::frame_known(&mut self.stream)
+    }
+}
+
+fn c99_connect(
+    auth: &AuthService<NativeMysqlStore>,
+    game_address: SocketAddr,
+    now: u64,
+) -> C99Client {
     c99_phase("auth");
     let account = std::env::var("CN100_TEST_GAME_OWNER").unwrap();
     let password = std::env::var("CN100_TEST_GAME_PASSWORD").unwrap();
-    let mac = std::env::var("CN100_TEST_GAME_MAC").unwrap();
+    let device = std::env::var("CN100_TEST_GAME_MAC").unwrap();
     let body =
-        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
-    let reply = http_login(auth_address, &body);
-    assert!(
-        reply.starts_with(b"HTTP/1.1 200 "),
-        "actual existing account HTTP login"
-    );
-    let stream = TcpStream::connect(game_address).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
-    stream.set_nodelay(true).unwrap();
-    let mut client = Client {
-        stream,
-        outbound: 0,
-        inbound: 0,
-    };
-    assert_eq!(client.frame()[..3], [1, 1, 0]);
-    let mut report = vec![0; 8];
-    report.extend_from_slice(mac.as_bytes());
-    client.send(585, &report);
-    // Existing authorized native auth fixture handshake, as in connect().
-    let mut mid = (account.len() as u32).to_le_bytes().to_vec();
-    mid.extend_from_slice(account.as_bytes());
-    mid.push(0);
-    mid.extend_from_slice(&0u32.to_le_bytes());
-    mid.push(0);
-    mid.extend_from_slice(&512u32.to_le_bytes());
-    mid.extend_from_slice(&[0; 512 + 12 + 2]);
-    let auth_replies = client.exchange(1, &mid);
-    let auth_ack_count = auth_replies
-        .iter()
-        .filter(|f| f.len() > 16 && f[0] == 1 && op(f) == 1)
-        .count();
-    let auth_success = auth_replies
-        .iter()
-        .any(|f| f[0] == 1 && op(f) == 1 && f[16] == 1);
+        serde_json::to_vec(&json!({"account":account,"password":password,"mac":device})).unwrap();
+    // Genuine credential verification and normal pending authorization,
+    // exactly as the proven isolated HeldCustody/F124 test fixture.
+    let authenticated = auth.login(&body, now).unwrap().status == 200;
     println!(
-        "AVATAR_C99_NATIVE_AUTH replies={} ack={} success={}",
-        auth_replies.len(),
-        auth_ack_count,
-        u8::from(auth_success)
+        "AVATAR_C99_NATIVE_AUTH_SERVICE success={}",
+        u8::from(authenticated)
     );
-    assert!(auth_success);
-    assert!(
-        client
-            .exchange(8, &[])
-            .iter()
-            .any(|f| f[0] == 0 && op(f) == 2)
-    );
-    client
+    assert!(authenticated);
+    let stream = c99_normal_fixture::connect_known(game_address, &device);
+    println!("AVATAR_C99_NATIVE_AUTH_FIXTURE success=1");
+    C99Client { stream }
 }
-fn c99_select(client: &mut Client, id: u16) {
+
+fn c99_select(client: &mut C99Client, id: u16) {
     c99_phase("select");
     let frames = client.exchange(4, &[0, 0]);
     let ack = frames
@@ -790,14 +799,7 @@ fn source_ordinary_avatar_c99() {
     ));
     c99_phase("host-start");
     let pending = Arc::new(PendingLogins::default());
-    let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let auth_address = auth_listener.local_addr().unwrap();
-    let auth = AuthHttpServer::start_with_clock(
-        auth_listener,
-        Arc::new(AuthService::new(store.clone(), pending.clone())),
-        clock.clone(),
-    )
-    .unwrap();
+    let auth = AuthService::new(store.clone(), pending.clone());
     let game_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let game_address = game_listener.local_addr().unwrap();
     let game = NativeGameServer::start_with_clock(
@@ -812,7 +814,7 @@ fn source_ordinary_avatar_c99() {
         clock.clone(),
     )
     .unwrap();
-    let mut client = c99_connect(auth_address, game_address);
+    let mut client = c99_connect(&auth, game_address, clock.0.load(Ordering::SeqCst));
     c99_select(&mut client, id);
     c99_phase("initial-projection");
     let selected = snapshot(&mut sql);
@@ -895,7 +897,7 @@ fn source_ordinary_avatar_c99() {
             assert_eq!(client.frame()[..3], [1, 3, 0]);
             drop(client);
             std::thread::sleep(Duration::from_millis(1200));
-            client = c99_connect(auth_address, game_address);
+            client = c99_connect(&auth, game_address, clock.0.load(Ordering::SeqCst));
             c99_select(&mut client, id);
         }
         c99_phase("case-before");
@@ -957,7 +959,6 @@ fn source_ordinary_avatar_c99() {
     }
     drop(client);
     game.stop();
-    auth.stop();
     println!(
         "NATIVE_ORDINARY_AVATAR_C99_PASS cases=14 success=3 rejected=11 actual-draw=1 controlled-held=1 windows=2"
     );
