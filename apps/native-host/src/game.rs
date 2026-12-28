@@ -5458,8 +5458,38 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .filter(|cache| cache.owner == row.id)
                             && cache.day == crate::journey::service_day(at).map_err(db)?
                         {
+                            let (hero_globals, hero_packets) =
+                                crate::career_change::refresh_arad_heroes(&saved.snapshot, at)
+                                    .map_err(db)?;
+                            let physical = saved
+                                .snapshot
+                                .characters
+                                .iter()
+                                .find(|physical| physical.id == row.id)
+                                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                            let hero_saved = services
+                                .store
+                                .save_ordinary3_adventure(
+                                    &saved.snapshot,
+                                    physical,
+                                    &hero_globals,
+                                )
+                                .map_err(db)?;
+                            session.owner_snapshot = Some(hero_saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&hero_saved.snapshot);
+                            for p in hero_packets {
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: p.class,
+                                        opcode: p.opcode,
+                                    },
+                                    &p.body,
+                                    p.compressed,
+                                )?;
+                            }
+                            let row = session.selected.as_ref().expect("saved career owner");
                             let post = crate::career_change::after_career_command(
-                                &saved.snapshot,
+                                &hero_saved.snapshot,
                                 row,
                                 &crate::adventure_session::AdventureCommandContext {
                                     before: &before,
@@ -5470,7 +5500,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 },
                             )
                             .map_err(db)?;
-                            let physical = saved
+                            let physical = hero_saved
                                 .snapshot
                                 .characters
                                 .iter()
@@ -5478,7 +5508,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
                             let synced = services
                                 .store
-                                .save_ordinary3_adventure(&saved.snapshot, physical, &post.globals)
+                                .save_ordinary3_adventure(
+                                    &hero_saved.snapshot,
+                                    physical,
+                                    &post.globals,
+                                )
                                 .map_err(db)?;
                             session.owner_snapshot = Some(synced.snapshot.clone());
                             session.adopt_roster_snapshot(&synced.snapshot);

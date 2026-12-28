@@ -346,9 +346,54 @@ pub(crate) fn success_packets(
         crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
         now,
     )?;
-    packets.push(packet(0, 561, progress.active561()?));
+    let active = progress.active561()?;
+    let empty = active == [0; 4];
+    packets.push(packet(0, 561, active));
+    if empty {
+        packets.push(EntryPacket {
+            class: 0,
+            opcode: 342,
+            body: quests.completed342_body(&runtime)?,
+            compressed: true,
+        });
+    }
     Ok(packets)
 }
+
+/// The source HeroChanged hook re-evaluates the account's owned Arad roster
+/// after the real character save. Return the two publications from this
+/// candidate; the caller commits it before sending either packet.
+pub(crate) fn refresh_arad_heroes(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    now: i64,
+) -> Result<(Value, Vec<EntryPacket>), StoreError> {
+    let mut next = snapshot.clone();
+    next.globals = crate::adventure_day::arad_globals(snapshot, now, None)?;
+    let data = crate::adventure_account::normalized_account(
+        next.globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(&next.account.id)),
+        now,
+    )?;
+    let state = crate::arad_state::AradAccountState::read_native(data["AradState"].as_str())?;
+    let progress = crate::adventure_session::AdventureProgress::read(&next, now)?;
+    let view = crate::arad_packets::AradOverview {
+        state: &state,
+        characters: &next.characters,
+        team_level: i32::from(progress.level),
+        team_coins: progress.coins,
+        today: crate::journey::service_day(now)?,
+        // The native host's ordinary owner overview currently uses region 0.
+        region: 0,
+    };
+    let catalog = crate::arad_catalog::AradCatalog::pinned()?;
+    let packets = vec![
+        packet(0, 1880, view.members(catalog, true, false)?),
+        packet(0, 1879, view.presets()?),
+    ];
+    Ok((next.globals, packets))
+}
+
 /// Source role-change dispatch refreshes the owned adventure profile even
 /// when ordinary EXP and level do not change.
 pub(crate) fn after_career_command(
