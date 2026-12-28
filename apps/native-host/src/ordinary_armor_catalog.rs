@@ -1,4 +1,4 @@
-//! Pinned, source-confirmed ordinary free-binding armor metadata. These rows
+//! Pinned, source-confirmed ordinary free-binding armor and accessory metadata. These rows
 //! authorize no inventory grant: the existing owner, slot, lock, deadline,
 //! and original-instance transaction remain mandatory at each call.
 use std::{collections::BTreeMap, io::Read, sync::OnceLock};
@@ -8,7 +8,8 @@ pub(crate) struct ArmorRule {
     pub(crate) actor: u16,
 }
 const SOURCE: &str = "source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
-const COUNT: usize = 1487;
+const ARMOR_COUNT: usize = 1487;
+const ACCESSORY_COUNT: usize = 195;
 pub(crate) fn by_actor(actor: u16) -> Option<i32> {
     match actor {
         15 => Some(12),
@@ -16,18 +17,25 @@ pub(crate) fn by_actor(actor: u16) -> Option<i32> {
         18 => Some(14),
         16 => Some(15),
         17 => Some(16),
+        19 => Some(21),
+        20 => Some(22),
+        21 => Some(23),
         _ => None,
     }
 }
 fn actor(internal: i32) -> Option<u16> {
-    [14, 15, 16, 17, 18]
+    [14, 15, 16, 17, 18, 19, 20, 21]
         .into_iter()
         .find(|&slot| by_actor(slot) == Some(internal))
 }
-fn load() -> Option<BTreeMap<i64, ArmorRule>> {
-    let data = include_bytes!("../resources/native-entry/ordinary-armor-move-catalog.tsv.gz");
+fn load_group(accessories: bool) -> Option<BTreeMap<i64, ArmorRule>> {
+    let data: &[u8] = if accessories {
+        include_bytes!("../resources/native-entry/ordinary-accessory-move-catalog.tsv.gz")
+    } else {
+        include_bytes!("../resources/native-entry/ordinary-armor-move-catalog.tsv.gz")
+    };
     let mut text = String::new();
-    flate2::read::GzDecoder::new(data.as_slice())
+    flate2::read::GzDecoder::new(data)
         .take(262145)
         .read_to_string(&mut text)
         .ok()?;
@@ -51,12 +59,19 @@ fn load() -> Option<BTreeMap<i64, ArmorRule>> {
         let level: i32 = fields.next()?.parse().ok()?;
         let durability: u16 = fields.next()?.parse().ok()?;
         let rarity: i32 = fields.next()?.parse().ok()?;
+        let valid_group = if accessories {
+            (21..=23).contains(&internal) && durability == 0
+        } else {
+            (12..=16).contains(&internal) && durability > 0
+        };
         if fields.next().is_some()
             || item <= last
             || !(10000..1000000).contains(&item)
             || !(1..=100).contains(&level)
             || !(0..=1).contains(&rarity)
-            || durability == 0
+            // Ordinary jewelry has no repairable durability in the original.
+            // Keep the groups disjoint: no special unlock or unknown slot.
+            || !valid_group
             || catalog.known_equipment_rule(item) != Some([internal, level, 9, 64, 0])
             || crate::period_inventory::classify(item) != 0
             || crate::repair_catalog::max_durability(item as u32).ok() != Some(durability)
@@ -72,19 +87,35 @@ fn load() -> Option<BTreeMap<i64, ArmorRule>> {
         );
         last = item;
     }
-    (rows.len() == COUNT).then_some(rows)
+    (rows.len()
+        == if accessories {
+            ACCESSORY_COUNT
+        } else {
+            ARMOR_COUNT
+        })
+    .then_some(rows)
 }
 pub(crate) fn lookup(item: i64) -> Option<ArmorRule> {
-    static DATA: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
-    DATA.get_or_init(load).as_ref()?.get(&item).copied()
+    static ARMOR: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
+    static ACCESSORIES: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
+    ARMOR
+        .get_or_init(|| load_group(false))
+        .as_ref()
+        .and_then(|rows| rows.get(&item).copied())
+        .or_else(|| {
+            ACCESSORIES
+                .get_or_init(|| load_group(true))
+                .as_ref()
+                .and_then(|rows| rows.get(&item).copied())
+        })
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn complete_pinned_ordinary_armor_catalog() {
-        let catalog = load().expect("validated source and native armor directory");
-        assert_eq!(catalog.len(), COUNT);
+        let catalog = load_group(false).expect("validated source and native armor directory");
+        assert_eq!(catalog.len(), ARMOR_COUNT);
         for (item, internal, actor) in [
             (14000, 12, 15),
             (10401, 13, 14),
@@ -101,5 +132,24 @@ mod tests {
             .map(|slot| catalog.values().filter(|r| r.internal == slot).count())
             .collect::<Vec<_>>();
         assert_eq!(counts, [294, 299, 295, 299, 300]);
+    }
+    #[test]
+    fn complete_pinned_ordinary_accessory_catalog() {
+        let catalog = load_group(true).expect("validated source and native accessory directory");
+        assert_eq!(catalog.len(), ACCESSORY_COUNT);
+        for (item, internal, actor) in [(20000, 21, 19), (22000, 22, 20), (24000, 23, 21)] {
+            assert_eq!(lookup(item), Some(ArmorRule { internal, actor }));
+            assert_eq!(
+                crate::repair_catalog::max_durability(item as u32).unwrap(),
+                0
+            );
+        }
+        let counts = (21..=23)
+            .map(|slot| catalog.values().filter(|r| r.internal == slot).count())
+            .collect::<Vec<_>>();
+        assert_eq!(counts, [66, 63, 66]);
+        for slot in [22, 23, 25, 12, 13, 26, 33] {
+            assert!(by_actor(slot).is_none());
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! Local ordinary armor exchange over the existing authenticated host.
-//! Only the pinned free, low-rarity ordinary armor group is supported.
+//! Only the pinned free, low-rarity ordinary armor/accessory groups are supported.
 use crate::{
     entry_actor::ActorContext,
     main_bag_moves::{gear_positions_known, ordinary_gear},
@@ -467,6 +467,14 @@ fn replies(
         guild_id: c.guild.0,
         guild_group: c.guild.1,
     };
+    let armor_change = (14..=18).contains(&armor.actor);
+    if !armor_change {
+        out.push(packet(
+            0,
+            2,
+            crate::entry_actor::scene_actor(row, &facts, c.now)?,
+        ));
+    }
     out.push(packet(
         0,
         2,
@@ -477,15 +485,17 @@ fn replies(
         14,
         crate::worn_inventory::worn_update(&state, armor.actor as u8, armor.internal as u8, item)?,
     ));
-    out.push(packet(
-        0,
-        19,
-        crate::skills::skill19_body(
-            row,
-            crate::skills::NativeTpCatalog::pinned()?,
-            premium.skill_contract(c.now),
-        )?,
-    ));
+    if armor_change {
+        out.push(packet(
+            0,
+            19,
+            crate::skills::skill19_body(
+                row,
+                crate::skills::NativeTpCatalog::pinned()?,
+                premium.skill_contract(c.now),
+            )?,
+        ));
+    }
     if before.state_json.contains("\"skill_switch_cn\"") && before.state_json != row.state_json {
         let growth = premium.active(22, c.now);
         let prior = crate::skill_switch_projection::active_switch(before, c.now, growth)?;
