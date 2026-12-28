@@ -525,7 +525,8 @@ where
     if !ordinary3_card_session::selected_matches_current(&result.state.ordinary.snapshot, &before)
         .map_err(|e| fault(CardDispatchStage::Guard, e))?
         || (story3146 && story3147)
-        || (!story3146 && !story3147
+        || (!story3146
+            && !story3147
             && !crate::story3145_combat::route_supported(
                 &result.state.ordinary.snapshot,
                 &row,
@@ -540,13 +541,14 @@ where
                 || result.state.ordinary.runtime.siroco_chain_quest != 3146
                 || result.state.ordinary.runtime.phase != "Dungeon"
                 || result.state.ordinary.runtime.story3146_terminal.is_none()))
-        || (story3147 && (!ctx.current_owner
-            || !matches!(ctx.opcode, 46 | 42)
-            || (ctx.opcode == 42 && result.state.ordinary.runtime.story3147_settled.is_none())
-            || result.state.ordinary.runtime.siroco_chain_quest != 3147
-            || result.state.ordinary.runtime.dungeon_id != 6
-            || result.state.ordinary.runtime.phase != "Dungeon"
-            || result.state.ordinary.runtime.story3147_terminal.is_none()))
+        || (story3147
+            && (!ctx.current_owner
+                || !matches!(ctx.opcode, 46 | 42)
+                || (ctx.opcode == 42 && result.state.ordinary.runtime.story3147_settled.is_none())
+                || result.state.ordinary.runtime.siroco_chain_quest != 3147
+                || result.state.ordinary.runtime.dungeon_id != 6
+                || result.state.ordinary.runtime.phase != "Dungeon"
+                || result.state.ordinary.runtime.story3147_terminal.is_none()))
     {
         return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
     }
@@ -582,7 +584,11 @@ where
             };
             let plan = if story3147 {
                 crate::story3145_settlement::plan46_story3147(
-                    &state.snapshot, &row, ctx.body, &settlement_context, &mut random,
+                    &state.snapshot,
+                    &row,
+                    ctx.body,
+                    &settlement_context,
+                    &mut random,
                 )
             } else if story3146 {
                 crate::story3145_settlement::plan46_story3146(
@@ -657,11 +663,19 @@ where
                 if saved.character != *candidate || saved.snapshot.globals != *globals {
                     return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
                 }
-                Some(crate::story3145_settlement::verify_story3147_saved(
-                    &result.state.ordinary.snapshot, &row, &result.state.ordinary.runtime,
-                    ctx.current_owner, &saved.snapshot, candidate, &plan.cards,
-                ).map_err(|e| fault(CardDispatchStage::Guard, e))?
-                    .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?)
+                Some(
+                    crate::story3145_settlement::verify_story3147_saved(
+                        &result.state.ordinary.snapshot,
+                        &row,
+                        &result.state.ordinary.runtime,
+                        ctx.current_owner,
+                        &saved.snapshot,
+                        candidate,
+                        &plan.cards,
+                    )
+                    .map_err(|e| fault(CardDispatchStage::Guard, e))?
+                    .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?,
+                )
             } else {
                 None
             };
@@ -694,13 +708,27 @@ where
         42 if ctx.body.is_empty() => {
             if story3147 {
                 let state = &result.state.ordinary;
-                let witness = state.runtime.story3147_settled.as_ref()
+                let witness = state
+                    .runtime
+                    .story3147_settled
+                    .as_ref()
                     .ok_or_else(|| fault(CardDispatchStage::Exit, StoreError::InvalidRecord))?;
                 let entries = if state.runtime.cards.free_card_claimed {
-                    witness.claimed_entries(&state.snapshot, &row, &state.runtime, ctx.current_owner)
+                    witness.claimed_entries(
+                        &state.snapshot,
+                        &row,
+                        &state.runtime,
+                        ctx.current_owner,
+                    )
                 } else {
-                    witness.archive_entries(&state.snapshot, &row, &state.runtime, ctx.current_owner)
-                }.map_err(|e| fault(CardDispatchStage::Exit, e))?;
+                    witness.archive_entries(
+                        &state.snapshot,
+                        &row,
+                        &state.runtime,
+                        ctx.current_owner,
+                    )
+                }
+                .map_err(|e| fault(CardDispatchStage::Exit, e))?;
                 if entries.is_none()
                     || !crate::story3145_exit::ordinary_story_return_location(&row, &state.runtime)
                 {
@@ -762,7 +790,10 @@ where
                 };
                 let plan = if story3147 {
                     crate::story3145_settlement::plan_exit_free_story3147(
-                        &state.snapshot, &row, &claim_context, &mut random,
+                        &state.snapshot,
+                        &row,
+                        &claim_context,
+                        &mut random,
                     )
                 } else if story3146 {
                     crate::story3145_settlement::plan_exit_free_story3146(
@@ -806,16 +837,28 @@ where
                     .map_err(|e| fault(CardDispatchStage::Card(CardStage::AssetSave), e))?;
                 if story3147 {
                     let witness = plan.runtime.story3147_settled.as_ref().ok_or_else(|| {
-                        fault(CardDispatchStage::Card(CardStage::Guard), StoreError::InvalidRecord)
+                        fault(
+                            CardDispatchStage::Card(CardStage::Guard),
+                            StoreError::InvalidRecord,
+                        )
                     })?;
                     if state.snapshot.revision.checked_add(1) != Some(saved.snapshot.revision)
                         || saved.character != candidate.character
                         || saved.snapshot.globals != candidate.globals
-                        || witness.claimed_entries(&saved.snapshot, &saved.character, &plan.runtime,
-                            ctx.current_owner).map_err(|e| fault(CardDispatchStage::Card(CardStage::Guard), e))?
+                        || witness
+                            .claimed_entries(
+                                &saved.snapshot,
+                                &saved.character,
+                                &plan.runtime,
+                                ctx.current_owner,
+                            )
+                            .map_err(|e| fault(CardDispatchStage::Card(CardStage::Guard), e))?
                             .is_none()
                     {
-                        return Err(fault(CardDispatchStage::Card(CardStage::Guard), StoreError::InvalidRecord));
+                        return Err(fault(
+                            CardDispatchStage::Card(CardStage::Guard),
+                            StoreError::InvalidRecord,
+                        ));
                     }
                 } else if story3146 {
                     let witness = plan.runtime.story3146_settled.as_ref().ok_or_else(|| {
@@ -1045,7 +1088,12 @@ where
         }
         if state.runtime.siroco_chain_quest == 3147 {
             crate::story3145_exit::prepare_exit_after_card_story3147(
-                store, &state.snapshot, &row, &[], &context, result.state.rest.as_ref(),
+                store,
+                &state.snapshot,
+                &row,
+                &[],
+                &context,
+                result.state.rest.as_ref(),
                 || Ok(clock().monotonic),
             )
         } else if state.runtime.siroco_chain_quest == 3146 {

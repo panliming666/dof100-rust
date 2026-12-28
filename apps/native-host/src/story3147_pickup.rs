@@ -49,9 +49,13 @@ pub(crate) fn confirmed_keys(
     }
     let expected = match runtime.story3147_pickup_ledger.as_ref() {
         None => BTreeSet::new(),
-        Some(ledger) if ledger.account == row.account_id
-            && ledger.character == row.id
-            && ledger.entry == runtime.dungeon_entered_at_ticks => ledger.keys.clone(),
+        Some(ledger)
+            if ledger.account == row.account_id
+                && ledger.character == row.id
+                && ledger.entry == runtime.dungeon_entered_at_ticks =>
+        {
+            ledger.keys.clone()
+        }
         Some(_) => return Ok(None),
     };
     let mut observed = BTreeSet::new();
@@ -117,11 +121,18 @@ fn planned_delta(
     }
     let old_state = row.state()?;
     let new_state = candidate.state()?;
-    let mut expected_receipts = old_state.get("dungeon_reward_receipts")
-        .and_then(serde_json::Value::as_object).ok_or(invalid)?.clone();
+    let mut expected_receipts = old_state
+        .get("dungeon_reward_receipts")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(invalid)?
+        .clone();
     let name = format!("pickup:{}:{key}", original.dungeon_entered_at_ticks);
-    if expected_receipts.insert(name, serde_json::Value::Bool(true)).is_some()
-        || new_state.get("dungeon_reward_receipts").and_then(serde_json::Value::as_object)
+    if expected_receipts
+        .insert(name, serde_json::Value::Bool(true))
+        .is_some()
+        || new_state
+            .get("dungeon_reward_receipts")
+            .and_then(serde_json::Value::as_object)
             != Some(&expected_receipts)
     {
         return Err(invalid);
@@ -136,10 +147,24 @@ fn planned_delta(
 
 /// Strict zero-write preflight, not a transferable authorization or grant.
 pub(crate) fn confirm_plan(
-    before: &NativeAccountSnapshot, row: &CharacterRecord, original: &RoomRuntime,
-    current_owner: bool, key: u32, candidate: &CharacterRecord, planned: &RoomRuntime,
+    before: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    original: &RoomRuntime,
+    current_owner: bool,
+    key: u32,
+    candidate: &CharacterRecord,
+    planned: &RoomRuntime,
 ) -> Result<(), StoreError> {
-    planned_delta(before,row,original,current_owner,key,candidate,planned).map(|_| ())
+    planned_delta(
+        before,
+        row,
+        original,
+        current_owner,
+        key,
+        candidate,
+        planned,
+    )
+    .map(|_| ())
 }
 
 /// Reconcile only the real original store result, after the existing
@@ -147,9 +172,14 @@ pub(crate) fn confirm_plan(
 /// can add to this live set; no reward is created by this helper.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn confirm_saved(
-    before: &NativeAccountSnapshot, row: &CharacterRecord, original: &RoomRuntime,
-    current_owner: bool, key: u32, saved: &NativeAccountSnapshot,
-    candidate: &CharacterRecord, planned: &RoomRuntime,
+    before: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    original: &RoomRuntime,
+    current_owner: bool,
+    key: u32,
+    saved: &NativeAccountSnapshot,
+    candidate: &CharacterRecord,
+    planned: &RoomRuntime,
 ) -> Result<Story3147PickupLedger, StoreError> {
     if before.revision.checked_add(1) != Some(saved.revision)
         || saved.account.id != row.account_id
@@ -157,7 +187,15 @@ pub(crate) fn confirm_saved(
     {
         return Err(StoreError::InvalidRecord);
     }
-    planned_delta(before,row,original,current_owner,key,candidate,planned)
+    planned_delta(
+        before,
+        row,
+        original,
+        current_owner,
+        key,
+        candidate,
+        planned,
+    )
 }
 
 #[cfg(test)]
@@ -170,41 +208,70 @@ mod tests {
     // source route, actual actor, ground, save or reward is constructed.
     fn detached() -> (NativeAccountSnapshot, CharacterRecord, RoomRuntime) {
         let row = CharacterRecord {
-            id: 7, account_id: "detached".into(), slot: 0, name: "detached".into(),
-            level: 3, job: 9, favorite_slot: 0,
-            state_json: serde_json::json!({"dungeon_reward_receipts":{"pickup:2:7":true}}).to_string(),
+            id: 7,
+            account_id: "detached".into(),
+            slot: 0,
+            name: "detached".into(),
+            level: 3,
+            job: 9,
+            favorite_slot: 0,
+            state_json: serde_json::json!({"dungeon_reward_receipts":{"pickup:2:7":true}})
+                .to_string(),
             other: BTreeMap::new(),
         };
         let snapshot = NativeAccountSnapshot {
-            revision: 1, globals: serde_json::json!({}),
+            revision: 1,
+            globals: serde_json::json!({}),
             account: AccountRecord {
-                id: row.account_id.clone(), created: 0, password_hash: None, other: BTreeMap::new(),
-            }, characters: vec![row.clone()],
+                id: row.account_id.clone(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![row.clone()],
         };
         let runtime = RoomRuntime {
-            phase: "Dungeon".into(), dungeon_id: 6, siroco_chain_quest: 3147,
-            material_run_paid: true, dungeon_entered_at_ticks: 2, ..RoomRuntime::default()
+            phase: "Dungeon".into(),
+            dungeon_id: 6,
+            siroco_chain_quest: 3147,
+            material_run_paid: true,
+            dungeon_entered_at_ticks: 2,
+            ..RoomRuntime::default()
         };
-        (snapshot,row,runtime)
+        (snapshot, row, runtime)
     }
 
     #[test]
     fn detached_raw_receipt_neither_reconstructs_ground_nor_live_commit() {
-        let (snapshot,row,runtime) = detached();
-        assert_eq!(confirmed_keys(&snapshot,&row,&runtime,true).unwrap(), None);
-        assert_eq!(confirmed_keys(&snapshot,&row,&runtime,false).unwrap(), None);
+        let (snapshot, row, runtime) = detached();
+        assert_eq!(
+            confirmed_keys(&snapshot, &row, &runtime, true).unwrap(),
+            None
+        );
+        assert_eq!(
+            confirmed_keys(&snapshot, &row, &runtime, false).unwrap(),
+            None
+        );
         let mut other = row.clone();
         other.id = 8;
-        assert_eq!(confirmed_keys(&snapshot,&other,&runtime,true).unwrap(), None);
-        assert!(confirm_plan(&snapshot,&row,&runtime,true,7,&row,&runtime).is_err());
-        assert!(confirm_saved(&snapshot,&row,&runtime,true,7,&snapshot,&row,&runtime).is_err());
+        assert_eq!(
+            confirmed_keys(&snapshot, &other, &runtime, true).unwrap(),
+            None
+        );
+        assert!(confirm_plan(&snapshot, &row, &runtime, true, 7, &row, &runtime).is_err());
+        assert!(
+            confirm_saved(
+                &snapshot, &row, &runtime, true, 7, &snapshot, &row, &runtime
+            )
+            .is_err()
+        );
         assert!(runtime.story3147_pickup_ledger.is_none());
         assert!(runtime.ground_drops.is_empty());
     }
 
     #[test]
     fn serialized_receipt_ledger_cannot_be_restored_as_live_evidence() {
-        let (_,_,runtime) = detached();
+        let (_, _, runtime) = detached();
         let mut json = serde_json::to_value(runtime).unwrap();
         assert!(json.get("Story3147PickupLedger").is_none());
         json["Story3147PickupLedger"] = serde_json::json!({"untrusted":true});

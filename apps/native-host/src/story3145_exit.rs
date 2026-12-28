@@ -138,7 +138,9 @@ pub(crate) fn prepare_exit_after_card(
     cache: Option<&TownRestCache>,
     monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
-    prepare_exit_after_card_core(store, snapshot, row, body, context, cache, monotonic, false, false)
+    prepare_exit_after_card_core(
+        store, snapshot, row, body, context, cache, monotonic, false, false,
+    )
 }
 
 pub(crate) fn prepare_exit_after_card_story3146(
@@ -150,7 +152,9 @@ pub(crate) fn prepare_exit_after_card_story3146(
     cache: Option<&TownRestCache>,
     monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
-    prepare_exit_after_card_core(store, snapshot, row, body, context, cache, monotonic, true, false)
+    prepare_exit_after_card_core(
+        store, snapshot, row, body, context, cache, monotonic, true, false,
+    )
 }
 
 pub(crate) fn prepare_exit_after_card_story3147(
@@ -162,7 +166,9 @@ pub(crate) fn prepare_exit_after_card_story3147(
     cache: Option<&TownRestCache>,
     monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
-    prepare_exit_after_card_core(store, snapshot, row, body, context, cache, monotonic, false, true)
+    prepare_exit_after_card_core(
+        store, snapshot, row, body, context, cache, monotonic, false, true,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -220,9 +226,14 @@ fn prepare_exit_after_card_core(
         return Err(StoreError::RevisionConflict);
     }
     if story3147 {
-        if story3146 || !ordinary_story_return_location(row, runtime)
-            || runtime.story3147_settled.as_ref().ok_or_else(invalid)?
-                .claimed_entries(&live, row, runtime, context.current_owner)?.is_none()
+        if story3146
+            || !ordinary_story_return_location(row, runtime)
+            || runtime
+                .story3147_settled
+                .as_ref()
+                .ok_or_else(invalid)?
+                .claimed_entries(&live, row, runtime, context.current_owner)?
+                .is_none()
         {
             return Err(invalid());
         }

@@ -503,11 +503,18 @@ pub fn plan(
     }
     let story3147 = crate::story3147_entry::requested(row, &runtime, dungeon)?;
     let supported = if story3147 {
-        context.actor.guild_id == 0 && context.actor.guild_group == 0
+        context.actor.guild_id == 0
+            && context.actor.guild_group == 0
             && crate::story3147_entry::preflight(
-                snapshot, row, &runtime, context.current_owner, body[4], context.now,
+                snapshot,
+                row,
+                &runtime,
+                context.current_owner,
+                body[4],
+                context.now,
                 context.entered_ticks,
-            )?.is_some()
+            )?
+            .is_some()
     } else {
         base_quest_scope(dungeon, row, &runtime)?
     };

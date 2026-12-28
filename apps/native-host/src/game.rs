@@ -7141,9 +7141,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // above. Ordinary early retreat/auto-clear exit for
                     // this route is not yet admitted by this narrow path.
                     let active_story3147 = session.room_runtime.siroco_chain_quest == 3147
-                        && matches!(session.room_runtime.phase.as_str(), "DungeonSelect" | "Dungeon");
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "DungeonSelect" | "Dungeon"
+                        );
                     if active_story3147
-                        && (packet.key.opcode == 42 || !story3147_current_town_owner(&session, services)?)
+                        && (packet.key.opcode == 42
+                            || !story3147_current_town_owner(&session, services)?)
                     {
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;

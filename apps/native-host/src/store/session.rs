@@ -41,7 +41,10 @@ impl VerifiedStory3147Entry {
         };
         let invalid = StoreError::InvalidRecord;
         let mut expected = draft.before.characters.clone();
-        let index = expected.iter().position(|row| row.id == draft.candidate.id).ok_or(invalid)?;
+        let index = expected
+            .iter()
+            .position(|row| row.id == draft.candidate.id)
+            .ok_or(invalid)?;
         expected[index] = draft.candidate.clone();
         let before_account = &draft.before.account;
         let account = &saved.snapshot.account;
@@ -72,14 +75,21 @@ impl VerifiedStory3147Entry {
             previous_clear_entry,
             baseline: draft.observation.baseline,
         };
-        let receipts = state.get("dungeon_reward_receipts").and_then(Value::as_object).ok_or(invalid)?;
+        let receipts = state
+            .get("dungeon_reward_receipts")
+            .and_then(Value::as_object)
+            .ok_or(invalid)?;
         if witness.account != saved.character.account_id
             || witness.character != saved.character.id
             || witness.revision != saved.snapshot.revision
             || witness.entered_ticks != runtime.dungeon_entered_at_ticks
             || !third_visit_receipts_match(
-                &witness.baseline, current, CardReceiptPhase::BeforeCurrentClaim,
-                receipts.iter().map(|(name, value)| (name.as_str(), value.as_bool())),
+                &witness.baseline,
+                current,
+                CardReceiptPhase::BeforeCurrentClaim,
+                receipts
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bool())),
                 &std::collections::BTreeSet::new(),
             )
         {
@@ -105,18 +115,28 @@ impl VerifiedStory3147Entry {
             || self.character != row.id
             || snapshot.revision < self.revision
             || !snapshot.characters.iter().any(|physical| physical == row)
-            || snapshot.characters.iter().filter(|physical| physical.id == row.id).count() != 1
+            || snapshot
+                .characters
+                .iter()
+                .filter(|physical| physical.id == row.id)
+                .count()
+                != 1
             || runtime.story3147_entry.as_ref() != Some(self)
             || runtime.dungeon_entered_at_ticks != self.entered_ticks
             || !matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
-            || row.job != 9 || !(5..70).contains(&row.level)
-            || runtime.dungeon_id != 6 || runtime.dungeon_difficulty != 0
+            || row.job != 9
+            || !(5..70).contains(&row.level)
+            || runtime.dungeon_id != 6
+            || runtime.dungeon_difficulty != 0
             || runtime.siroco_chain_quest != 3147
-            || runtime.pre_dungeon_town != 38 || runtime.pre_dungeon_area != 2
+            || runtime.pre_dungeon_town != 38
+            || runtime.pre_dungeon_area != 2
             || !runtime.material_run_paid
-            || runtime.entry_pet_serial != 0 || runtime.pet_fatigue_paid != 0
+            || runtime.entry_pet_serial != 0
+            || runtime.pet_fatigue_paid != 0
             || runtime.player_dead
-            || runtime.pending_story_object.is_some() || runtime.pending_story_walk.is_some()
+            || runtime.pending_story_object.is_some()
+            || runtime.pending_story_walk.is_some()
             || runtime.accepted_quests.as_slice() != [3147]
         {
             return Ok(false);
@@ -131,33 +151,45 @@ impl VerifiedStory3147Entry {
         let layout = crate::story3147_room::layout()?;
         Ok(runtime.active_dungeon_route.as_ref()
             == Some(&serde_json::to_value(layout).map_err(|_| StoreError::InvalidRecord)?)
-            && usize::try_from(runtime.room).ok().and_then(|i| layout.rooms.get(i))
+            && usize::try_from(runtime.room)
+                .ok()
+                .and_then(|i| layout.rooms.get(i))
                 .is_some_and(|room| room.id == runtime.map_id))
     }
 
     fn receipt_phase_matches(
-        &self, snapshot: &NativeAccountSnapshot, row: &CharacterRecord,
-        runtime: &crate::room_loading::RoomRuntime, current_owner: bool,
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
         phase: dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase,
     ) -> Result<bool, StoreError> {
         use dof100_domain::native_ordinary_pickup_receipt::{
             ReceiptVisit, third_visit::third_visit_receipts_match,
         };
-        let Some(confirmed) = crate::story3147_pickup::confirmed_keys(
-            snapshot, row, runtime, current_owner,
-        )? else {
+        let Some(confirmed) =
+            crate::story3147_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
             return Ok(false);
         };
         let Some(current) = ReceiptVisit::from_ticks(self.entered_ticks) else {
             return Ok(false);
         };
         let state = row.state()?;
-        let Some(receipts) = state.get("dungeon_reward_receipts").and_then(Value::as_object) else {
+        let Some(receipts) = state
+            .get("dungeon_reward_receipts")
+            .and_then(Value::as_object)
+        else {
             return Ok(false);
         };
         Ok(third_visit_receipts_match(
-            &self.baseline, current, phase,
-            receipts.iter().map(|(name, value)| (name.as_str(), value.as_bool())),
+            &self.baseline,
+            current,
+            phase,
+            receipts
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
             &confirmed,
         ))
     }
@@ -172,7 +204,8 @@ impl VerifiedStory3147Entry {
         current_owner: bool,
     ) -> Result<bool, StoreError> {
         if !self.current_route_matches(snapshot, row, runtime, current_owner)?
-            || runtime.settlement_started || runtime.settlement_published
+            || runtime.settlement_started
+            || runtime.settlement_published
         {
             return Ok(false);
         }
@@ -195,19 +228,28 @@ impl VerifiedStory3147Entry {
         current_owner: bool,
     ) -> Result<bool, StoreError> {
         if !self.current_route_matches(snapshot, row, runtime, current_owner)?
-            || runtime.phase != "Dungeon" || runtime.pending_room.is_some() || runtime.room_load
-            || !runtime.settlement_started || runtime.settlement_published
+            || runtime.phase != "Dungeon"
+            || runtime.pending_room.is_some()
+            || runtime.room_load
+            || !runtime.settlement_started
+            || runtime.settlement_published
         {
             return Ok(false);
         }
         let layout = crate::story3147_room::layout()?;
         let state = row.state()?;
-        Ok(runtime.map_id == layout.target && layout.target == layout.boss
+        Ok(runtime.map_id == layout.target
+            && layout.target == layout.boss
             && crate::story3147_archive::before_clear_save(
-                &state, self.previous_clear_entry, self.entered_ticks,
+                &state,
+                self.previous_clear_entry,
+                self.entered_ticks,
             )
             && self.receipt_phase_matches(
-                snapshot, row, runtime, current_owner,
+                snapshot,
+                row,
+                runtime,
+                current_owner,
                 dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
             )?)
     }
@@ -224,7 +266,9 @@ impl VerifiedStory3147Entry {
         actual_draw: &crate::ordinary3_settlement::CardDraw,
     ) -> Result<bool, StoreError> {
         if !self.current_route_matches(snapshot, row, runtime, current_owner)?
-            || runtime.phase != "Dungeon" || runtime.pending_room.is_some() || runtime.room_load
+            || runtime.phase != "Dungeon"
+            || runtime.pending_room.is_some()
+            || runtime.room_load
             || !runtime.settlement_started
         {
             return Ok(false);
@@ -233,10 +277,15 @@ impl VerifiedStory3147Entry {
         let state = row.state()?;
         Ok(runtime.map_id == layout.target
             && crate::story3147_archive::pending_current_card_observed(
-                &state, self.entered_ticks, Some(actual_draw),
+                &state,
+                self.entered_ticks,
+                Some(actual_draw),
             )
             && self.receipt_phase_matches(
-                snapshot, row, runtime, current_owner,
+                snapshot,
+                row,
+                runtime,
+                current_owner,
                 dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
             )?)
     }
@@ -252,8 +301,11 @@ impl VerifiedStory3147Entry {
         current_owner: bool,
     ) -> Result<bool, StoreError> {
         if !self.current_route_matches(snapshot, row, runtime, current_owner)?
-            || runtime.phase != "Dungeon" || runtime.pending_room.is_some() || runtime.room_load
-            || !runtime.settlement_started || !runtime.settlement_published
+            || runtime.phase != "Dungeon"
+            || runtime.pending_room.is_some()
+            || runtime.room_load
+            || !runtime.settlement_started
+            || !runtime.settlement_published
         {
             return Ok(false);
         }
@@ -262,11 +314,13 @@ impl VerifiedStory3147Entry {
         Ok(runtime.map_id == layout.target
             && crate::story3147_archive::return_archive_observed(&state, self.entered_ticks)
             && self.receipt_phase_matches(
-                snapshot, row, runtime, current_owner,
+                snapshot,
+                row,
+                runtime,
+                current_owner,
                 dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::AfterCurrentClaim,
             )?)
     }
-
 }
 
 pub struct PreparedTutorialCommand {
@@ -393,7 +447,9 @@ impl NativeMysqlStore {
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
             let story3147 = if let Some(dungeon) = body.get(..4) {
                 crate::story3147_entry::requested(
-                    row, runtime, u32::from_le_bytes(dungeon.try_into().map_err(|_| StoreError::InvalidRecord)?),
+                    row,
+                    runtime,
+                    u32::from_le_bytes(dungeon.try_into().map_err(|_| StoreError::InvalidRecord)?),
                 )?
             } else {
                 false
@@ -401,7 +457,13 @@ impl NativeMysqlStore {
             let observation = if story3147 && guild == (0, 0) {
                 if let Some(&difficulty) = body.get(4) {
                     crate::story3147_entry::preflight(
-                        snapshot, row, runtime, true, difficulty, now, entered_ticks,
+                        snapshot,
+                        row,
+                        runtime,
+                        true,
+                        difficulty,
+                        now,
+                        entered_ticks,
                     )?
                 } else {
                     None
@@ -445,12 +507,19 @@ impl NativeMysqlStore {
             if story3147 && plan.admitted {
                 let observation = observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3147_entry::candidate_matches(
-                    &observation, row, &plan.character, &plan.runtime, entered_ticks, now,
+                    &observation,
+                    row,
+                    &plan.character,
+                    &plan.runtime,
+                    entered_ticks,
+                    now,
                 )? {
                     return Err(StoreError::InvalidRecord);
                 }
                 third_draft = Some(Story3147EntryDraft {
-                    before: snapshot.clone(), candidate: plan.character.clone(), observation,
+                    before: snapshot.clone(),
+                    candidate: plan.character.clone(),
+                    observation,
                 });
             }
             next = plan.runtime;
@@ -458,7 +527,10 @@ impl NativeMysqlStore {
         })?;
         if let Some(draft) = third_draft {
             next.story3147_entry = Some(VerifiedStory3147Entry::after_saved(
-                draft, &prepared, &next, entered_ticks,
+                draft,
+                &prepared,
+                &next,
+                entered_ticks,
             )?);
         }
         Ok((prepared, next))
@@ -878,10 +950,18 @@ impl NativeMysqlStore {
         let mut next = runtime.clone();
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
             let story3147 = runtime.siroco_chain_quest == 3147;
-            if story3147 && !crate::story3147_movement::loading_scope(snapshot,row,runtime,true)? {
-                return Ok((snapshot.globals.clone(),row.clone(),vec![EntryPacket {
-                    class:1,opcode:37,body:vec![0,20,0],compressed:false,
-                }]));
+            if story3147 && !crate::story3147_movement::loading_scope(snapshot, row, runtime, true)?
+            {
+                return Ok((
+                    snapshot.globals.clone(),
+                    row.clone(),
+                    vec![EntryPacket {
+                        class: 1,
+                        opcode: 37,
+                        body: vec![0, 20, 0],
+                        compressed: false,
+                    }],
+                ));
             }
             let premium =
                 crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
@@ -903,11 +983,13 @@ impl NativeMysqlStore {
                 if story3147 {
                     // Every original room here has real enemies. Loading
                     // must never manufacture a tutorial or story completion.
-                    if !crate::story3147_movement::loaded_scope(snapshot,row,&plan.runtime,true)? {
+                    if !crate::story3147_movement::loaded_scope(snapshot, row, &plan.runtime, true)?
+                    {
                         return Err(StoreError::InvalidRecord);
                     }
                 } else {
-                    let complete = crate::tutorial_combat::complete_native_room(row, &plan.runtime)?;
+                    let complete =
+                        crate::tutorial_combat::complete_native_room(row, &plan.runtime)?;
                     character = complete.character;
                     plan.runtime = complete.runtime;
                     plan.packets.extend(complete.packets);
@@ -932,9 +1014,10 @@ impl NativeMysqlStore {
         let mut next = runtime.clone();
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
             if runtime.siroco_chain_quest == 3147 {
-                let plan = crate::story3147_movement::plan_move(snapshot,row,body,runtime,true)?;
+                let plan =
+                    crate::story3147_movement::plan_move(snapshot, row, body, runtime, true)?;
                 next = plan.runtime;
-                return Ok((snapshot.globals.clone(),plan.character,plan.packets));
+                return Ok((snapshot.globals.clone(), plan.character, plan.packets));
             }
             if crate::ordinary_catalog::native_ordinary(runtime.dungeon_id) {
                 let plan = crate::ordinary3_room::plan(

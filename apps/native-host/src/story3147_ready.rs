@@ -23,9 +23,11 @@ pub(crate) fn ready_transition_observed(
     if expected_state["accepted_quests"] != json!([QUEST])
         || expected_state["completed_quests"] != json!([3145, 4873, 3157, 3054, 3146])
         || expected_state["wisdom_map_ready"] != json!({})
-        || !expected_state["story_clear_entry"].as_i64().is_some_and(|previous| {
-            crate::story3147_archive::pre_ready_shape(&expected_state, previous)
-        })
+        || !expected_state["story_clear_entry"]
+            .as_i64()
+            .is_some_and(|previous| {
+                crate::story3147_archive::pre_ready_shape(&expected_state, previous)
+            })
     {
         return Ok(false);
     }
@@ -49,8 +51,11 @@ pub(crate) fn plan_ready(
 ) -> Result<Option<(CharacterRecord, EntryPacket)>, StoreError> {
     if !crate::story3147_entry::room_scope(snapshot, row, runtime, current_owner)?
         || !proof.matches_current(snapshot, row, runtime, current_owner)?
-        || runtime.phase != "Dungeon" || runtime.pending_room.is_some() || runtime.room_load
-        || runtime.settlement_started || runtime.settlement_published
+        || runtime.phase != "Dungeon"
+        || runtime.pending_room.is_some()
+        || runtime.room_load
+        || runtime.settlement_started
+        || runtime.settlement_published
     {
         return Ok(None);
     }
@@ -89,7 +94,12 @@ pub(crate) fn plan_ready(
     }
     Ok(Some((
         candidate,
-        EntryPacket { class: 0, opcode: 561, body: after.active561()?, compressed: false },
+        EntryPacket {
+            class: 0,
+            opcode: 561,
+            body: after.active561()?,
+            compressed: false,
+        },
     )))
 }
 
@@ -100,9 +110,15 @@ mod tests {
     #[test]
     fn detached_unaccepted_state_is_not_a_ready_transition() {
         let row = CharacterRecord {
-            id: 1, account_id: "detached".into(), slot: 0, name: "detached".into(),
-            job: 9, level: 1, favorite_slot: 0,
-            state_json: "{}".into(), other: Default::default(),
+            id: 1,
+            account_id: "detached".into(),
+            slot: 0,
+            name: "detached".into(),
+            job: 9,
+            level: 1,
+            favorite_slot: 0,
+            state_json: "{}".into(),
+            other: Default::default(),
         };
         assert!(!ready_transition_observed(&row, &row).unwrap());
     }
