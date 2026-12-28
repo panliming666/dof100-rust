@@ -1,0 +1,402 @@
+//! Real local-only extra old pet-form proof. Reuses the already verified
+//! ordinary growth source receipts and the existing authorized host fixture,
+//! without changing shared combat test or any production combat path.
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_native_host::{
+    auth::{AuthService, PendingLogins},
+    auth_http::HostClock,
+    game::{NativeGameConfig, NativeGameServer},
+    store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
+};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+fn read_row(sql: &mut Conn, id: u16) -> CharacterRecord {
+    let raw: String = sql
+        .exec_first(
+            "SELECT snapshot_json FROM cn100_characters WHERE character_id=:id",
+            params! {"id"=>id},
+        )
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
+fn packet_key(frame: &[u8]) -> (u8, u16) {
+    (
+        frame[0],
+        u16::from_le_bytes(frame[1..3].try_into().unwrap()),
+    )
+}
+struct Peer {
+    stream: TcpStream,
+    incoming: u16,
+    outgoing: u16,
+}
+impl Peer {
+    fn read(&mut self) -> Vec<u8> {
+        let mut header = [0u8; 16];
+        self.stream.read_exact(&mut header).unwrap();
+        let size = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+        assert!((16..=1_048_576).contains(&size));
+        let mut frame = vec![0; size];
+        frame[..16].copy_from_slice(&header);
+        self.stream.read_exact(&mut frame[16..]).unwrap();
+        if frame[15] == 1 {
+            assert_eq!(&frame[7..16], &[1, 0, 0, 0, 0, 0, 0, 0, 1]);
+        } else {
+            assert_eq!(
+                u16::from_le_bytes(frame[11..13].try_into().unwrap()),
+                self.incoming
+            );
+            self.incoming = self.incoming.wrapping_add(1);
+            assert_eq!(
+                u32::from_le_bytes(frame[7..11].try_into().unwrap()),
+                dof100_wire::checksum(&frame[11..])
+            );
+        }
+        frame
+    }
+    fn send(&mut self, opcode: u16, body: &[u8]) {
+        let size = 13 + body.len();
+        let mut frame = vec![0; size];
+        frame[0] = 1;
+        frame[1..3].copy_from_slice(&opcode.to_le_bytes());
+        frame[3..7].copy_from_slice(&(size as u32).to_le_bytes());
+        frame[11..13].copy_from_slice(&self.outgoing.to_le_bytes());
+        frame[13..].copy_from_slice(body);
+        self.outgoing = self.outgoing.wrapping_add(1);
+        let checksum = dof100_wire::checksum(&frame[11..]);
+        frame[7..11].copy_from_slice(&checksum.to_le_bytes());
+        self.stream.write_all(&frame).unwrap();
+    }
+    fn command(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
+        self.send(opcode, body);
+        self.send(637, &[]);
+        self.send(637, &[]);
+        let mut fences = 0;
+        let mut frames: Vec<Vec<u8>> = Vec::new();
+        while fences < 2 {
+            let frame = self.read();
+            if packet_key(&frame) == (1, 637) {
+                assert!(
+                    matches!(&frame[16..], [1, 0] | [0, 1, 0]),
+                    "C{opcode} fence denied {:?}; prior frames {:?}",
+                    &frame[16..],
+                    frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+                );
+                fences += 1;
+            } else {
+                frames.push(frame);
+                assert!(frames.len() < 4096, "C{opcode}: bounded real TCP response");
+            }
+        }
+        frames
+    }
+}
+fn require(frames: &[Vec<u8>], class: u8, opcode: u16) -> &[u8] {
+    let mut found = frames.iter().filter(|p| packet_key(p) == (class, opcode));
+    let frame = found.next().unwrap_or_else(|| {
+        panic!(
+            "missing {class}:{opcode}; keys={:?}",
+            frames.iter().map(|f| packet_key(f)).collect::<Vec<_>>()
+        )
+    });
+    assert!(found.next().is_none(), "duplicate {class}:{opcode}");
+    &frame[16..]
+}
+fn connect_roster_peer(
+    address: std::net::SocketAddr,
+    auth: &AuthService<NativeMysqlStore>,
+    account: &AccountRecord,
+    now: u64,
+) -> (Peer, Vec<Vec<u8>>) {
+    assert_eq!(
+        auth.login(
+            &serde_json::to_vec(
+                &json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee77"})
+            )
+            .unwrap(),
+            now
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    stream.set_nodelay(true).unwrap();
+    let mut peer = Peer {
+        stream,
+        incoming: 0,
+        outgoing: 0,
+    };
+    assert_eq!(packet_key(&peer.read()), (1, 1));
+    let mut login = vec![0; 8];
+    login.extend(b"aabbccddee77");
+    peer.command(585, &login);
+    let roster = peer.command(8, &[]);
+    (peer, roster)
+}
+#[test]
+#[ignore = "actual pinned C# ordinary pet acquisition, natural paid clears and native host TCP; dedicated Actions database only"]
+fn actual_source_ordinary_additional_pet_growth_tcp() {
+    struct RealClock(u64, Instant);
+    impl HostClock for RealClock {
+        fn unix_millis(&self) -> io::Result<u64> {
+            Ok(self.0 + self.1.elapsed().as_millis() as u64)
+        }
+        fn monotonic_millis(&self) -> io::Result<i64> {
+            Ok(self.1.elapsed().as_millis() as i64)
+        }
+    }
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("ORDINARY_PET_GROWTH_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    let adult = std::env::var("ORDINARY_PET_GROWTH_ADULT")
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(matches!(adult, 63040 | 63042 | 63044 | 63046 | 63048));
+    assert_eq!(source["Adult"], adult);
+    assert_eq!(source["Egg"], adult - 1);
+    assert_eq!(source["Paid"], 3);
+    assert_eq!(source["Kills"], 96);
+    let metadata: Value = serde_json::from_str(include_str!(
+        "../resources/native-entry/ordinary-pet-growth.json"
+    ))
+    .unwrap();
+    assert_eq!(source["Metadata"], metadata);
+    let database = std::env::var("RUST_PET_GROWTH_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_pet_growth_rust_")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let user = std::env::var("CN100_DB_USER").unwrap();
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|v| v.len() == 12 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+    );
+    assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
+    let store = Arc::new(
+        NativeMysqlStore::initialize_empty(
+            NativeMysqlConfig::local(
+                "127.0.0.1:33360".parse().unwrap(),
+                &database,
+                &user,
+                password.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    let mut db = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database))
+            .user(Some(user))
+            .pass(Some(password)),
+    )
+    .unwrap();
+    let initial = &source["Initial"];
+    for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
+        db.query_drop(format!("DELETE FROM {table}")).unwrap();
+    }
+    let mut owner = None;
+    for (ordinal, raw) in initial["Accounts"].as_array().unwrap().iter().enumerate() {
+        let account: AccountRecord = serde_json::from_value(raw.clone()).unwrap();
+        db.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ord,:row)",params!{"id"=>&account.id,"ord"=>ordinal as i32,"row"=>raw.to_string()}).unwrap();
+        if account.id == std::env::var("ORDINARY_PET_GROWTH_TEST_OWNER").unwrap() {
+            owner = Some(account);
+        }
+    }
+    let account = owner.unwrap();
+    let mut id = None;
+    for (ordinal, raw) in initial["Characters"].as_array().unwrap().iter().enumerate() {
+        let character: CharacterRecord = serde_json::from_value(raw.clone()).unwrap();
+        db.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ord,:row)",params!{"id"=>character.id,"owner"=>&character.account_id,"slot"=>character.slot,"name"=>&character.name,"ord"=>ordinal as i32,"row"=>raw.to_string()}).unwrap();
+        if character.account_id == account.id {
+            assert!(id.replace(character.id).is_none());
+        }
+    }
+    let id = id.unwrap();
+    db.exec_drop("UPDATE cn100_world SET revision=:rev,globals_json=:world WHERE singleton=1",params!{"rev"=>initial["Revision"].as_i64().unwrap(),"world"=>initial["Globals"].to_string()}).unwrap();
+    for document in initial["Documents"].as_array().unwrap() {
+        db.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,:rev,:payload)",params!{"key"=>document["Key"].as_str().unwrap(),"rev"=>document["Revision"].as_i64().unwrap(),"payload"=>document["Payload"].to_string()}).unwrap();
+    }
+    let serial = source["Serial"].as_u64().unwrap();
+    let pet = |db: &mut Conn| -> Value {
+        read_row(db, id).state().unwrap()["pet_inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["Serial"].as_u64() == Some(serial))
+            .unwrap()
+            .clone()
+    };
+    db.query_drop("CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM")
+        .unwrap();
+    let clock = Arc::new(RealClock(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64,
+        Instant::now(),
+    ));
+    let pending = Arc::new(PendingLogins::default());
+    let auth = AuthService::new(store.clone(), pending.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = NativeGameServer::start_with_clock(
+        listener,
+        store,
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let (mut peer, _) = connect_roster_peer(address, &auth, &account, clock.unix_millis().unwrap());
+    let mut paid = 0;
+    let mut killed = 0;
+    let mut growth = 0;
+    let mut fault_attempts = 0;
+    for step in source["Steps"].as_array().unwrap() {
+        let name = step["Name"].as_str().unwrap();
+        eprintln!("ordinary additional pet growth stage: {name}");
+        let op = step["Opcode"].as_u64().unwrap() as u16;
+        assert_eq!(pet(&mut db), step["Before"], "{name}: original pet before");
+        if name == "settle-1" {
+            db.query_drop(format!("CREATE TRIGGER ordinary_pet_growth_write_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') <> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') THEN INSERT INTO ordinary_pet_growth_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pet growth save failure'; END IF; END")).unwrap();
+        }
+        let before = read_row(&mut db, id);
+        let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+        let frames = peer.command(op, &body);
+        if name == "settle-1" {
+            db.query_drop("DROP TRIGGER ordinary_pet_growth_write_fault")
+                .unwrap();
+            fault_attempts = db
+                .query_first::<u64, _>("SELECT COUNT(*) FROM ordinary_pet_growth_attempts")
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                fault_attempts, 1,
+                "actual pet-only save must roll back once"
+            );
+        }
+        assert_eq!(
+            pet(&mut db),
+            step["After"],
+            "{name}: actual native pet instance and all original fields"
+        );
+        if name == "existing-egg-hatch" || name == "existing-pet-wear" {
+            assert_eq!(
+                require(&frames, 1, op)[0],
+                1,
+                "{name}: actual legal acquisition"
+            );
+        }
+        if name.starts_with("entry-") {
+            assert_eq!(require(&frames, 1, 16)[0], 1);
+            let after = read_row(&mut db, id);
+            assert_eq!(
+                before.state().unwrap()["fatigue"].as_i64().unwrap()
+                    - after.state().unwrap()["fatigue"].as_i64().unwrap(),
+                1,
+                "actual paid entry"
+            );
+            assert_eq!(
+                step["FatigueBefore"].as_i64().unwrap() - step["FatigueAfter"].as_i64().unwrap(),
+                1
+            );
+            paid += 1;
+        }
+        if name == "kill" {
+            assert!(
+                frames.iter().any(|f| packet_key(f) == (0, 38)),
+                "actual ordinary actor death"
+            );
+            killed += 1;
+        }
+        if name.starts_with("settle-") {
+            let source_frames = step["Frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| STANDARD.decode(v.as_str().unwrap()).unwrap())
+                .collect::<Vec<_>>();
+            let original = source_frames.iter().position(|f| packet_key(f) == (0, 102));
+            let actual = frames.iter().position(|f| packet_key(f) == (0, 102));
+            assert_eq!(
+                actual.is_some(),
+                original.is_some(),
+                "{name}: growth publication"
+            );
+            if let (Some(i), Some(j)) = (original, actual) {
+                growth += 1;
+                let count = if name == "settle-3" { 3 } else { 2 };
+                for offset in 0..count {
+                    assert_eq!(
+                        packet_key(&frames[j + offset]),
+                        packet_key(&source_frames[i + offset]),
+                        "{name}: pet notice order"
+                    );
+                    assert_eq!(
+                        &frames[j + offset][16..],
+                        &source_frames[i + offset][16..],
+                        "{name}: actual source pet notice"
+                    );
+                }
+            }
+            if name != "settle-repeat" {
+                assert!(
+                    frames.iter().any(|f| packet_key(f) == (0, 35)),
+                    "actual normal result retained"
+                );
+            }
+        }
+        if name == "exit" {
+            assert_eq!(require(&frames, 1, 42)[0], 1);
+        }
+    }
+    assert_eq!((paid, killed, growth, fault_attempts), (3, 96, 2, 1));
+    let final_pet = pet(&mut db);
+    assert_eq!(
+        (
+            final_pet["Item"].as_u64(),
+            final_pet["Slot"].as_i64(),
+            final_pet["Serial"].as_u64(),
+            final_pet["Exp"].as_u64(),
+            final_pet["Level"].as_u64()
+        ),
+        (Some(adult), Some(1000), Some(serial), Some(2), Some(2))
+    );
+    db.query_drop("DROP TABLE ordinary_pet_growth_attempts")
+        .unwrap();
+    drop(peer);
+    host.stop();
+    println!(
+        "NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_TCP_PASS adult={adult} paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1"
+    );
+}
