@@ -118,8 +118,10 @@ fn open(
     mac: &str,
     now: u64,
 ) -> (Client, Vec<Vec<u8>>) {
+    let password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
+    assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":"social-test-only","mac":mac}))
+        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac}))
             .unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
@@ -261,10 +263,14 @@ fn source_guild_exit_kick_rank_and_service_day_cooldown() {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
+    assert!(user.strip_prefix("audit_").is_some_and(|id| {
+        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    }));
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
-        "cn100_audit",
+        &user,
         password.clone(),
     )
     .unwrap();
@@ -275,7 +281,7 @@ fn source_guild_exit_kick_rank_and_service_day_cooldown() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(database))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password)),
     )
     .unwrap();

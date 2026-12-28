@@ -9,8 +9,10 @@ const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated fixture required");
 var options=new MySqlConnectionStringBuilder(connection);
+string user=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??throw new InvalidDataException("Dedicated fixture user required");
+string gamePassword=Environment.GetEnvironmentVariable("GAME_FIXTURE_PASSWORD")??throw new InvalidDataException("Dedicated game fixture password required");
 if(args.Length!=1||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||
-    options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+    options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=user||!Regex.IsMatch(user,"^audit_[a-f0-9]{16}$")||!Regex.IsMatch(gamePassword,"^[a-f0-9]{48}$")||
     string.IsNullOrEmpty(options.Password)||!Regex.IsMatch(options.Database,"^dnf100_guild_exit_source_[0-9]+$"))
     throw new InvalidDataException("Dedicated local source fixture required");
 string output=Path.GetFullPath(args[0]),dir=Path.GetDirectoryName(output)!;
@@ -25,7 +27,7 @@ var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeo
 var players=new Dictionary<string,CharRow>();
 foreach(var (account,name) in new[]{("guild_owner","GuildOwner"),("guild_other","GuildOther"),("guild_deputy","GuildDeputy"),("guild_peer","GuildPeer"),("guild_member","GuildMember"),("guild_leave","GuildLeave"),("guild_chat","GuildChat")})
 {
-    if(!store.CreateAccount(account,"social-test-only"))throw new InvalidDataException("Source account creation rejected");
+    if(!store.CreateAccount(account,gamePassword))throw new InvalidDataException("Source account creation rejected");
     var row=store.CreateCharacter(account,name,0,0,0)??throw new InvalidDataException("Source role creation rejected");
     var state=JsonNode.Parse(row.StateJson)!.AsObject();
     state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();
