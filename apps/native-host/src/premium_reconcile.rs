@@ -670,7 +670,6 @@ fn write_skills(state: &mut Value, skills: &[LearnedSkill], spent: i64) {
     state["sp_spent"] = json!(spent.max(0));
 }
 
-
 /// Explicit ordinary first-branch choice. Unlike legacy login reconciliation,
 /// this is the authoritative transition that earns free rank overlap and
 /// branch-cap refunds. It never selects an event character or creates mail.
@@ -716,10 +715,7 @@ pub(crate) fn ordinary_select_branch(
             if start >= end {
                 continue;
             }
-            let Some(def) = data
-                .definition(row.job, floor.id, 0)
-                .filter(|d| !d.uses_tp)
-            else {
+            let Some(def) = data.definition(row.job, floor.id, 0).filter(|d| !d.uses_tp) else {
                 continue;
             };
             for learned in start + 1..=end {
