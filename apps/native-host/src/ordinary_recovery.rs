@@ -288,14 +288,6 @@ fn plan_perfume(
     )))
 }
 
-fn perfume_denied() -> Outcome {
-    // The original Alice perfume path uses Packets.Fail(20); its
-    // failure does not echo the item and instance like ordinary recovery.
-    Outcome {
-        prepared: None,
-        packets: vec![packet(1, 44, vec![0, 20, 0])],
-    }
-}
 pub(crate) fn execute_perfume(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
@@ -306,7 +298,7 @@ pub(crate) fn execute_perfume(
     let Some(row) =
         selected.filter(|_| c.current && c.ordinary_dungeon && c.alive && !c.settlement_started)
     else {
-        return Ok(perfume_denied());
+        return Ok(denied(r));
     };
     let snapshot = store.account_snapshot(&row.account_id)?;
     match plan_perfume(&snapshot, row, r, &c, ready) {
@@ -317,9 +309,7 @@ pub(crate) fn execute_perfume(
                 packets,
             })
         }
-        Ok(None) | Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => {
-            Ok(perfume_denied())
-        }
+        Ok(None) | Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => Ok(denied(r)),
         Err(error) => Err(error),
     }
 }
@@ -862,21 +852,5 @@ mod tests {
         .unwrap();
         assert_eq!(left, 0);
         assert_eq!(next.state().unwrap()["inventory"], json!([[66, 1113, 1]]));
-    }
-
-    #[test]
-    fn perfume_denial_uses_original_short_failure_only() {
-        let failure = perfume_denied();
-        assert!(failure.prepared.is_none());
-        assert_eq!(failure.packets.len(), 1);
-        assert_eq!(failure.packets[0].class, 1);
-        assert_eq!(failure.packets[0].opcode, 44);
-        assert_eq!(failure.packets[0].body, [0, 20, 0]);
-        let regular = denied(Request {
-            slot: 65,
-            instance: 1,
-            item: 8474,
-        });
-        assert_eq!(regular.packets[0].body.len(), 12);
     }
 }

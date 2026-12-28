@@ -115,8 +115,14 @@ async Task UseCase(string name,ushort slot,bool success,bool compact=false,bool 
             !frames[1].AsSpan(16).SequenceEqual(Packets.UpdateItem14(slot,perfume,count))||after<lower+1500||after>upper+1500)
             throw new InvalidOperationException("Original exact perfume timer and held notification");
         successes++;
-    }else if(!frames[0].AsSpan(16).SequenceEqual(Packets.Fail(20))||after!=prior)
-        throw new InvalidOperationException("Original denied no timer change");
+    }else{
+        // Transport.WriteNativeAsync expands C44 errors using the original
+        // normalized item-use request (including compact-main list zero).
+        var rejection=new byte[12];Packets.Fail(20).CopyTo(rejection,0);
+        body.AsSpan(compact?2:3,8).CopyTo(rejection.AsSpan(4));
+        if(!frames[0].AsSpan(16).SequenceEqual(rejection)||after!=prior)
+            throw new InvalidOperationException("Original denied no timer change");
+    }
     if(before!=Physical()||phase!=actor.Phase||dungeon!=actor.DungeonId||map!=actor.MapId||
         !keys.SequenceEqual(actor.PotionReadyAt.Where(k=>k.Key!=timer).OrderBy(k=>k.Key)))
         throw new InvalidOperationException("Original perfume has no physical or other runtime effects");
