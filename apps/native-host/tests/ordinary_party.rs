@@ -7,7 +7,15 @@ use dof100_native_host::{
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::{Value, json};
-use std::{io::{self, Read, Write},net::{Ipv4Addr,SocketAddr,TcpListener,TcpStream},sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 struct Clock(AtomicU64);
 impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
@@ -113,32 +121,56 @@ fn decode(value: &Value) -> Vec<u8> {
 }
 
 fn view(client: &mut Client, expected: &Value) {
-    let frames=client.exchange(105,&[]);
-    let views=frames.iter().filter(|f|f[0]==0&&op(f)==9).collect::<Vec<_>>();
-    assert!(!frames.iter().any(|f|f[0]==1&&op(f)==105));
-    assert_eq!(&views.last().expect("current ordinary party view")[16..],decode(expected));
+    let frames = client.exchange(105, &[]);
+    let views = frames
+        .iter()
+        .filter(|f| f[0] == 0 && op(f) == 9)
+        .collect::<Vec<_>>();
+    assert!(!frames.iter().any(|f| f[0] == 1 && op(f) == 105));
+    assert_eq!(
+        &views.last().expect("current ordinary party view")[16..],
+        decode(expected)
+    );
 }
-fn ack(frames:&[Vec<u8>],opcode:u16,expected:&[u8]){
-    assert_eq!(&frames.iter().find(|f|f[0]==1&&op(f)==opcode).expect("command reply")[16..],expected);
+fn ack(frames: &[Vec<u8>], opcode: u16, expected: &[u8]) {
+    assert_eq!(
+        &frames
+            .iter()
+            .find(|f| f[0] == 1 && op(f) == opcode)
+            .expect("command reply")[16..],
+        expected
+    );
 }
-fn request(target:u16)->Vec<u8>{
-    let mut body=target.to_le_bytes().to_vec();body.extend([0;11]);body
+fn request(target: u16) -> Vec<u8> {
+    let mut body = target.to_le_bytes().to_vec();
+    body.extend([0; 11]);
+    body
 }
-fn decision(sender:u16,choice:u32)->Vec<u8>{
-    let mut body=sender.to_le_bytes().to_vec();body.push(0);body.extend(choice.to_le_bytes());body
+fn decision(sender: u16, choice: u32) -> Vec<u8> {
+    let mut body = sender.to_le_bytes().to_vec();
+    body.push(0);
+    body.extend(choice.to_le_bytes());
+    body
 }
-fn invited(client:&mut Client,sender:u16){
-    let frames=client.probe();
-    assert!(frames.iter().any(|f|f[0]==0&&op(f)==7&&f[16..18]==sender.to_le_bytes()));
+fn invited(client: &mut Client, sender: u16) {
+    let frames = client.probe();
+    assert!(
+        frames
+            .iter()
+            .any(|f| f[0] == 0 && op(f) == 7 && f[16..18] == sender.to_le_bytes())
+    );
 }
-fn update(client:&mut Client,expected:&Value){
-    let frames=client.probe();
-    let seen=frames.iter().filter(|f|f[0]==0&&op(f)==9).next_back().expect("party state publication");
-    assert_eq!(&seen[16..],decode(expected));
+fn update(client: &mut Client, expected: &Value) {
+    let frames = client.probe();
+    let seen = frames
+        .iter()
+        .rfind(|f| f[0] == 0 && op(f) == 9)
+        .expect("party state publication");
+    assert_eq!(&seen[16..], decode(expected));
 }
 #[test]
-#[ignore="pinned C# ordinary party views and isolated native TCP/MySQL; GitHub Actions only"]
-fn source_views_and_authorized_local_party_lifecycle(){
+#[ignore = "pinned C# ordinary party views and isolated native TCP/MySQL; GitHub Actions only"]
+fn source_views_and_authorized_local_party_lifecycle() {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_ORDINARY_PARTY_JSON").unwrap()).unwrap(),
     )
@@ -200,72 +232,129 @@ fn source_views_and_authorized_local_party_lifecycle(){
     )
     .unwrap();
 
-    let ids=source["IDs"].as_array().unwrap().iter().map(|v|v.as_u64().unwrap() as u16).collect::<Vec<_>>();
-    let (mut a,_)=open(&auth,address,"party_player0","aabbccddee10",now);
-    let (mut b,_)=open(&auth,address,"party_player1","aabbccddee11",now);
-    let (mut c,_)=open(&auth,address,"party_player2","aabbccddee12",now);
-    let (mut d,_)=open(&auth,address,"party_player3","aabbccddee13",now);
-    let (mut e,_)=open(&auth,address,"party_player4","aabbccddee14",now);
-    view(&mut a,&source["Solo"]);
-    ack(&e.exchange(11,&decision(ids[0],0)),11,&[0,21,0,0]);
-    ack(&a.exchange(10,&request(ids[4])),10,&[1]);invited(&mut e,ids[0]);
-    let declined=[vec![1],ids[0].to_le_bytes().to_vec(),vec![0]].concat();
-    ack(&e.exchange(11,&decision(ids[0],1)),11,&declined);
-    let notices=a.probe();assert!(notices.iter().any(|f|f[0]==0&&op(f)==8&&f[16..18]==ids[4].to_le_bytes()));
-    ack(&a.exchange(10,&request(ids[4])),10,&[1]);invited(&mut e,ids[0]);
-    clock.0.fetch_add(61_000,Ordering::SeqCst);
-    ack(&e.exchange(11,&decision(ids[0],0)),11,&[0,21,0,0]);view(&mut e,&source["Solo"]);
-    let mut create=[0;15];create[1]=1;create[2]=4;
-    ack(&a.exchange(12,&create),12,&[1]);view(&mut a,&source["Created"]);
-    ack(&a.exchange(10,&request(ids[1])),10,&[1]);invited(&mut b,ids[0]);
-    let accepted=[vec![1],ids[0].to_le_bytes().to_vec(),vec![0]].concat();
-    ack(&b.exchange(11,&decision(ids[0],0)),11,&accepted);
-    update(&mut a,&source["Pair"]);view(&mut b,&source["Pair"]);
-    ack(&b.exchange(10,&request(ids[4])),10,&[0,18,0,0]);
-    ack(&c.exchange(10,&request(ids[1])),10,&[1]);invited(&mut a,ids[2]);
-    let accepted=[vec![1],ids[2].to_le_bytes().to_vec(),vec![0]].concat();
-    ack(&a.exchange(11,&decision(ids[2],0)),11,&accepted);
-    update(&mut b,&source["Trio"]);update(&mut c,&source["Trio"]);
-    ack(&a.exchange(10,&request(ids[3])),10,&[1]);invited(&mut d,ids[0]);
-    let accepted=[vec![1],ids[0].to_le_bytes().to_vec(),vec![0]].concat();
-    ack(&d.exchange(11,&decision(ids[0],0)),11,&accepted);
-    update(&mut a,&source["Full"]);view(&mut d,&source["Full"]);
-    ack(&a.exchange(10,&request(ids[4])),10,&[0,18,0,0]);view(&mut e,&source["Solo"]);
-    let left=a.exchange(13,&u32::from(ids[1]).to_le_bytes());ack(&left,13,&[1]);
-    assert_eq!(&left.iter().find(|f|f[0]==0&&op(f)==9).unwrap()[16..],decode(&source["RemovedLeader"]));
-    update(&mut b,&source["Promoted"]);view(&mut a,&source["Solo"]);
-    let left=d.exchange(13,&[0;4]);ack(&left,13,&[1]);
-    assert_eq!(&left.iter().find(|f|f[0]==0&&op(f)==9).unwrap()[16..],decode(&source["RemovedPeer"]));
-    update(&mut b,&source["Remaining"]);
+    let ids = source["IDs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as u16)
+        .collect::<Vec<_>>();
+    let (mut a, _) = open(&auth, address, "party_player0", "aabbccddee10", now);
+    let (mut b, _) = open(&auth, address, "party_player1", "aabbccddee11", now);
+    let (mut c, _) = open(&auth, address, "party_player2", "aabbccddee12", now);
+    let (mut d, _) = open(&auth, address, "party_player3", "aabbccddee13", now);
+    let (mut e, _) = open(&auth, address, "party_player4", "aabbccddee14", now);
+    view(&mut a, &source["Solo"]);
+    ack(&e.exchange(11, &decision(ids[0], 0)), 11, &[0, 21, 0, 0]);
+    ack(&a.exchange(10, &request(ids[4])), 10, &[1]);
+    invited(&mut e, ids[0]);
+    let declined = [vec![1], ids[0].to_le_bytes().to_vec(), vec![0]].concat();
+    ack(&e.exchange(11, &decision(ids[0], 1)), 11, &declined);
+    let notices = a.probe();
+    assert!(
+        notices
+            .iter()
+            .any(|f| f[0] == 0 && op(f) == 8 && f[16..18] == ids[4].to_le_bytes())
+    );
+    ack(&a.exchange(10, &request(ids[4])), 10, &[1]);
+    invited(&mut e, ids[0]);
+    clock.0.fetch_add(61_000, Ordering::SeqCst);
+    ack(&e.exchange(11, &decision(ids[0], 0)), 11, &[0, 21, 0, 0]);
+    view(&mut e, &source["Solo"]);
+    let mut create = [0; 15];
+    create[1] = 1;
+    create[2] = 4;
+    ack(&a.exchange(12, &create), 12, &[1]);
+    view(&mut a, &source["Created"]);
+    ack(&a.exchange(10, &request(ids[1])), 10, &[1]);
+    invited(&mut b, ids[0]);
+    let accepted = [vec![1], ids[0].to_le_bytes().to_vec(), vec![0]].concat();
+    ack(&b.exchange(11, &decision(ids[0], 0)), 11, &accepted);
+    update(&mut a, &source["Pair"]);
+    view(&mut b, &source["Pair"]);
+    ack(&b.exchange(10, &request(ids[4])), 10, &[0, 18, 0, 0]);
+    ack(&c.exchange(10, &request(ids[1])), 10, &[1]);
+    invited(&mut a, ids[2]);
+    let accepted = [vec![1], ids[2].to_le_bytes().to_vec(), vec![0]].concat();
+    ack(&a.exchange(11, &decision(ids[2], 0)), 11, &accepted);
+    update(&mut b, &source["Trio"]);
+    update(&mut c, &source["Trio"]);
+    ack(&a.exchange(10, &request(ids[3])), 10, &[1]);
+    invited(&mut d, ids[0]);
+    let accepted = [vec![1], ids[0].to_le_bytes().to_vec(), vec![0]].concat();
+    ack(&d.exchange(11, &decision(ids[0], 0)), 11, &accepted);
+    update(&mut a, &source["Full"]);
+    view(&mut d, &source["Full"]);
+    ack(&a.exchange(10, &request(ids[4])), 10, &[0, 18, 0, 0]);
+    view(&mut e, &source["Solo"]);
+    let left = a.exchange(13, &u32::from(ids[1]).to_le_bytes());
+    ack(&left, 13, &[1]);
+    assert_eq!(
+        &left.iter().rfind(|f| f[0] == 0 && op(f) == 9).unwrap()[16..],
+        decode(&source["RemovedLeader"])
+    );
+    update(&mut b, &source["Promoted"]);
+    view(&mut a, &source["Solo"]);
+    let left = d.exchange(13, &[0; 4]);
+    ack(&left, 13, &[1]);
+    assert_eq!(
+        &left.iter().rfind(|f| f[0] == 0 && op(f) == 9).unwrap()[16..],
+        decode(&source["RemovedPeer"])
+    );
+    update(&mut b, &source["Remaining"]);
     drop(c);
-    let mut offline=false;
-    for _ in 0..100{
-        let frames=b.probe();
-        if let Some(f)=frames.iter().filter(|f|f[0]==0&&op(f)==9).next_back(){
-            if f[16..]==decode(&source["Last"]){offline=true;break;}
+    let mut offline = false;
+    for _ in 0..100 {
+        let frames = b.probe();
+        if let Some(f) = frames.iter().rfind(|f| f[0] == 0 && op(f) == 9)
+            && f[16..] == decode(&source["Last"])
+        {
+            offline = true;
+            break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(offline,"offline party member removed");
-    view(&mut b,&source["Last"]);
-    let left=b.exchange(13,&[0;4]);ack(&left,13,&[1]);
-    assert_eq!(&left.iter().find(|f|f[0]==0&&op(f)==9).unwrap()[16..],decode(&source["RemovedLast"]));
-    ack(&e.exchange(10,&request(ids[0])),10,&[1]);invited(&mut a,ids[4]);
-    let accepted=[vec![1],ids[4].to_le_bytes().to_vec(),vec![0]].concat();
-    ack(&a.exchange(11,&decision(ids[4],0)),11,&accepted);
-    update(&mut e,&source["NewPair"]);view(&mut a,&source["NewPair"]);
+    assert!(offline, "offline party member removed");
+    view(&mut b, &source["Last"]);
+    let left = b.exchange(13, &[0; 4]);
+    ack(&left, 13, &[1]);
+    assert_eq!(
+        &left.iter().rfind(|f| f[0] == 0 && op(f) == 9).unwrap()[16..],
+        decode(&source["RemovedLast"])
+    );
+    ack(&e.exchange(10, &request(ids[0])), 10, &[1]);
+    invited(&mut a, ids[4]);
+    let accepted = [vec![1], ids[4].to_le_bytes().to_vec(), vec![0]].concat();
+    ack(&a.exchange(11, &decision(ids[4], 0)), 11, &accepted);
+    update(&mut e, &source["NewPair"]);
+    view(&mut a, &source["NewPair"]);
     // Reuse the proven isolated ordinary3 public-town entrance sequence.
-    let _=a.exchange(36,&[38,0,0,0,1,194,1,234,0,5]);
-    let _=a.exchange(35,&[194,1,74,1,2,0,0]);
-    let _=a.exchange(36,&[38,0,0,0,2,44,1,250,0,5]);
-    let fatigue=||store.characters("party_player0").unwrap()[0].state().unwrap()["fatigue"].as_i64().unwrap();
-    let before=fatigue();
-    let enter=[3,0,0,0,0];
-    ack(&a.exchange(16,&enter),16,&[0,20,0]);assert_eq!(fatigue(),before);
-    ack(&a.exchange(13,&[0;4]),13,&[1]);
-    let entered=a.exchange(16,&enter);
-    assert!(entered.iter().any(|f|f[0]==1&&op(f)==16&&f[16]==1),"previously admitted solitary ordinary entry");
-    assert_eq!(fatigue(),before-1);
-    let _=e.exchange(7,&[]);let _=e.select_town(0);view(&mut e,&source["Solo"]);
-    println!("ORDINARY_PARTY_NATIVE_PASS source_views=12 lifecycle=true capacity=true disconnect=true entry_guard=true");
+    let _ = a.exchange(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
+    let _ = a.exchange(35, &[194, 1, 74, 1, 2, 0, 0]);
+    let _ = a.exchange(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+    let fatigue = || {
+        store.characters("party_player0").unwrap()[0]
+            .state()
+            .unwrap()["fatigue"]
+            .as_i64()
+            .unwrap()
+    };
+    let before = fatigue();
+    let enter = [3, 0, 0, 0, 0];
+    ack(&a.exchange(16, &enter), 16, &[0, 20, 0]);
+    assert_eq!(fatigue(), before);
+    ack(&a.exchange(13, &[0; 4]), 13, &[1]);
+    let entered = a.exchange(16, &enter);
+    assert!(
+        entered
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 16 && f[16] == 1),
+        "previously admitted solitary ordinary entry"
+    );
+    assert_eq!(fatigue(), before - 1);
+    let _ = e.exchange(7, &[]);
+    let _ = e.select_town(0);
+    view(&mut e, &source["Solo"]);
+    println!(
+        "ORDINARY_PARTY_NATIVE_PASS source_views=12 lifecycle=true capacity=true disconnect=true entry_guard=true"
+    );
 }

@@ -14,7 +14,9 @@ pub(crate) struct OrdinaryParties {
 }
 impl OrdinaryParties {
     pub(crate) fn party(&self, member: &OwnerBinding) -> Option<&Party> {
-        self.parties.values().find(|party| party.members.contains(member))
+        self.parties
+            .values()
+            .find(|party| party.members.contains(member))
     }
     pub(crate) fn create(&mut self, owner: &OwnerBinding) -> Option<Party> {
         if self.party(owner).is_some() {
@@ -28,20 +30,41 @@ impl OrdinaryParties {
             }
         }
         self.next_id = id;
-        let party = Party { id, members: vec![owner.clone()] };
+        let party = Party {
+            id,
+            members: vec![owner.clone()],
+        };
         self.parties.insert(id, party.clone());
         Some(party)
     }
-    pub(crate) fn may_join(&self, leader: &OwnerBinding, applicant: &OwnerBinding, expected: u16) -> bool {
+    pub(crate) fn may_join(
+        &self,
+        leader: &OwnerBinding,
+        applicant: &OwnerBinding,
+        expected: u16,
+    ) -> bool {
         if leader.account == applicant.account || self.party(applicant).is_some() {
             return false;
         }
         match self.party(leader) {
-            Some(party) => party.id == expected && party.members.first() == Some(leader) && party.members.len() < 4 && !party.members.iter().any(|member| member.account == applicant.account),
+            Some(party) => {
+                party.id == expected
+                    && party.members.first() == Some(leader)
+                    && party.members.len() < 4
+                    && !party
+                        .members
+                        .iter()
+                        .any(|member| member.account == applicant.account)
+            }
             None => expected == 0,
         }
     }
-    pub(crate) fn join(&mut self, leader: &OwnerBinding, applicant: &OwnerBinding, expected: u16) -> Option<Party> {
+    pub(crate) fn join(
+        &mut self,
+        leader: &OwnerBinding,
+        applicant: &OwnerBinding,
+        expected: u16,
+    ) -> Option<Party> {
         if !self.may_join(leader, applicant, expected) {
             return None;
         }
@@ -63,7 +86,10 @@ impl OrdinaryParties {
         }
         Some(updated)
     }
-    pub(crate) fn retain_current(&mut self, mut current: impl FnMut(&OwnerBinding) -> bool) -> Vec<Party> {
+    pub(crate) fn retain_current(
+        &mut self,
+        mut current: impl FnMut(&OwnerBinding) -> bool,
+    ) -> Vec<Party> {
         let mut changed = Vec::new();
         self.parties.retain(|_, party| {
             let before = party.members.len();
@@ -83,7 +109,12 @@ pub(crate) fn solo_view(group: u8, channel: u8, previous: u16) -> Vec<u8> {
     body.extend([group, channel, 0, 3, 0]);
     body
 }
-pub(crate) fn view(party: &Party, group: u8, channel: u8, fatigue: &[(u16,u16)]) -> Option<Vec<u8>> {
+pub(crate) fn view(
+    party: &Party,
+    group: u8,
+    channel: u8,
+    fatigue: &[(u16, u16)],
+) -> Option<Vec<u8>> {
     if party.members.is_empty() || party.members.len() > 4 || fatigue.len() != party.members.len() {
         return None;
     }
