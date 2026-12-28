@@ -5095,6 +5095,60 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::pet_moves::parse(&packet.body) {
+                        let events = crate::skin_slot_unlock::visible_configured_events(
+                            services.activity_file.as_deref(),
+                        )
+                        .map_err(db)?;
+                        let environment = crate::quests::QuestEnvironment {
+                            visible_events: &events,
+                            sanctuary_week: -1,
+                        };
+                        let context = crate::pet_moves::Context {
+                            current: session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            }),
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            guild: (session.scene_guild, session.scene_circle),
+                            environment: &environment,
+                        };
+                        let outcome = crate::pet_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        if outcome.worn {
+                            let failures = services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town presence lock"))?
+                                .refresh_actor(
+                                    &services.store,
+                                    peer,
+                                    ((now / 1000) as i64, services.clock.monotonic_millis()?),
+                                )?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failures, Ordering::AcqRel);
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::avatar_moves::parse(&packet.body) {
                         let context = crate::avatar_moves::Context {
                             current: session.selected.as_ref().is_some_and(|row| {
@@ -9189,6 +9243,9 @@ mod game_expert_recipe_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
+#[cfg(test)]
+#[path = "game_pet_moves_proof.rs"]
+mod game_pet_moves_proof;
 #[cfg(test)]
 #[path = "game_rune_moves_proof.rs"]
 mod game_rune_moves_proof;
