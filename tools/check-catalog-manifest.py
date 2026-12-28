@@ -26,11 +26,12 @@ SCOPE = {
     "journey_catalog": ("journey-catalog.json", "source_commit",
                         {"artifact_sha256", "workflow_run", "artifact_id"}),
     "craft_display": ("craft-display-catalog.json", "commit",
-                      {"fusion_groups", "source", "conditional_cards", "workflow_run"}),
-    "medal_rune_catalog": ("medal-rune-catalog.json", "commit", {"workflow_run", "source"}),
+                      {"fusion_groups", "source", "conditional_cards", "workflow_run", "repository_sha256"}),
+    "medal_rune_catalog": ("medal-rune-catalog.json", "commit", {"workflow_run", "source", "repository_sha256"}),
 }
 # These are existing manifest metadata keys only. Their contents are not used to open
 # any file; in particular packet/capture assets are never part of this checker.
+EXPORT_RELATION = {"craft_display", "medal_rune_catalog"}
 OTHER_MANIFEST_KEYS = {
     "repository", "source", "branch", "commit", "purpose", "assets", "catalog",
     "avatar_option_repairs", "pet_actor",
@@ -85,9 +86,10 @@ def directory(path):
         os.close(fd)
 
 
-def read_file(root, name, limit, collect=False):
+def read_file(root, name, limit, collect=False, export_relation=False):
     # Names are never supplied by manifest records or caller strings.
     require(name == MANIFEST or name in {record[0] for record in SCOPE.values()})
+    require(not export_relation or (not collect and name in {SCOPE[key][0] for key in EXPORT_RELATION}))
     require(stat.S_ISREG(os.stat(name, dir_fd=root, follow_symlinks=False).st_mode),
             "invalid-file")
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
@@ -97,6 +99,9 @@ def read_file(root, name, limit, collect=False):
         require(0 < before.st_size <= limit, "size-limit")
         result = bytearray() if collect else None
         sha = hashlib.sha256()
+        export_sha = hashlib.sha256() if export_relation else None
+        tail = b""
+        lf_count = cr_count = 0
         total = 0
         with os.fdopen(fd, "rb", closefd=False) as content:
             while chunk := content.read(CHUNK):
@@ -104,6 +109,13 @@ def read_file(root, name, limit, collect=False):
                 require(total <= before.st_size, "changed-during-read")
                 if result is None:
                     sha.update(chunk)
+                    if export_sha is not None:
+                        lf_count += chunk.count(b"\n")
+                        cr_count += chunk.count(b"\r")
+                        # Keep exactly one final byte aside. No arbitrary newline normalization.
+                        block = tail + chunk
+                        export_sha.update(block[:-1])
+                        tail = block[-1:]
                 else:
                     result.extend(chunk)
         after = os.fstat(fd)
@@ -111,6 +123,12 @@ def read_file(root, name, limit, collect=False):
         stamp = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
         require(total == before.st_size and stamp(before) == stamp(after) == stamp(current),
                 "changed-during-read")
+        if export_sha is not None:
+            historical = None
+            if lf_count == 1 and cr_count == 0 and tail == b"\n":
+                export_sha.update(b"\r\n")
+                historical = export_sha.hexdigest()
+            return sha.hexdigest(), historical
         return result if result is not None else sha.hexdigest()
     finally:
         os.close(fd)
@@ -131,7 +149,12 @@ def manifest_entries(raw):
         require(record[version_field] == PIN, "unsupported-source")
         digest = record["sha256"]
         require(isinstance(digest, str) and HEX.fullmatch(digest))
-        result[key] = digest
+        if key in EXPORT_RELATION:
+            repository_digest = record["repository_sha256"]
+            require(isinstance(repository_digest, str) and HEX.fullmatch(repository_digest))
+            result[key] = (repository_digest, digest)
+        else:
+            result[key] = (digest, None)
     return result
 
 
@@ -141,9 +164,17 @@ def verify(path):
         entries = manifest_entries(raw)
         matched = []
         mismatched = []
-        for key, digest in entries.items():
-            actual = read_file(root, SCOPE[key][0], RESOURCE_LIMIT)
-            (matched if hmac.compare_digest(actual, digest) else mismatched).append(key)
+        relation_matched = []
+        relation_mismatched = []
+        for key, (digest, source_export_digest) in entries.items():
+            relation_ok = True
+            if source_export_digest is None:
+                actual = read_file(root, SCOPE[key][0], RESOURCE_LIMIT)
+            else:
+                actual, historical = read_file(root, SCOPE[key][0], RESOURCE_LIMIT, export_relation=True)
+                relation_ok = historical is not None and hmac.compare_digest(historical, source_export_digest)
+                (relation_matched if relation_ok else relation_mismatched).append(key)
+            (matched if hmac.compare_digest(actual, digest) and relation_ok else mismatched).append(key)
         # Reject a replaced manifest between verification and result.
         require(read_file(root, MANIFEST, MANIFEST_LIMIT, collect=True) == raw,
                 "changed-during-read")
@@ -151,6 +182,8 @@ def verify(path):
         "sourceCommit": PIN, "checkedOrdinaryCatalogs": sorted(SCOPE),
         "matchingCatalogs": sorted(matched), "mismatchedCatalogs": sorted(mismatched),
         "checkedCount": len(SCOPE), "allScopedDigestsMatch": not mismatched,
+        "repositoryExportRelationMatches": sorted(relation_matched),
+        "repositoryExportRelationMismatches": sorted(relation_mismatched),
         "completeManifestVerified": False,
         "integrityAuthenticated": False,
     }

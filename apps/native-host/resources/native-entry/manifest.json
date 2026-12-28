@@ -233,6 +233,7 @@
     "conditional_cards": 13,
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
     "sha256": "79f9b583b3a56e7af66a8530b3151d12e97fee85cde4f58798b8015c27810b6e",
+    "repository_sha256": "af7a11f8273519bb9e7d7ad893c10b95e7d42d021c64fca6952e6837c2479ba3",
     "workflow_run": 52025004759
   },
   "medal_rune_catalog": {
@@ -240,6 +241,7 @@
     "workflow_run": 52027837241,
     "source": "CharStore.MedalDaphne.cs / ModCatalog.HiddenFlag / CharStore.IsTalisman",
     "sha256": "8583ae06ac5aab8593e02cf122bb6f9bc6a47051eb74acd6d58bf168f5e3e1de",
+    "repository_sha256": "a865607ef04fcbfe50ac7b8f164b12956107260ebc005df9616b1f6cab72050d",
     "commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
   },
   "entry_account_catalogs": {
