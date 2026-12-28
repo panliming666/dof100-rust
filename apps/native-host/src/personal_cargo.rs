@@ -225,7 +225,7 @@ const PROTOTYPE_VOUCHER: i64 = 10302653;
 fn move_range(item: i64) -> Option<i32> {
     if item == PROTOTYPE_VOUCHER {
         Some(65)
-    } else if ordinary_gear(item) {
+    } else if ordinary_gear(item) || crate::main_bag_moves::bare_title(item) {
         Some(9)
     } else {
         plain_range(item)
@@ -633,6 +633,10 @@ pub fn plan_plain_move(
         return Ok(None);
     };
     let gear = start == 9;
+    let title = crate::main_bag_moves::bare_title(item);
+    if title && crate::period_inventory::classify(item) != 0 {
+        return Ok(None);
+    }
     let prototype = item == PROTOTYPE_VOUCHER;
     let count = i64::from(request.count);
     let cap = if gear || prototype {
@@ -798,6 +802,9 @@ pub fn plan_plain_move(
     } else {
         target_slot
     };
+    if title && !crate::main_bag_moves::bare_title_positions_clean(&state, &[from_key, to_key]) {
+        return Ok(None);
+    }
     if gear {
         // A visible empty slot can still hold an expired legacy raw row;
         // preserve its historical data instead of overwriting it.
@@ -863,6 +870,16 @@ pub fn plan_plain_move(
         actual_bag.sort_unstable();
         actual_cargo.sort_unstable();
         if actual_bag != bag || actual_cargo != cargo {
+            return Ok(None);
+        }
+    }
+    if title {
+        let (bag_slot, cargo_slot) = if deposit {
+            (source_slot, target_slot)
+        } else {
+            (target_slot, source_slot)
+        };
+        if !crate::main_bag_moves::bare_title_unchanged(&state, &next, &[bag_slot], &[cargo_slot]) {
             return Ok(None);
         }
     }
@@ -1105,6 +1122,179 @@ mod source_auto_withdraw_tests {
                 }).to_string(),
                 other: BTreeMap::new(),
             }],
+        }
+    }
+
+    #[test]
+    fn held_bare_title_personal_custody_preserves_exact_individuals() {
+        let now = 1_800_000_000;
+        let title = 400330062u32;
+        assert_eq!(move_range(i64::from(title)), Some(9));
+        assert!(!ordinary_gear(i64::from(title)));
+        assert_eq!(move_range(400360007), None);
+        assert_eq!(move_range(400360027), None);
+        let initial = fixture(9, 9, i64::from(title), i64::from(title));
+        let source = initial.clone();
+        let deposit = PersonalRequest {
+            source: 0,
+            source_slot: 9,
+            destination: 2,
+            target: 0,
+            count: 1,
+            item: title,
+        };
+        assert!(
+            plan_plain_move(&initial, &initial.characters[0], deposit, now)
+                .unwrap()
+                .is_none()
+        );
+        let result = plan_plain_move(
+            &initial,
+            &initial.characters[0],
+            PersonalRequest {
+                target: u16::MAX,
+                ..deposit
+            },
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.target, 1);
+        let state = result.character.state().unwrap();
+        assert_eq!(state["inventory"], json!([]));
+        assert_eq!(
+            state["personal_cargo_items"],
+            json!([[0, title, 1], [1, title, 1]])
+        );
+        assert_eq!(initial.characters, source.characters);
+        assert_eq!(initial.globals, source.globals);
+        let mut saved = initial.clone();
+        saved.characters[0] = result.character;
+        let withdraw = PersonalRequest {
+            source: 2,
+            source_slot: 1,
+            destination: 0,
+            target: u16::MAX,
+            count: 1,
+            item: title,
+        };
+        let result = plan_plain_move(&saved, &saved.characters[0], withdraw, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.target, 9);
+        assert_eq!(
+            result.character.state().unwrap(),
+            source.characters[0].state().unwrap()
+        );
+        let quick = plan_plain_move(
+            &saved,
+            &saved.characters[0],
+            PersonalRequest {
+                target: 3,
+                ..withdraw
+            },
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(quick.target, 3);
+        assert_eq!(
+            quick.character.state().unwrap()["inventory"],
+            json!([[3, title, 1]])
+        );
+        assert!(
+            plan_plain_move(
+                &saved,
+                &saved.characters[0],
+                PersonalRequest {
+                    target: 65,
+                    ..withdraw
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            plan_plain_move(
+                &saved,
+                &saved.characters[0],
+                PersonalRequest {
+                    count: 2,
+                    ..withdraw
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+
+        let full = fixture(9, 40, i64::from(title), i64::from(title));
+        assert!(
+            plan_plain_move(
+                &full,
+                &full.characters[0],
+                PersonalRequest {
+                    source_slot: 0,
+                    ..withdraw
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        let mut full_cargo = initial.clone();
+        let mut state = full_cargo.characters[0].state().unwrap();
+        state["personal_cargo_items"] = json!(
+            (0..8)
+                .map(|slot| [i64::from(slot), i64::from(title), 1])
+                .collect::<Vec<_>>()
+        );
+        full_cargo.characters[0].state_json = state.to_string();
+        assert!(
+            plan_plain_move(
+                &full_cargo,
+                &full_cargo.characters[0],
+                PersonalRequest {
+                    target: u16::MAX,
+                    ..deposit
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+
+        for (key, value) in [
+            ("inventory_locks", json!({"9":true})),
+            ("inventory_locks", json!({"131073":true})),
+            ("durability", json!({" +9\0":1})),
+            ("equipment_craft", json!({"131073":{"Item":title}})),
+            ("adventure_item_expiry", json!({"9":[title,now+60]})),
+            ("skill_switch_cn", json!({})),
+            ("unknown_slot_metadata", json!({"9":1})),
+        ] {
+            let mut blocked = initial.clone();
+            let mut state = blocked.characters[0].state().unwrap();
+            state[key] = value;
+            blocked.characters[0].state_json = state.to_string();
+            let original = blocked.clone();
+            assert!(
+                plan_plain_move(
+                    &blocked,
+                    &blocked.characters[0],
+                    PersonalRequest {
+                        target: 1,
+                        ..deposit
+                    },
+                    now
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert_eq!(original.characters, blocked.characters);
+            assert_eq!(original.globals, blocked.globals);
+            assert_eq!(original.revision, blocked.revision);
         }
     }
 

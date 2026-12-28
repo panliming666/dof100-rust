@@ -126,6 +126,43 @@ fn codec() -> Result<VerifiedNativeNameProfile, StoreError> {
         .map_err(|_| StoreError::InvalidRecord)
 }
 
+// Existing timed name decoration only. This reader never buys, renews,
+// consumes, or establishes a decoration. The exact source card directory is
+// CharStore.AppearanceShop.cs::NameTagCard.
+fn name_tag_fields(state: &Value) -> Option<(u32, u32)> {
+    let object = state.get("name_tag")?.as_object()?;
+    let item = u32::try_from(object.get("item")?.as_u64()?).ok()?;
+    let until = u32::try_from(object.get("until")?.as_u64()?).ok()?;
+    if !matches!(
+        item,
+        2681313..=2681321 | 2747068 | 2747069 | 2747131 | 2747132 | 2747330 | 2747331
+            | 2747543..=2747546 | 2747693..=2747696 | 100330498..=100330501
+    ) {
+        return None;
+    }
+    Some((item, until))
+}
+
+// Only a known existing two-field source archive is newly admitted.
+// Expired archives retain their original state, not a visible decoration.
+pub(crate) fn valid_name_tag_archive(state: &Value) -> bool {
+    state.get("name_tag").is_none_or(|value| {
+        value.as_object().is_some_and(|object| object.len() == 2)
+            && name_tag_fields(state).is_some()
+    })
+}
+
+fn write_name_tag(bytes: &mut [u8], state: &Value, now: i64) {
+    let Some((item, until)) = name_tag_fields(state).filter(|&(_, end)| i64::from(end) > now)
+    else {
+        return;
+    };
+    if bytes.len() == 8 {
+        bytes[..4].copy_from_slice(&item.to_le_bytes());
+        bytes[4..].copy_from_slice(&until.to_le_bytes());
+    }
+}
+
 pub fn scene_actor(
     row: &CharacterRecord,
     context: &ActorContext<'_>,
@@ -193,6 +230,10 @@ fn scene_from_template(
         .filter(|&v| v <= 9)
         .unwrap_or(0) as u16;
     body[617..619].copy_from_slice(&mood.to_le_bytes());
+    // Original scene tag is written before any variable appearance row.
+    if body.len() == 637 && body[160] == 14 {
+        write_name_tag(&mut body[519..527], &state, now);
+    }
     let worn = equipment(&state, now)?;
     if let Some((_, item)) = worn.iter().find(|&&(slot, _)| slot == 17) {
         body[487..491].copy_from_slice(&item.to_le_bytes());
@@ -364,9 +405,15 @@ fn detailed_from_template(
     for talisman in talismans {
         body.extend(talisman);
     }
-    body.extend(&template[479..483]);
+    // Source Mode1 writes to the fixed suffix before inserting rune rows.
+    // The initial selection profile deliberately omits the name decoration.
+    let mut suffix = template[479..505].to_vec();
+    if wear && template[0] == 1 && suffix[4] == 0 && suffix[5] == 0 && suffix[8] == 0 {
+        write_name_tag(&mut suffix[9..17], &state, now);
+    }
+    body.extend(&suffix[..4]);
     body.extend(runes);
-    body.extend(&template[484..505]);
+    body.extend(&suffix[5..]);
     let mut skills = BTreeMap::new();
     for raw in state
         .get("skills")
@@ -505,6 +552,79 @@ mod actor_durability_display_tests {
                 assert_eq!(actual, only_durability);
                 assert_eq!(row.state_json, snapshot);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod existing_name_tag_display_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn existing_name_tag_only_changes_original_visible_fields() {
+        let context = ActorContext {
+            region: 0,
+            channel: 0,
+            adventure_name: "",
+            adventure_level: 1,
+            has_room: false,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "display-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "View".into(),
+            level: 1,
+            job: 0,
+            state_json: json!({"equipment": [], "skills": []}).to_string(),
+            other: BTreeMap::new(),
+        };
+        let render = |row: &CharacterRecord, now| {
+            [
+                scene_actor(row, &context, now).unwrap(),
+                dungeon_scene_actor(row, &context, now).unwrap(),
+                detailed_actor(row, &context, false, now).unwrap(),
+                detailed_actor(row, &context, true, now).unwrap(),
+                dungeon_detailed_actor(row, &context, now).unwrap(),
+            ]
+        };
+        let baseline = render(&row, 100);
+        let mut state = row.state().unwrap();
+        state["name_tag"] = json!({"item": 2681313, "until": 101});
+        row.state_json = state.to_string();
+        let original = row.state_json.clone();
+        let actual = render(&row, 100);
+        let mut expected = baseline.clone();
+        let mut tag = 2681313u32.to_le_bytes().to_vec();
+        tag.extend(101u32.to_le_bytes());
+        for index in [0, 1] {
+            expected[index][519..527].copy_from_slice(&tag);
+        }
+        for index in [3, 4] {
+            expected[index][143..151].copy_from_slice(&tag);
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(render(&row, 101), baseline);
+        assert_eq!(row.state_json, original);
+        assert!(valid_name_tag_archive(&state));
+
+        for value in [
+            json!({"item": 1, "until": 101}),
+            json!({"item": 2681313, "until": 4294967296u64}),
+            json!({"item": 2681313, "until": -1}),
+            json!(null),
+        ] {
+            state["name_tag"] = value;
+            row.state_json = state.to_string();
+            assert!(!valid_name_tag_archive(&state));
+            assert_eq!(render(&row, 100), baseline);
         }
     }
 }

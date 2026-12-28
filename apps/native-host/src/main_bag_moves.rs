@@ -36,6 +36,14 @@ fn plain_range(item: i64) -> Option<i32> {
 pub(crate) fn ordinary_gear(item: i64) -> bool {
     crate::ordinary_armor_catalog::lookup(item).is_some()
 }
+// Only the original individually held, nonrepairable title is admitted
+// to the two ordinary custody paths. Keep the worn and shared catalogs intact.
+pub(crate) fn bare_title(item: i64) -> bool {
+    item == 400330062
+}
+fn bag_instance(item: i64) -> bool {
+    ordinary_gear(item) || bare_title(item)
+}
 fn merge_material(item: i64) -> bool {
     // Source account-cargo policy has [free] for these six material templates.
     // 3610/3619 have no free/account binding and must not redirect.
@@ -44,7 +52,7 @@ fn merge_material(item: i64) -> bool {
 }
 type ItemStack = (i32, i64, i64);
 fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
-    let range = if ordinary_gear(item) {
+    let range = if bag_instance(item) {
         Some(9)
     } else {
         plain_range(item)
@@ -194,7 +202,7 @@ fn code(v: u32) -> i64 {
     if v == u32::MAX { 0 } else { i64::from(v) }
 }
 fn supported(item: i64) -> bool {
-    item == 0 || plain_range(item).is_some() || ordinary_gear(item)
+    item == 0 || plain_range(item).is_some() || bag_instance(item)
 }
 fn stack_cap(item: i64) -> i64 {
     match item {
@@ -329,6 +337,83 @@ pub(crate) fn gear_positions_known(state: &Value, slots: &[i32]) -> bool {
     }
     !unmapped(state, false) && slots.iter().all(|&slot| !slot_evidence(&opaque, slot))
 }
+// Bare-title movement deliberately excludes all positional metadata, including
+// legacy aliases and registrations. Do not reinterpret a malformed attribute map.
+pub(crate) fn bare_title_positions_clean(state: &Value, keys: &[i32]) -> bool {
+    if unmapped(state, false)
+        || unmapped(state, true)
+        || state.get("skill_switch_cn").is_some()
+        || keys.iter().any(|&key| slot_evidence(state, key))
+    {
+        return false;
+    }
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+        "inventory_locks",
+        "equipment_lock",
+        "sort_lock",
+    ] {
+        if let Some(value) = state.get(name).filter(|v| !v.is_null()) {
+            let Some(map) = value.as_object() else {
+                return false;
+            };
+            if map.keys().any(|k| {
+                k.parse::<i32>()
+                    .ok()
+                    .is_none_or(|n| n < 0 || n.to_string() != *k || keys.contains(&n))
+            }) {
+                return false;
+            }
+        }
+    }
+    true
+}
+// Compare every nonmoved raw row and the original unrelated root fields.
+// A hidden expired or malformed unrelated row is not normalized by this path.
+pub(crate) fn bare_title_unchanged(
+    state: &Value,
+    next: &Value,
+    bag_slots: &[i32],
+    cargo_slots: &[i32],
+) -> bool {
+    let mut before = state.clone();
+    let mut after = next.clone();
+    let (Some(a), Some(b)) = (before.as_object_mut(), after.as_object_mut()) else {
+        return false;
+    };
+    for (name, slots) in [
+        ("inventory", bag_slots),
+        ("personal_cargo_items", cargo_slots),
+    ] {
+        if slots.is_empty() {
+            continue;
+        }
+        let unaffected = |raw: Option<Value>| -> Option<Vec<Value>> {
+            let Some(raw) = raw.filter(|v| !v.is_null()) else {
+                return Some(Vec::new());
+            };
+            let mut result = Vec::new();
+            for row in raw.as_array()? {
+                let slot = i32::try_from(row.get(0)?.as_i64()?).ok()?;
+                if !slots.contains(&slot) {
+                    result.push(row.clone());
+                }
+            }
+            result.sort_by_key(|r| r[0].as_i64());
+            Some(result)
+        };
+        let left = unaffected(a.shift_remove(name));
+        let right = unaffected(b.shift_remove(name));
+        if left.is_none() || left != right {
+            return false;
+        }
+    }
+    before == after
+}
 fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64) -> bool {
     if !gear_positions_known(state, &[a.0, b.0]) {
         return false;
@@ -336,7 +421,7 @@ fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64)
     for (slot, item, count) in [a, b] {
         if item > 0
             && (count != 1
-                || !ordinary_gear(item)
+                || !bag_instance(item)
                 || !exact_triple(state, false, (slot, item, count)))
         {
             return false;
@@ -495,6 +580,11 @@ fn plan_gear(
     if actual != bag {
         return Ok(Plan::Reject(false));
     }
+    if [a, b].iter().any(|stack| bare_title(stack.1))
+        && !bare_title_unchanged(state, &next, &[a.0, b.0], &[])
+    {
+        return Ok(Plan::Reject(false));
+    }
     let character = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
     Ok(Plan::Changed {
         character,
@@ -594,10 +684,23 @@ fn plan(
     {
         return Ok(Plan::Reject(false));
     }
-    if ordinary_gear(a.1) || ordinary_gear(b.1) {
+    let title = bare_title(a.1) || bare_title(b.1);
+    if title
+        && (phase != "Town"
+            || [a, b].iter().any(|stack| {
+                stack.1 > 0
+                    && (!bare_title(stack.1)
+                        || !allowed_bag(&state, stack.1, stack.0)
+                        || crate::period_inventory::classify(stack.1) != 0)
+            })
+            || !bare_title_positions_clean(&state, &[first, second]))
+    {
+        return Ok(Plan::Unsupported);
+    }
+    if bag_instance(a.1) || bag_instance(b.1) {
         // A gear instance never joins a plain-material stack. Mixed special
         // routes are not guessed by this narrowly supported group.
-        if (a.1 > 0 && !ordinary_gear(a.1)) || (b.1 > 0 && !ordinary_gear(b.1)) {
+        if (a.1 > 0 && !bag_instance(a.1)) || (b.1 > 0 && !bag_instance(b.1)) {
             return Ok(Plan::Unsupported);
         }
         return plan_gear(snapshot, row, &state, bag, [a, b], request.count, now);
@@ -1013,5 +1116,118 @@ mod remy_move_tests {
     #[test]
     fn held_group2_item_ordinary_move_preserves_quantity_and_scope() {
         ordinary_move_case(8);
+    }
+
+    #[test]
+    fn held_bare_title_only_repositions_individual_existing_rows() {
+        let now = 1_800_000_000;
+        let title = 400330062u32;
+        assert!(bare_title(i64::from(title)) && !ordinary_gear(i64::from(title)));
+        assert!(!supported(400360007) && !supported(400360027));
+        let mut snapshot = fixture(json!([[9, title, 1], [10, title, 1], [65, 1107, 1]]));
+        let original = snapshot.clone();
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(
+            &snapshot,
+            &snapshot.characters[0],
+            request(9, title, 3, 0, 1),
+            "Town",
+            now,
+        )
+        .unwrap()
+        else {
+            panic!("original bare title to explicitly selected legal empty slot")
+        };
+        assert_eq!((move_value, merged), (1, false));
+        let state = character.state().unwrap();
+        assert_eq!(
+            state["inventory"],
+            json!([[3, title, 1], [10, title, 1], [65, 1107, 1]])
+        );
+        assert_eq!(state["gold"], 7);
+        assert_eq!(state["cera"], 0);
+        assert_eq!(snapshot.characters, original.characters);
+        snapshot.characters[0] = character;
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(
+            &snapshot,
+            &snapshot.characters[0],
+            request(3, title, 10, title, 1),
+            "Town",
+            now,
+        )
+        .unwrap()
+        else {
+            panic!("same template still represents two independent instances")
+        };
+        assert_eq!((move_value, merged), (0, false));
+        assert_eq!(character.state().unwrap()["inventory"], state["inventory"]);
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(
+            &snapshot,
+            &snapshot.characters[0],
+            request(3, title, 9, 0, 0),
+            "Town",
+            now,
+        )
+        .unwrap()
+        else {
+            panic!("ordinary zero-count move into empty bag position")
+        };
+        assert_eq!((move_value, merged), (0, false));
+        assert_eq!(
+            character.state().unwrap()["inventory"],
+            original.characters[0].state().unwrap()["inventory"]
+        );
+
+        for (request, phase) in [
+            (request(3, title, 11, 0, 2), "Town"),
+            (request(3, title, 65, 1107, 0), "Town"),
+            (request(3, title, 41, 0, 0), "Town"),
+            (request(3, title, 9, 0, 0), "Dungeon"),
+        ] {
+            assert!(!matches!(
+                plan(&snapshot, &snapshot.characters[0], request, phase, now).unwrap(),
+                Plan::Changed { .. }
+            ));
+        }
+        for (key, value) in [
+            ("inventory_locks", json!({"3":true})),
+            ("inventory_locks", json!({"9":true})),
+            ("durability", json!({" +3\0":1})),
+            ("adventure_item_expiry", json!({"3":[title,now+60]})),
+            ("change_ability", json!({"9":[title,1]})),
+            ("skill_switch_cn", json!({})),
+            ("unknown_slot_metadata", json!({"3":1})),
+        ] {
+            let mut blocked = snapshot.clone();
+            let mut state = blocked.characters[0].state().unwrap();
+            state[key] = value;
+            blocked.characters[0].state_json = state.to_string();
+            let before = blocked.clone();
+            assert!(!matches!(
+                plan(
+                    &blocked,
+                    &blocked.characters[0],
+                    request(3, title, 9, 0, 1),
+                    "Town",
+                    now
+                )
+                .unwrap(),
+                Plan::Changed { .. }
+            ));
+            assert_eq!(before.characters, blocked.characters);
+            assert_eq!(before.globals, blocked.globals);
+            assert_eq!(before.revision, blocked.revision);
+        }
     }
 }
