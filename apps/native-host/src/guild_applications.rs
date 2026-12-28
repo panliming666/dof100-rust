@@ -109,6 +109,7 @@ fn member(book: &Value, row: &CharacterRecord, now: i64) -> Result<Value, StoreE
 fn authorized_group<'a>(
     book: &'a Value,
     row: &CharacterRecord,
+    required: u64,
 ) -> Result<Option<&'a Value>, StoreError> {
     let Some(member) = book["People"].get(row.id.to_string()) else {
         return Ok(None);
@@ -125,9 +126,16 @@ fn authorized_group<'a>(
         .map_or(Some(4), Value::as_u64)
         .filter(|g| (1..=6).contains(g))
         .ok_or_else(invalid)?;
-    let default = if matches!(grade, 1 | 2) { 128 } else { 0 };
+    let default = match grade {
+        1 => 0x1FFFFE,
+        2 => (1 << 4) | (1 << 5) | (1 << 7) | (1 << 10) | (1 << 14) | (1 << 15) | (1 << 18),
+        3 => (1 << 5) | (1 << 14) | (1 << 15),
+        4 => (1 << 14) | (1 << 15),
+        5 => 1 << 14,
+        _ => 0,
+    };
     let permission = if grade == 1 {
-        128
+        0x1FFFFE
     } else {
         ext["Permissions"]
             .get(grade.to_string())
@@ -135,7 +143,7 @@ fn authorized_group<'a>(
             .filter(|mask| *mask <= u64::from(u32::MAX))
             .ok_or_else(invalid)?
     };
-    Ok((permission & 128 == 128).then_some(group))
+    Ok((permission & required == required).then_some(group))
 }
 fn apps_mut(book: &mut Value) -> Result<&mut serde_json::Map<String, Value>, StoreError> {
     if book["Applications"].is_null() {
@@ -319,7 +327,7 @@ pub(crate) fn decide(
     let Some(mut book) = book(snapshot)? else {
         return Ok(Err("只有会长可以处理申请。"));
     };
-    let Some(group) = authorized_group(&book, row)? else {
+    let Some(group) = authorized_group(&book, row, 128)? else {
         return Ok(Err("只有会长可以处理申请。"));
     };
     let id = n(group, "Id")?;
@@ -372,7 +380,7 @@ pub(crate) fn list(
     let Some(book) = book(snapshot)? else {
         return Ok(None);
     };
-    let Some(group) = authorized_group(&book, row)? else {
+    let Some(group) = authorized_group(&book, row, 128)? else {
         return Ok(None);
     };
     let id = n(group, "Id")?;
@@ -570,4 +578,113 @@ pub(crate) fn view_for(
         return Ok(None);
     };
     view(&book, row, roster, &snapshot.globals, now)
+}
+
+pub(crate) fn invite_view(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    now: i64,
+) -> Result<Option<GuildView>, StoreError> {
+    if !current(snapshot, row) {
+        return Ok(None);
+    }
+    let Some(book) = book(snapshot)? else {
+        return Ok(None);
+    };
+    if authorized_group(&book, row, 32)?.is_none() {
+        return Ok(None);
+    }
+    view(&book, row, roster, &snapshot.globals, now)
+}
+pub(crate) fn join_invitation(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    inviter: &CharacterRecord,
+    target: &CharacterRecord,
+    roster: &[CharacterRecord],
+    guild: i64,
+    now: i64,
+) -> Result<Option<Outcome>, StoreError> {
+    if !current(snapshot, inviter)
+        || inviter.id == target.id
+        || inviter.account_id == target.account_id
+        || !roster.iter().any(|r| r == target)
+    {
+        return Ok(None);
+    }
+    let Some(mut book) = book(snapshot)? else {
+        return Ok(None);
+    };
+    let Some(group) = authorized_group(&book, inviter, 32)? else {
+        return Ok(None);
+    };
+    if n(group, "Id")? != guild {
+        return Ok(None);
+    }
+    let member = member(&book, target, now)?;
+    if n(&member, "Guild")? != 0 || n(&member, "Left")? >= period(now)?.0 {
+        return Ok(None);
+    }
+    let Some(mut directory) = directory(&book, guild, roster, now)? else {
+        return Ok(None);
+    };
+    if directory.members >= 300 {
+        return Ok(None);
+    }
+    join(&mut book, target, member, guild)?;
+    let Some(saved) = save(store, snapshot, inviter, roster, book, now)? else {
+        return Ok(None);
+    };
+    directory.members += 1;
+    Ok(Some(Outcome {
+        saved: Some(saved),
+        directory,
+        target: target.clone(),
+        joined: true,
+    }))
+}
+pub(crate) fn parse_invite(body: &[u8]) -> Result<Option<String>, StoreError> {
+    if body.len() < 5 || body[0] != 99 {
+        return Ok(None);
+    }
+    let mut at = 1;
+    Ok(read_text(body, &mut at, 30)?.filter(|name| !name.trim().is_empty() && padding(body, at)))
+}
+pub(crate) fn invite_packet(view: &GuildView, inviter: &str) -> Result<Vec<u8>, StoreError> {
+    let group = &view.group;
+    let mut body = Vec::new();
+    put_text(&mut body, s(group, "Name")?, 49)?;
+    put_text(&mut body, inviter, 30)?;
+    put_text(&mut body, s(group, "Introduction")?, 240)?;
+    body.extend(0u32.to_le_bytes());
+    body.extend((view.members.len() as u16).to_le_bytes());
+    let tags = n(group, "Tags")? as u32;
+    let bits = (0..7)
+        .filter(|bit| tags & (1u32 << bit) != 0)
+        .map(|b| b as u8)
+        .collect::<Vec<_>>();
+    body.push(bits.len() as u8);
+    body.extend(bits);
+    body.extend((n(group, "Id")? as u32).to_le_bytes());
+    put_text(&mut body, &view.leader.name, 30)?;
+    body.extend(tags.to_le_bytes());
+    body.extend(0u32.to_le_bytes());
+    body.extend((n(group, "Created")? as u32).to_le_bytes());
+    body.extend(300u32.to_le_bytes());
+    let tier = n(group, "Tier")?;
+    body.extend((tier as u32).to_le_bytes());
+    let xp = n(group, "Xp")?;
+    let level = (1 + crate::guild_packets::GOALS
+        .iter()
+        .filter(|goal| **goal <= xp)
+        .count() as i64)
+        .min(tier * 10);
+    body.extend((level as u32).to_le_bytes());
+    Ok(body)
+}
+pub(crate) fn invite_result(accepted: bool, target: &str) -> Result<Vec<u8>, StoreError> {
+    let mut body = vec![u8::from(accepted)];
+    put_text(&mut body, target, 30)?;
+    Ok(body)
 }
