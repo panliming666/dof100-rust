@@ -34,7 +34,9 @@ pub(crate) struct DeferredTutorialCompletion {
 
 impl DeferredTutorialCompletion {
     pub(crate) fn runtime(&self) -> &crate::room_loading::RoomRuntime {
-        self.completion.as_ref().map_or(&self.before_runtime, |completion| &completion.runtime)
+        self.completion
+            .as_ref()
+            .map_or(&self.before_runtime, |completion| &completion.runtime)
     }
     pub(crate) fn requires_wear(&self) -> bool {
         self.wear_pending
@@ -224,11 +226,12 @@ impl NativeMysqlStore {
             |snapshot, row, prior_mailbox| {
                 let (globals, mut character, mut runtime, mut packets, mastery, completion) =
                     if opcode == 39 {
-                        let entropy = if crate::tutorial_combat::staged_job9_scope(row, context.runtime)? {
-                            None
-                        } else {
-                            Some(crate::room_session::combat_entropy()?)
-                        };
+                        let entropy =
+                            if crate::tutorial_combat::staged_job9_scope(row, context.runtime)? {
+                                None
+                            } else {
+                                Some(crate::room_session::combat_entropy()?)
+                            };
                         let (plan, completion) = crate::tutorial_combat::plan39_staged(
                             snapshot,
                             row,
@@ -384,14 +387,28 @@ impl NativeMysqlStore {
         let (candidate, packets) =
             crate::tutorial_combat::combat_wear(expected, entropy, stage.now)?;
         if candidate == *expected {
-            return if packets.is_empty() { Ok(None) } else { Err(StoreError::InvalidRecord) };
+            return if packets.is_empty() {
+                Ok(None)
+            } else {
+                Err(StoreError::InvalidRecord)
+            };
         }
         let mut before = expected.state()?;
         let mut after = candidate.state()?;
-        before.as_object_mut().ok_or(StoreError::InvalidRecord)?.remove("durability");
-        after.as_object_mut().ok_or(StoreError::InvalidRecord)?.remove("durability");
-        if before != after || packets.is_empty()
-            || packets.iter().any(|packet| packet.class != 0 || packet.opcode != 14) {
+        before
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .remove("durability");
+        after
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .remove("durability");
+        if before != after
+            || packets.is_empty()
+            || packets
+                .iter()
+                .any(|packet| packet.class != 0 || packet.opcode != 14)
+        {
             return Err(StoreError::InvalidRecord);
         }
         let committed = self.prepare_session_command(expected, |snapshot, row| {
@@ -467,8 +484,10 @@ impl NativeMysqlStore {
         expected: &CharacterRecord,
         stage: &DeferredTutorialCompletion,
     ) -> Result<PreparedTutorialCommand, StoreError> {
-        if *expected != stage.expected || stage.wear_pending
-            || stage.completion.is_some() != stage.completion_applied {
+        if *expected != stage.expected
+            || stage.wear_pending
+            || stage.completion.is_some() != stage.completion_applied
+        {
             return Err(StoreError::RevisionConflict);
         }
         let mut adventure = stage.cache.clone();

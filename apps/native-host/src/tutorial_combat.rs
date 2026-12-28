@@ -691,13 +691,19 @@ pub(crate) fn natural_job9_wear_scope(row: &CharacterRecord) -> Result<bool, Sto
     // Source GetEquipment filters time-limited worn instances using the
     // canonical equipment_craft key. This natural starter path owns none of
     // those complex records; they retain their existing legacy behavior.
-    if state.get("equipment_craft").is_some_and(|value| !value.is_null() && !value.is_object()) {
+    if state
+        .get("equipment_craft")
+        .is_some_and(|value| !value.is_null() && !value.is_object())
+    {
         return Ok(false);
     }
     let Some(equipment) = state.get("equipment").and_then(Value::as_array) else {
         return Ok(false);
     };
-    if state.get("durability").is_some_and(|value| !value.is_null() && !value.is_object()) {
+    if state
+        .get("durability")
+        .is_some_and(|value| !value.is_null() && !value.is_object())
+    {
         return Ok(false);
     }
     let mut parts = std::collections::BTreeSet::new();
@@ -714,7 +720,11 @@ pub(crate) fn natural_job9_wear_scope(row: &CharacterRecord) -> Result<bool, Sto
         if !(11..=16).contains(&part) {
             continue;
         }
-        let Some(template) = entry.get(1).and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()) else {
+        let Some(template) = entry
+            .get(1)
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+        else {
             return Ok(false);
         };
         let Ok(maximum) = max_durability(template) else {
@@ -724,12 +734,22 @@ pub(crate) fn natural_job9_wear_scope(row: &CharacterRecord) -> Result<bool, Sto
             return Ok(false);
         }
         let key = (65536 + part).to_string();
-        if state.get("equipment_craft").and_then(|values| values.get(&key)).is_some_and(|value| !value.is_null()) {
+        if state
+            .get("equipment_craft")
+            .and_then(|values| values.get(&key))
+            .is_some_and(|value| !value.is_null())
+        {
             return Ok(false);
         }
-        if state.get("durability").and_then(|values| values.get(&key)).is_some_and(|value| {
-            !value.as_i64().is_some_and(|actual| (2..=i64::from(maximum)).contains(&actual))
-        }) {
+        if state
+            .get("durability")
+            .and_then(|values| values.get(&key))
+            .is_some_and(|value| {
+                !value
+                    .as_i64()
+                    .is_some_and(|actual| (2..=i64::from(maximum)).contains(&actual))
+            })
+        {
             return Ok(false);
         }
     }
@@ -748,13 +768,16 @@ pub(crate) fn trusted_deferred_wear() -> Result<CombatEntropy, StoreError> {
     use crate::ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom};
     let mut random = TrustedLootRandom;
     let mut roll = |bound: u8| -> Result<u8, StoreError> {
-        u8::try_from(random.draw(DrawKind::NextMax, 0, i64::from(bound))?)
-            .map_err(|_| invalid())
+        u8::try_from(random.draw(DrawKind::NextMax, 0, i64::from(bound))?).map_err(|_| invalid())
     };
     let weapon_roll = roll(CombatEntropy::WEAPON_ROOMS)?;
     let armor_roll = roll(CombatEntropy::ARMOR_ROOMS)?;
     let armor_part_roll = if armor_roll == 0 { roll(5)? } else { 0 };
-    Ok(CombatEntropy { weapon_roll, armor_roll, armor_part_roll })
+    Ok(CombatEntropy {
+        weapon_roll,
+        armor_roll,
+        armor_part_roll,
+    })
 }
 
 pub(crate) fn plan39_staged(
@@ -967,9 +990,8 @@ fn plan39_inner(
         && !runtime.player_dead
         && !runtime.settlement_started
         && !runtime.settlement_published;
-    let staged = deferred.is_some()
-        && staged_job9_scope(row, runtime)?
-        && result.character.level < 100;
+    let staged =
+        deferred.is_some() && staged_job9_scope(row, runtime)? && result.character.level < 100;
     let deferred_wear = staged && first_wear && natural_job9_wear_scope(&result.character)?;
     if first_wear && !deferred_wear {
         // Existing component and other tutorial paths retain their original
