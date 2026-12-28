@@ -62,6 +62,8 @@ pub mod game;
 mod game_emblem_ordinary_proof;
 #[cfg(test)]
 mod game_medal_gem_ordinary_proof;
+#[cfg(test)]
+mod game_medal_moves_ordinary_proof;
 pub mod guild;
 pub mod guild_packets;
 mod inherit_ordinary;
@@ -78,6 +80,7 @@ pub mod mailbox_commands;
 pub mod main_bag_moves;
 pub mod main_bag_sort;
 mod medal_gem_ordinary;
+mod medal_moves_ordinary;
 pub mod medal_rune;
 mod mood;
 pub mod npc_favor;
