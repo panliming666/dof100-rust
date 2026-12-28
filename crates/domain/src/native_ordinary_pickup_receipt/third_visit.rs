@@ -88,6 +88,69 @@ pub fn third_visit_receipts_match<'a>(
     actual == expected
 }
 
+/// Immutable historical observation of an abandoned attempt. Constructing
+/// this does not authorize a retreat, a new entry, or a pickup. The host
+/// must retain it only after its genuine current-owner exit transition,
+/// using the live confirmed set from successful same-entry commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AbandonedVisitObservation {
+    last: ReceiptVisit,
+    entries: BTreeSet<ReceiptKey>,
+}
+
+pub fn observe_abandoned_visit<'a>(
+    baseline: &ClosedTwoVisitBaseline,
+    current: ReceiptVisit,
+    physical_entries: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+    confirmed_current_pickups: &BTreeSet<GroundReceiptKey>,
+) -> Option<AbandonedVisitObservation> {
+    if !third_visit_receipts_match(
+        baseline,
+        current,
+        CardReceiptPhase::BeforeCurrentClaim,
+        physical_entries,
+        confirmed_current_pickups,
+    ) {
+        return None;
+    }
+    let mut entries = baseline.entries.clone();
+    for &ground in confirmed_current_pickups {
+        entries.insert(ReceiptKey::Pickup(current, ground));
+    }
+    Some(AbandonedVisitObservation {
+        last: current,
+        entries,
+    })
+}
+
+/// Bind retained immutable historical data to a later actual visit.
+/// Never reconstruct an abandoned history from raw receipt prefixes.
+/// The host must independently establish the actual successful new entry
+/// and that the retained observation is from the same current owner.
+pub fn observe_after_abandoned_visit<'a>(
+    history: &AbandonedVisitObservation,
+    next: ReceiptVisit,
+    physical_entries: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+) -> Option<ClosedTwoVisitBaseline> {
+    if next <= history.last {
+        return None;
+    }
+    let mut actual = BTreeSet::new();
+    for (name, value) in physical_entries {
+        let key = parse_key(name)?;
+        if value != Some(true) || !actual.insert(key) {
+            return None;
+        }
+    }
+    if actual != history.entries {
+        return None;
+    }
+    Some(ClosedTwoVisitBaseline {
+        current: next,
+        entries: history.entries.clone(),
+    })
+}
+
 /// A completed third-visit archive observation, intentionally distinct
 /// from a retained live baseline or a confirmed ground set.
 #[derive(Debug, PartialEq, Eq)]
@@ -146,6 +209,62 @@ mod tests {
 
     fn visit(n: i64) -> ReceiptVisit {
         ReceiptVisit::from_ticks(n).unwrap()
+    }
+
+    #[test]
+    fn abandoned_history_is_retained_only_from_exact_detached_observation() {
+        let closed = [
+            ("card:10", Some(true)),
+            ("card:20", Some(true)),
+            ("pickup:20:7", Some(true)),
+        ];
+        let baseline = observe_baseline(visit(10), visit(20), visit(30), closed).unwrap();
+        let confirmed = BTreeSet::from([GroundReceiptKey::from_key(7).unwrap()]);
+        let mut first = closed.to_vec();
+        first.push(("pickup:30:7", Some(true)));
+        let history =
+            observe_abandoned_visit(&baseline, visit(30), first.iter().copied(), &confirmed)
+                .unwrap();
+        assert!(
+            observe_abandoned_visit(
+                &baseline,
+                visit(30),
+                first.iter().copied(),
+                &BTreeSet::new(),
+            )
+            .is_none()
+        );
+        let mut wrong = first.clone();
+        wrong.push(("card:30", Some(true)));
+        assert!(observe_abandoned_visit(&baseline, visit(30), wrong, &confirmed).is_none());
+        assert!(
+            observe_after_abandoned_visit(&history, visit(30), first.iter().copied()).is_none()
+        );
+        assert!(observe_after_abandoned_visit(&history, visit(40), closed).is_none());
+        let next =
+            observe_after_abandoned_visit(&history, visit(40), first.iter().copied()).unwrap();
+        assert!(third_visit_receipts_match(
+            &next,
+            visit(40),
+            CardReceiptPhase::BeforeCurrentClaim,
+            first.iter().copied(),
+            &BTreeSet::new(),
+        ));
+        let second =
+            observe_abandoned_visit(&next, visit(40), first.iter().copied(), &BTreeSet::new())
+                .unwrap();
+        assert!(observe_after_abandoned_visit(&second, visit(35), first.iter().copied()).is_none());
+        let final_visit =
+            observe_after_abandoned_visit(&second, visit(50), first.iter().copied()).unwrap();
+        let mut settled = first;
+        settled.push(("card:50", Some(true)));
+        assert!(third_visit_receipts_match(
+            &final_visit,
+            visit(50),
+            CardReceiptPhase::AfterCurrentClaim,
+            settled,
+            &BTreeSet::new(),
+        ));
     }
 
     #[test]

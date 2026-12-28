@@ -27,6 +27,11 @@ impl GroundReceiptKey {
     pub fn from_key(key: u32) -> Option<Self> {
         Some(Self(NonZeroU32::new(key)?))
     }
+
+    /// Canonical historical representation; does not grant a pickup.
+    pub fn value(self) -> u32 {
+        self.0.get()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

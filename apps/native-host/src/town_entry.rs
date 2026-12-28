@@ -253,6 +253,12 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
             }
             continue;
         }
+        if key == "story3147_abandoned_visits" {
+            if !crate::story3147_abandoned::reselect_archive_observed(row)? {
+                return Err(invalid());
+            }
+            continue;
+        }
         if key == "story_clear_entry" {
             // Only the supported ordinary story consumed-card archives can
             // be displayed on a legitimate subsequent selection. Selection
@@ -268,6 +274,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
                     row.job,
                     row.level,
                 )
+                && !crate::story3147_abandoned::reselect_archive_observed(row)?
             {
                 return Err(invalid());
             }

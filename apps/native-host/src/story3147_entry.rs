@@ -34,6 +34,7 @@ pub(super) fn requested(
 pub(super) struct EntryObservation {
     pub(super) baseline: ClosedTwoVisitBaseline,
     remaining_fatigue: i32,
+    abandoned_history: bool,
 }
 
 fn observed_baseline(state: &Value, current: ReceiptVisit) -> Option<ClosedTwoVisitBaseline> {
@@ -100,8 +101,19 @@ pub(super) fn preflight(
         return Ok(None);
     }
     let state = row.state()?;
+    let abandoned = if state.get("story3147_abandoned_visits").is_some() {
+        let Some(history) = crate::story3147_abandoned::read_current(snapshot, row)? else {
+            return Ok(None);
+        };
+        Some(history)
+    } else {
+        None
+    };
+    let source_shape = abandoned
+        .as_ref()
+        .map_or(&state, |history| history.source_shape());
     if state.get("accepted_quests") != Some(&json!([3147]))
-        || !crate::story3146_archive::reselect_archive_observed(&state, row.job, row.level)
+        || !crate::story3146_archive::reselect_archive_observed(source_shape, row.job, row.level)
     {
         return Ok(None);
     }
@@ -116,7 +128,11 @@ pub(super) fn preflight(
     let Some(current) = ReceiptVisit::from_ticks(entered_ticks) else {
         return Ok(None);
     };
-    let Some(baseline) = observed_baseline(&state, current) else {
+    let Some(baseline) = (if let Some(history) = abandoned.as_ref() {
+        history.next_baseline(&state, current)
+    } else {
+        observed_baseline(&state, current)
+    }) else {
         return Ok(None);
     };
     // The actual fixed-source story-room loader validates every original
@@ -156,6 +172,7 @@ pub(super) fn preflight(
     Ok(Some(EntryObservation {
         baseline,
         remaining_fatigue: available - 1,
+        abandoned_history: abandoned.is_some(),
     }))
 }
 
@@ -203,7 +220,20 @@ pub(super) fn candidate_matches(
         && old.get("dungeon_reward_receipts") == new.get("dungeon_reward_receipts")
         && old.get("wisdom_map_ready") == new.get("wisdom_map_ready")
         && old.get("npc_quest_ready") == new.get("npc_quest_ready")
-        && crate::story3146_archive::reselect_archive_observed(&new, after.job, after.level)
+        && old.get("story3147_abandoned_visits") == new.get("story3147_abandoned_visits")
+        && (if observation.abandoned_history {
+            // The actual preflight observation checked the complete original
+            // closed shape and exact durable history; this candidate may
+            // only retain them byte-for-byte, not manufacture a new history.
+            crate::story3147_archive::pre_ready_shape(
+                &new,
+                old.get("story_clear_entry")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+            )
+        } else {
+            crate::story3146_archive::reselect_archive_observed(&new, after.job, after.level)
+        })
         && third_visit_receipts_match(
             &observation.baseline,
             current,

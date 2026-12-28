@@ -191,6 +191,7 @@ mod story3146_archive;
 pub(crate) mod story3146_combat;
 pub(crate) mod story3146_map_step;
 mod story3146_pickup;
+mod story3147_abandoned;
 mod story3147_archive;
 pub mod story3147_catalog;
 mod story3147_combat;
