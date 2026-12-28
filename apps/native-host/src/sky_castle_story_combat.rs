@@ -163,7 +163,7 @@ fn validate_level(level: &Value, codes: &BTreeSet<u64>) -> Result<(), StoreError
     keys(books, &["Sources", "Pools"])?;
     let mut book_monsters = BTreeSet::new();
     let mut referenced = BTreeSet::new();
-    for row in array(&books["Sources"], 2)? {
+    for row in array(&books["Sources"], 1)? {
         keys(row, &["Monster", "Rows"])?;
         let monster = positive(&row["Monster"])?;
         if !codes.contains(&monster) || !book_monsters.insert(monster) {
