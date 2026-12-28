@@ -257,7 +257,38 @@ pub struct VerifiedStory3146PostTerminal {
 }
 
 impl VerifiedStory3146PostTerminal {
+    pub(crate) fn archive_entries(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<Option<(i64, i64)>, StoreError> {
+        Ok(self
+            .matches_current(snapshot, row, runtime, current_owner)?
+            .then_some((self.prior_entry_ticks, self.entry_ticks)))
+    }
+
     pub(crate) fn matches_current(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if runtime.settlement_published
+            || !self.same_current_terminal(snapshot, row, runtime, current_owner)?
+        {
+            return Ok(false);
+        }
+        let state = row.state()?;
+        Ok(
+            state["story_clear_entry"].as_i64() == Some(self.prior_entry_ticks)
+                && original_archive(&state, self.entry_ticks),
+        )
+    }
+
+    fn same_current_terminal(
         &self,
         snapshot: &NativeAccountSnapshot,
         row: &CharacterRecord,
@@ -283,7 +314,6 @@ impl VerifiedStory3146PostTerminal {
             || runtime.pet_fatigue_paid != 0
             || runtime.player_dead
             || !runtime.settlement_started
-            || runtime.settlement_published
             || runtime.pending_room.is_some()
             || runtime.room_load
             || runtime.pending_story_object.is_some()
@@ -305,9 +335,149 @@ impl VerifiedStory3146PostTerminal {
             && runtime.killed_by_map.get(&layout.boss) == Some(&enemies)
             && state["tutorial_finished"].as_bool() == Some(true)
             && state["accepted_quests"] == serde_json::json!([QUEST])
-            && state["completed_quests"] == serde_json::json!([3145, 4873, SCENE_STEP, MAP_STEP])
-            && state["story_clear_entry"].as_i64() == Some(self.prior_entry_ticks)
-            && original_archive(&state, self.entry_ticks))
+            && state["completed_quests"] == serde_json::json!([3145, 4873, SCENE_STEP, MAP_STEP]))
+    }
+
+    /// Called only with the actual original frozen draw after the independent save.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn after_clear_save(
+        &self,
+        before_snapshot: &NativeAccountSnapshot,
+        before: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+        saved_snapshot: &NativeAccountSnapshot,
+        candidate: &CharacterRecord,
+        draw: crate::ordinary3_settlement::CardDraw,
+    ) -> Result<Option<VerifiedStory3146Settled>, StoreError> {
+        if !self.matches_current(before_snapshot, before, runtime, current_owner)?
+            || runtime.story3146_settled.is_some()
+            || saved_snapshot.revision <= before_snapshot.revision
+            || !self.same_current_terminal(saved_snapshot, candidate, runtime, current_owner)?
+            || !crate::story3146_archive::after_clear_save(
+                &before.state()?,
+                &candidate.state()?,
+                self.prior_entry_ticks,
+                self.entry_ticks,
+                Some(&draw),
+            )
+        {
+            return Ok(None);
+        }
+        Ok(Some(VerifiedStory3146Settled {
+            terminal: self.clone(),
+            revision: saved_snapshot.revision,
+            draw,
+        }))
+    }
+}
+
+/// A live receipt of the actual original C46 save, containing the frozen
+/// server draw. The historical previous visit is not a current reward receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStory3146Settled {
+    terminal: VerifiedStory3146PostTerminal,
+    revision: i64,
+    draw: crate::ordinary3_settlement::CardDraw,
+}
+
+impl VerifiedStory3146Settled {
+    pub(crate) fn draw(&self) -> &crate::ordinary3_settlement::CardDraw {
+        &self.draw
+    }
+
+    fn same_current(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if !runtime.settlement_published
+            || snapshot.revision < self.revision
+            || runtime.story3146_terminal.as_ref() != Some(&self.terminal)
+            || !self
+                .terminal
+                .same_current_terminal(snapshot, row, runtime, current_owner)?
+        {
+            return Ok(false);
+        }
+        let cards = &runtime.cards;
+        let Some(round) = cards.round.as_ref() else {
+            return Ok(false);
+        };
+        Ok(cards.card_equipment == self.draw.free
+            && round.members == [row.id]
+            && round.rewards == std::collections::BTreeMap::from([(0, self.draw.free)])
+            && round.paid_rewards == std::collections::BTreeMap::from([(0, self.draw.paid)])
+            && round.gold == std::collections::BTreeMap::from([(0, self.draw.gold)])
+            && round.paid_owners.is_empty()
+            && cards.paid_card_index < 0
+            && !cards.paid_card_revealed
+            && round.daybreak_counts.is_empty()
+            && round.hope_counts.is_empty()
+            && round.field_card_mail.is_empty()
+            && round.published_raid_loot.is_empty())
+    }
+
+    pub(crate) fn archive_entries(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<Option<(i64, i64)>, StoreError> {
+        let cards = &runtime.cards;
+        if !self.same_current(snapshot, row, runtime, current_owner)?
+            || cards.free_card_claimed
+            || cards.free_card_index >= 0
+            || cards
+                .round
+                .as_ref()
+                .is_none_or(|round| !round.free_owners.is_empty())
+            || !crate::story3146_archive::pending_current_card_observed(
+                &row.state()?,
+                self.terminal.prior_entry_ticks,
+                self.terminal.entry_ticks,
+                Some(self.draw()),
+            )
+        {
+            return Ok(None);
+        }
+        Ok(Some((
+            self.terminal.prior_entry_ticks,
+            self.terminal.entry_ticks,
+        )))
+    }
+
+    pub(crate) fn claimed_entries(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<Option<(i64, i64)>, StoreError> {
+        let cards = &runtime.cards;
+        if !self.same_current(snapshot, row, runtime, current_owner)?
+            || snapshot.revision <= self.revision
+            || !cards.free_card_claimed
+            || !cards.card_layout_ready
+            || !(0..4).contains(&cards.free_card_index)
+            || cards.round.as_ref().is_none_or(|round| {
+                round.free_owners != std::collections::BTreeMap::from([(cards.free_card_index, 0)])
+            })
+            || !crate::story3146_archive::return_archive_observed(
+                &row.state()?,
+                self.terminal.prior_entry_ticks,
+                self.terminal.entry_ticks,
+            )
+        {
+            return Ok(None);
+        }
+        Ok(Some((
+            self.terminal.prior_entry_ticks,
+            self.terminal.entry_ticks,
+        )))
     }
 }
 

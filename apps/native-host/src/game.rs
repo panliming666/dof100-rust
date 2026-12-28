@@ -2849,7 +2849,12 @@ fn run_ordinary_card_dispatch(
         && session.room_runtime.active_dungeon_route.is_some()
         && session.room_runtime.phase == "Dungeon"
         && (opcode == 46 || opcode == 42 && session.room_runtime.settlement_started);
-    if (!ordinary_card_scope(session) && !story3145)
+    let story3146 = session.selected.is_some()
+        && session.room_runtime.siroco_chain_quest == 3146
+        && session.room_runtime.story3146_terminal.is_some()
+        && session.room_runtime.phase == "Dungeon"
+        && (opcode == 46 || opcode == 42 && session.room_runtime.story3146_settled.is_some());
+    if (!ordinary_card_scope(session) && !story3145 && !story3146)
         || !matches!(opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
         || matches!(opcode, 39 | 43) && session.room_runtime.phase != "Dungeon"
         || opcode == 1715 && !body.is_empty()
@@ -2940,7 +2945,15 @@ fn run_ordinary_card_dispatch(
         }
         Ok(())
     };
-    let result = if story3145 {
+    let result = if story3146 {
+        crate::ordinary3_card_dispatch::execute_story3146(
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
+        )
+    } else if story3145 {
         crate::ordinary3_card_dispatch::execute_story3145(
             &services.store,
             dispatch_state,

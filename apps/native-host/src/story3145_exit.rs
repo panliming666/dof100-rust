@@ -109,6 +109,22 @@ fn current_solo_claim(row: &CharacterRecord, runtime: &RoomRuntime) -> bool {
         && round.hope_counts.is_empty()
 }
 
+/// The original gate is shared by the two supported early stories.
+pub(super) fn ordinary_story_return_location(row: &CharacterRecord, runtime: &RoomRuntime) -> bool {
+    row.job == 9
+        && (3..70).contains(&row.level)
+        && runtime.phase == "Dungeon"
+        && !runtime.in_login_room
+        && !runtime.player_dead
+        && runtime.settlement_started
+        && runtime.settlement_published
+        && runtime.pre_dungeon_town == 38
+        && runtime.pre_dungeon_area == 2
+        && runtime.pre_dungeon_x > 0
+        && runtime.pre_dungeon_y > 0
+        && runtime.pre_dungeon_dir <= 7
+}
+
 /// Return only the actual source-proven first story entry. The caller has
 /// already completed the real current-entry card claim, and retains the
 /// normal connection's current-owner command guard across this operation.
@@ -121,6 +137,32 @@ pub(crate) fn prepare_exit_after_card(
     context: &Ordinary3ExitContext<'_, '_>,
     cache: Option<&TownRestCache>,
     monotonic: impl FnMut() -> Result<i64, StoreError>,
+) -> Result<OrdinaryExitStep, StoreError> {
+    prepare_exit_after_card_core(store, snapshot, row, body, context, cache, monotonic, false)
+}
+
+pub(crate) fn prepare_exit_after_card_story3146(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3ExitContext<'_, '_>,
+    cache: Option<&TownRestCache>,
+    monotonic: impl FnMut() -> Result<i64, StoreError>,
+) -> Result<OrdinaryExitStep, StoreError> {
+    prepare_exit_after_card_core(store, snapshot, row, body, context, cache, monotonic, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_exit_after_card_core(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3ExitContext<'_, '_>,
+    cache: Option<&TownRestCache>,
+    monotonic: impl FnMut() -> Result<i64, StoreError>,
+    story3146: bool,
 ) -> Result<OrdinaryExitStep, StoreError> {
     let runtime = context.runtime;
     if !context.selected
@@ -164,7 +206,18 @@ pub(crate) fn prepare_exit_after_card(
     {
         return Err(StoreError::RevisionConflict);
     }
-    if !crate::story3145_combat::exit_ready(&live, row, runtime, context.current_owner)? {
+    if story3146 {
+        if !ordinary_story_return_location(row, runtime)
+            || runtime
+                .story3146_settled
+                .as_ref()
+                .ok_or_else(invalid)?
+                .claimed_entries(&live, row, runtime, context.current_owner)?
+                .is_none()
+        {
+            return Err(invalid());
+        }
+    } else if !crate::story3145_combat::exit_ready(&live, row, runtime, context.current_owner)? {
         return Err(invalid());
     }
 
@@ -219,6 +272,26 @@ pub(crate) fn prepare_exit_after_card(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn detached_return_location_rejects_incomplete_runtime() {
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic".into(),
+            slot: 0,
+            name: "synthetic".into(),
+            level: 3,
+            job: 9,
+            state_json: "{}".into(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        // No current role ownership, settlement, card or dungeon proof.
+        assert!(!ordinary_story_return_location(
+            &row,
+            &RoomRuntime::default()
+        ));
+    }
 
     #[test]
     fn current_receipt_requires_same_entry_and_no_pending_state() {
