@@ -130,7 +130,15 @@ object Capture(){
     if(!w.Read())throw new InvalidDataException("Original physical source snapshot");
     return new{Revision=w.GetInt64(0),Globals=w.GetString(1),Accounts=accounts,Characters=characters,Documents=documents.ToArray()};
 }
-var mailFixture=mailOnly?OrdinaryMailSummaryBoundary.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),Env("CN100_TEST_GAME_OTHER_PASSWORD")):null;
+OrdinaryMailSummaryBoundary.Fixture? mailFixture=null;
+if(mailOnly){
+    try{
+        mailFixture=OrdinaryMailSummaryBoundary.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),Env("CN100_TEST_GAME_OTHER_PASSWORD"));
+    }catch{
+        Console.WriteLine("CSHARP_ORDINARY_MAIL_SUMMARY_BOUNDARY_FAIL phase=prepare");
+        throw;
+    }
+}
 var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
