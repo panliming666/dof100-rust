@@ -5881,7 +5881,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
-                1565 if packet.body.get(..4) == Some(&3i32.to_le_bytes()) => {
+                1565 => {
                     if let Some(row) = session
                         .selected
                         .as_ref()
@@ -5912,7 +5912,27 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             vec![0, 20, 0]
                         };
                         send(&mut writer, 1, 1565, &ack)?;
-                        send(&mut writer, 0, 1546, &view)?;
+                        if let Some(view) = view {
+                            send(&mut writer, 0, 1546, &view)?;
+                        }
+                        if ok && crate::skins::request_kind(&packet.body) == Some(4) {
+                            let row = session
+                                .selected
+                                .as_ref()
+                                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                            let snapshot = services
+                                .store
+                                .account_snapshot(&row.account_id)
+                                .map_err(db)?;
+                            let scene = crate::skins::weapon_scene(
+                                &snapshot,
+                                row,
+                                (now / 1000) as i64,
+                                (session.scene_guild, session.scene_circle),
+                            )
+                            .map_err(db)?;
+                            send(&mut writer, 0, 2, &scene)?;
+                        }
                         if !ok {
                             for short in [false, true] {
                                 send(

@@ -243,7 +243,7 @@ fn actual_csharp_instant_emotes_tcp() {
     .unwrap();
     let (mut socket, mut seq) = join(addr, store.clone(), pending.clone(), "aabbccddee61", now, 0);
     let steps = source["Steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 27);
+    assert_eq!(steps.len(), 40);
     let mut commits = 0;
     for step in steps {
         let name = step["Name"].as_str().unwrap();
@@ -259,17 +259,13 @@ fn actual_csharp_instant_emotes_tcp() {
                 && f[17..].windows(4).any(|v| v == 410000054i32.to_le_bytes())));
             let actual = entry
                 .iter()
-                .filter(|f| {
-                    f[0] == 0
-                        && matches!(u16::from_le_bytes([f[1], f[2]]), 1545 | 1546)
-                        && f[16] == 3
-                })
+                .filter(|f| f[0] == 0 && matches!(u16::from_le_bytes([f[1], f[2]]), 1545 | 1546))
                 .collect::<Vec<_>>();
             let expected = source["RelogSkin"].as_array().unwrap();
             assert_eq!(
                 actual.len(),
                 expected.len(),
-                "complete source relog type3 frames"
+                "complete source relog skin frames"
             );
             for (got, exp) in actual.into_iter().zip(expected) {
                 let exp = decode(exp);
@@ -311,7 +307,7 @@ fn actual_csharp_instant_emotes_tcp() {
         compare(&mut sql, &step["After"], name);
         commits += usize::from(step["Saved"].as_bool().unwrap());
     }
-    assert_eq!(commits, 8);
+    assert_eq!(commits, 12);
     let (mut peer, mut peer_seq) =
         join(addr, store.clone(), pending.clone(), "aabbccddee62", now, 1);
     let peers = source["Peers"].as_array().unwrap();
@@ -446,6 +442,6 @@ fn actual_csharp_instant_emotes_tcp() {
     drop(socket);
     game.stop();
     println!(
-        "NATIVE_INSTANT_EMOTES_TCP_PASS steps=27 commits=8 names=7 peers=6 dungeon=3 retired=3"
+        "NATIVE_INSTANT_EMOTES_TCP_PASS steps=40 commits=12 names=7 peers=6 dungeon=3 retired=3"
     );
 }

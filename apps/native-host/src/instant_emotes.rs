@@ -274,8 +274,7 @@ pub(crate) fn playback(
     Ok(Some(packet))
 }
 
-/// Source C1565 type3 choices only; the other skin categories retain their
-/// own independent, currently deferred mutation routes.
+/// Source C1565 persistent skin choices in all five categories.
 pub(crate) fn select(
     store: &NativeMysqlStore,
     row: &CharacterRecord,
@@ -283,29 +282,20 @@ pub(crate) fn select(
     body: &[u8],
     now: i64,
     selected_fixed_revision: Option<i64>,
-) -> Result<(bool, Option<PreparedSessionCommand>, Vec<u8>), StoreError> {
+) -> Result<(bool, Option<PreparedSessionCommand>, Option<Vec<u8>>), StoreError> {
     let snapshot = store.account_snapshot(&row.account_id)?;
     let emotes = skins::read_emotes(&snapshot.globals, &row.account_id);
     let catalog = AradCatalog::pinned()?;
-    let restore = skins::emote_packets(row, catalog, emotes.as_ref())?
-        .remove(1)
-        .body;
+    let restore = skins::request_kind(body)
+        .map(|kind| skins::selection_view(row, catalog, emotes.as_ref(), kind))
+        .transpose()?;
     let denied = || Ok((false, None, restore.clone()));
-    if body.len() != 44 || phase != "Town" || body[20..].iter().any(|&b| b != 0) {
+    if phase != "Town" {
         return denied();
     }
-    let list = catalog
-        .skins
-        .iter()
-        .find(|s| s.kind == 3 && s.job == 0 && !s.trained)
-        .ok_or(StoreError::InvalidRecord)?;
-    let ids: Vec<i32> = body[4..20]
-        .chunks_exact(4)
-        .map(|v| i32::from_le_bytes(v.try_into().unwrap()))
-        .collect();
-    if ids.iter().any(|id| *id != 0 && !list.ids.contains(id)) {
+    let Some((kind, ids)) = skins::validated_choice(row, catalog, body)? else {
         return denied();
-    }
+    };
     let Some(physical) = snapshot.characters.iter().find(|r| r.id == row.id) else {
         return denied();
     };
@@ -330,14 +320,14 @@ pub(crate) fn select(
     if state.get("skin_choices_cn").is_none_or(Value::is_null) {
         state["skin_choices_cn"] = serde_json::json!({});
     }
-    state["skin_choices_cn"]["3"] = serde_json::json!(ids);
+    state["skin_choices_cn"][kind.to_string()] = serde_json::json!(ids);
     let mut next = runtime.clone();
     next.state_json = state.to_string();
     if next.state_json == runtime.state_json {
         return Ok((
             true,
             None,
-            skins::emote_packets(&next, catalog, None)?.remove(1).body,
+            Some(skins::selection_view(&next, catalog, None, kind)?),
         ));
     }
     if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
@@ -349,10 +339,8 @@ pub(crate) fn select(
     let next = crate::selection_switch::commit_projection(&snapshot, physical, &next, now)?;
     match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
         Ok(saved) => {
-            let body = skins::emote_packets(&saved.character, catalog, None)?
-                .remove(1)
-                .body;
-            Ok((true, Some(saved), body))
+            let body = skins::selection_view(&saved.character, catalog, None, kind)?;
+            Ok((true, Some(saved), Some(body)))
         }
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
             denied()
