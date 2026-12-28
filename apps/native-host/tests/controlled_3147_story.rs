@@ -220,12 +220,12 @@ fn actual_source_controlled_3147_story() {
     println!("NATIVE_CONTROLLED_3147_CASE controlled-accept");
     let before = snapshot(&mut sql);
     let accepted_frames = client.exchange(31, &controlled_quest(31));
-    let accepted_replies = accepted_frames.iter().filter(|f| f[0] == 1 && op(f) == 31);
+    let mut accepted_replies = accepted_frames.iter().filter(|f| f[0] == 1 && op(f) == 31);
     println!(
         "NATIVE_CONTROLLED_3147_ACCEPT_ACK count={} ok={} fail={}",
         accepted_replies.clone().count(),
         accepted_replies.clone().any(|f| f.get(16) == Some(&1)),
-        accepted_replies.clone().any(|f| f.get(16) == Some(&0))
+        accepted_replies.any(|f| f.get(16) == Some(&0))
     );
     controlled_reply(&accepted_frames, 31, true);
     println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-revision");
