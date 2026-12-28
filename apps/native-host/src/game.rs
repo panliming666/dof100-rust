@@ -8029,6 +8029,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                17 if crate::private_chat::is_public(&packet.body) => {
+                    private_chat_delivery::public(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 290 | 291 => {
                     role_friend_delivery::change(
                         &mut writer,
