@@ -133,6 +133,16 @@ fn unmapped(state: &Value, cargo: bool) -> bool {
         })
     })
 }
+pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack) -> bool {
+    ordinary_recovery(stack.1)
+        && crate::period_inventory::classify(stack.1) == 0
+        && stack.2 > 0
+        && stack.2 <= stack_cap(stack.1)
+        && allowed_bag(state, stack.1, stack.0)
+        && exact_triple(state, false, stack)
+        && !unmapped(state, false)
+        && !slot_evidence(state, stack.0)
+}
 fn merge_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     let key = if cargo { 131072 + stack.0 } else { stack.0 };
     merge_material(stack.1)
