@@ -22,7 +22,7 @@ var store=new CharStore(config,log,Path.Combine(dir,"source-world"));
 var owner=Environment.GetEnvironmentVariable("REINFORCE_TEST_OWNER")??throw new InvalidOperationException("Temporary game identity required");
 var gamePassword=Environment.GetEnvironmentVariable("REINFORCE_TEST_PASSWORD")??throw new InvalidOperationException("Temporary game credential required");
 if(!Regex.IsMatch(owner,"^upg_[a-f0-9]{12}$")||!Regex.IsMatch(gamePassword,"^[a-f0-9]{48}$")||store.Counts()!=(0,0)||!store.CreateAccount(owner,gamePassword))throw new InvalidOperationException("Fresh source DB or temporary credential rejected");
-var roles=new[]{store.CreateCharacter(owner,"固定强化原装备",0,0,0)!,store.CreateCharacter(owner,"等级门槛",0,1,0)!};
+var roles=new[]{store.CreateCharacter(owner,"固定强化",0,0,0)!,store.CreateCharacter(owner,"等级门槛",0,1,0)!};
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
 var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;
 

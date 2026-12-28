@@ -277,20 +277,7 @@ impl NativeGameServer {
                         let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         let shared = Arc::clone(&services);
                         clients.push(thread::spawn(move || {
-                            let result = connection(stream, peer, &shared);
-                            #[cfg(test)]
-                            if std::env::var_os("REINFORCE_FIXED_SOURCE_JSON").is_some()
-                                && let Err(error) = &result
-                            {
-                                eprintln!(
-                                    "fixed reinforcement test connection error: kind={:?} store={:?}",
-                                    error.kind(),
-                                    error
-                                        .get_ref()
-                                        .and_then(|cause| cause.downcast_ref::<StoreError>())
-                                );
-                            }
-                            let _ = result;
+                            let _ = connection(stream, peer, &shared);
                         }));
                     }
                     Ok(_) => {}
