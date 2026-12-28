@@ -28,14 +28,14 @@ use std::{
     time::Duration,
 };
 
+#[path = "game_guild_creation.rs"]
+mod guild_creation_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 #[path = "game_role_friends.rs"]
 mod role_friend_delivery;
-#[path = "game_guild_creation.rs"]
-mod guild_creation_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -5672,11 +5672,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
                             let hero_saved = services
                                 .store
-                                .save_ordinary3_adventure(
-                                    &saved.snapshot,
-                                    physical,
-                                    &hero_globals,
-                                )
+                                .save_ordinary3_adventure(&saved.snapshot, physical, &hero_globals)
                                 .map_err(db)?;
                             session.owner_snapshot = Some(hero_saved.snapshot.clone());
                             session.adopt_roster_snapshot(&hero_saved.snapshot);
@@ -6884,12 +6880,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 17 if current_town_owner(&session, services)?
-                    && crate::guild::create::chat(&packet.body).map_err(db)?.is_some() =>
+                    && crate::guild::create::chat(&packet.body)
+                        .map_err(db)?
+                        .is_some() =>
                 {
                     let command = crate::guild::create::chat(&packet.body)
                         .map_err(db)?
                         .expect("checked guild creation command");
-                    guild_creation_delivery::chat(&mut writer, &mut session, services, command, now)?;
+                    guild_creation_delivery::chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        command,
+                        now,
+                    )?;
                 }
                 17 if crate::private_chat::is_named(&packet.body) => {
                     private_chat_delivery::run(
