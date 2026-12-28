@@ -104,7 +104,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_MAIN_BAG_MOVE_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 116);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 129);
     let name = std::env::var("RUST_MAIN_BAG_MOVE_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_bagmove_rust_")
@@ -114,6 +114,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
     let sql_user = std::env::var("RUST_MAIN_BAG_MOVE_SQL_USER").unwrap();
     let owner = std::env::var("RUST_MAIN_BAG_MOVE_TEST_ACCOUNT").unwrap();
     let login_password = std::env::var("RUST_MAIN_BAG_MOVE_LOGIN_PASSWORD").unwrap();
+    let mac = std::env::var("RUST_MAIN_BAG_MOVE_TEST_MAC").unwrap();
     let temporary = |value: &str, prefix: &str, len: usize| {
         value.strip_prefix(prefix).is_some_and(|s| {
             s.len() == len
@@ -125,7 +126,8 @@ fn actual_csharp_main_bag_moves_through_tcp() {
         temporary(&sql_user, "cn100_audit_", 12)
             && temporary(&owner, "bagmove_", 8)
             && temporary(&password, "", 48)
-            && temporary(&login_password, "", 48),
+            && temporary(&login_password, "", 48)
+            && temporary(&mac, "", 12),
         "temporary isolated credentials required"
     );
     let config = NativeMysqlConfig::local(
@@ -183,10 +185,8 @@ fn actual_csharp_main_bag_moves_through_tcp() {
     let connect = || {
         assert_eq!(
             auth.login(
-                &serde_json::to_vec(
-                    &json!({"account":owner,"password":login_password,"mac":"aabbccddee10"})
-                )
-                .unwrap(),
+                &serde_json::to_vec(&json!({"account":owner,"password":login_password,"mac":mac}))
+                    .unwrap(),
                 clock.0.load(Ordering::SeqCst)
             )
             .unwrap()
@@ -201,7 +201,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
         client(
             &mut stream,
             585,
-            &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
+            &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
         );
         client(&mut stream, 8, &[]);
         let _ = drain(&mut stream);
@@ -212,6 +212,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
     let mut compared = 0;
     let mut selected_frames = 0;
     for case in fixture["Cases"].as_array().unwrap() {
+        println!("MAIN_BAG_MOVE_CASE {}", case["Name"].as_str().unwrap());
         clock
             .0
             .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
@@ -347,6 +348,6 @@ fn actual_csharp_main_bag_moves_through_tcp() {
             .map(|case| case["Frames"].as_array().unwrap().len())
             .sum::<usize>()
     );
-    assert_eq!(selected_frames, 8);
+    assert_eq!(selected_frames, 9);
     println!("NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}");
 }

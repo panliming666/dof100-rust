@@ -36,6 +36,16 @@ foreach(long item in new long[]{1065,6002,6004,3027,3028,3030,3142,3151,3156,361
         CharStore.IsPlainMoveMaterial(item)!=(item is 3027 or 3028 or 3030 or 3142 or 3151 or 3156))
         throw new InvalidOperationException("Source ordinary stack/merge contract changed "+item);
 }
+foreach(long item in new long[]{8474,1107,1113}){
+    if(!RegularPotions.Items.TryGetValue(item,out var potion)||potion.Keep||potion.Title!=0||potion.Second!=0||
+       RegularPotions.RequiresSeparateAction(item)||CharStore.CategoryRange(item)!=(65,120)||
+       (long)capacity.Invoke(null,[item])! !=int.MaxValue||CharStore.SeparateCopies(item)||CharStore.VoucherDays(item)!=0||
+       CharStore.IsPlainMoveMaterial(item)||CharStore.DailyShopItem(item)||CharStore.SpecialWeekly(item)||
+       CharStore.MondayCashItem(item)||CharStore.MonthlyCashItem(item)||
+       (bool)typeof(CharStore).GetMethod("RaidWeeklyItem",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!||
+       (bool)typeof(CharStore).GetMethod("SharedStone",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!)
+        throw new InvalidOperationException("Ordinary recovery source metadata changed");
+}
 foreach(long item in new long[]{10002610,10002617}){
     if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||CharStore.SeparateCopies(item))
         throw new InvalidOperationException("Source finite bound material contract changed "+item);
@@ -153,7 +163,7 @@ var row=Physical(role.Id);var state=State(row);
 var inv=state["inventory"]!.AsArray();
 for(int i=inv.Count-1;i>=0;i--){
     int slot=inv[i]![0]!.GetValue<int>();
-    if(slot is >=3 and <=8 or >=9 and <=40 or >=65 and <=75 or >=121 and <=143 or >=145 and <=147 or 153 or 161 or >=233 and <=236)inv.RemoveAt(i);
+    if(slot is >=3 and <=8 or >=9 and <=40 or >=65 and <=75 or >=80 and <=86 or >=121 and <=143 or >=145 and <=147 or 153 or 161 or >=233 and <=236)inv.RemoveAt(i);
 }
 void Add(int slot,long item,long count)=>inv.Add(new JsonArray(slot,item,count));
 Add(121,3027,10);Add(122,3027,5);Add(123,3030,8);Add(124,3028,6);
@@ -161,6 +171,7 @@ Add(125,3027,4);Add(126,3027,6);Add(127,3151,int.MaxValue-2);Add(128,3151,5);
 Add(130,3027,2);Add(131,3027,1);Add(134,3156,1);
 Add(137,10002610,995);Add(138,10002610,10);Add(139,10002617,15);Add(140,10002617,20);
 Add(142,2680313,995);Add(143,2680313,10);Add(145,3019,4);Add(146,3019,7);Add(235,3227,5);Add(236,3227,7);
+Add(80,8474,6);Add(81,1107,8);Add(82,1113,9);Add(83,1113,2);
 Add(65,6002,6);Add(66,6004,2);Add(233,3610,4);Add(234,3610,2);
 Add(68,prototype,2);Add(70,prototype,1);Add(71,prototype,1);Add(73,prototype,1);
 Add(9,10401,1);Add(10,10401,1);Add(11,10403,1);Add(12,10419,1);
@@ -172,7 +183,7 @@ var worn=state["equipment"]!.AsArray();
 for(int i=worn.Count-1;i>=0;i--)if(worn[i]![0]!.GetValue<int>() is >=11 and <=16 or >=21 and <=23)worn.RemoveAt(i);
 worn.Add(new JsonArray(13,10400));worn.Add(new JsonArray(11,27000));
 state["inventory_expansion_stage"]=1;
-state["inventory_locks"]=new JsonObject{["132"]=true,["15"]=true,["14"]=true,["19"]=true};
+state["inventory_locks"]=new JsonObject{["83"]=true,["132"]=true,["15"]=true,["14"]=true,["19"]=true};
 state["equipment_lock"]=new JsonObject{["130"]=false};
 state["sort_lock"]=new JsonObject{["131"]=true};
 JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)};
@@ -237,6 +248,7 @@ bool Frame(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt1
     return items.GroupBy(i=>i.Item).Select(g=>(g.Key,g.Sum(i=>i.Count))).OrderBy(i=>i.Key).ToArray();
 }
 async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false,bool aba=false,bool reconnect=false,ushort? destination=null){
+    Console.WriteLine("MAIN_BAG_MOVE_CASE "+name);
     byte[][] selection=[];
     if(reconnect){
         session.Stream=null;unregister.Invoke(game,[session]);
@@ -552,6 +564,22 @@ if(weaponState["equipment_craft"]!["32"]!["OriginalNote"]!["keep"]!.GetValue<int
    weaponState["equipment_craft"]!["35"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=36||
    weaponState["durability"]!["38"]!.GetValue<int>()!=19)
     throw new InvalidOperationException("Source final weapon original records lost");
+await Check("recovery-locked-source",Move(83,1113,84,0));
+await Check("recovery-locked-target",Move(82,1113,83,1113));
+await Check("recovery-wrong-tab",Move(80,8474,289,0));
+await Check("recovery-closed-tab-slot",Move(80,8474,105,0));
+await Check("recovery-excess-count",Move(80,8474,84,0,99));
+await Check("recovery-rollback",Move(80,8474,84,0,2),fault:true);
+await Check("recovery-partial-split",Move(80,8474,84,0,2),moved:2);
+await Check("recovery-explicit-merge",Move(84,8474,80,8474,1),moved:1);
+await Check("recovery-same-template-swap",Move(84,8474,80,8474),moved:0);
+await Check("recovery-full-drag",Move(84,8474,85,0),moved:0);
+await Check("recovery-hp-mp-swap",Move(81,1107,82,1113),moved:0);
+await Check("recovery-hp-split-reselect",Move(82,1107,86,0,3),select:true,moved:3);
+await Check("recovery-stale-old-location",Move(84,8474,85,8474),resync:true);
+if(Count(80,8474)!=1||Count(85,8474)!=5||Count(84,8474)!=0||Count(81,1113)!=9||
+   Count(82,1107)!=5||Count(86,1107)!=3||Count(83,1113)!=2)
+    throw new InvalidOperationException("Recovery original assets not conserved");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");
