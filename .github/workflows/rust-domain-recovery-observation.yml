@@ -1,0 +1,33 @@
+name: Synthetic recovery observation focused regression
+on:
+  push:
+    branches: ['feat/prd-recovery-observation']
+    paths:
+      - 'crates/domain/src/native_recovery_observation.rs'
+      - 'crates/domain/src/lib.rs'
+      - 'crates/domain/tests/native_recovery_observation.rs'
+      - '.github/workflows/rust-domain-recovery-observation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-recovery-observation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  observation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pure domain observation only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --check crates/domain/src/native_recovery_observation.rs crates/domain/tests/native_recovery_observation.rs
+          cargo +1.88.0 test --locked -p dof100-domain --test native_recovery_observation -- --nocapture | tee recovery-observation.log
+          grep -F 'test result: ok. 4 passed; 0 failed' recovery-observation.log
