@@ -516,6 +516,7 @@ pub mod native_worn_quality_display;
 pub mod native_avatar_period_display;
 pub mod native_black_crow_522_route_metadata;
 pub mod native_expert_rank;
+pub mod native_expert_recovery_estimate;
 pub mod native_title_history_metadata;
 pub mod native_weapon_grade_400_416;
 
@@ -581,6 +582,7 @@ pub mod native_adventure_mastery_level_display;
 pub mod native_ordinary_pickup_receipt;
 pub mod native_sky_castle_readiness;
 pub mod native_story_walk_geometry;
+pub mod native_story_walk_retry;
 
 mod trade;
 pub use trade::{Trade, TradeAssets, TradeError, TradeOffer, TradeParty, TradePhase};

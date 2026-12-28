@@ -43,6 +43,62 @@ struct Reward {
     fix: Vec<Vec<i64>>,
     sel: Vec<Vec<i64>>,
 }
+// Exact fixed-source metadata and 83 detached source Resolve samples for
+// the ordinary 10100 side dialogue. This adds no completion or reward path:
+// the existing actual C34 owner/physical/accepted/ready/CAS checks still run.
+const ORDINARY_SIDE_REWARD_METADATA: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary10100-reward.json");
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct OrdinarySideRewardWitness {
+    source_commit: String,
+    quest: u32,
+    entry: Reward,
+    exp_table_sha256: String,
+    gold_table_sha256: String,
+    samples: Vec<Value>,
+}
+
+fn ordinary_side_reward_witness(data: &Rewards) -> Result<OrdinarySideRewardWitness, StoreError> {
+    use sha2::{Digest, Sha256};
+    if format!("{:x}", Sha256::digest(ORDINARY_SIDE_REWARD_METADATA))
+        != "40444536fad87198b43bedd70af2e691f895434b54458794339dc392f5b95169"
+    {
+        return Err(invalid());
+    }
+    let witness: OrdinarySideRewardWitness =
+        serde_json::from_slice(ORDINARY_SIDE_REWARD_METADATA).map_err(|_| invalid())?;
+    let exp = serde_json::to_vec(&data.exp_table).map_err(|_| invalid())?;
+    let gold = serde_json::to_vec(&data.gold_table).map_err(|_| invalid())?;
+    if witness.source_commit != data.source_commit
+        || witness.quest != 10100
+        || witness.entry.lv != 17
+        || witness.entry.exp == 0
+        || witness.entry.epic != 0
+        || witness.entry.ign != 1
+        || witness.entry.gold != 0
+        || !witness.entry.fix.is_empty()
+        || !witness.entry.sel.is_empty()
+        || witness.exp_table_sha256 != format!("{:x}", Sha256::digest(exp))
+        || witness.gold_table_sha256 != format!("{:x}", Sha256::digest(gold))
+        || witness.samples.len() != 83
+        || witness.samples.iter().enumerate().any(|(i, sample)| {
+            sample["Level"].as_u64() != Some(17 + i as u64)
+                || sample["Items"].as_u64() != Some(0)
+                || sample["Exp"]
+                    .as_u64()
+                    .is_none_or(|v| v > u64::from(u32::MAX))
+                || sample["Gold"]
+                    .as_u64()
+                    .is_none_or(|v| v > u64::from(u32::MAX))
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(witness)
+}
+
 fn catalog() -> Result<&'static Rewards, StoreError> {
     static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -101,6 +157,10 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
             }),
         );
         data.item_cats.insert(10163959, 3);
+        let witness = ordinary_side_reward_witness(&data)?;
+        if data.quests.insert(10100, Some(witness.entry)).is_some() {
+            return Err(invalid());
+        }
         Ok(data)
     })
     .as_ref()
@@ -875,3 +935,96 @@ pub fn failure_packets(result: &FinishResult) -> Result<Vec<EntryPacket>, StoreE
 
 #[cfg(test)]
 mod legacy_smoke_13050;
+
+#[cfg(test)]
+mod ordinary_10100_reward_tests {
+    use super::*;
+    use crate::store::AccountRecord;
+
+    fn detached(level: u8, state: Value) -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "detached-side-reward".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level,
+            job: 0,
+            state_json: state.to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn source_side_reward_10100_matches_all_actual_level_samples() {
+        let data = catalog().unwrap();
+        let witness = ordinary_side_reward_witness(data).unwrap();
+        for sample in witness.samples {
+            let level = u8::try_from(sample["Level"].as_u64().unwrap()).unwrap();
+            // This is an empty detached numeric view for the original reward
+            // rule, not a task, role grant, actual completion or save.
+            let row = detached(level, json!({}));
+            let reward = resolve(data, &row, 10100, 0).unwrap().unwrap();
+            assert_eq!(u64::from(reward.exp), sample["Exp"].as_u64().unwrap());
+            assert_eq!(u64::from(reward.gold), sample["Gold"].as_u64().unwrap());
+            assert!(reward.items.is_empty());
+        }
+    }
+
+    #[test]
+    fn ordinary_10100_still_requires_legal_active_ready_task() {
+        // Detached rejection tests only; no actual player or persisted task.
+        let active = json!({
+            "accepted_quests": [10100],
+            "completed_quests": [],
+            "inventory": []
+        });
+        let ready = json!({
+            "accepted_quests": [10100],
+            "completed_quests": [],
+            "npc_quest_ready": {"10100": true},
+            "inventory": []
+        });
+        let mut no_active = ready.clone();
+        no_active["accepted_quests"] = json!([]);
+        let mut completed = no_active.clone();
+        completed["completed_quests"] = json!([10100]);
+        for (level, phase, state) in [
+            (17, "Town", active),
+            (17, "Town", no_active),
+            (17, "Town", completed),
+            // Minimum level governs new offers, not previously accepted tasks.
+            // No synthetic completion is attempted for an under-level active row.
+            (100, "Town", ready.clone()),
+            (17, "Dungeon", ready),
+        ] {
+            let row = detached(level, state);
+            let snapshot = NativeAccountSnapshot {
+                revision: 1,
+                account: AccountRecord {
+                    id: row.account_id.clone(),
+                    created: 0,
+                    password_hash: None,
+                    other: BTreeMap::new(),
+                },
+                globals: json!({
+                    "AccountFixedMaterials": {
+                        (row.account_id.clone()): {
+                            "Version": 1, "Revision": 0,
+                            "Counts": [0,0,0,0,0,0,0,0,0,0,0,0]
+                        }
+                    }
+                }),
+                characters: vec![row.clone()],
+            };
+            let mut missing = 0;
+            assert!(
+                plan(&snapshot, &row, 10100, 0, phase, 1798300000, &mut missing)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(snapshot.characters, vec![row]);
+            assert_eq!(snapshot.revision, 1);
+        }
+    }
+}

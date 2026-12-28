@@ -17,10 +17,15 @@ const PROTOTYPE: i64 = 10302653;
 fn ordinary_recovery(item: i64) -> bool {
     matches!(item, 8474 | 1107 | 1113)
 }
+// Fixed-source permanent Remy and four ordinary alchemy products are
+// already-held consumables for positional C19 only. Other routes are unchanged.
+fn ordinary_recovery_move(item: i64) -> bool {
+    ordinary_recovery(item) || matches!(item, 2660671 | 1110 | 1111 | 1116 | 1117)
+}
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
-        _ if ordinary_recovery(item) => Some(65),
+        _ if ordinary_recovery_move(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
@@ -539,11 +544,11 @@ fn plan(
     // metadata. Do not infer how an old custom instance or opaque slot map
     // should be transferred. Existing fully verified explicit families retain
     // their previous independent behavior.
-    let recovery = ordinary_recovery(a.1) || ordinary_recovery(b.1);
+    let recovery = ordinary_recovery_move(a.1) || ordinary_recovery_move(b.1);
     if recovery
         && [a, b].iter().any(|stack| {
             stack.1 > 0
-                && (!ordinary_recovery(stack.1)
+                && (!ordinary_recovery_move(stack.1)
                     || crate::period_inventory::classify(stack.1) != 0
                     || stack.2 <= 0
                     || stack.2 > stack_cap(stack.1)
@@ -553,7 +558,7 @@ fn plan(
         return Ok(Plan::Reject(false));
     }
     let newly_cataloged = |item| {
-        ordinary_recovery(item)
+        ordinary_recovery_move(item)
             || (crate::plain_material_catalog::lookup(item).is_some()
                 && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156))
     };
@@ -796,6 +801,212 @@ pub fn execute(
                 prepared: Some(saved),
                 packets,
             }))
+        }
+    }
+}
+
+#[cfg(test)]
+mod remy_move_tests {
+    use super::*;
+    use crate::store::AccountRecord;
+    use std::collections::BTreeMap;
+
+    fn fixture(inventory: Value) -> NativeAccountSnapshot {
+        let owner = "remy-movement-fixture".to_owned();
+        NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({
+                "AccountFixedMaterials": {
+                    (owner.clone()): {"Version": 1, "Revision": 0, "Counts": [0,0,0,0,0,0,0,0,0,0,0,0]}
+                }
+            }),
+            account: AccountRecord {
+                id: owner.clone(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![CharacterRecord {
+                id: 1,
+                account_id: owner,
+                slot: 0,
+                favorite_slot: 0,
+                name: "fixture".into(),
+                level: 1,
+                job: 0,
+                state_json: json!({
+                    "inventory": inventory,
+                    "inventory_expansion_stage": 0,
+                    "gold": 7,
+                    "cera": 0
+                })
+                .to_string(),
+                other: BTreeMap::new(),
+            }],
+        }
+    }
+
+    fn request(source: u16, first: u32, target: u16, second: u32, count: u32) -> BagRequest {
+        BagRequest {
+            source,
+            first,
+            count,
+            target,
+            second,
+        }
+    }
+
+    fn ordinary_move_case(item: u32) {
+        let now = 1_800_000_000;
+        assert!(ordinary_recovery_move(i64::from(item)));
+        assert!(!ordinary_recovery_move(8));
+        assert!(!merge_material(i64::from(item)));
+        // The original count-zero drag exchanges these two actual stacks.
+        // It is not a material auto-merge, purchase or recovery effect.
+        let snapshot = fixture(json!([[65, item, 2], [66, item, 3], [67, 8474, 1]]));
+        let original = snapshot.clone();
+        let row = &snapshot.characters[0];
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(&snapshot, row, request(65, item, 66, item, 0), "Town", now).unwrap()
+        else {
+            panic!("source ordinary swap expected")
+        };
+        assert!(!merged && move_value == 0);
+        let result = character.state().unwrap();
+        assert_eq!(
+            result["inventory"],
+            json!([[65, item, 3], [66, item, 2], [67, 8474, 1]])
+        );
+        assert_eq!(result["gold"], 7);
+        assert_eq!(result["cera"], 0);
+
+        let mut moved = snapshot.clone();
+        moved.characters[0] = character;
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(
+            &moved,
+            &moved.characters[0],
+            request(65, item, 3, 0, 1),
+            "Town",
+            now,
+        )
+        .unwrap()
+        else {
+            panic!("source ordinary split into original quickbar expected")
+        };
+        assert!(!merged && move_value == 1);
+        assert_eq!(
+            character.state().unwrap()["inventory"],
+            json!([[3, item, 1], [65, item, 2], [66, item, 2], [67, 8474, 1]])
+        );
+
+        moved.characters[0] = character;
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(
+            &moved,
+            &moved.characters[0],
+            request(3, item, 66, item, 1),
+            "Town",
+            now,
+        )
+        .unwrap()
+        else {
+            panic!("source counted same-template merge expected")
+        };
+        assert!(!merged && move_value == 1);
+        assert_eq!(
+            character.state().unwrap()["inventory"],
+            row.state().unwrap()["inventory"]
+        );
+
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(&snapshot, row, request(65, item, 67, 8474, 0), "Town", now).unwrap()
+        else {
+            panic!("source ordinary different-stack swap expected")
+        };
+        assert!(!merged && move_value == 0);
+        assert_eq!(
+            character.state().unwrap()["inventory"],
+            json!([[65, 8474, 1], [66, item, 3], [67, item, 2]])
+        );
+        assert_eq!(snapshot.characters, original.characters);
+        assert_eq!(snapshot.globals, original.globals);
+        assert_eq!(snapshot.revision, original.revision);
+
+        for rejected in [
+            request(65, item, 67, 8474, 1),
+            request(65, item, 177, 0, 1),
+            request(65, item, 66, item, 3),
+        ] {
+            assert!(matches!(
+                plan(&snapshot, row, rejected, "Town", now).unwrap(),
+                Plan::Reject(_)
+            ));
+        }
+        assert!(matches!(
+            plan(&snapshot, row, request(65, 8474, 66, item, 1), "Town", now).unwrap(),
+            Plan::Reject(true)
+        ));
+
+        let full = fixture(json!([[65, item, 1], [66, item, i32::MAX]]));
+        assert!(matches!(
+            plan(
+                &full,
+                &full.characters[0],
+                request(65, item, 66, item, 1),
+                "Town",
+                now
+            )
+            .unwrap(),
+            Plan::Reject(_)
+        ));
+        for (key, value) in [
+            ("inventory_locks", json!({"65":true})),
+            ("inventory_locks", json!({"66":true})),
+            ("adventure_item_expiry", json!({"65":[item,now+1]})),
+        ] {
+            let mut blocked = snapshot.clone();
+            let mut state = blocked.characters[0].state().unwrap();
+            state[key] = value;
+            blocked.characters[0].state_json = state.to_string();
+            let before = blocked.clone();
+            assert!(matches!(
+                plan(
+                    &blocked,
+                    &blocked.characters[0],
+                    request(65, item, 66, item, 1),
+                    "Town",
+                    now
+                )
+                .unwrap(),
+                Plan::Reject(_) | Plan::Unsupported
+            ));
+            assert_eq!(blocked.characters, before.characters);
+            assert_eq!(blocked.globals, before.globals);
+            assert_eq!(blocked.revision, before.revision);
+        }
+    }
+    #[test]
+    fn held_permanent_remy_ordinary_move_does_not_grant_or_auto_merge() {
+        ordinary_move_case(2660671);
+    }
+
+    #[test]
+    fn held_alchemy_products_ordinary_move_preserves_quantity_and_scope() {
+        for item in [1110, 1111, 1116, 1117] {
+            ordinary_move_case(item);
         }
     }
 }
