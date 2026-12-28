@@ -304,3 +304,243 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
         "NATIVE_ABSOLUTE_FOUR_LOCAL_PASS commits=1 denied=6 sql_rollbacks=1 relogins=1 no_extra=true"
     );
 }
+
+// Independent normal same-grade clone-card regression. It shares only the
+// previously approved local fixture/session and day-settling assertions.
+const CLONE_RARE: u32 = 490710134;
+const CLONE_UNIQUE: u32 = 490706392;
+const RARE_INPUT: u32 = 401530038;
+const RARE_CLONE: u32 = 42613;
+const UNIQUE_INPUT: u32 = 401530109;
+const UNIQUE_CLONE: u32 = 401530110;
+fn clone_form(source: u16, slot: u32) -> [u8; 19] {
+    let mut body = [0; 19];
+    body[..2].copy_from_slice(&source.to_le_bytes());
+    body[7..11].copy_from_slice(&65u32.to_le_bytes());
+    body[11..15].copy_from_slice(&1u32.to_le_bytes());
+    body[15..19].copy_from_slice(&slot.to_le_bytes());
+    body
+}
+fn clone_failed(frames: &[Vec<u8>], source: u16) -> bool {
+    let mut expected = vec![0, 19, 0];
+    expected.extend(source.to_le_bytes());
+    expected.push(0);
+    expected.extend(65u32.to_le_bytes());
+    frames.iter().any(|frame| {
+        frame.len() >= 16 && frame[0] == 1 && opcode(frame) == 507 && frame[16..] == expected
+    })
+}
+fn clone_receipts(frames: &[Vec<u8>], source: u16, slot: u16, output: u32, ability: u16) {
+    let relevant: Vec<_> = frames
+        .iter()
+        .filter(|f| matches!(opcode(f), 507 | 14 | 916))
+        .collect();
+    assert_eq!(relevant.len(), 4);
+    let mut expected = vec![1];
+    expected.extend(source.to_le_bytes());
+    expected.push(0);
+    expected.extend(65u32.to_le_bytes());
+    assert_eq!(&relevant[0][16..], expected.as_slice());
+    assert_eq!(opcode(relevant[1]), 14);
+    for frame in &relevant[2..] {
+        let body = &frame[16..];
+        assert_eq!(body[0], 1);
+        assert_eq!(body[3..5], slot.to_le_bytes());
+        assert_eq!(body[5..9], output.to_le_bytes());
+        assert_eq!(body[14..16], ability.to_le_bytes());
+    }
+    assert_eq!(opcode(relevant[2]), 14);
+    assert_eq!(opcode(relevant[3]), 916);
+    assert_eq!(&relevant[2][16..], &relevant[3][16..]);
+}
+#[test]
+#[ignore = "ordinary no-activity same-grade conversion; disposable synthetic store only"]
+fn native_clone_one_same_grade_conservation() {
+    let database = std::env::var("CN100_CLONE_FIXTURE_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("clone_fixture_")
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+            })
+    );
+    let username = std::env::var("CN100_CLONE_FIXTURE_DB_USER").unwrap();
+    let password = std::env::var("CN100_CLONE_FIXTURE_DB_PASSWORD").unwrap();
+    let port: u16 = std::env::var("CN100_CLONE_FIXTURE_DB_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let config = NativeMysqlConfig::local(
+        (std::net::Ipv4Addr::LOCALHOST, port).into(),
+        &database,
+        &username,
+        password.clone(),
+    )
+    .unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
+    let now = 1_798_300_800_000u64;
+    let seconds = (now / 1000) as i64;
+    let owner = "clone_fixture_owner";
+    let registration = AuthService::new(store.clone(), Arc::new(PendingLogins::default()));
+    assert_eq!(
+        registration
+            .register(
+                &serde_json::to_vec(
+                    &json!({"account":owner,"password":synthetic_fixture::login_secret()})
+                )
+                .unwrap(),
+                seconds,
+            )
+            .unwrap()
+            .status,
+        200
+    );
+    let name = NativeEncodedRoleName::from_decoded(
+        VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap(),
+        "CloneA",
+    )
+    .unwrap();
+    let mut row = store
+        .create_character(owner, &name, 0, 0, 50, seconds)
+        .unwrap()
+        .unwrap();
+    let mut state = row.state().unwrap();
+    let mut bag = state["inventory"].as_array().cloned().unwrap_or_default();
+    bag.retain(|item| !matches!(item[0].as_u64(), Some(65 | 66)));
+    bag.extend([json!([65, CLONE_RARE, 2]), json!([66, CLONE_UNIQUE, 1])]);
+    state["inventory"] = json!(bag);
+    state["avatar_inventory"] = json!([
+        [1, RARE_INPUT, 3, 0, 1, 2],
+        [2, UNIQUE_INPUT, 3, 0, 1, 1],
+        [3, RARE_INPUT, 3, 0, 1, 4]
+    ]);
+    state["avatar_dyes"] = json!({
+        "1":{"Item":RARE_INPUT,"Period":3,"Started":0,"Color":3},
+        "3":{"Item":RARE_INPUT,"Period":3,"Started":0,"Color":4}
+    });
+    row.state_json = state.to_string();
+    let before = snapshot(&store, owner);
+    store
+        .save_native_character_no_cera_delta_stage(&before, &row)
+        .unwrap();
+
+    let account = snapshot(&store, owner).account;
+    let (host, mut stream, mut seq, _) = join(store.clone(), &account, "e00000000001", now);
+    let baseline = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    let original = baseline.characters[0].state().unwrap();
+    for (source, card) in [(65u16, CLONE_RARE), (66, CLONE_UNIQUE)] {
+        let mut open = [0; 10];
+        open[..2].copy_from_slice(&source.to_le_bytes());
+        open[6..].copy_from_slice(&card.to_le_bytes());
+        request(&mut stream, &mut seq, 44, &open);
+        let frames = drain_to_idle(&mut stream);
+        assert!(
+            frames
+                .iter()
+                .any(|f| f.len() > 16 && f[0] == 1 && opcode(f) == 44 && f[16] == 1)
+        );
+        same("clone_open", &baseline, &snapshot(&store, owner));
+    }
+    let mut malformed = clone_form(65, 1);
+    malformed[11] = 2;
+    for (source, body) in [
+        (65, clone_form(65, 2)),
+        (66, clone_form(66, 1)),
+        (65, clone_form(65, 119)),
+        (65, malformed),
+    ] {
+        request(&mut stream, &mut seq, 507, &body);
+        assert!(clone_failed(&drain_to_idle(&mut stream), source));
+        same("clone_invalid", &baseline, &snapshot(&store, owner));
+    }
+
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(port)
+            .db_name(Some(database))
+            .user(Some(username))
+            .pass(Some(password))
+            .prefer_socket(false),
+    )
+    .unwrap();
+    if let Err(error)=sql.query_drop("CREATE TRIGGER synthetic_clone_reject BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic clone fixture rollback'") {
+        if let mysql::Error::MySqlError(detail)=error {
+            eprintln!("CLONE_TRIGGER_ERROR {}",detail.code);
+        }
+        panic!("isolated clone fixture trigger setup failed");
+    }
+    request(&mut stream, &mut seq, 507, &clone_form(65, 1));
+    assert!(clone_failed(&drain_to_idle(&mut stream), 65));
+    same("clone_rollback", &baseline, &snapshot(&store, owner));
+    sql.query_drop("DROP TRIGGER synthetic_clone_reject")
+        .unwrap();
+    drop(sql);
+
+    request(&mut stream, &mut seq, 507, &clone_form(65, 1));
+    clone_receipts(&drain_to_idle(&mut stream), 65, 1, RARE_CLONE, 2);
+    let rare = snapshot(&store, owner);
+    let rare_state = rare.characters[0].state().unwrap();
+    assert!(
+        rare_state["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry == &json!([65, CLONE_RARE, 1]))
+    );
+    assert_eq!(
+        rare_state["avatar_inventory"],
+        json!([
+            [1, RARE_CLONE, 3, seconds, 1, 2],
+            [2, UNIQUE_INPUT, 3, 0, 1, 1],
+            [3, RARE_INPUT, 3, 0, 1, 4]
+        ])
+    );
+    assert!(rare_state["avatar_dyes"].get("1").is_none());
+    assert_eq!(rare_state["avatar_dyes"]["3"], original["avatar_dyes"]["3"]);
+    assert!(rare.globals == baseline.globals);
+    request(&mut stream, &mut seq, 507, &clone_form(65, 1));
+    assert!(clone_failed(&drain_to_idle(&mut stream), 65));
+    same("rare_repeat", &rare, &snapshot(&store, owner));
+
+    request(&mut stream, &mut seq, 507, &clone_form(66, 2));
+    clone_receipts(&drain_to_idle(&mut stream), 66, 2, UNIQUE_CLONE, 1);
+    let unique = snapshot(&store, owner);
+    let state = unique.characters[0].state().unwrap();
+    assert!(
+        state["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry[0].as_u64() != Some(66))
+    );
+    assert_eq!(
+        state["avatar_inventory"],
+        json!([
+            [1, RARE_CLONE, 3, seconds, 1, 2],
+            [2, UNIQUE_CLONE, 3, seconds, 1, 1],
+            [3, RARE_INPUT, 3, 0, 1, 4]
+        ])
+    );
+    assert_eq!(state["avatar_dyes"], rare_state["avatar_dyes"]);
+    assert!(unique.globals == baseline.globals);
+    request(&mut stream, &mut seq, 507, &clone_form(66, 2));
+    assert!(clone_failed(&drain_to_idle(&mut stream), 66));
+    same("unique_repeat", &unique, &snapshot(&store, owner));
+    drop(stream);
+    host.stop();
+
+    let (host, mut stream, mut seq, _) = join(store.clone(), &account, "e00000000002", now);
+    let relogged = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    let restored = relogged.characters[0].state().unwrap();
+    assert_eq!(restored["avatar_inventory"], state["avatar_inventory"]);
+    assert_eq!(restored["avatar_dyes"], state["avatar_dyes"]);
+    request(&mut stream, &mut seq, 507, &clone_form(65, 1));
+    assert!(clone_failed(&drain_to_idle(&mut stream), 65));
+    same("clone_relogin", &relogged, &snapshot(&store, owner));
+    drop(stream);
+    host.stop();
+    println!(
+        "NATIVE_CLONE_ONE_LOCAL_PASS commits=2 denied=8 sql_rollbacks=1 relogins=1 unchanged_instance_count=true"
+    );
+}

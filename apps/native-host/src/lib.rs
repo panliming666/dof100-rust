@@ -18,6 +18,7 @@ pub mod arad_state;
 pub(crate) mod aura_travel;
 pub mod auth;
 pub mod auth_http;
+pub(crate) mod avatar_clone_one;
 mod avatar_dye;
 pub mod avatar_inventory;
 mod avatar_moves;
