@@ -15,7 +15,8 @@ try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
-    bool storyOnly=args.Length==2&&args[1]=="--story-only";
+    bool storyCompare=args.Length==2&&args[1]=="--story-compare";
+    bool storyOnly=storyCompare||args.Length==2&&args[1]=="--story-only";
     if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
@@ -71,6 +72,7 @@ try
     var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(game)!;
     using var client=new NativeClient();
     var cases=new List<object>();
+    var storyReadiness=new List<object>();
     static ushort Opcode(byte[] frame)=>BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1));
     static bool Has(byte[][] frames,ushort op)=>frames.Any(f=>f[0]==0&&Opcode(f)==op);
     static bool Reply(byte[][] frames,ushort op,bool ok=true)=>frames.Any(f=>f[0]==1&&Opcode(f)==op&&f.Length>16&&f[16]==(ok?1:0));
@@ -102,6 +104,11 @@ try
         if(settlementDiagnostic)phase="story-settlement-after-capture";
         var after=Capture();
         if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
+        if(storyCompare&&name.StartsWith("story-",StringComparison.Ordinal)){
+            var priorRole=Role(before);var nextRole=Role(after);
+            storyReadiness.Add(new{Name=name,Before=priorRole!=null&&CharStore.WisdomReady(priorRole,3145),
+                After=nextRole!=null&&CharStore.WisdomReady(nextRole,3145)});
+        }
         cases.Add(new{Name=name,Opcode=op,Body=body,Now=now,Zero=zero,BeforeRevision=before.Revision,AfterRevision=after.Revision,
             Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(frames)});
         return frames;
@@ -210,6 +217,7 @@ try
         Need(Reply(entered,16)&&Has(entered,29)&&current.Phase=="DungeonSelect"&&current.DungeonId==storyDungeon&&
             current.MapId==story.First&&current.ActiveDungeonRoute?.Quest==quest&&CharStore.GetFatigue(Role(Capture())!)==priorFatigue-1);
         if(storyOnly){
+            var preconditionFinal=storyCompare?Progress(Capture()):null;
             // Continue from the real natural entry. The source owns the
             // route, enemy placements, random wear/loot and card draw.
             // No persistent row, runtime field or clock is assigned here.
@@ -366,7 +374,17 @@ try
                 CharStore.GetGold(selected)==CharStore.GetGold(returnedRow)&&CharStore.GetCera(selected)==CharStore.GetCera(returnedRow)&&Assets(selected)==Assets(returnedRow)&&
                 JsonNode.Parse(selected.StateJson)?["dungeon_reward_receipts"]?[cardKey]!=null);
             phase="story-private-summary";
-            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,
+            if(storyCompare){
+                Need(storyReadiness.Count==cases.Count-46);
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
+                    InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,
+                    StoryCases=cases.Skip(46),StoryReadiness=storyReadiness,Rooms=normalRooms.Length,
+                    Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                    ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
+                        .Where(e=>e.ItemId is >0 and <=int.MaxValue)
+                        .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)})}));
+            }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,
                 Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
                 NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,ClearExperience=clearExp}));
             Console.WriteLine($"CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops={dropCount} wear={wearCount}");

@@ -2712,7 +2712,14 @@ fn run_ordinary_card_dispatch(
     body: &[u8],
     now: u64,
 ) -> io::Result<bool> {
-    if !ordinary_card_scope(session)
+    // This is a separately admitted source story settlement/return, not
+    // an expansion of the ordinary base card scope or other story commands.
+    let story3145 = session.selected.is_some()
+        && session.room_runtime.siroco_chain_quest == 3145
+        && session.room_runtime.active_dungeon_route.is_some()
+        && session.room_runtime.phase == "Dungeon"
+        && (opcode == 46 || opcode == 42 && session.room_runtime.settlement_started);
+    if (!ordinary_card_scope(session) && !story3145)
         || !matches!(opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
         || matches!(opcode, 39 | 43) && session.room_runtime.phase != "Dungeon"
         || opcode == 1715 && !body.is_empty()
@@ -2766,15 +2773,12 @@ fn run_ordinary_card_dispatch(
         settlement,
     };
     let initial_clock = ordinary_card_clock(services)?;
-    let result = crate::ordinary3_card_dispatch::execute(
-        &services.store,
-        crate::ordinary3_card_dispatch::CardDispatchState {
-            ordinary: state,
-            rest: session.rest_cache.clone(),
-        },
-        &context,
-        || ordinary_card_clock(services).unwrap_or(initial_clock),
-        |publication| {
+    let dispatch_state = crate::ordinary3_card_dispatch::CardDispatchState {
+        ordinary: state,
+        rest: session.rest_cache.clone(),
+    };
+    let clock = || ordinary_card_clock(services).unwrap_or(initial_clock);
+    let publish = |publication: crate::ordinary3_card_dispatch::CardDispatchPublication| {
             adopt_ordinary(session, &publication.state.ordinary)?;
             session.rest_cache = publication.state.rest;
             if let crate::ordinary3_card_dispatch::CardDispatchStage::Common(
@@ -2805,8 +2809,16 @@ fn run_ordinary_card_dispatch(
                     .map_err(|_| StoreError::Unavailable)?;
             }
             Ok(())
-        },
-    );
+        };
+    let result = if story3145 {
+        crate::ordinary3_card_dispatch::execute_story3145(
+            &services.store, dispatch_state, &context, clock, publish,
+        )
+    } else {
+        crate::ordinary3_card_dispatch::execute(
+            &services.store, dispatch_state, &context, clock, publish,
+        )
+    };
     adopt_ordinary(session, &result.state.ordinary).map_err(db)?;
     session.rest_cache = result.state.rest;
     *auction = result.state.ordinary.auction;

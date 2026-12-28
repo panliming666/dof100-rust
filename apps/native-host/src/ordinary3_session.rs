@@ -157,6 +157,8 @@ pub enum OrdinaryStage {
     KilledAdopted,
     WearSave,
     Wear14,
+    StoryReadySave,
+    StoryReady561,
     RoomClear,
     PickupSave,
     PickedAdopted,
@@ -766,8 +768,19 @@ where
     P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    let before = result.state.character.clone();
     let original_runtime = result.state.runtime.clone();
+    let story = original_runtime.siroco_chain_quest == 3145
+        && original_runtime.active_dungeon_route.is_some();
+    let before = if story {
+        // Only the current physical selected role and real production entropy.
+        if observed.is_some() {
+            return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
+        }
+        selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::Guard, error))?
+    } else {
+        result.state.character.clone()
+    };
     let no_wear = OrdinaryCombatContext {
         runtime: &original_runtime,
         current_owner: context.current_owner,
@@ -788,6 +801,13 @@ where
             context.body,
             &no_wear,
             observed.loot,
+        ),
+        None if story => crate::ordinary3_combat::plan39_story3145(
+            &result.state.snapshot,
+            &before,
+            context.body,
+            &no_wear,
+            &mut TrustedLootRandom,
         ),
         None => plan39(
             &result.state.snapshot,
@@ -908,6 +928,9 @@ where
         selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
+        if story {
+            return Err(failure(OrdinaryStage::ExperienceSave, StoreError::RevisionConflict));
+        }
         let loot = planned
             .runtime
             .ground_drops
@@ -1028,6 +1051,40 @@ where
         }
     }
     result.state.runtime = planned.runtime;
+    if story {
+        let current = selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+        if crate::story3145_combat::target_ready(
+            &result.state.snapshot, &current, &result.state.runtime, context.current_owner,
+        ).map_err(|error| failure(OrdinaryStage::StoryReadySave, error))? {
+            let now = clock();
+            if let Some((candidate, ready_packet)) = crate::story3145_ready::plan_ready(
+                &result.state.snapshot, &current, &result.state.runtime, context.current_owner, now,
+            ).map_err(|error| failure(OrdinaryStage::StoryReadySave, error))? {
+                let saved = store.save_native_character_no_cera_delta_stage(
+                    &result.state.snapshot, &candidate,
+                ).map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                adopt(&mut result.state, saved);
+                result.state.character = crate::selection_switch::source_selected_runtime(
+                    &result.state.snapshot, &result.state.character,
+                ).map_err(|error| failure(OrdinaryStage::StoryReady561, error))?;
+                publish(result, OrdinaryStage::StoryReady561, vec![ready_packet], publisher)?;
+            }
+            let current = selected_authority(&result.state.snapshot, &result.state.character, false)
+                .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+            // Only after the actual independent persisted objective is ready
+            // can the original target clear be opened; this is not hand-in.
+            if current.state().map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
+                .get("wisdom_map_ready").and_then(|value| value.get("3145")).and_then(Value::as_bool) != Some(true)
+            {
+                return Err(failure(OrdinaryStage::StoryReadySave, StoreError::InvalidRecord));
+            }
+            result.state.runtime.settlement_started = true;
+            publish(result, OrdinaryStage::RoomClear, vec![EntryPacket {
+                class: 0, opcode: 31, body: vec![0], compressed: false,
+            }], publisher)?;
+        }
+    }
     if !planned.packets.is_empty() {
         publish(result, OrdinaryStage::RoomClear, planned.packets, publisher)?;
     }

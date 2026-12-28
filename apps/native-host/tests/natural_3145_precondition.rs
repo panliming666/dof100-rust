@@ -316,6 +316,12 @@ fn actual_native_natural_terminal_completion_fault() {
 }
 
 fn run_precondition(fault: bool) {
+    run_precondition_with(fault, None);
+}
+
+type StoryCheck = fn(&mut Client, &mut Conn, &SystemHostClock, &Value);
+
+fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
     let required = |name| std::env::var(name).expect("missing isolated environment");
     let raw = std::fs::read(required("NATURAL_PREFLIGHT_SOURCE_JSON")).unwrap();
     let source: Value = serde_json::from_slice(&raw).expect("actual same-run source evidence");
@@ -559,6 +565,9 @@ fn run_precondition(fault: bool) {
         "actual final precondition"
     );
     assert_eq!(checked, 46);
+    if let Some(check_story) = story {
+        check_story(&mut client, &mut sql, clock.as_ref(), &source);
+    }
     drop(client);
     game.stop();
     println!("NATIVE_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1");

@@ -175,6 +175,8 @@ struct Catalog {
     source_commit: String,
     dungeon: u32,
     level: i32,
+    #[serde(default)]
+    monsters: Vec<u32>,
     story_drop_without_accepted: bool,
     rules: Rules,
     stack_weights: Vec<StackWeight>,
@@ -258,6 +260,77 @@ fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError
         })
         .as_ref()
         .map_err(|error| *error)
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Story3145LootCatalog {
+    schema: u8,
+    source_commit: String,
+    dungeon: u32,
+    quest: u32,
+    story_drops_allowed: bool,
+    levels: Vec<Catalog>,
+}
+fn story3145_loot_catalog(level: u8) -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Story3145LootCatalog, StoreError>> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let data: Story3145LootCatalog = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/story3145-combat-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data.schema != 1
+            || data.source_commit != crate::ordinary_catalog::SOURCE_COMMIT
+            || data.dungeon != 3
+            || data.quest != 3145
+            || !data.story_drops_allowed
+            || data.levels.len() != 2
+        {
+            return Err(invalid());
+        }
+        for (level, gear, stacks, items, books) in [(3u8, 217, 986, 1217, 1), (5u8, 192, 2, 200, 0)] {
+            let mut matches = data.levels.iter().filter(|entry| entry.level == i32::from(level));
+            let entry = matches.next().ok_or_else(invalid)?;
+            let monster_set = entry.monsters.iter().copied().collect::<std::collections::BTreeSet<_>>();
+            if matches.next().is_some()
+                || entry.schema != 1
+                || entry.source_commit != data.source_commit
+                || entry.dungeon != data.dungeon
+                || entry.story_drop_without_accepted
+                || monster_set.len() != entry.monsters.len()
+                || monster_set != crate::story3145_combat::loot_monsters(level)?
+                || entry.rules.rates.len() != 7
+                || entry.rules.rarity.len() != 8
+                || entry.rules.r#type.len() != 20
+                || entry.rules.difficulty.len() != 25
+                || entry.rules.party.len() != 20
+                || entry.rules.range[0] != i32::from(level)
+                || entry.rules.gold[0] != i32::from(level)
+                || entry.rules.gear.len() != gear
+                || entry.rules.stacks.len() != stacks
+                || entry.stack_weights.len() != stacks
+                || entry.items.len() != items
+                || entry.world_materials.len() != 6
+                || !entry.independent.is_empty()
+                || !entry.story_stones.is_empty()
+                || entry.books.sources.len() != books
+                || entry.books.pools.len() != books
+            {
+                return Err(invalid());
+            }
+            let ids = entry.items.iter().map(|item| item.item).collect::<std::collections::BTreeSet<_>>();
+            if ids.len() != entry.items.len()
+                || ids.contains(&0)
+                || entry.rules.gear.iter().any(|row| !ids.contains(&i64::from(row[0])))
+                || entry.rules.stacks.iter().any(|row| !ids.contains(&i64::from(row[0])))
+                || entry.world_materials.iter().any(|row| !ids.contains(&row.item))
+                || entry.books.pools.iter().any(|pool| pool.choices.iter().any(|choice| !ids.contains(&i64::from(choice.item))))
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(data)
+    }).as_ref().map_err(|error| *error)?;
+    data.levels.iter().find(|entry| entry.level == i32::from(level)).ok_or_else(invalid)
 }
 pub fn combat_metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!(
@@ -343,6 +416,13 @@ pub fn roll_loot(
         return Err(invalid());
     }
     let data = loot_catalog(context.dungeon, context.level)?;
+    roll_loot_data(data, context, random)
+}
+fn roll_loot_data(
+    data: &Catalog,
+    context: &LootContext,
+    random: &mut impl LootRandom,
+) -> Result<Vec<LootItem>, StoreError> {
     let rules = &data.rules;
     let mut loot = Vec::new();
     let min = 1.max(context.level - rules.range[1]);
@@ -617,12 +697,11 @@ fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     }
 }
 fn ground_death(
-    dungeon: u32,
-    level: u8,
+    data: &Catalog,
     actor: u16,
     drops: &[RoomGroundDrop],
 ) -> Result<Vec<u8>, StoreError> {
-    let items = &loot_catalog(dungeon, i32::from(level))?.items;
+    let items = &data.items;
     let mut body = actor.to_le_bytes().to_vec();
     body.extend(
         u16::try_from(drops.len())
@@ -659,11 +738,17 @@ fn ground_death(
     body.extend([0, 0, 255, 0, 0]);
     Ok(body)
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CombatRoute {
+    Base,
+    Story3145,
+}
 fn plan39_core(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     body: &[u8],
     context: &OrdinaryCombatContext<'_>,
+    route: CombatRoute,
     roll: impl FnOnce(&Monster) -> Result<Vec<LootItem>, StoreError>,
 ) -> Result<OrdinaryCombatPlan, StoreError> {
     let runtime = context.runtime;
@@ -681,6 +766,12 @@ fn plan39_core(
     if runtime.phase != "Dungeon" || body.len() < 4 {
         return Ok(out);
     }
+    let story = route == CombatRoute::Story3145;
+    if story
+        && !crate::story3145_combat::route_supported(snapshot, row, runtime, context.current_owner)?
+    {
+        return Err(invalid());
+    }
     let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
     if actor > u32::from(u16::MAX) {
         return Ok(out);
@@ -695,7 +786,7 @@ fn plan39_core(
         out.packets.push(entry_packet(0, 38, replay));
         return Ok(out);
     }
-    if !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)? {
+    if !story && !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)? {
         return Err(invalid());
     }
     let map = maps(runtime.dungeon_id)?
@@ -706,7 +797,15 @@ fn plan39_core(
     let Some(monster) = map.actors.iter().find(|m| m.id == actor) else {
         return Ok(out);
     };
-    if snapshot.account.id != row.account_id
+    if story {
+        if context.battle_pass_open
+            || context.equipment_percent != 100
+            || context.world_percent != 100
+            || !crate::story3145_combat::actor_supported(snapshot, row, runtime, context.current_owner, actor)?
+        {
+            return Err(invalid());
+        }
+    } else if snapshot.account.id != row.account_id
         || context.battle_pass_open
         || !combat_supported(snapshot, row, runtime)?
         || Some(monster.level) != crate::ordinary_catalog::monster_level(runtime.dungeon_id)
@@ -749,9 +848,20 @@ fn plan39_core(
     out.packets.push(entry_packet(
         0,
         38,
-        ground_death(runtime.dungeon_id, monster.level, actor as u16, &ground)?,
+        ground_death(
+            if story {
+                story3145_loot_catalog(monster.level)?
+            } else {
+                loot_catalog(runtime.dungeon_id, i32::from(monster.level))?
+            },
+            actor as u16,
+            &ground,
+        )?,
     ));
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
+    if story && premium.active(84, context.now) {
+        return Err(invalid());
+    }
     let mut amount = u64::from(crate::tutorial_combat::monster_experience(
         monster.level,
         row.level,
@@ -804,7 +914,7 @@ fn plan39_core(
         out.character = after;
         out.packets.extend(packets);
     }
-    if !out.runtime.settlement_started
+    if !story && !out.runtime.settlement_started
         && map.boss_room
         && map.room_monster_count > 0
         && map.actors.iter().all(|m| {
@@ -832,7 +942,7 @@ pub fn plan39(
     context: &OrdinaryCombatContext<'_>,
     random: &mut impl LootRandom,
 ) -> Result<OrdinaryCombatPlan, StoreError> {
-    plan39_core(snapshot, row, body, context, |monster| {
+    plan39_core(snapshot, row, body, context, CombatRoute::Base, |monster| {
         roll_loot(
             &LootContext {
                 dungeon: context.runtime.dungeon_id,
@@ -854,6 +964,39 @@ pub fn plan39(
 /// A host adapter can supply an already rolled structured outcome. This is
 /// useful for checking an unseeded original dispatcher independently of the
 /// separately verified probability/draw component; it accepts no wire bytes.
+/// The host calls this only after its normal authenticated ordinary route
+/// dispatch selected the exact natural story. Production owns all entropy.
+pub(crate) fn plan39_story3145(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    plan39_core(snapshot, row, body, context, CombatRoute::Story3145, |monster| {
+        let data = story3145_loot_catalog(monster.level)?;
+        if !data.monsters.contains(&monster.code) {
+            return Err(invalid());
+        }
+        roll_loot_data(
+            data,
+            &LootContext {
+                dungeon: 3,
+                map: context.runtime.map_id,
+                actor: monster.id,
+                monster: monster.code,
+                level: i32::from(monster.level),
+                kind: i32::from(monster.kind),
+                difficulty: i32::from(context.runtime.dungeon_difficulty),
+                members: 1,
+                equipment_percent: context.equipment_percent,
+                world_percent: context.world_percent,
+                allow_items: true,
+            },
+            random,
+        )
+    })
+}
 pub fn plan39_with_outcome(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -861,5 +1004,5 @@ pub fn plan39_with_outcome(
     context: &OrdinaryCombatContext<'_>,
     loot: &[LootItem],
 ) -> Result<OrdinaryCombatPlan, StoreError> {
-    plan39_core(snapshot, row, body, context, |_| Ok(loot.to_vec()))
+    plan39_core(snapshot, row, body, context, CombatRoute::Base, |_| Ok(loot.to_vec()))
 }
