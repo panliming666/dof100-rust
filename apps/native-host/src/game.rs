@@ -5294,21 +5294,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         None
                     };
                     if let Some(row) = row {
-                        let roster = services.store.characters(account).map_err(db)?;
-                        let index = roster
+                        // The successful C5 index and the immediately
+                        // following N2 must describe the same real roster.
+                        // Never read a newer list after constructing the ACK.
+                        let snapshot = services.store.account_snapshot(account).map_err(db)?;
+                        let index = snapshot
+                            .characters
                             .iter()
-                            .position(|r| r.id == row.id)
-                            .ok_or_else(|| io::Error::other("created role missing"))?;
-                        let ack = NativeCreation5Reply::Accepted(
-                            NativeCreation5Accepted::new(
-                                index as u16,
-                                encoded.as_ref().expect("created name").raw(),
+                            .position(|r| {
+                                r.id == row.id && r.account_id == account && r.name == row.name
+                            });
+                        if let Some(index) = index {
+                            let ack = NativeCreation5Reply::Accepted(
+                                NativeCreation5Accepted::new(
+                                    index as u16,
+                                    encoded.as_ref().expect("created name").raw(),
+                                )
+                                .map_err(io::Error::other)?,
                             )
-                            .map_err(io::Error::other)?,
-                        )
-                        .encode();
-                        send(&mut writer, 1, 5, &ack)?;
-                        publish_roster(&mut writer, &mut session, services, now)?;
+                            .encode();
+                            send(&mut writer, 1, 5, &ack)?;
+                        } else {
+                            send(&mut writer, 1, 5, &[0, 1, 0])?;
+                        }
+                        publish_roster_snapshot(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            now,
+                            snapshot,
+                        )?;
                     } else {
                         send(&mut writer, 1, 5, &[0, 20, 0])?;
                     }
@@ -8325,6 +8340,24 @@ fn publish_roster(
         .clone()
         .ok_or_else(|| io::Error::other("unbound roster"))?;
     let snapshot = services.store.account_snapshot(&account).map_err(db)?;
+    publish_roster_snapshot(writer, session, services, now, snapshot)
+}
+/// The caller owns the selected account and actual roster snapshot. Keeping
+/// it immutable through C5 ACK and N2 prevents a second read changing index.
+fn publish_roster_snapshot(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+    snapshot: crate::store::NativeAccountSnapshot,
+) -> io::Result<()> {
+    let account = session
+        .account
+        .clone()
+        .ok_or_else(|| io::Error::other("unbound roster"))?;
+    if snapshot.account.id != account {
+        return Err(db(StoreError::InvalidRecord));
+    }
     let adventure =
         NativeAdventureProfile::from_snapshot(&snapshot, (now / 1000) as i64).map_err(db)?;
     let primed = !session.adventure_sent && !adventure.name.is_empty();
@@ -8664,3 +8697,7 @@ mod game_town_effect_proof;
 #[cfg(test)]
 #[path = "game_aura_travel_proof.rs"]
 mod game_aura_travel_proof;
+
+#[cfg(test)]
+#[path = "game_role_create_proof.rs"]
+mod game_role_create_proof;
