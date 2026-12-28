@@ -40,27 +40,31 @@ foreach(var (item,start,cap) in new (long Item,int Start,long Capacity)[]{(26803
 // Validate every admitted catalog row against the pinned executable source,
 // not just the five representative armor positions below.
 var armorItems=new HashSet<long>();
-var armorCounts=new int[5];
-var catalogPath=Path.Combine(Directory.GetCurrentDirectory(),"apps/native-host/resources/native-entry/ordinary-armor-move-catalog.tsv.gz");
-using(var input=File.OpenRead(catalogPath))
-using(var zip=new System.IO.Compression.GZipStream(input,System.IO.Compression.CompressionMode.Decompress))
-using(var reader=new StreamReader(zip)){
+var armorCounts=new int[5];var accessoryCounts=new int[3];
+foreach(bool accessory in new[]{false,true}){
+    var catalogPath=Path.Combine(Directory.GetCurrentDirectory(),accessory?
+        "apps/native-host/resources/native-entry/ordinary-accessory-move-catalog.tsv.gz":
+        "apps/native-host/resources/native-entry/ordinary-armor-move-catalog.tsv.gz");
+    using var input=File.OpenRead(catalogPath);
+    using var zip=new System.IO.Compression.GZipStream(input,System.IO.Compression.CompressionMode.Decompress);
+    using var reader=new StreamReader(zip);
     if(reader.ReadLine()!="schema=1"||reader.ReadLine()!="source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||
-       reader.ReadLine()!="item\tinternal\tlevel\tdurability\trarity")throw new InvalidOperationException("Armor catalog header");
+       reader.ReadLine()!="item\tinternal\tlevel\tdurability\trarity")throw new InvalidOperationException("Equipment catalog header");
     long previous=0;
     var tradeable=typeof(GameServer).GetMethod("IsTradeableItem",BindingFlags.Static|BindingFlags.NonPublic)!;
     var raid=typeof(CharStore).GetMethod("RaidWeeklyItem",BindingFlags.Static|BindingFlags.NonPublic)!;
     var shared=typeof(CharStore).GetMethod("SharedStone",BindingFlags.Static|BindingFlags.NonPublic)!;
     while(reader.ReadLine() is {} line){
         var cells=line.Split('\t');
-        if(cells.Length!=5)throw new InvalidOperationException("Invalid armor catalog row");
+        if(cells.Length!=5)throw new InvalidOperationException("Invalid equipment catalog row");
         long item=long.Parse(cells[0]);int slot=int.Parse(cells[1]),level=int.Parse(cells[2]),durability=int.Parse(cells[3]),rarity=int.Parse(cells[4]);
-        if(item<=previous||item<10000||item>=1000000||slot is <12 or >16||rarity is <0 or >1||level is <1 or >100||
+        bool correctGroup=accessory?slot is >=21 and <=23&&durability==0:slot is >=12 and <=16&&durability>0;
+        if(item<=previous||item<10000||item>=1000000||!correctGroup||rarity is <0 or >1||level is <1 or >100||
             !armorItems.Add(item)||!CharStore.IsKnownEquipment(item)||!CharStore.SeparateCopies(item)||
             CharStore.CategoryRange(item).Start!=9||CharStore.CategoryRange(item).End!=64||
             EquipmentMetadata.WornSlot(item)!=slot||CharStore.WornSlotForEquipment(item)!=slot||
             EquipmentMetadata.Rarity(item)!=rarity||EquipmentMetadata.Level(item)!=level||
-            RepairCatalog.MaxDurability((int)item)!=durability||durability<=0||
+            RepairCatalog.MaxDurability((int)item)!=durability||
             AccountCargoPolicy.Binding(item)!="[free]"||CharStore.VoucherDays(item)!=0||
             (bool)raid.Invoke(null,[item])!||(bool)shared.Invoke(null,[item])!||
             !(bool)tradeable.Invoke(null,new object[]{item,""})!||
@@ -69,13 +73,16 @@ using(var reader=new StreamReader(zip)){
             GiftCatalog.IsCreatureArtifact(item)||GiftCatalog.IsCreatureConsumable(item)||
             CharStore.AvatarWornSlot(item)>=0||MedalDaphne.Dedicated(item)||
             !WeaponRules.CanWear(role,item,slot,out int minimum)||minimum!=level)
-            throw new InvalidOperationException("Original ordinary armor catalog changed item="+item);
-        previous=item;armorCounts[slot-12]++;
+            throw new InvalidOperationException("Original ordinary equipment catalog changed item="+item);
+        previous=item;
+        if(accessory)accessoryCounts[slot-21]++;else armorCounts[slot-12]++;
     }
 }
-if(armorItems.Count!=1487||!armorCounts.SequenceEqual(new[]{294,299,295,299,300})||
-    armorItems.Contains(10416)||armorItems.Contains(10420))throw new InvalidOperationException("Original ordinary armor catalog counts");
-Console.WriteLine($"CSHARP_ORDINARY_ARMOR_CATALOG_PASS templates={armorItems.Count} slots={string.Join(',',armorCounts)}");
+if(armorItems.Count!=1682||!armorCounts.SequenceEqual(new[]{294,299,295,299,300})||
+    !accessoryCounts.SequenceEqual(new[]{66,63,66})||
+    armorItems.Contains(10416)||armorItems.Contains(10420))throw new InvalidOperationException("Original ordinary equipment catalog counts");
+Console.WriteLine($"CSHARP_ORDINARY_ARMOR_CATALOG_PASS templates={armorCounts.Sum()} slots={string.Join(',',armorCounts)}");
+Console.WriteLine($"CSHARP_ORDINARY_ACCESSORY_CATALOG_PASS templates={accessoryCounts.Sum()} slots={string.Join(',',accessoryCounts)}");
 if((long)capacity.Invoke(null,[(long)prototype])! !=1||CharStore.SeparateCopies(prototype))
     throw new InvalidOperationException("Source prototype split contract changed");
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -104,8 +111,9 @@ Add(68,prototype,2);Add(70,prototype,1);Add(71,prototype,1);Add(73,prototype,1);
 Add(9,10401,1);Add(10,10401,1);Add(11,10403,1);Add(12,10419,1);
 Add(15,10425,1);Add(16,10400,1);Add(19,10400,1);
 Add(22,14000,1);Add(23,16000,1);Add(24,12000,1);Add(25,18000,1);Add(26,10000,1);
+Add(27,20000,1);Add(28,22000,1);Add(29,24000,1);Add(30,20261,1);
 var worn=state["equipment"]!.AsArray();
-for(int i=worn.Count-1;i>=0;i--)if(worn[i]![0]!.GetValue<int>() is >=12 and <=16)worn.RemoveAt(i);
+for(int i=worn.Count-1;i>=0;i--)if(worn[i]![0]!.GetValue<int>() is >=12 and <=16 or >=21 and <=23)worn.RemoveAt(i);
 worn.Add(new JsonArray(13,10400));
 state["inventory_expansion_stage"]=1;
 state["inventory_locks"]=new JsonObject{["132"]=true,["15"]=true,["14"]=true,["19"]=true};
@@ -118,7 +126,9 @@ state["equipment_craft"]=new JsonObject{["9"]=new JsonObject{["Item"]=10401,["Up
   ["10"]=new JsonObject{["Item"]=10401,["Upgrade"]=2,["GrowthUntil"]=deadlineA},
   ["11"]=new JsonObject{["Item"]=10403,["Upgrade"]=1},
   ["22"]=new JsonObject{["Item"]=14000,["Upgrade"]=1,["OriginalNote"]=new JsonObject{["keep"]=15}},
-  ["23"]=new JsonObject{["Item"]=16000,["GrowthUntil"]=deadlineB}};
+  ["23"]=new JsonObject{["Item"]=16000,["GrowthUntil"]=deadlineB},
+  ["27"]=new JsonObject{["Item"]=20000,["GrowthUntil"]=deadlineA,["OriginalNote"]=new JsonObject{["keep"]=19}},
+  ["28"]=new JsonObject{["Item"]=22000,["Upgrade"]=1}};
 state["change_ability"]=new JsonObject{["9"]=new JsonArray(10401,65537),["10"]=new JsonArray(10401,65538)};
 state["skill_switch_cn"]=JsonSerializer.SerializeToNode(new{Skill=0,Parts=new[]{new{Target=14,List=0,Slot=9,Item=10401,Mark=0L,Period=0,Ability=0}}});
 state["adventure_item_expiry"]=new JsonObject{["68"]=new JsonArray(prototype,deadlineA),
@@ -222,11 +232,15 @@ async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool
             ushort bag=firstList==0?from:destination??to;
             bool emptied=!CharStore.GetInventory(after.Role.Deserialize<CharRow>()!).Any(i=>i.Slot==bag);
             int at=2;
+            ushort actor=firstList==0?destination??to:from;
+            bool armor=actor is >=14 and <=18;
             if(regularFrames!=(emptied?6:5)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
                 !Frame(frames[1],0,13)||frames[1][16]!=0||
                 (emptied&&!Frame(frames[at++],0,14))||
-                !Frame(frames[at++],0,2)||!Frame(frames[at++],0,14)||!Frame(frames[at],0,19))
-                throw new InvalidOperationException("Source equipped armor refresh contract "+name);
+                (!armor&&!Frame(frames[at++],0,2))||
+                !Frame(frames[at++],0,2)||!Frame(frames[at++],0,14)||
+                (armor&&!Frame(frames[at++],0,19))||at!=regularFrames)
+                throw new InvalidOperationException("Source equipped equipment refresh contract "+name);
         }else if(regularFrames!=(success?2:resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
             ((success||resync)&&(!Frame(frames[1],0,13)||frames[1][16]!=0))||
             (resync&&(!Frame(frames[2],0,13)||frames[2][16]!=3)))
@@ -412,6 +426,36 @@ wearState=State(Physical(role.Id));
 if(wearState["equipment_craft"]!["22"]!["GrowthUntil"]!.GetValue<long>()!=deadlineB||
    wearState["equipment_craft"]!["23"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=15)
     throw new InvalidOperationException("Source final ordinary armor original fields lost");
+// Source-free ordinary nonrepairable jewelry has no invented durability.
+// It uses different original actor positions and non-armor refresh frames.
+await Check("accessory-bag-different-type-swap",Move(27,20000,28,22000,1),moved:0);
+await Check("accessory-wrong-actor",Wear(0,27,22000,3,19,0,1));
+await Check("accessory-above-actual-contract-level",Wear(0,30,20261,3,19,0,1));
+await Check("accessory-actor19",Wear(0,28,20000,3,19,0,1),moved:1);
+await Check("accessory-auto-actor20",Wear(0,27,22000,3,ushort.MaxValue,0),moved:1,destination:20);
+await Check("accessory-actor21",Wear(0,29,24000,3,21,0,1),moved:1);
+var jewelryWorn=CharStore.GetEquipment(Physical(role.Id).Deserialize<CharRow>()!);
+wearState=State(Physical(role.Id));
+foreach(var (slot,item) in new (int Slot,uint Item)[]{(21,20000),(22,22000),(23,24000)}){
+    if(!jewelryWorn.Any(r=>r.EquipSlot==slot&&r.ItemId==item)||
+       wearState["durability"]?[(65536+slot).ToString()]!=null)
+        throw new InvalidOperationException("Source jewelry slot/no-durability contract changed "+slot);
+}
+if(wearState["equipment_craft"]!["65557"]!["GrowthUntil"]!.GetValue<long>()!=deadlineA||
+   wearState["equipment_craft"]!["65557"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=19||
+   wearState["equipment_craft"]!["65558"]!["Upgrade"]!.GetValue<int>()!=1)
+    throw new InvalidOperationException("Source original jewelry instance metadata lost");
+await Check("accessory-transaction-rollback",Wear(3,19,20000,0,28,0),fault:true,resync:true);
+await Check("accessory-transaction-retry",Wear(3,19,20000,0,28,0),moved:1);
+await Check("accessory-reverse-unequip-actor20",Wear(0,27,0,3,20,22000),moved:1);
+await Check("accessory-list17-unequip-actor21",Wear(17,21,24000,0,29,0),moved:1);
+await Check("accessory-stale-after-reselect",Wear(3,19,20000,0,28,0),select:true,resync:true);
+wearState=State(Physical(role.Id));
+if(wearState["equipment_craft"]!["28"]!["GrowthUntil"]!.GetValue<long>()!=deadlineA||
+   wearState["equipment_craft"]!["28"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=19||
+   wearState["equipment_craft"]!["27"]!["Upgrade"]!.GetValue<int>()!=1||
+   wearState["durability"]?["28"]!=null||wearState["durability"]?["27"]!=null||wearState["durability"]?["29"]!=null)
+    throw new InvalidOperationException("Source final jewelry original fields changed");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");
