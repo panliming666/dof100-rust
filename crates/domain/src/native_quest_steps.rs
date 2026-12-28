@@ -513,7 +513,6 @@ pub fn plan_map_step(
         .map(|step| step.child)
 }
 
-
 /// Detached, narrow progress-list candidate after a trusted ordinary 3054
 /// map step. These are the expected and proposed raw lists, not a stored
 /// character, completion receipt or permission to submit a map event.
@@ -550,8 +549,14 @@ fn project_3054_lists(active: &[u16], completed: &[u16]) -> Option<MapStep3054Pr
     if ![3145, 4873, 3157].iter().all(|id| completed.contains(id))
         || !active.contains(&3054)
         || child_eligibility(3054, active, completed) != ChildEligibility::Eligible
-        || active.iter().enumerate().any(|(i, id)| active[..i].contains(id))
-        || completed.iter().enumerate().any(|(i, id)| completed[..i].contains(id))
+        || active
+            .iter()
+            .enumerate()
+            .any(|(i, id)| active[..i].contains(id))
+        || completed
+            .iter()
+            .enumerate()
+            .any(|(i, id)| completed[..i].contains(id))
         || active.iter().any(|id| completed.contains(id))
     {
         return None;

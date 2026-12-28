@@ -568,9 +568,9 @@ pub mod native_town_aeterna_source_metadata;
 pub mod native_binding_text;
 pub mod native_closed_clone_missing_display;
 pub mod native_devil_stamina_day_display;
-pub mod native_recovery_observation;
 pub mod native_ozma_raid_route_metadata;
 pub mod native_pet_sort_preview;
+pub mod native_recovery_observation;
 pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;

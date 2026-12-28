@@ -146,18 +146,9 @@ fn no_owner_entry_holding_or_cooldown_facts_may_be_invented() {
             role: role(2, 1),
             ..held
         },
-        ObservedPerfumeHolding {
-            item: 1107,
-            ..held
-        },
-        ObservedPerfumeHolding {
-            count: 0,
-            ..held
-        },
-        ObservedPerfumeHolding {
-            count: -1,
-            ..held
-        },
+        ObservedPerfumeHolding { item: 1107, ..held },
+        ObservedPerfumeHolding { count: 0, ..held },
+        ObservedPerfumeHolding { count: -1, ..held },
         ObservedPerfumeHolding {
             allowed_bag_position: None,
             ..held
