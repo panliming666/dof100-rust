@@ -2,7 +2,7 @@ name: Native ordinary user state source parity
 
 on:
   push:
-    branches: ['feat/prd-ordinary-user-state']
+    branches: ['feat/prd-ordinary-user-state', 'feat/prd-ordinary-user-state-recheck']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-ordinary-state-oracle/**'
