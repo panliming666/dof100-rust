@@ -1324,7 +1324,7 @@ fn warm_overview_database() -> (NativeMysqlStore, Conn) {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(&name))
-            .user(Some("cn100_audit"))
+            .user(Some(&user))
             .pass(Some(&password)),
     )
     .unwrap();
