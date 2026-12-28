@@ -648,3 +648,34 @@ mod synthetic_card_publication_test {
         );
     }
 }
+
+#[cfg(test)]
+mod synthetic_card_timing_test {
+    use super::CardClock;
+    use crate::store::StoreError;
+
+    #[test]
+    fn card_clock_keeps_seconds_and_precise_ticks_separate() {
+        let start = CardClock::from_unix_millis(0).unwrap();
+        let later = CardClock::from_unix_millis(1_501).unwrap();
+        assert_eq!(start.unix_seconds, 0);
+        assert_eq!(later.unix_seconds, 1);
+        assert_eq!(later.ticks - start.ticks, 15_010_000);
+
+        let following = CardClock::from_unix_millis(1_502).unwrap();
+        assert_eq!(following.unix_seconds, later.unix_seconds);
+        assert_eq!(following.ticks - later.ticks, 10_000);
+    }
+
+    #[test]
+    fn card_clock_rejects_overflowing_tick_conversion() {
+        assert!(matches!(
+            CardClock::from_unix_millis(u64::MAX),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert!(matches!(
+            CardClock::from_unix_millis(i64::MAX as u64),
+            Err(StoreError::InvalidRecord)
+        ));
+    }
+}
