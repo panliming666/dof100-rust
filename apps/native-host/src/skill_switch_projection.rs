@@ -86,6 +86,10 @@ impl SkillSwitchCatalog {
         .map_err(|_| invalid())
     }
     /// Effective source bag range of an explicitly catalogued native equipment.
+    /// Pinned original worn type, level, bag range and skill prerequisite.
+    pub(crate) fn known_equipment_rule(&self, item: i64) -> Option<[i32; 5]> {
+        self.equipment.get(&item).copied()
+    }
     pub(crate) fn known_equipment_range(&self, item: i64) -> Option<(i32, i32)> {
         self.equipment.get(&item).map(|rule| (rule[2], rule[3]))
     }

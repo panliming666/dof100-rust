@@ -104,7 +104,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_MAIN_BAG_MOVE_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 78);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 92);
     let name = std::env::var("RUST_MAIN_BAG_MOVE_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_bagmove_rust_")
@@ -326,6 +326,6 @@ fn actual_csharp_main_bag_moves_through_tcp() {
             .map(|case| case["Frames"].as_array().unwrap().len())
             .sum::<usize>()
     );
-    assert_eq!(selected_frames, 5);
+    assert_eq!(selected_frames, 6);
     println!("NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}");
 }

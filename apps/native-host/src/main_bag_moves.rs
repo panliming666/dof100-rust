@@ -20,13 +20,10 @@ fn plain_range(item: i64) -> Option<i32> {
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
     }
 }
-// Independently source-confirmed [free], low-rarity ordinary equipment
-// group. Sealed, specialized or unidentified equipment remains unsupported.
+// Source-confirmed ordinary armor only. Specialized/unknown equipment
+// remains outside this position and instance-attribute path.
 pub(crate) fn ordinary_gear(item: i64) -> bool {
-    matches!(item,10400..=10415|10417..=10419|10421..=10425)
-        && crate::skill_switch_projection::SkillSwitchCatalog::pinned()
-            .is_ok_and(|c| c.known_equipment_range(item) == Some((9, 64)))
-        && crate::period_inventory::classify(item) == 0
+    crate::ordinary_armor_catalog::lookup(item).is_some()
 }
 fn merge_material(item: i64) -> bool {
     // Source account-cargo policy has [free] for these six material templates.
