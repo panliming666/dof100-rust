@@ -7153,14 +7153,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             || !story3147_current_town_owner(&session, services)?)
                     {
                         if active_story3147 && packet.key.opcode == 37 {
-                            crate::story3147_movement::controlled_load_diagnostic("game-owner-denied");
+                            crate::story3147_movement::controlled_load_diagnostic(
+                                "game-owner-denied",
+                            );
                         }
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
                     }
                     let Some(row) = session.selected.as_ref() else {
                         if active_story3147 && packet.key.opcode == 37 {
-                            crate::story3147_movement::controlled_load_diagnostic("game-selected-denied");
+                            crate::story3147_movement::controlled_load_diagnostic(
+                                "game-selected-denied",
+                            );
                         }
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
@@ -7258,7 +7262,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         Ok(prepared) => prepared,
                         Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
                             if active_story3147 && packet.key.opcode == 37 {
-                                crate::story3147_movement::controlled_load_diagnostic("game-store-denied");
+                                crate::story3147_movement::controlled_load_diagnostic(
+                                    "game-store-denied",
+                                );
                             }
                             send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                             continue;
