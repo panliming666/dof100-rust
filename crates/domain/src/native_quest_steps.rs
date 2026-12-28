@@ -447,15 +447,15 @@ pub fn parent_ready(
 /// Opaque identity from the actual server entry and selected account/role,
 /// not a guessed client-side request field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MapStepEntry {
-    pub account: AccountId,
-    pub character: CharacterId,
+pub struct MapStepEntry<A = AccountId, C = CharacterId> {
+    pub account: A,
+    pub character: C,
     pub stamp: NonZeroU64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MapStepSnapshot {
-    pub entry: MapStepEntry,
+pub struct MapStepSnapshot<A = AccountId, C = CharacterId> {
+    pub entry: MapStepEntry<A, C>,
     pub chain: u16,
     pub dungeon: u32,
     pub maze: u8,
@@ -470,8 +470,8 @@ pub struct MapStepSnapshot {
 /// additional native conditions. For example, the escort rule cannot be
 /// bypassed by a map ID alone. Never construct this from client self-report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct VerifiedMapStepClear {
-    pub entry: MapStepEntry,
+pub struct VerifiedMapStepClear<A = AccountId, C = CharacterId> {
+    pub entry: MapStepEntry<A, C>,
     pub chain: u16,
     pub dungeon: u32,
     pub maze: u8,
@@ -483,9 +483,9 @@ pub struct VerifiedMapStepClear {
 /// clear. This returns a candidate only; the actual service must atomically
 /// apply native child progression with required items/conditions and its
 /// own replay receipt, and separately publish actual quest/reward effects.
-pub fn plan_map_step(
-    snapshot: MapStepSnapshot,
-    proof: VerifiedMapStepClear,
+pub fn plan_map_step<A: Eq, C: Eq>(
+    snapshot: MapStepSnapshot<A, C>,
+    proof: VerifiedMapStepClear<A, C>,
     active: &[u16],
     completed: &[u16],
 ) -> Option<u16> {
@@ -581,9 +581,9 @@ impl MapStep3054Projection {
 /// publish only a successful actual save. This function is not wired to the
 /// native host; it performs no persistence, grants no rewards and cannot
 /// create the validated map event.
-pub fn plan_3054_projection(
-    snapshot: MapStepSnapshot,
-    proof: VerifiedMapStepClear,
+pub fn plan_3054_projection<A: Eq, C: Eq>(
+    snapshot: MapStepSnapshot<A, C>,
+    proof: VerifiedMapStepClear<A, C>,
     active: &[u16],
     completed: &[u16],
 ) -> Option<MapStep3054Projection> {
@@ -631,6 +631,14 @@ fn project_3054_lists(active: &[u16], completed: &[u16]) -> Option<MapStep3054Pr
 #[cfg(test)]
 mod map_3054_projection_tests {
     use super::*;
+
+    #[test]
+    fn projection_signature_keeps_native_owner_text_and_role_identity() {
+        // Type-only check: never construct an account, character, entry or
+        // clear proof. The live adapter can use native identity types rather
+        // than invent a numeric account surrogate.
+        let _ = plan_3054_projection::<&str, u16>;
+    }
 
     #[test]
     fn detached_catalog_lists_preserve_parent_order_and_unrelated_entries() {

@@ -1,7 +1,10 @@
 //! Ordinary pet artifact relocation only. Existing pet and artifact rows keep
 //! their original serials, record attributes, quantities and stored identities.
 use crate::{
-    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
     town_entry::EntryPacket,
 };
 use dof100_domain::native_pet_artifact_metadata::{
@@ -227,6 +230,92 @@ fn old_eligible(row: &CharacterRecord, rows: &[Value], level: u8) -> bool {
         colors.push(meta.raw_color);
     }
     true
+}
+/// Contribution of already legally worn, known ordinary pet artifacts only.
+/// Source GrowthDungeons.Fame sums active artifact rules' Fame; these 56
+/// explicitly verified rules have zero experience rate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExistingOrdinaryPetArtifactFame {
+    pub worn_count: usize,
+    pub fame: u32,
+    pub experience_rate: u32,
+}
+
+/// Pure observation, not a combat or entry qualification decision. The
+/// caller must prove the current owner separately; this narrow helper also
+/// requires the exact current own physical role in the supplied snapshot.
+/// It reuses the existing movement path's original known-rule predicates,
+/// never changes that path, grows a pet, creates an item or updates Fame.
+pub fn observe_existing_ordinary_artifact_fame(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    current_owner: Option<bool>,
+) -> Result<Option<ExistingOrdinaryPetArtifactFame>, StoreError> {
+    if current_owner != Some(true)
+        || row.id == 0
+        || row.account_id.is_empty()
+        || snapshot.revision < 0
+        || snapshot.account.id != row.account_id
+    {
+        return Ok(None);
+    }
+    let mut selected = snapshot
+        .characters
+        .iter()
+        .filter(|r| r.id == row.id && r.account_id == row.account_id);
+    if selected.next() != Some(row) || selected.next().is_some() {
+        return Ok(None);
+    }
+    let state = row.state()?;
+    let Some(rows) = state.get("pet_inventory").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    if !valid(rows) || crate::pet_inventory::read_pets(row).is_err() {
+        return Ok(None);
+    }
+    let Some(main) = raw_at(rows, 1000) else {
+        return Ok(None);
+    };
+    let Some(template) = item(main) else {
+        return Ok(None);
+    };
+    let Some(form) = original_pet_form_source_metadata(template) else {
+        return Ok(None);
+    };
+    let Some(level) = main
+        .get("Level")
+        .and_then(Value::as_u64)
+        .and_then(|v| u8::try_from(v).ok())
+    else {
+        return Ok(None);
+    };
+    if !known_fields(main)
+        || form.raw.egg
+        || !crate::pet_moves::known_adult(template)?
+        || matches!(form.source_resolved_species, 178 | 377)
+        || form.raw.raw_maximum_level == 0
+        || level < form.raw.raw_start_level
+        || level > form.raw.raw_maximum_level
+        || !allowed(&state, 1000)
+        || !old_eligible(row, rows, level)
+    {
+        return Ok(None);
+    }
+    let mut result = ExistingOrdinaryPetArtifactFame {
+        worn_count: 0,
+        fame: 0,
+        experience_rate: 0,
+    };
+    for worn in rows.iter().filter(|v| slot(v).is_some_and(worn_slot)) {
+        let pos = slot(worn).ok_or_else(invalid)?;
+        let meta = item(worn).and_then(rule).ok_or_else(invalid)?;
+        if !allowed(&state, pos) || meta.raw_experience_rate != 0 {
+            return Ok(None);
+        }
+        result.worn_count += 1;
+        result.fame = result.fame.checked_add(meta.raw_fame).ok_or_else(invalid)?;
+    }
+    Ok(Some(result))
 }
 struct Plan {
     row: CharacterRecord,
@@ -753,5 +842,144 @@ mod tests {
         }
         assert_eq!(after["gold"], 12345);
         assert_eq!(after["inventory"], state["inventory"]);
+    }
+    fn fame_snapshot(row: &CharacterRecord) -> NativeAccountSnapshot {
+        NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({}),
+            account: crate::store::AccountRecord {
+                id: row.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![row.clone()],
+        }
+    }
+
+    fn existing_worn(items: &[u32]) -> CharacterRecord {
+        // Only independent pure observations of already held legal rows.
+        // This fixture does not acquire an item or construct a combat run.
+        let mut row = fixture();
+        let mut state = row.state().unwrap();
+        let rows = state["pet_inventory"].as_array_mut().unwrap();
+        rows.retain(|v| slot(v) == Some(1000));
+        for (i, &template) in items.iter().enumerate() {
+            rows.push(json!({"Slot":1027+i,"Item":template,"Serial":100+i}));
+        }
+        row.state_json = state.to_string();
+        row
+    }
+
+    #[test]
+    fn existing_ordinary_artifact_fame_observation_uses_original_rules() {
+        for (items, expected) in [
+            (&[][..], 0),
+            (&[63501][..], 21),
+            (&[63501, 64015, 64501][..], 63),
+            (&[2747155, 2747170, 2747185][..], 81),
+        ] {
+            let row = existing_worn(items);
+            let snapshot = fame_snapshot(&row);
+            let physical = row.clone();
+            assert_eq!(
+                observe_existing_ordinary_artifact_fame(&snapshot, &row, Some(true)).unwrap(),
+                Some(ExistingOrdinaryPetArtifactFame {
+                    worn_count: items.len(),
+                    fame: expected,
+                    experience_rate: 0,
+                })
+            );
+            assert_eq!(row, physical);
+            assert_eq!(snapshot.characters, vec![physical]);
+        }
+    }
+
+    #[test]
+    fn existing_artifact_fame_rejects_unverified_owner_and_records() {
+        let row = existing_worn(&[63501, 64015, 64501]);
+        let snapshot = fame_snapshot(&row);
+        for owner in [None, Some(false)] {
+            assert_eq!(
+                observe_existing_ordinary_artifact_fame(&snapshot, &row, owner).unwrap(),
+                None
+            );
+        }
+        let mut foreign = snapshot.clone();
+        foreign.account.id = "other".into();
+        assert_eq!(
+            observe_existing_ordinary_artifact_fame(&foreign, &row, Some(true)).unwrap(),
+            None
+        );
+        let mut stale = row.clone();
+        stale.name = "newname".into();
+        assert_eq!(
+            observe_existing_ordinary_artifact_fame(&snapshot, &stale, Some(true)).unwrap(),
+            None
+        );
+        let mut duplicate = snapshot.clone();
+        duplicate.characters.push(row.clone());
+        assert_eq!(
+            observe_existing_ordinary_artifact_fame(&duplicate, &row, Some(true)).unwrap(),
+            None
+        );
+        for items in [
+            &[63501, 63501][..], // duplicate original group
+            &[999999][..],       // no source rule
+            &[2747157][..],      // not among the verified ordinary six
+        ] {
+            let invalid = existing_worn(items);
+            let snapshot = fame_snapshot(&invalid);
+            assert_eq!(
+                observe_existing_ordinary_artifact_fame(&snapshot, &invalid, Some(true)).unwrap(),
+                None
+            );
+        }
+        let mut low = existing_worn(&[2747155]);
+        low.level = 9;
+        assert_eq!(
+            observe_existing_ordinary_artifact_fame(&fame_snapshot(&low), &low, Some(true))
+                .unwrap(),
+            None
+        );
+
+        for (slot_id, field, value) in [
+            (1000, "Level", json!(1)), // source min pet level not met
+            (1000, "Serial", json!(0)),
+            (1000, "Item", json!(0)),
+            (1027, "unknown", json!(true)),
+            (1027, "Serial", json!(0)),
+        ] {
+            let mut invalid = row.clone();
+            let mut state = invalid.state().unwrap();
+            let rows = state["pet_inventory"].as_array_mut().unwrap();
+            let at = at(rows, slot_id).unwrap();
+            rows[at][field] = value;
+            invalid.state_json = state.to_string();
+            assert_eq!(
+                observe_existing_ordinary_artifact_fame(
+                    &fame_snapshot(&invalid),
+                    &invalid,
+                    Some(true)
+                )
+                .unwrap(),
+                None
+            );
+        }
+        for pos in [1000, 1027] {
+            let mut invalid = row.clone();
+            let mut state = invalid.state().unwrap();
+            state["pet_locks"] = json!({(pos.to_string()): true});
+            invalid.state_json = state.to_string();
+            assert_eq!(
+                observe_existing_ordinary_artifact_fame(
+                    &fame_snapshot(&invalid),
+                    &invalid,
+                    Some(true)
+                )
+                .unwrap(),
+                None
+            );
+        }
     }
 }

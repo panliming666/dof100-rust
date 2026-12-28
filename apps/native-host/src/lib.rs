@@ -125,6 +125,9 @@ pub mod personal_cargo;
 pub mod personal_cargo_expansion;
 pub mod personal_cargo_sort;
 mod pet_artifact_moves;
+pub use pet_artifact_moves::{
+    ExistingOrdinaryPetArtifactFame, observe_existing_ordinary_artifact_fame,
+};
 pub mod pet_bead;
 mod pet_feed;
 mod pet_food_moves;

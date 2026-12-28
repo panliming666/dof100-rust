@@ -49,13 +49,9 @@ fn row153(state: &Value, actor: u8, internal: u8, item: u32) -> Result<[u8; 153]
             apply_seal(&mut row.attributes, state, i32::from(internal));
         }
         let maximum = max_durability(item)?;
-        let current = state
-            .get("durability")
-            .and_then(|v| v.get(canonical.to_string()))
-            .and_then(Value::as_i64)
-            .filter(|&n| (0..=i64::from(i32::MAX)).contains(&n))
-            .unwrap_or(i64::from(maximum))
-            .min(i64::from(maximum)) as u16;
+        let current = crate::personal_cargo::durability_at(state, canonical)
+            .unwrap_or(i32::from(maximum))
+            .min(i32::from(maximum)) as u16;
         row.attributes[1..3].copy_from_slice(&current.to_le_bytes());
     }
     Ok(row.encode())

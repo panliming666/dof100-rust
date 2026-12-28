@@ -307,13 +307,11 @@ pub fn main_bag_body(
         apply_seal(&mut attributes, &state, slot);
         let maximum = max_durability(template)?;
         if maximum > 0 {
-            let current = state
-                .get("durability")
-                .and_then(|v| v.get(slot.to_string()))
-                .and_then(Value::as_i64)
-                .filter(|&v| (0..=i64::from(i32::MAX)).contains(&v))
-                .unwrap_or(i64::from(maximum))
-                .min(i64::from(maximum)) as u16;
+            // Match the existing source dictionary reader used for cargo:
+            // historical numeric keys and the already-read valid prefix.
+            let current = crate::personal_cargo::durability_at(&state, slot)
+                .unwrap_or(i32::from(maximum))
+                .min(i32::from(maximum)) as u16;
             attributes[1..3].copy_from_slice(&current.to_le_bytes());
         }
         result.push(InventoryRow153 {
@@ -385,6 +383,42 @@ mod synthetic_fixed_projection_defense_test {
                 other: BTreeMap::new(),
             },
             characters: vec![character],
+        }
+    }
+
+    #[test]
+    fn ordinary_display_reads_original_durability_dictionary_prefix() {
+        // Pure existing-state display fixture; no storage or item creation.
+        // This original catalog item is repairable (the test never uses it).
+        let item = 10000u32;
+        let maximum = crate::repair_catalog::max_durability(item).unwrap();
+        assert!(maximum >= 10);
+        for (durability, bag_expected, worn_expected) in [
+            (json!({"9": 7, "65547": 6}), 7, 6),
+            (json!({"9": 7, " 0009 ": 4, "+65547": 3}), 4, 3),
+            (json!({"9": 7, "65547": 6, "10": 1.5, "0009": 2, "065547": 1}), 7, 6),
+            (json!({"10": 2147483648i64, "9": 2, "65547": 3}), maximum, maximum),
+            (json!({"9": 0, "65547": 0, "0009": -1, "+65547": null}), 0, 0),
+            (json!({}), maximum, maximum),
+        ] {
+            let mut snapshot = synthetic_snapshot();
+            let state = json!({
+                "inventory": [[9, item, 1]],
+                "equipment": [[11, item]],
+                "durability": durability,
+            });
+            snapshot.characters[0].state_json = state.to_string();
+            let before = snapshot.characters[0].clone();
+            let globals = snapshot.globals.clone();
+            let bag = super::main_bag_body(&snapshot, &before, 0).unwrap();
+            let bag_row = bag[5..].chunks_exact(153).find(|row| {
+                u16::from_le_bytes([row[0], row[1]]) == 9
+            }).unwrap();
+            assert_eq!(u16::from_le_bytes([bag_row[11], bag_row[12]]), bag_expected);
+            let worn = crate::worn_inventory::worn_update(&state, 12, 11, item).unwrap();
+            assert_eq!(u16::from_le_bytes([worn[14], worn[15]]), worn_expected);
+            assert_eq!(snapshot.characters[0], before);
+            assert_eq!(snapshot.globals, globals);
         }
     }
 
