@@ -45,9 +45,10 @@ var stones=new JsonArray();
 for(int slot=0;slot<78;slot++)stones.Add(JsonSerializer.SerializeToNode(new {Slot=slot,Item=(uint)rawStoneId,Sockets=new byte[]{1,2,3}}));
 seed["talisman_inventory"]=stones;
 const long petFood=24;
-if(!GiftCatalog.IsCreatureConsumable(petFood)||PetProgress.Known(petFood)||GiftCatalog.IsCreatureArtifact(petFood) ||
-   (string)stoneFailureName.Invoke(null,[petFood])! != $"物品 {petFood}")
-    throw new InvalidOperationException("Original plain pet food classification/name changed");
+foreach(long food in new long[]{24,25,26})
+    if(!GiftCatalog.IsCreatureConsumable(food)||PetProgress.Known(food)||GiftCatalog.IsCreatureArtifact(food) ||
+       (string)stoneFailureName.Invoke(null,[food])! != $"物品 {food}")
+        throw new InvalidOperationException("Original plain pet food classification/name changed");
 var foodInventory=new JsonArray();
 for(int slot=216;slot<271;slot++){
     if(!PetInventory.IsFoodSlot(slot))throw new InvalidOperationException("Source food slot changed");
@@ -112,6 +113,11 @@ foreach(var (id,camps) in new (ulong Id,byte[] Camps)[]{(79,[5,3,1]),(80,[2,2,1]
 }
 foreach(var (id,count) in new (ulong Id,long Count)[]{(85,1),(86,int.MaxValue-1L),(87,1),(88,1),(89,1),(90,2147483648L)}){
     var message=Letter(id,id==89?sibling.Id:role.Id,now-(long)id,id==88?now-1:now+100000,item:petFood);
+    message["Items"]![0]!["Count"]=count;
+    mails.Add(message);
+}
+foreach(var (id,food,count) in new (ulong Id,long Food,long Count)[]{(91,25,int.MaxValue-7L),(92,25,1),(93,26,5),(94,26,int.MaxValue-12L),(95,26,1),(96,25,1),(97,26,1)}){
+    var message=Letter(id,id==97?sibling.Id:role.Id,now-(long)id,id==96?now-1:now+100000,item:food);
     message["Items"]![0]!["Count"]=count;
     mails.Add(message);
 }
@@ -223,11 +229,21 @@ await Check("pet-food-exact-cap",95,Extract(86001));
 await Check("pet-food-overflow-retained",95,Extract(87001));
 await Check("pet-food-invalid-count",95,Extract(90001));
 await Check("pet-food-stale-expired-foreign",95,Extract(85001,86001,88001,89001),reselect:true);
+await Check("pet-food25-existing-exact-cap",95,Extract(91001));
+await Check("pet-food25-overflow-retained",95,Extract(92001));
+await Check("pet-food26-world-fault",95,Extract(93001),worldFault:true);
+await Check("pet-food26-world-retry",95,Extract(93001));
+await Check("pet-food26-existing-exact-cap",95,Extract(94001));
+await Check("pet-food26-overflow-retained",95,Extract(95001));
+await Check("pet-food25-26-reselect-foreign-expired",95,Extract(91001,93001,94001,96001,97001),reselect:true);
 var finalRole=store.FindCharacter(role.Id)!;
 var finalPets=PetInventory.Read(finalRole);
 if(finalPets.Count!=56||finalPets.Single(p=>p.Slot==271).Item!=petFood||
     finalPets.Single(p=>p.Slot==271).Serial!=int.MaxValue||
-    finalPets.Where(p=>p.Slot<271).Any(p=>p.Item!=(uint)(25+p.Slot%2)||p.Serial!=7))
+    finalPets.Single(p=>p.Slot==216).Serial!=int.MaxValue||
+    finalPets.Single(p=>p.Slot==217).Serial!=int.MaxValue||
+    finalPets.Where(p=>p.Slot<271).Any(p=>p.Item!=(uint)(25+p.Slot%2)||
+        p.Serial!=(p.Slot is 216 or 217?int.MaxValue:7)))
     throw new InvalidOperationException("Source pet food inventory conservation changed");
 var finalStones=JsonNode.Parse(finalRole.StateJson)!["talisman_inventory"]!.AsArray();
 if(finalStones.Count!=80 ||
@@ -241,7 +257,7 @@ if(CharStore.GetInventory(finalRole).Where(r=>r.ItemId==10002610).Sum(r=>r.Count
    CharStore.GetInventory(finalRole).Where(r=>r.ItemId==3227).Sum(r=>r.Count)!=8)
     throw new InvalidOperationException("Source finite attachment conservation changed");
 var finalMails=JsonNode.Parse(Document().GetRawText())!["Mails"]!.AsArray();
-foreach(ulong id in new ulong[]{70,72,74,75,80,82,84,87,89,90})
+foreach(ulong id in new ulong[]{70,72,74,75,80,82,84,87,89,90,92,95,97})
     if(finalMails.Single(m=>m!["Id"]!.GetValue<ulong>()==id)!["Items"]![0]!["Claimed"]!.GetValue<bool>())
         throw new InvalidOperationException("Source failed finite attachment became claimed");
 
