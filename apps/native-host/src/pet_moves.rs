@@ -522,7 +522,7 @@ mod tests {
                 second: 0,
                 count: 1,
             };
-            assert!(plan(&row, request, 1).unwrap().is_none());
+            assert!(plan(&row, request).unwrap().is_none());
         }
     }
 }
