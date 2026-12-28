@@ -1,3 +1,5 @@
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     auth::{AuthService, PendingLogins},
@@ -309,7 +311,7 @@ fn actual_csharp_quest_late_sql_and_native_tcp() {
     assert_eq!(
         auth.login(
             &serde_json::to_vec(
-                &json!({"account":account.id,"password":"quest-test-only","mac":"aabbccddee77"})
+                &json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee77"})
             )
             .unwrap(),
             now
@@ -406,7 +408,7 @@ fn actual_csharp_quest_late_sql_and_native_tcp() {
     assert_eq!(
         auth.login(
             &serde_json::to_vec(
-                &json!({"account":account.id,"password":"quest-test-only","mac":"aabbccddee78"})
+                &json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee78"})
             )
             .unwrap(),
             now + 1000

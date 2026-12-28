@@ -41,7 +41,7 @@ internal static class NativeTutorialLevelOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"tutorial-level-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"tutorial-level-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("tutorial_account","tutorial-test-only"))throw new InvalidOperationException("Tutorial seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("tutorial_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Tutorial seed");
         for(int job=0;job<16;job++)
             _=initial.CreateCharacter("tutorial_account","Tutorial"+job,job,job,0)??throw new InvalidOperationException("Tutorial career "+job);
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='tutorial_account'");

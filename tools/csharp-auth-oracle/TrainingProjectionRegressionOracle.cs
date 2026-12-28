@@ -15,7 +15,7 @@ internal static class NativeTrainingProjectionRegressionOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"training-projection-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"training-projection-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("completion_regression","training-test-only"))throw new InvalidOperationException("Source seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("completion_regression",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         var actor=initial.CreateCharacter("completion_regression","Projection",0,0,0)??throw new InvalidOperationException("Source actor");
         using var db=new MySqlConnection(options.ConnectionString);db.Open();
         using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id='completion_regression'",db);

@@ -1,3 +1,5 @@
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     auth::{AuthService, PendingLogins, check_csharp_password, normalize_mac, parse_credentials},
@@ -92,6 +94,7 @@ fn send(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> Vec<u8> {
 #[test]
 #[ignore = "requires actual C# HTTP/source records and fresh disposable MySQL; GitHub Actions only"]
 fn actual_csharp_http_mysql_and_one_use_login_contract() {
+    let fixture_secret = synthetic_fixture::login_secret();
     let path = std::env::var("CSHARP_AUTH_SOURCE_JSON").expect("actual source result");
     assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -108,7 +111,7 @@ fn actual_csharp_http_mysql_and_one_use_login_contract() {
     );
     assert!(
         check_csharp_password(
-            source["Password"].as_str().unwrap(),
+            fixture_secret.as_str(),
             store
                 .account("existing")
                 .unwrap()
@@ -186,12 +189,17 @@ fn actual_csharp_http_mysql_and_one_use_login_contract() {
         assert_eq!(row.id, name);
         assert!(row.created > 0);
         let password = match name {
-            "existing" => source["Password"].as_str().unwrap(),
-            "new_account" => "new-password",
+            "existing" => fixture_secret.as_str(),
+            "new_account" => &fixture_secret[..12],
             "p32" => "",
-            _ => "test-only",
+            _ => panic!("unexpected synthetic account"),
         };
-        let supplementary = "😀".repeat(32);
+        let supplementary = char::from_u32(
+            0x1f300 + u32::from(u8::from_str_radix(&fixture_secret[..2], 16).unwrap()),
+        )
+        .unwrap()
+        .to_string()
+        .repeat(32);
         assert!(
             check_csharp_password(
                 if name == "p32" {
@@ -243,8 +251,8 @@ fn actual_csharp_http_mysql_and_one_use_login_contract() {
         params! {"version"=>2},
     )
     .unwrap();
-    let body = json!({"account":"existing","password":source["Password"],"mac":"aabbccddee09"})
-        .to_string();
+    let body =
+        json!({"account":"existing","password":fixture_secret,"mac":"aabbccddee09"}).to_string();
     assert!(service.login(body.as_bytes(), 1798300000000).is_err());
     assert!(
         pending

@@ -45,7 +45,7 @@ internal static class NativeCharacterRenameOracle
         var fRow=Add("冷却角",6);Entitled(fRow,2660698,fixtureNow-100,fixtureNow+86400);
         var gRow=Add("候改角",7);int g=gRow.Id;Entitled(gRow,2660698,fixtureNow-100,fixtureNow-1);
         const string foreignOwner="rename_other",mac="aabbccddee54",secondMac="aabbccddee55";
-        if(!store.CreateAccount(foreignOwner,"tcp-test-only"))throw new InvalidDataException("source separate rename owner");
+        if(!store.CreateAccount(foreignOwner,FixtureCredentials.LoginSecret))throw new InvalidDataException("source separate rename owner");
         var foreign=store.CreateCharacter(foreignOwner,"BusyName",0,0,1)??throw new InvalidDataException("source unique rename fixture");
         if(store.ChangeRoleFriend(foreign,"旧票名",true)==null)throw new InvalidDataException("source existing friend id a");
         foreign=Rows(db).Single(r=>r.Id==foreign.Id);
@@ -69,7 +69,7 @@ internal static class NativeCharacterRenameOracle
             operations.Add(new{Kind="exchange",Request=request,Responses=responses,Now=now,Tick=tick});return responses;
         }
         async Task<TcpClient> Connect(string physicalMac){
-            seq=0;byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password="tcp-test-only",mac=physicalMac});
+            seq=0;byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password=FixtureCredentials.LoginSecret,mac=physicalMac});
             using(var client=new TcpClient()){await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
             var tcp=new TcpClient();await tcp.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var stream=tcp.GetStream();
             operations.Add(new{Kind="connect",Responses=await ReadFrames(stream,1),Now=Now(),Tick=Environment.TickCount64});

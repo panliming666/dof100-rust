@@ -28,7 +28,7 @@ internal static class NativeTownRestHostOracle
             var state=JsonNode.Parse(CharStore.NewState(0,20,1))!.AsObject();state["tutorial_finished"]=true;state["town_rest_seconds"]=600;state["gold"]=100000;
             var seed=prototype with{Job=0,Level=20,StateJson=state.ToJsonString()};NativeGuildOracle.Seed(fixture.Store,seed,0);seed=NativeSocialStateOracle.Seed(fixture.Store,seed,0);
             var initialRows=Rows(sql,seed.AccountId);var initialWorld=World(sql);var initialDocuments=Documents(sql);
-            if(!CharStore.CheckPassword("tcp-test-only",fixture.Store.GetAccount(seed.AccountId).PasswordHash))throw new InvalidDataException("Source TCP rest fixture password");
+            if(!CharStore.CheckPassword(FixtureCredentials.LoginSecret,fixture.Store.GetAccount(seed.AccountId).PasswordHash))throw new InvalidDataException("Source TCP rest fixture password");
             var pending=new AuthPending();pending.Set(seed.AccountId,"aabbccddee77");using var stop=new CancellationTokenSource();var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(fixture.Config,fixture.Store,log,pending);var loop=game.RunAsync(listener,stop.Token);
             var steps=new List<object>();ushort sequence=0;
             byte[] Request(ushort op,byte[] body){var packet=new byte[13+body.Length];packet[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(1),op);BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(3),packet.Length);BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(11),sequence++);body.CopyTo(packet,13);BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(7),Wire.Checksum(packet.AsSpan(11)));return packet;}

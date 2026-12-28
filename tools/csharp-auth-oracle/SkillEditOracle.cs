@@ -44,7 +44,7 @@ internal static class NativeSkillEditOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"skill-edit-source-log"));
         var config=new AppConfig(); CharStore.InitializeMySql(config);
         var initial = new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"skill-edit-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("skill_account","skill-test-only"))throw new InvalidOperationException("Source fixture seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("skill_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source fixture seed");
         var seed=initial.CreateCharacter("skill_account","SkillEdit",0,0,0)!;
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='skill_account'");
         var cases=new List<object>();

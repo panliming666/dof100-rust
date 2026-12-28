@@ -67,7 +67,7 @@ internal static class NativeSwitchDeleteOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"switch-delete-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"switch-delete-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("switchdelete_account","switchdelete-test-only"))throw new InvalidOperationException("Source account fixture");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("switchdelete_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source account fixture");
         var prototype=initial.CreateCharacter("switchdelete_account","DeleteTest",0,0,0)!;
         var account=Json(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='switchdelete_account'");
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;

@@ -60,7 +60,7 @@ internal static class NativeQuestCatalogDisplayOracle
         output=Path.GetFullPath(output);var directory=Path.GetDirectoryName(output)!;Directory.CreateDirectory(directory);
         var config=new AppConfig();CharStore.InitializeMySql(config);var log=new FileLog(Path.Combine(directory,"quest-display-source-log"));
         var initial=new CharStore(config,log,Path.Combine(directory,"quest-display-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("questview_account","questview-test-only"))throw new InvalidOperationException("Isolated current role fixture");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("questview_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Isolated current role fixture");
         var metadata=JsonSerializer.SerializeToElement(NativeQuestMetadata.Read());
         if(metadata.GetProperty("Rows").GetArrayLength()!=2941)throw new InvalidDataException("Original merged directory cardinality");
         var activity=new ActivityControl(Path.Combine(directory,"quest-display-activity-off"));

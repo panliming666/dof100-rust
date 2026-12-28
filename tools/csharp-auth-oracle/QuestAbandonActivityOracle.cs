@@ -49,7 +49,7 @@ internal static class NativeQuestAbandonActivityOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"quest-abandon-activity-log"));
         var cfg=new AppConfig();CharStore.InitializeMySql(cfg);
         var initial=new CharStore(cfg,log,Path.Combine(Path.GetDirectoryName(output)!,"quest-abandon-activity-seed"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account","quest-test-only"))throw new InvalidOperationException("Source seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         var seed=initial.CreateCharacter("quest_account","QuestMage",3,0,0)??throw new InvalidOperationException("Source mage");
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='quest_account'");
         var catalog=JsonSerializer.SerializeToElement(NativeQuestMetadata.Read());

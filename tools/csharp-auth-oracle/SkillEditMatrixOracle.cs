@@ -55,7 +55,7 @@ internal static class NativeSkillEditMatrixOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"skill-matrix-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"skill-matrix-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("skill_matrix","skill-test-only"))throw new InvalidOperationException("Source seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("skill_matrix",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         for(int job=0;job<16;job++)
             _=initial.CreateCharacter("skill_matrix","Matrix"+job,job,job,0)??throw new InvalidOperationException("Source job "+job);
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='skill_matrix'");
