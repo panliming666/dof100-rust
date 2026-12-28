@@ -1,7 +1,4 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use dof100_domain::native_encoded_name::{
-    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
-};
 use dof100_native_host::{
     auth::{AuthService, PendingLogins},
     auth_http::HostClock,
