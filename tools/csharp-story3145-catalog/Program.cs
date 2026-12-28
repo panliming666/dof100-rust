@@ -1,5 +1,5 @@
 // Read-only, fixed-source game metadata for the existing ordinary 3145
-// story placement set. This executable never opens a runtime, SQL, a network
+// and explicit 3146 story placement sets. This executable never opens a runtime, SQL, a network
 // listener or an account. It does not exercise auth or construct player state.
 using System.Collections;
 using System.IO.Compression;
@@ -10,7 +10,7 @@ using FreshRoot;
 internal static class Story3145Catalog
 {
     private const string Pin = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
-    private const uint Quest = 3145, Dungeon = 3;
+    private const uint Dungeon = 3;
     private const BindingFlags StaticPrivate = BindingFlags.Static | BindingFlags.NonPublic;
 
     private static void Need(bool value)
@@ -126,15 +126,33 @@ internal static class Story3145Catalog
         string phase = "source-pin";
         try
         {
-            Need(args.Length == 1 && Environment.GetEnvironmentVariable("SOURCE_COMMIT") == Pin);
+            // Preserve the existing single-argument 3145 mode. The only
+            // additional mode is the already registered ordinary 3146 story.
+            Need((args.Length == 1 || args.Length == 2 && args[1] == "--story-3146") &&
+                Environment.GetEnvironmentVariable("SOURCE_COMMIT") == Pin);
+            bool nextStory = args.Length == 2;
+            uint quest = nextStory ? 3146u : 3145u;
+            int[] expectedLevels = nextStory ? [5] : [3, 5];
+            int expectedActors = nextStory ? 34 : 28;
             phase = "source-route";
-            var route = SirocoQuestChain.ForQuest(Quest)!;
-            Need(route.Quest == Quest && route.Dungeon == Dungeon && route.Maze == 1 &&
-                route.Target == route.Boss && route.Rooms.Count() == 6 && route.Rooms.All(r => !r.Layer));
+            var route = SirocoQuestChain.ForQuest(quest)!;
+            Need(route.Quest == quest && route.Dungeon == Dungeon &&
+                route.Maze == (nextStory ? 2 : 1) &&
+                (nextStory ? route.Target == 0 : route.Target == route.Boss) &&
+                route.Rooms.Count() == 6 && route.Rooms.All(r => !r.Layer));
+            if (nextStory)
+            {
+                // The first room belongs to the separate original story
+                // scene, not the ordinary enemy placement set. This export
+                // observes its static empty-enemy count only.
+                Need(route.Rooms.First().Id == route.First &&
+                    Packets.RoomMonsterCount(route.First) == 0 &&
+                    route.Rooms.Skip(1).All(room => Packets.RoomMonsterCount(room.Id) > 0));
+            }
             var placements = route.Rooms.SelectMany(room =>
                 Packets.BaseRoomMonsters(room.Id).Where(a => a.Item5 != 1 && !Packets.IsExtendedFriend(room.Id,a.Item1))
                     .Select(a => new Placement(room.Id, a.Item1, a.Item2, a.Item3, a.Item4))).ToArray();
-            Need(placements.Length == 28 && placements.Select(p => p.Level).Distinct().Order().SequenceEqual(new[] { 3, 5 }) &&
+            Need(placements.Length == expectedActors && placements.Select(p => p.Level).Distinct().Order().SequenceEqual(expectedLevels) &&
                 placements.All(p => p.Kind is 0 or 3 && p.Monster is not (0 or 109011603 or 56718)) &&
                 route.Rooms.All(room => placements.Count(p => p.Map == room.Id) == Packets.RoomMonsterCount(room.Id)));
             phase = "unsupported-source-providers";
@@ -142,7 +160,7 @@ internal static class Story3145Catalog
             {
                 Need(!ActiveProvider((loot,rng) => DungeonRewards.AppendIndependentMaterials(loot,actor.Monster,rng)));
                 Need(!ActiveProvider((loot,rng) => DungeonRewards.AppendStoryFragments(loot,actor.Map,actor.Monster,0,rng)));
-                Need(!ActiveProvider((loot,rng) => DungeonRewards.AppendStoryStones(loot,Dungeon,Quest,actor.Map,actor.Actor,actor.Monster,0,rng)));
+                Need(!ActiveProvider((loot,rng) => DungeonRewards.AppendStoryStones(loot,Dungeon,quest,actor.Map,actor.Actor,actor.Monster,0,rng)));
             }
             phase = "monster-and-book-source-eligibility";
             var monsterEnabled = new HashSet<uint>();
@@ -166,15 +184,17 @@ internal static class Story3145Catalog
             using var raw = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;
             using var gzip = new GZipStream(raw, CompressionMode.Decompress);
             using var document = JsonDocument.Parse(gzip);
-            var levels = new[] { 3, 5 }.Select(level =>
+            var levels = expectedLevels.Select(level =>
                 Level(level, placements.Where(p => p.Level == level).ToArray(), document.RootElement, monsterEnabled, bookEnabled)).ToArray();
             phase = "metadata-output";
             using var target = new FileStream(Path.GetFullPath(args[0]), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             JsonSerializer.Serialize(target, new {
-                Schema = 1, SourceCommit = Pin, Dungeon, Quest,
+                Schema = 1, SourceCommit = Pin, Dungeon, Quest = quest,
                 StoryDropsAllowed = true, Levels = levels
             });
-            Console.WriteLine("CSHARP_STORY3145_CATALOG_PASS rooms=6 actors=28 levels=2");
+            Console.WriteLine(nextStory
+                ? "CSHARP_STORY3146_CATALOG_PASS rooms=6 actors=34 levels=1"
+                : "CSHARP_STORY3145_CATALOG_PASS rooms=6 actors=28 levels=2");
             return 0;
         }
         catch

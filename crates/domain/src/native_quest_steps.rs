@@ -2,7 +2,7 @@
 //! of the synthetic quest journal. No automatic task completion or reward.
 
 use crate::{AccountId, CharacterId};
-use std::num::NonZeroU64;
+use std::{collections::BTreeMap, num::NonZeroU64};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StepOrder {
@@ -518,10 +518,61 @@ pub fn plan_map_step(
 /// character, completion receipt or permission to submit a map event.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MapStep3054Projection {
-    pub expected_active: Vec<u16>,
-    pub expected_completed: Vec<u16>,
-    pub next_active: Vec<u16>,
-    pub next_completed: Vec<u16>,
+    expected_active: Vec<u16>,
+    expected_completed: Vec<u16>,
+    next_active: Vec<u16>,
+    next_completed: Vec<u16>,
+}
+
+impl MapStep3054Projection {
+    pub fn expected_active(&self) -> &[u16] {
+        &self.expected_active
+    }
+
+    pub fn expected_completed(&self) -> &[u16] {
+        &self.expected_completed
+    }
+
+    pub fn next_active(&self) -> &[u16] {
+        &self.next_active
+    }
+
+    pub fn next_completed(&self) -> &[u16] {
+        &self.next_completed
+    }
+
+    /// Original CharStore.QuestCompletion cleanup, for the detached object
+    /// sections of the same raw list observation. Non-object or absent
+    /// sections are not projected by the caller and remain untouched.
+    /// Returns only copied progress sections, not a character or a save.
+    /// No new section or key is added. The validated map candidate is not an
+    /// authority to execute this change against a physical record.
+    pub fn project_progress_sections<T: Clone>(
+        &self,
+        active: &[u16],
+        completed: &[u16],
+        sections: &BTreeMap<String, BTreeMap<String, T>>,
+    ) -> Option<BTreeMap<String, BTreeMap<String, T>>> {
+        // Recheck both the expected lists and the exact proposed list delta,
+        // so a stale detached observation cannot be used to clean progress.
+        if project_3054_lists(active, completed).as_ref() != Some(self) {
+            return None;
+        }
+        let mut next = sections.clone();
+        for key in [
+            "npc_quest_ready",
+            "epic_hunt_counts",
+            "quest_hunt_ready",
+            "wisdom_map_ready",
+            "quest_clear_counts",
+            "quest_last_clear_day",
+        ] {
+            if let Some(section) = next.get_mut(key) {
+                section.remove("3054");
+            }
+        }
+        Some(next)
+    }
 }
 
 /// The existing current-entry proof must first identify exactly the native
@@ -598,6 +649,55 @@ mod map_3054_projection_tests {
         );
         assert!(!candidate.next_completed.contains(&3146));
         assert!(project_3054_lists(&candidate.next_active, &candidate.next_completed).is_none());
+    }
+
+    #[test]
+    fn detached_progress_cleanup_keeps_other_keys_and_missing_sections() {
+        // Abstract catalog-list/map arithmetic only. No real character or
+        // current-entry proof is invented to exercise the copy operation.
+        let active = [3146, 3054, 9];
+        let completed = [3145, 4873, 3157, 10];
+        let candidate = project_3054_lists(&active, &completed).unwrap();
+        let keys = [
+            "npc_quest_ready",
+            "epic_hunt_counts",
+            "quest_hunt_ready",
+            "wisdom_map_ready",
+            "quest_clear_counts",
+            "quest_last_clear_day",
+        ];
+        let mut original = BTreeMap::new();
+        for key in keys.into_iter().take(5) {
+            original.insert(key.to_string(), BTreeMap::from([
+                ("3054".to_string(), 1),
+                ("3157".to_string(), 2),
+                ("3146".to_string(), 3),
+                ("other".to_string(), 4),
+            ]));
+        }
+        original.insert("unrelated".to_string(), BTreeMap::from([("3054".to_string(), 5)]));
+        let before = original.clone();
+        let result = candidate.project_progress_sections(&active, &completed, &original).unwrap();
+        assert_eq!(original, before);
+        assert_eq!(result.len(), original.len());
+        for key in keys.into_iter().take(5) {
+            assert_eq!(result[key], BTreeMap::from([
+                ("3157".to_string(), 2),
+                ("3146".to_string(), 3),
+                ("other".to_string(), 4),
+            ]));
+        }
+        assert!(!result.contains_key(keys[5]));
+        assert_eq!(result["unrelated"], original["unrelated"]);
+        assert!(candidate.project_progress_sections(&[3146], &completed, &original).is_none());
+        assert!(candidate.project_progress_sections(&active, &[3145, 4873], &original).is_none());
+        assert!(
+            candidate.project_progress_sections(candidate.next_active(), candidate.next_completed(), &original).is_none()
+        );
+        let all_present = BTreeMap::from([(keys[5].to_string(), BTreeMap::from([("3054".to_string(), 1)]))]);
+        let result = candidate.project_progress_sections(&active, &completed, &all_present).unwrap();
+        assert!(result[keys[5]].is_empty());
+        assert_eq!(result.len(), 1);
     }
 
     #[test]

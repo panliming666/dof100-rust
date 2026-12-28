@@ -450,18 +450,9 @@ impl NativeAdventureProfile {
             let entry = &mut block[0x48 + index * 52..0x48 + (index + 1) * 52];
             entry[0] = row.job;
             entry[1] = branch(row)?;
-            let state = row.state()?;
-            let weapon = state
-                .get("equipment")
-                .and_then(Value::as_array)
-                .and_then(|rows| {
-                    rows.iter()
-                        .find(|r| r.get(0).and_then(Value::as_i64) == Some(11))
-                })
-                .and_then(|r| r.get(1))
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as u32;
-            u32_at(entry, 4, weapon);
+            // Use the same source GetEquipment projection as the existing
+            // own collection candidate view, including original expiry.
+            u32_at(entry, 4, collection_weapon(row, now)?);
             i32_at(entry, 8, i32::from(row.id));
             let name = encoded_prefix(&row.name, 29)?;
             entry[12..12 + name.len()].copy_from_slice(&name);
@@ -591,6 +582,66 @@ impl NativeAdventureProfile {
 #[cfg(test)]
 mod public_profile_tests {
     use super::*;
+
+    #[test]
+    fn owner_collection_projects_existing_effective_weapon() {
+        use crate::store::AccountRecord;
+        use dof100_domain::native_level_progression::experience_for_level;
+
+        // An isolated in-memory display fixture only: no player, store,
+        // qualification, weapon award or expiry write is performed.
+        let now = 1_800_000_000i64;
+        let item = 123u32;
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "collection-display-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level: 90,
+            job: 0,
+            state_json: json!({
+                "level": 90,
+                "exp": experience_for_level(90).unwrap(),
+                "grow_type": 0x21,
+                "equipment": [[11, item]],
+                "equipment_craft": {
+                    "65547": {"Item": item, "GrowthUntil": now + 1}
+                }
+            }).to_string(),
+            other: BTreeMap::new(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({}),
+            account: AccountRecord {
+                id: "collection-display-fixture".into(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![row],
+        };
+        let before = snapshot.characters[0].state_json.clone();
+        let valid = NativeAdventureProfile::from_snapshot(&snapshot, now).unwrap();
+        assert_eq!(&valid.block[0x4c..0x50], &item.to_le_bytes());
+        assert_eq!(collection_weapon(&snapshot.characters[0], now).unwrap(), item);
+
+        let mut expired = snapshot.clone();
+        let mut state = expired.characters[0].state().unwrap();
+        state["equipment_craft"]["65547"]["GrowthUntil"] = json!(now);
+        expired.characters[0].state_json = state.to_string();
+        let expired_before = expired.characters[0].state_json.clone();
+        let hidden = NativeAdventureProfile::from_snapshot(&expired, now).unwrap();
+        assert_eq!(collection_weapon(&expired.characters[0], now).unwrap(), 0);
+        let mut only_weapon = valid.block.clone();
+        only_weapon[0x4c..0x50].fill(0);
+        assert_eq!(hidden.block, only_weapon);
+        assert_eq!(snapshot.characters[0].state_json, before);
+        assert_eq!(expired.characters[0].state_json, expired_before);
+        assert_eq!(snapshot.globals, expired.globals);
+        assert_eq!(snapshot.revision, expired.revision);
+    }
 
     #[test]
     fn visiting_profile_allowlist_never_exports_owner_assets() {
