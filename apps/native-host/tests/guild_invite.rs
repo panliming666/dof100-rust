@@ -377,7 +377,11 @@ fn source_guild_invites_current_roles_reservations_and_join() {
     let before = store.world_revision().unwrap();
     let globals = store.world_globals().unwrap();
     let _ = guest.probe();
-    ack(&owner.exchange(151, &request("GuildGuest")), 151, &[0, 3, 0]);
+    ack(
+        &owner.exchange(151, &request("GuildGuest")),
+        151,
+        &[0, 3, 0],
+    );
     assert!(body(&guest.probe(), 0, 147).is_none());
     ack(&guest.exchange(152, &[1]), 152, &[0, 103, 0]);
     assert!(body(&owner.probe(), 0, 148).is_none());
