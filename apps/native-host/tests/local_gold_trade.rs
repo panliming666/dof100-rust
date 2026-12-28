@@ -339,8 +339,40 @@ fn local_gold_trade_mysql_atomicity_and_receipt() {
     );
     assert_eq!([stored(&reopened, a), stored(&reopened, b)], full);
     assert_eq!(reopened.world_revision().unwrap(), rev);
+    // A current role changing outside the previously locked snapshot still
+    // invalidates the offer, even when the test fixture leaves the revision alone.
+    let mut stale_material = ready_material(&reopened, a, b, now as u64 + 180, [8, 0]);
+    seed_material(
+        &mut sql,
+        &stored(&reopened, b),
+        vec![json!([121, 3027, 10])],
+        false,
+    );
+    let fresh = [stored(&reopened, a), stored(&reopened, b)];
+    assert_eq!(
+        stale_material.commit(&reopened, 2, [a, b]),
+        Err(LocalTradeError::Trade(TradeError::StaleRevision))
+    );
+    assert_eq!([stored(&reopened, a), stored(&reopened, b)], fresh);
+    let mut whole = ready_material(&reopened, a, b, now as u64 + 220, [8, 0]);
+    let receipt = whole.commit(&reopened, 2, [a, b]).unwrap();
+    for (i, prior) in fresh.iter().enumerate() {
+        let mut expected = prior.state().unwrap();
+        expected["gold"] = json!([65, 45][i]);
+        let bag = expected["inventory"].as_array_mut().unwrap();
+        if i == 0 {
+            bag.retain(|r| r[0] != 121);
+        } else {
+            bag.push(json!([122, 3030, 8]));
+        }
+        assert_eq!(receipt.characters[i].state().unwrap(), expected);
+    }
+    assert_eq!(
+        [stored(&reopened, a), stored(&reopened, b)],
+        receipt.characters
+    );
     println!(
-        "LOCAL_MATERIAL_TRADE_MYSQL_PASS conservation=true bound_state_preserved=true capacity_rejected=true atomic_rollback=true durable_receipt=true"
+        "LOCAL_MATERIAL_TRADE_MYSQL_PASS conservation=true bound_state_preserved=true capacity_rejected=true atomic_rollback=true durable_receipt=true whole_stack=true stale_snapshot=true"
     );
     println!(
         "LOCAL_GOLD_TRADE_MYSQL_PASS atomic_commit=true rollback=true persistent_receipt=true reloaded=true stale_revision_rejected=true"
