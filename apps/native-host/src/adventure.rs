@@ -535,11 +535,89 @@ impl NativeAdventureProfile {
         out.extend([0; 9]);
         Ok(out)
     }
+    /// C1395 to a visible other player is a public projection, not
+    /// authorization to publish the owner's private shop/asset block.
+    /// Start with a zeroed block and copy only reviewed visible fields.
+    pub(crate) fn public_reply_body(&self, actor: u16) -> Result<Vec<u8>, StoreError> {
+        if self.block.len() != 0x1d68 {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut block = vec![0; self.block.len()];
+        for range in [
+            0x0..0x4,
+            0x8..0x10,
+            0x10..0x14,
+            0x20..0x28,
+            0x38..0x3a,
+            0x3c..0x40,
+            0x44..0x46,
+            0x1d0c..0x1d14,
+        ] {
+            block[range.clone()].copy_from_slice(&self.block[range]);
+        }
+        for index in 0..100 {
+            let offset = 0x48 + index * 52;
+            for field in [0..2, 4..41, 42..43, 44..46, 48..52] {
+                let range = offset + field.start..offset + field.end;
+                block[range.clone()].copy_from_slice(&self.block[range]);
+            }
+        }
+        for index in 0..20 {
+            let slot = 0x1cc0 + index * 3;
+            block[slot] = self.block[slot];
+        }
+        let mut out = vec![1];
+        out.extend(actor.to_le_bytes());
+        // Source owner body falls back to account creation date; do not
+        // export this or the account login-day count to another player.
+        out.extend([0; 12]);
+        out.extend((block.len() as u32).to_le_bytes());
+        out.extend(block);
+        let name = encoded_prefix(&self.name, 16)?;
+        out.extend((name.len() as u32).to_le_bytes());
+        out.extend(name);
+        out.extend([0; 9]);
+        Ok(out)
+    }
     pub fn name_body(&self) -> Result<Vec<u8>, StoreError> {
         let name = encoded_prefix(&self.name, 16)?;
         let mut out = (name.len() as u32).to_le_bytes().to_vec();
         out.extend(name);
         out.push(1);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod public_profile_tests {
+    use super::*;
+
+    #[test]
+    fn visiting_profile_allowlist_never_exports_owner_assets() {
+        let profile = NativeAdventureProfile {
+            name: "Public".into(),
+            level: 8,
+            experience: 1,
+            next: 2,
+            capsule: 123,
+            points: 456,
+            since: 20261228,
+            block: vec![0x5a; 0x1d68],
+        };
+        let public = profile.public_reply_body(7).unwrap();
+        assert_eq!(&public[..3], &[1, 7, 0]);
+        assert_eq!(&public[3..15], &[0; 12]);
+        let block = &public[19..19 + 0x1d68];
+        assert_eq!(&block[..4], &[0x5a; 4]);
+        assert_eq!(&block[4..8], &[0; 4]);
+        assert_eq!(&block[0x14..0x20], &[0; 12]);
+        assert!(block[0x1498..0x1cc0].iter().all(|v| *v == 0));
+        assert!(block[0x1d00..0x1d08].iter().all(|v| *v == 0));
+        assert_eq!(&block[0x48..0x4a], &[0x5a; 2]);
+        assert_eq!(&block[0x4a..0x4c], &[0; 2]);
+        assert_eq!(
+            &profile.info_body(7, true).unwrap()[19..19 + 0x1d68],
+            profile.block.as_slice()
+        );
     }
 }
