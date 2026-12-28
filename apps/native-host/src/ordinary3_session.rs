@@ -711,7 +711,7 @@ where
     // Original district hunt credit is committed before N38 and experience.
     // Only the full planner's newly confirmed enemy branch may reach here.
     result.state.runtime.kills = planned.runtime.kills;
-    if matches!(original_runtime.dungeon_id, 101 | 102) {
+    if matches!(original_runtime.dungeon_id, 101..=104) {
         let actor = u32::from_le_bytes(
             context.body[..4]
                 .try_into()

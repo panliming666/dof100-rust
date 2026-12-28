@@ -230,3 +230,118 @@ fn gate19_power_hit_receipt_and_failed_material_save_are_independent() {
         vec![488, 488]
     );
 }
+
+#[test]
+fn gate19_extended_source_object_budgets_and_receipts() {
+    for (dungeon, level, power_total) in [(103, 83, 23), (104, 84, 44)] {
+        let (mut snapshot, mut row) = fixture(vec![[121, 3341, 2]]);
+        row.level = level;
+        let mut state = row.state().unwrap();
+        state["level"] = json!(level);
+        state["accepted_quests"] = json!([13050]);
+        row.state_json = state.to_string();
+        snapshot.characters = vec![row.clone()];
+        let (_, route) = dof100_native_host::ordinary_catalog::additional(dungeon).unwrap();
+        let source: serde_json::Value = serde_json::from_slice(route.metadata).unwrap();
+        let mut current = RoomRuntime {
+            phase: "Dungeon".to_owned(),
+            dungeon_id: dungeon,
+            dungeon_entered_at_ticks: 1,
+            accepted_quests: vec![13050],
+            ..Default::default()
+        };
+        let mut miss = Draw {
+            value: 1500,
+            calls: 0,
+        };
+        let mut seen = 0;
+        for rule in source["PowerObjects"].as_array().unwrap() {
+            let map = rule["Map"].as_u64().unwrap() as u32;
+            let code = rule["Code"].as_u64().unwrap() as u32;
+            let count = rule["Count"].as_i64().unwrap() as i32;
+            current.map_id = map;
+            let before = current.clone();
+            let mut hit = Draw {
+                value: 1499,
+                calls: 0,
+            };
+            let success = plan_gate19_power(
+                &snapshot,
+                &row,
+                &report(code),
+                &Gate19PowerContext {
+                    runtime: &before,
+                    current_owner: true,
+                    store_ok: true,
+                    now: 1,
+                },
+                &mut hit,
+            )
+            .unwrap()
+            .unwrap();
+            let saved = success.candidate.unwrap().state().unwrap();
+            assert_eq!(saved["inventory"], json!([[121, 3341, 3]]));
+            assert_eq!(
+                saved["dungeon_reward_receipts"][format!("power:1:{map}:{code}:1")],
+                true
+            );
+            assert_eq!(success.packets[0].opcode, 14);
+            let denied = plan_gate19_power(
+                &snapshot,
+                &row,
+                &report(code),
+                &Gate19PowerContext {
+                    runtime: &before,
+                    current_owner: true,
+                    store_ok: false,
+                    now: 1,
+                },
+                &mut hit,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(denied.runtime.destroyed_quest_objects[&map][&code], 1);
+            assert!(denied.candidate.is_none());
+            assert_eq!(
+                denied.packets.iter().map(|p| p.opcode).collect::<Vec<_>>(),
+                vec![488, 488]
+            );
+            for attempt in 1..=count {
+                let plan = plan_gate19_power(
+                    &snapshot,
+                    &row,
+                    &report(code),
+                    &Gate19PowerContext {
+                        runtime: &current,
+                        current_owner: true,
+                        store_ok: true,
+                        now: 1,
+                    },
+                    &mut miss,
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(plan.runtime.destroyed_quest_objects[&map][&code], attempt);
+                assert!(plan.candidate.is_none() && plan.packets.is_empty());
+                current = plan.runtime;
+                seen += 1;
+            }
+            let exhausted = plan_gate19_power(
+                &snapshot,
+                &row,
+                &report(code),
+                &Gate19PowerContext {
+                    runtime: &current,
+                    current_owner: true,
+                    store_ok: true,
+                    now: 1,
+                },
+                &mut miss,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(exhausted.runtime, current);
+        }
+        assert_eq!((seen, miss.calls), (power_total, power_total));
+    }
+}
