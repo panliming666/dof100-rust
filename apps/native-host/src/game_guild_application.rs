@@ -1102,6 +1102,7 @@ pub(super) fn member_panel(
 
 pub(super) struct GradeReceipts {
     prefix: String,
+    circle_secret: [u8; 32],
     previous: u16,
     epoch: u64,
 }
@@ -1111,12 +1112,16 @@ impl GradeReceipts {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random)
             .map_err(|_| io::Error::other("guild receipt entropy unavailable"))?;
+        let mut circle_secret = [0u8; 32];
+        getrandom::fill(&mut circle_secret)
+            .map_err(|_| io::Error::other("guild receipt entropy unavailable"))?;
         let mut prefix = String::with_capacity(32);
         for byte in random {
             write!(&mut prefix, "{byte:02x}").expect("writing to string cannot fail");
         }
         Ok(Self {
             prefix,
+            circle_secret,
             previous: 0,
             epoch: 0,
         })
@@ -1136,6 +1141,17 @@ impl GradeReceipts {
             "{actor}:{}:{}:{}:{opcode}",
             self.prefix, self.epoch, self.previous
         )
+    }
+    fn circle_fingerprint(&self, body: &[u8]) -> String {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use sha2::{Digest, Sha256};
+        // The fixed-size circle request may contain a private code. Never
+        // persist it as raw text/hex or expose its verification fingerprint.
+        let mut hash = Sha256::new();
+        hash.update(b"native-guild-circle-receipt-v1");
+        hash.update(self.circle_secret);
+        hash.update(body);
+        format!("circle-v1${}", STANDARD.encode(hash.finalize()))
     }
     fn input(body: &[u8]) -> String {
         use std::fmt::Write as _;
@@ -1446,4 +1462,80 @@ pub(super) fn speech(
         )?;
     }
     Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct CircleAttempts {
+    accounts: BTreeMap<String, Vec<i64>>,
+}
+impl CircleAttempts {
+    fn permit(&mut self, account: &str, tick: i64) -> bool {
+        let cutoff = tick.saturating_sub(60_000);
+        self.accounts.retain(|_, attempts| {
+            attempts.retain(|&previous| previous > cutoff);
+            !attempts.is_empty()
+        });
+        let attempts = self.accounts.entry(account.to_owned()).or_default();
+        if attempts.len() >= 5 || attempts.last().is_some_and(|previous| *previous > tick) {
+            return false;
+        }
+        attempts.push(tick);
+        true
+    }
+}
+fn circle_action(action: u32, error: u32) -> Vec<u8> {
+    let mut body = vec![1];
+    body.extend(action.to_le_bytes());
+    body.extend(error.to_le_bytes());
+    body
+}
+pub(super) fn circle(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let fail = |writer: &mut SharedWriter| send(writer, 1, 1774, &[0, 34, 0]);
+    if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
+        return fail(writer);
+    }
+    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else { return fail(writer); };
+    if !session.selected.as_ref().is_some_and(|r| r.id == binding.character && r.account_id == binding.account)
+        || !services.town_presence.lock().map_err(|_| io::Error::other("town membership lock"))?.current_town_binding(&binding)
+    {
+        return fail(writer);
+    }
+    let Some(command) = app::parse_circle(body).map_err(db)? else { return fail(writer); };
+    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else { return fail(writer); };
+    let now = (now / 1000) as i64;
+    let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else { return fail(writer); };
+    let action = command.action;
+    if action == 11 {
+        send(writer, 1, 1774, &circle_action(action, 0))?;
+        let runtime = online_runtime(&peers(services)?, session.guild_circles.clone());
+        let packets = crate::guild_packets::application_show(&row, &view, now, &runtime).map_err(db)?
+            .into_iter().filter(|packet| packet.opcode != 70).collect::<Vec<_>>();
+        publish(writer, &packets)?;
+        session.guild_circles = view.group["Extension"]["Circles"].clone();
+        return Ok(());
+    }
+    let receipt = session.guild_grade_receipts.key(row.id, 1774);
+    let fingerprint = session.guild_grade_receipts.circle_fingerprint(body);
+    let request = app::CircleRequest { command, receipt: &receipt, fingerprint: &fingerprint, now };
+    let tick = services.clock.monotonic_millis()?;
+    let mut result = match app::circle_change(&services.store, &snapshot, &row, &roster, request, || {
+        Ok(services.guild_circle_attempts.lock().map_err(|_| StoreError::Unavailable)?.permit(&binding.account, tick))
+    }).map_err(db)? {
+        Ok(result) => result,
+        Err(message) => {
+            send(writer, 1, 1774, &circle_action(action, 1))?;
+            return publish(writer, &feedback(&message, true).map_err(db)?);
+        }
+    };
+    if let Some(saved) = result.saved.take() {
+        adopt(session, saved);
+    }
+    send(writer, 1, 1774, &circle_action(action, 0))?;
+    refresh_grade_views(writer, session, services, &result, now)
 }
