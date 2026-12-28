@@ -96,6 +96,7 @@ mod quest_shared_cube;
 pub mod quests;
 mod repair_catalog;
 pub mod revival_refill;
+pub mod role_friends;
 pub mod room_loading;
 pub mod room_session;
 pub mod room_transition;
