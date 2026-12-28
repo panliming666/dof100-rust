@@ -130,7 +130,9 @@ pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<
 /// looks up only currently learned (positive) skill ids. A valid legacy
 /// non-positive key cannot contribute a displayed command. Keep the
 /// existing command-replacement equality and physical path unchanged.
-pub(crate) fn display_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
+pub(crate) fn display_commands(
+    row: &CharacterRecord,
+) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
     if !row.state_json.contains("\"skill_commands\"") {
         return Ok(BTreeMap::new());
     }
@@ -138,9 +140,7 @@ pub(crate) fn display_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Ve
     decode_display_commands(state.get("skill_commands"))
 }
 
-fn decode_display_commands(
-    value: Option<&Value>,
-) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
+fn decode_display_commands(value: Option<&Value>) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
     let Some(value) = value.filter(|value| !value.is_null()) else {
         return Ok(BTreeMap::new());
     };
@@ -412,7 +412,6 @@ pub fn execute_scoped(
     }
 }
 
-
 #[cfg(test)]
 mod display_command_getter_tests {
     use super::*;
@@ -427,7 +426,11 @@ mod display_command_getter_tests {
         );
         assert_eq!(raw, before);
         assert!(decode_display_commands(None).unwrap().is_empty());
-        assert!(decode_display_commands(Some(&Value::Null)).unwrap().is_empty());
+        assert!(
+            decode_display_commands(Some(&Value::Null))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
