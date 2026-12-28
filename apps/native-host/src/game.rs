@@ -7793,6 +7793,55 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                239 => {
+                    let events = crate::skin_slot_unlock::visible_configured_events(
+                        services.activity_file.as_deref(),
+                    )
+                    .map_err(db)?;
+                    let environment = crate::quests::QuestEnvironment {
+                        visible_events: &events,
+                        sanctuary_week: -1,
+                    };
+                    let context = crate::expert_giveup::Context {
+                        current: session.selected.as_ref().is_some_and(|row| {
+                            session.account.as_deref() == Some(row.account_id.as_str())
+                        }),
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                        guild: (session.scene_guild, session.scene_circle),
+                        environment: &environment,
+                    };
+                    let outcome = crate::expert_giveup::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: reply.class,
+                                opcode: reply.opcode,
+                            },
+                            &reply.body,
+                            reply.compressed,
+                        )?;
+                    }
+                }
                 238 => {
                     let context = crate::expert_production::Context {
                         current: session.selected.as_ref().is_some_and(|row| {
@@ -8578,6 +8627,9 @@ mod game_collect_box_proof;
 #[cfg(test)]
 #[path = "game_equipment_repair_proof.rs"]
 mod game_equipment_repair_proof;
+#[cfg(test)]
+#[path = "game_expert_giveup_proof.rs"]
+mod game_expert_giveup_proof;
 #[cfg(test)]
 #[path = "game_expert_machine_proof.rs"]
 mod game_expert_machine_proof;
