@@ -123,6 +123,8 @@ fn target(body: &[u8]) -> Option<Target> {
 // the independently verified hand-in path owns material consumption.
 fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
     match id {
+        // Ordinary first village meeting; the real 3145 hand-in is mandatory.
+        4873 => Some(&[(38, 0)]),
         3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
         3161 | 3165 | 3167 | 3173 | 3176 => Some(&[(40, 0), (40, 3)]),
         3166 | 3184 | 3186 | 3289 | 3329 => Some(&[(39, 0)]),
@@ -177,6 +179,14 @@ fn plan_npc(
     let mut state = row.state()?;
     let accepted = accepted_ids(&state)?;
     let done = ids(&state, "completed_quests")?;
+    // Keep this earliest meeting dependent on the actual prior task record.
+    // An accepted ID alone is insufficient for the ordinary 3145→4873 chain.
+    if id == 4873
+        && (!done.contains(&3145)
+            || !catalog.requirements_state(id, &done.iter().copied().collect()))
+    {
+        return Ok(None);
+    }
     // These independent epic meetings are not an automatic child step.
     if !progress.is_npc_objective(id)
         || !accepted.contains(&id)
@@ -589,5 +599,58 @@ mod npc_tests {
         assert_eq!(retried.characters, after.characters);
         assert_eq!(retried.globals, after.globals);
         println!("NPC_MEETING_SQL_PASS good=1 rejected=2 save_fault=1 retry=1");
+    }
+}
+
+#[cfg(test)]
+mod early_4873_negative {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn early_dialogue_requires_actual_prior_task_record() {
+        // Detached invalid query state, never stored and never given completion.
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level: 1,
+            job: 9,
+            state_json: json!({
+                "level": 1,
+                "grow_type": 0,
+                "accepted_quests": [],
+                "completed_quests": []
+            })
+            .to_string(),
+            other: BTreeMap::new(),
+        };
+        let mut body = vec![33, 0];
+        body.extend(4873u16.to_le_bytes());
+        body.extend([0, 0]);
+        assert!(request(&body), "ordinary first meeting route only");
+        let mut runtime = RoomRuntime {
+            phase: "Town".into(),
+            town: 38,
+            area: 0,
+            ..RoomRuntime::default()
+        };
+        let unchanged = row.state_json.clone();
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        // A stale accepted request without the actual predecessor must
+        // still fail, even when both detached views contain its ID.
+        let mut stale = row.clone();
+        let mut state = stale.state().unwrap();
+        state["accepted_quests"] = json!([4873]);
+        stale.state_json = state.to_string();
+        runtime.accepted_quests = vec![4873];
+        let stale_before = stale.state_json.clone();
+        assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
+        runtime.area = 1;
+        assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
+        assert_eq!(row.state_json, unchanged);
+        assert_eq!(stale.state_json, stale_before);
     }
 }
