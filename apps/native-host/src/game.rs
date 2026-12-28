@@ -5559,6 +5559,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
+                        let adventure_before = (result.quest == 13050).then(|| before.clone());
                         let packets =
                             if let Some((prior, physical)) = result.shared_before.as_ref() {
                                 crate::quest_complete::packets_with_pool(
@@ -5597,6 +5598,60 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 packet.compressed,
                             )
                         })?;
+                        // The original C34 dispatch refreshes the owner's
+                        // adventure progress after the saved hand-in frames.
+                        // Only the verified 13050 path is opened here.
+                        if let Some(before) = adventure_before {
+                            let row = session.selected.as_ref().expect("completed selected owner");
+                            let at = (now / 1000) as i64;
+                            if let Some(cache) = session
+                                .endpoint
+                                .adventure()
+                                .map_err(db)?
+                                .filter(|cache| current && cache.owner == row.id)
+                                && cache.day == crate::journey::service_day(at).map_err(db)?
+                            {
+                                let post = crate::adventure_session::after_tutorial_command(
+                                    &saved.snapshot,
+                                    row,
+                                    &crate::adventure_session::AdventureCommandContext {
+                                        before: &before,
+                                        runtime: &session.room_runtime,
+                                        cache: &cache,
+                                        now: at,
+                                        guild: (session.scene_guild, session.scene_circle),
+                                    },
+                                )
+                                .map_err(db)?;
+                                let physical = saved
+                                    .snapshot
+                                    .characters
+                                    .iter()
+                                    .find(|physical| physical.id == row.id)
+                                    .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                                let synced = services
+                                    .store
+                                    .save_ordinary3_adventure(
+                                        &saved.snapshot,
+                                        physical,
+                                        &post.globals,
+                                    )
+                                    .map_err(db)?;
+                                session.owner_snapshot = Some(synced.snapshot.clone());
+                                session.adopt_roster_snapshot(&synced.snapshot);
+                                crate::town_title::publish(&post.packets, |packet| {
+                                    writer.write_packet(
+                                        MessageKey {
+                                            class: packet.class,
+                                            opcode: packet.opcode,
+                                        },
+                                        &packet.body,
+                                        packet.compressed,
+                                    )
+                                })?;
+                                session.endpoint.set_adventure(Some(post.cache)).map_err(db)?;
+                            }
+                        }
                     } else {
                         for packet in crate::quest_complete::failure_packets(&result).map_err(db)? {
                             writer.write_packet(
