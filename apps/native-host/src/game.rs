@@ -7937,15 +7937,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 1565 => {
-                    if let Some(row) = session
-                        .selected
-                        .as_ref()
-                        .filter(|r| session.account.as_deref() == Some(r.account_id.as_str()))
+                    if current_town_owner(&session, services)?
+                        && let Some(row) = session.selected.as_ref()
                     {
                         let (ok, prepared, view) = crate::instant_emotes::select(
                             &services.store,
                             row,
-                            &session.room_runtime.phase,
+                            crate::skins::ordinary_town(
+                                &session.room_runtime.phase,
+                                session.room_runtime.active_dungeon_route.is_some(),
+                            ),
                             &packet.body,
                             (now / 1000) as i64,
                             session
@@ -7979,13 +7980,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .store
                                 .account_snapshot(&row.account_id)
                                 .map_err(db)?;
-                            let scene = crate::skins::weapon_scene(
+                            let mut scene = crate::skins::weapon_scene(
                                 &snapshot,
                                 row,
                                 (now / 1000) as i64,
                                 (session.scene_guild, session.scene_circle),
                             )
                             .map_err(db)?;
+                            // This is the same current actor's mode-zero
+                            // summary; a skin change does not discard an
+                            // eligible, already-active visual beast action.
+                            if let Some(binding) = session.endpoint.binding().map_err(db)? {
+                                let (action, kind) = session
+                                    .endpoint
+                                    .beast_appearance(&binding, row, (now / 1000) as i64)
+                                    .map_err(db)?;
+                                scene[136] = action;
+                                scene[137] = kind;
+                            }
                             send(&mut writer, 0, 2, &scene)?;
                         }
                         if !ok {

@@ -280,7 +280,7 @@ type SkinSelectionOutcome = (bool, Option<PreparedSessionCommand>, Option<Vec<u8
 pub(crate) fn select(
     store: &NativeMysqlStore,
     row: &CharacterRecord,
-    phase: &str,
+    ordinary_town: bool,
     body: &[u8],
     now: i64,
     selected_fixed_revision: Option<i64>,
@@ -292,13 +292,17 @@ pub(crate) fn select(
         .map(|kind| skins::selection_view(row, catalog, emotes.as_ref(), kind))
         .transpose()?;
     let denied = || Ok((false, None, restore.clone()));
-    if phase != "Town" {
+    if !ordinary_town {
         return denied();
     }
     let Some((kind, ids)) = skins::validated_choice(row, catalog, body)? else {
         return denied();
     };
-    let Some(physical) = snapshot.characters.iter().find(|r| r.id == row.id) else {
+    let Some(physical) = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == row.id && r.account_id == row.account_id)
+    else {
         return denied();
     };
     let runtime = if row.state_json == physical.state_json {

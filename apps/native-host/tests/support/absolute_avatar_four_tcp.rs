@@ -544,3 +544,296 @@ fn native_clone_one_same_grade_conservation() {
         "NATIVE_CLONE_ONE_LOCAL_PASS commits=2 denied=8 sql_rollbacks=1 relogins=1 unchanged_instance_count=true"
     );
 }
+
+// Independent R093/F146 local self-view. It uses the same already approved
+// ordinary synthetic session and day-settling fixture, without new ownership
+// grants, transport setup, peer visibility or login logic.
+const OWNED_FACE: i32 = 410000054;
+const PUBLIC_WEAPON: i32 = 27000;
+const BEAST_PARTS: [u32; 8] = [
+    401550200, 401560131, 401570102, 401500166, 401510139, 401540136, 401520115, 401530109,
+];
+fn skin_form(kind: i32, choices: &[i32]) -> [u8; 44] {
+    let mut body = [0; 44];
+    body[..4].copy_from_slice(&kind.to_le_bytes());
+    for (index, &choice) in choices.iter().enumerate() {
+        let at = 4 + index * 4;
+        body[at..at + 4].copy_from_slice(&choice.to_le_bytes());
+    }
+    body
+}
+fn skin_receipt(frames: &[Vec<u8>], request: &[u8], choices: &[i32], kind: u8) {
+    let mut ack = vec![1];
+    ack.extend_from_slice(request);
+    assert!(
+        frames
+            .iter()
+            .any(|f| f.len() >= 16 && f[0] == 1 && opcode(f) == 1565 && f[16..] == ack)
+    );
+    let mut expected = vec![kind];
+    if kind == 1 {
+        expected
+            .extend((choices.iter().filter(|&&choice| choice != 0).count() as u16).to_le_bytes());
+        for &choice in choices.iter().filter(|&&choice| choice != 0) {
+            expected.extend(choice.to_le_bytes());
+        }
+    } else {
+        for &choice in choices {
+            expected.extend(choice.to_le_bytes());
+        }
+    }
+    assert!(
+        frames
+            .iter()
+            .any(|f| f.len() >= 16 && f[0] == 0 && opcode(f) == 1546 && f[16..] == expected)
+    );
+}
+fn skin_failed(frames: &[Vec<u8>]) -> bool {
+    frames
+        .iter()
+        .any(|f| f.len() >= 16 && f[0] == 1 && opcode(f) == 1565 && &f[16..] == [0, 20, 0])
+}
+fn own_visual(frame: &[u8], weapon: Option<i32>, beast_action: u8) -> bool {
+    frame.len() >= 154
+        && frame[0] == 0
+        && opcode(frame) == 2
+        && frame[16] == 0
+        && frame[152..154] == [beast_action, 0]
+        && weapon.is_none_or(|weapon| frame[141..145] == weapon.to_le_bytes())
+}
+fn only_skin_changed(
+    before: &NativeAccountSnapshot,
+    after: &NativeAccountSnapshot,
+    kind: u8,
+    choices: &[i32],
+) {
+    let old = before.characters[0].state().unwrap();
+    let mut expected = old.clone();
+    if expected
+        .get("skin_choices_cn")
+        .is_none_or(serde_json::Value::is_null)
+    {
+        expected["skin_choices_cn"] = json!({});
+    }
+    expected["skin_choices_cn"][kind.to_string()] = json!(choices);
+    assert!(after.characters[0].state().unwrap() == expected);
+    let mut header = after.characters[0].clone();
+    header.state_json = before.characters[0].state_json.clone();
+    assert!(header == before.characters[0]);
+    assert!(after.globals == before.globals);
+    assert_eq!(after.revision, before.revision + 1);
+}
+#[test]
+#[ignore = "normal existing self-owned skin forms and visual state; disposable MySQL only"]
+fn native_skin_current_owner_preserves_visual() {
+    let database = std::env::var("CN100_SKIN_FIXTURE_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("skin_fixture_")
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+            })
+    );
+    let username = std::env::var("CN100_SKIN_FIXTURE_DB_USER").unwrap();
+    let password = std::env::var("CN100_SKIN_FIXTURE_DB_PASSWORD").unwrap();
+    let port: u16 = std::env::var("CN100_SKIN_FIXTURE_DB_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let config = NativeMysqlConfig::local(
+        (std::net::Ipv4Addr::LOCALHOST, port).into(),
+        &database,
+        &username,
+        password.clone(),
+    )
+    .unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
+    let now = 1_798_300_800_000u64;
+    let seconds = (now / 1000) as i64;
+    let owner = "skin_fixture_owner";
+    let registration = AuthService::new(store.clone(), Arc::new(PendingLogins::default()));
+    assert_eq!(
+        registration
+            .register(
+                &serde_json::to_vec(
+                    &json!({"account":owner,"password":synthetic_fixture::login_secret()})
+                )
+                .unwrap(),
+                seconds,
+            )
+            .unwrap()
+            .status,
+        200
+    );
+    let name = NativeEncodedRoleName::from_decoded(
+        VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap(),
+        "SkinA",
+    )
+    .unwrap();
+    let mut row = store
+        .create_character(owner, &name, 0, 0, 50, seconds)
+        .unwrap()
+        .unwrap();
+    // Existing held synthetic costume set and one pre-existing face ledger,
+    // not an unlock, purchase or reward request.
+    let mut state = row.state().unwrap();
+    let mut equipment = state["equipment"].as_array().cloned().unwrap_or_default();
+    equipment.retain(|entry| entry[0].as_u64().is_none_or(|slot| slot >= 8));
+    equipment.extend(
+        BEAST_PARTS
+            .iter()
+            .enumerate()
+            .map(|(slot, item)| json!([slot, item])),
+    );
+    state["equipment"] = json!(equipment);
+    state["worn_avatars"] = json!(
+        BEAST_PARTS
+            .iter()
+            .enumerate()
+            .map(|(slot, item)| json!([slot, item, 3, 0, 0]))
+            .collect::<Vec<_>>()
+    );
+    row.state_json = state.to_string();
+    let before = snapshot(&store, owner);
+    // Use the same normal checked fixture save as the other native appearance
+    // tests, including ordinary zero-wallet reconciliation before selecting.
+    store
+        .save_native_character_no_cera_delta_stage(&before, &row)
+        .unwrap();
+    let before = snapshot(&store, owner);
+    let row = before.characters[0].clone();
+    let mut globals = before.globals.clone();
+    if globals
+        .get("AdventureAccounts")
+        .is_none_or(serde_json::Value::is_null)
+    {
+        globals["AdventureAccounts"] = json!({});
+    }
+    if globals["AdventureAccounts"]
+        .get(owner)
+        .is_none_or(serde_json::Value::is_null)
+    {
+        globals["AdventureAccounts"][owner] = json!({});
+    }
+    globals["AdventureAccounts"][owner]["Emotes"] = json!({"Account":[OWNED_FACE],"Selected":{}});
+    store
+        .save_native_world_stage(&before, &row, &globals, true)
+        .unwrap();
+    let account = snapshot(&store, owner).account;
+    let (host, mut stream, mut seq, _) = join(store.clone(), &account, "f00000000001", now);
+    let baseline = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    assert_eq!(
+        baseline.globals["AdventureAccounts"][owner]["Emotes"]["Account"],
+        json!([OWNED_FACE])
+    );
+
+    for (kind, choices) in [
+        (0u8, vec![20000, 50000]),
+        (1, vec![430000161, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        (2, vec![1]),
+        (3, vec![OWNED_FACE, 0, 0, 0]),
+    ] {
+        let before = snapshot(&store, owner);
+        let body = skin_form(i32::from(kind), &choices);
+        request(&mut stream, &mut seq, 1565, &body);
+        skin_receipt(&drain_to_idle(&mut stream), &body, &choices, kind);
+        only_skin_changed(&before, &snapshot(&store, owner), kind, &choices);
+    }
+    let before = snapshot(&store, owner);
+    request(&mut stream, &mut seq, 1551, &OWNED_FACE.to_le_bytes());
+    let frames = drain_to_idle(&mut stream);
+    let mut expected = before.characters[0].id.to_le_bytes().to_vec();
+    expected.extend(OWNED_FACE.to_le_bytes());
+    assert!(
+        frames
+            .iter()
+            .any(|f| f.len() >= 16 && f[0] == 0 && opcode(f) == 1523 && f[16..] == expected)
+    );
+    same("skin_owned_playback", &before, &snapshot(&store, owner));
+
+    // The current legitimate complete set already supports its ordinary
+    // visual action; the subsequent weapon summary must preserve that state.
+    let mut beast = [0; 20];
+    beast[16..20].copy_from_slice(&2i32.to_le_bytes());
+    request(&mut stream, &mut seq, 1786, &beast);
+    let frames = drain_to_idle(&mut stream);
+    assert!(
+        frames
+            .iter()
+            .any(|f| f.len() > 16 && f[0] == 1 && opcode(f) == 1786 && f[16] == 1)
+    );
+    assert!(frames.iter().any(|f| own_visual(f, None, 2)));
+    same("skin_beast", &before, &snapshot(&store, owner));
+
+    let choice = skin_form(4, &[PUBLIC_WEAPON]);
+    request(&mut stream, &mut seq, 1565, &choice);
+    let frames = drain_to_idle(&mut stream);
+    skin_receipt(&frames, &choice, &[PUBLIC_WEAPON], 4);
+    assert!(frames.iter().any(|f| own_visual(f, Some(PUBLIC_WEAPON), 2)));
+    let saved = snapshot(&store, owner);
+    only_skin_changed(&before, &saved, 4, &[PUBLIC_WEAPON]);
+    let mut malformed = skin_form(2, &[2]);
+    malformed[43] = 1;
+    for body in [
+        skin_form(0, &[50000, 20000]),
+        skin_form(1, &[430000162]),
+        skin_form(2, &[999999]),
+        skin_form(3, &[410000089]),
+        skin_form(4, &[29000]),
+        malformed,
+    ] {
+        request(&mut stream, &mut seq, 1565, &body);
+        assert!(skin_failed(&drain_to_idle(&mut stream)));
+        same("skin_invalid", &saved, &snapshot(&store, owner));
+    }
+    let identical = skin_form(2, &[1]);
+    request(&mut stream, &mut seq, 1565, &identical);
+    skin_receipt(&drain_to_idle(&mut stream), &identical, &[1], 2);
+    same("skin_repeat", &saved, &snapshot(&store, owner));
+
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(port)
+            .db_name(Some(database))
+            .user(Some(username))
+            .pass(Some(password))
+            .prefer_socket(false),
+    )
+    .unwrap();
+    if let Err(error)=sql.query_drop("CREATE TRIGGER synthetic_skin_reject BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic skin fixture rollback'") {
+        if let mysql::Error::MySqlError(detail)=error {
+            eprintln!("SKIN_TRIGGER_ERROR {}",detail.code);
+        }
+        panic!("isolated skin fixture trigger setup failed");
+    }
+    request(&mut stream, &mut seq, 1565, &skin_form(2, &[2]));
+    assert!(skin_failed(&drain_to_idle(&mut stream)));
+    same("skin_rollback", &saved, &snapshot(&store, owner));
+    sql.query_drop("DROP TRIGGER synthetic_skin_reject")
+        .unwrap();
+    drop(sql);
+    drop(stream);
+    host.stop();
+
+    let (host, mut stream, mut seq, entry) = join(store.clone(), &account, "f00000000002", now);
+    assert!(entry.iter().any(|f| own_visual(f, Some(PUBLIC_WEAPON), 1)));
+    let reloaded = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    assert_eq!(
+        reloaded.characters[0].state().unwrap()["skin_choices_cn"],
+        saved.characters[0].state().unwrap()["skin_choices_cn"]
+    );
+    request(&mut stream, &mut seq, 1551, &OWNED_FACE.to_le_bytes());
+    let frames = drain_to_idle(&mut stream);
+    assert!(
+        frames
+            .iter()
+            .any(|f| f.len() >= 16 && f[0] == 0 && opcode(f) == 1523 && f[16..] == expected)
+    );
+    same("skin_relogin_playback", &reloaded, &snapshot(&store, owner));
+    drop(stream);
+    host.stop();
+    println!(
+        "NATIVE_SKIN_OWN_LOCAL_PASS commits=5 denied=7 sql_rollbacks=1 replay_no_write=true own_playbacks=2 beast_preserved=true relogins=1"
+    );
+}
