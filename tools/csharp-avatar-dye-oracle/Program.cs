@@ -107,7 +107,7 @@ var beforeRelog=Snapshot();
 await Dispatch(game,actor,wire,7,[]);
 var relog=await Dispatch(game,actor,wire,4,[0,0]);
 if(!relog.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidOperationException("Source relog C4");
-var avatarRows=relog.Where(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==13&&f[16]==1).ToArray();
+var avatarRows=relog.Where(f=>f.Length>21&&f[0]==0&&BitConverter.ToUInt16(f,1)==13&&f[16]==1).ToArray();
 if(avatarRows.Length!=1)throw new InvalidOperationException("Source relog avatar bag "+avatarRows.Length);
 var final=Snapshot();
 var ass=typeof(GiftCatalog).Assembly;

@@ -276,7 +276,7 @@ fn actual_csharp_avatar_dye_tcp() {
     let expected = source["AvatarRows"].as_array().unwrap();
     let actual = relog
         .iter()
-        .filter(|f| f[..3] == [0, 13, 0] && f[16] == 1)
+        .filter(|f| f.len() > 21 && f[..3] == [0, 13, 0] && f[16] == 1)
         .collect::<Vec<_>>();
     assert_eq!(actual.len(), expected.len(), "avatar bag relog frame count");
     for (got, want) in actual.iter().zip(expected) {
