@@ -1,0 +1,31 @@
+name: Synthetic public landing focused regression
+on:
+  push:
+    branches: ['feat/prd-public-landing-boundary']
+    paths:
+      - 'apps/native-host/tests/town_public_landing_boundary.rs'
+      - '.github/workflows/rust-native-public-landing-boundary.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-public-landing-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pure synthetic public landing boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/tests/town_public_landing_boundary.rs
+          cargo +1.88.0 test --locked -p dof100-native-host --test town_public_landing_boundary -- --nocapture | tee public-landing.log
+          grep -F 'test result: ok. 4 passed; 0 failed' public-landing.log
