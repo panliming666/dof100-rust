@@ -1,9 +1,12 @@
 using System.Text.Json;
 using FreshRoot;
 
+if (args.Length == 1 && args[0] == "--visit-summary")
+    return VisitPreflight.Run();
+
 if (args.Length != 1 || args[0] != "--summary")
 {
-    Console.Error.WriteLine("ordinary-room-preflight: expected --summary");
+    Console.Error.WriteLine("ordinary-room-preflight: expected --summary or --visit-summary");
     return 2;
 }
 
