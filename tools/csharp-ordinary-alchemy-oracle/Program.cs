@@ -18,14 +18,20 @@ var cap=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingF
 var rules=new (int Item,int Level,int Group,int Recipe,int Rank)[]{
     (1110,36,0,2600149,1),(1111,46,0,2600151,2),(1116,36,1,2600150,1),(1117,46,1,2600152,2)};
 foreach(var (item,level,group,recipe,rank) in rules){
-    if(!RegularPotions.Items.TryGetValue(item,out var rule)||ExpertSupplies.Rule(item)!=rule||
-       !ExpertJobs.FormulaFor(recipe,out var formula)||formula.Product!=item||formula.Job!=2||formula.Rank!=rank||formula.Count!=1||
-       rule.Level!=level||rule.Delay!=10000||
-       rule.Key!=group||rule.Keep||rule.Title!=0||rule.Second!=0||RegularPotions.RequiresSeparateAction(item)||
-       JourneySupplies.Journey(item)||JourneySupplies.Shop(item)||FestivalSupplies.EventOf(item)!=0||
+    // CharStore.UseBagConsumable first tries RegularPotions, then
+    // ExpertSupplies.Rule. These exactly four belong to the latter.
+    var rule=ExpertSupplies.Rule(item);
+    if(RegularPotions.Items.ContainsKey(item)||rule==null||rule.Level!=level||rule.Delay!=10000||
+       rule.Key!=group||rule.Keep||rule.Title!=0||rule.Second!=0||RegularPotions.RequiresSeparateAction(item))
+        throw new InvalidDataException("Original alchemy fallback rule");
+    if(!ExpertJobs.FormulaFor(recipe,out var formula)||formula.Product!=item||formula.Job!=2||formula.Rank!=rank||formula.Count!=1)
+        throw new InvalidDataException("Original alchemy recipe rule");
+    if(JourneySupplies.Journey(item)||JourneySupplies.Shop(item)||FestivalSupplies.EventOf(item)!=0||
        CharStore.VoucherDays(item)!=0||CharStore.CategoryRange(item).Start!=65||
-       CharStore.SeparateCopies(item)||(long)cap.Invoke(null,[(long)item])! != int.MaxValue)
-        throw new InvalidDataException("Original permanent normal alchemy rule");
+       CharStore.SeparateCopies(item)||(long)cap.Invoke(null,[(long)item])! != int.MaxValue||
+       !ExpertSupplies.CanUse(item,"Town",0,false))
+        throw new InvalidDataException("Original alchemy holding metadata");
+
 }
 if(args[0]=="--alchemy-rules-only"){Console.WriteLine("CSHARP_ORDINARY_ALCHEMY_RULE_PASS items=4 levels=36,46 groups=0,1 delay=10000");return;}
 string connection=Required("CN100_MYSQL_CONNECTION");
