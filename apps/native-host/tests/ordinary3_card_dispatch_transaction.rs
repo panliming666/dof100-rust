@@ -4938,7 +4938,11 @@ mod host_tcp {
         }];
         assert_eq!(
             family["OnEntryCandidates"],
-            if district { json!([auto_quest]) } else { json!([]) }
+            if district {
+                json!([auto_quest])
+            } else {
+                json!([])
+            }
         );
         let metadata: Value = serde_json::from_slice(
             dof100_native_host::ordinary_catalog::additional(dungeon)

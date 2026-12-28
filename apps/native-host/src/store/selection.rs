@@ -160,6 +160,60 @@ impl NativeMysqlStore {
         })
     }
 
+    /// One capped daily quest hand-in: the source changes this character
+    /// and this owner's adventure account, with the same Cera-preserving
+    /// preparation as ordinary CommitCharacterState.
+    pub(crate) fn save_native_quest_adventure_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        globals: &Value,
+        quest: u32,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if !matches!(quest, 13050 | 13053)
+            || before.level != 100
+            || next.level != 100
+            || source_cera(before)? != source_cera(next)?
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let owner = &before.account_id;
+        let data = globals
+            .get("AdventureAccounts")
+            .and_then(|v| v.get(owner))
+            .filter(|v| v.is_object())
+            .ok_or(StoreError::InvalidRecord)?;
+        let mut allowed = expected.globals.clone();
+        if !allowed["AdventureAccounts"].is_object() {
+            if !allowed["AdventureAccounts"].is_null() {
+                return Err(StoreError::InvalidRecord);
+            }
+            allowed["AdventureAccounts"] = serde_json::json!({});
+        }
+        allowed["AdventureAccounts"][owner] = data.clone();
+        if &allowed != globals {
+            return Err(StoreError::InvalidRecord);
+        }
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// C305/C306 Source ChangeAccountCargo changes only the selected
     /// capacity and optional fixed-material cost. CommitCharacterState still
     /// establishes historical missing Cera wallets and mirrors every role
@@ -575,6 +629,41 @@ impl NativeMysqlStore {
     /// The planner supplies only the computed twelve counts; no arbitrary
     /// world edits or Cera delta are accepted by this dedicated transaction.
     pub(crate) fn save_native_expert_production_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        counts: [i64; 12],
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == next.account_id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals =
+            crate::expert_production::updated_globals(expected, &next.account_id, counts)?
+                .ok_or(StoreError::InvalidRecord)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
+    /// C593 enchanter application can spend original gold crystals together
+    /// with the existing equipment's card record and profession durability.
+    /// The scope is only this selected role and twelve derived fixed counts.
+    pub(crate) fn save_native_expert_enchant_stage(
         &self,
         expected: &NativeAccountSnapshot,
         next: &CharacterRecord,

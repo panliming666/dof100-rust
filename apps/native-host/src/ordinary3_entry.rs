@@ -415,7 +415,10 @@ fn admission_feedback(
             .effective_completed(row)?
             .contains(&district.finished)
     {
-        return Ok(Some(format!("入场 · 请先完成「{}」。", district.finished_name)));
+        return Ok(Some(format!(
+            "入场 · 请先完成「{}」。",
+            district.finished_name
+        )));
     }
     Ok(None)
 }

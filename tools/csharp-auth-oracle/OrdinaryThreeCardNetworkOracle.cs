@@ -905,15 +905,41 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             }
             steps.Add(await Step(16,DungeonRequest(dungeon,4),district?"entry-selected-difficulty":"entry-fixed-normal"));
             async Task SilentStep(ushort op,byte[] body,string name){var before=session.DungeonEnteredAt;var runtime=NativeRoomLoadingOracle.View(session);var check=await Step(op,body,name);steps.Add(check);if(check.GetProperty("Frames").GetArrayLength()!=0||session.DungeonEnteredAt!=before||check.GetProperty("Before").GetProperty("Revision").GetInt64()!=check.GetProperty("After").GetProperty("Revision").GetInt64()||JsonSerializer.Serialize(runtime)!=JsonSerializer.Serialize(NativeRoomLoadingOracle.View(session)))throw new InvalidDataException($"Original wrong phase/stale request changed authority: {name}");}
-            if(dungeon is 9 or 1000 || district){await SilentStep(16,DungeonRequest(dungeon,4),"repeat-entry-loading");await SilentStep(39,BitConverter.GetBytes((uint)Packets.BaseRoomMonsters(rooms[0]).First().Item1),"kill-before-ready");}
+            if(dungeon is 9 or 1000 || district){
+                await SilentStep(16,DungeonRequest(dungeon,4),"repeat-entry-loading");
+                var knownEnemy=rooms.SelectMany(map=>Packets.BaseRoomMonsters(map)).First();
+                await SilentStep(39,BitConverter.GetBytes((uint)knownEnemy.Item1),"kill-before-ready");
+            }
             steps.Add(await Step(37,[],"load"));
             if(dungeon is 9 or 1000 || district)await SilentStep(16,DungeonRequest(dungeon,0),"repeat-entry-dungeon");
             if(session.DungeonId!=dungeon||session.ActiveDungeonRoute!=null||(district?!session.AcceptedQuests.SequenceEqual(new uint[]{autoQuest}):session.AcceptedQuests.Count!=0)||session.Phase!="Dungeon"||session.DungeonDifficulty!=(district?4:0))throw new InvalidDataException("Original ordinary base admission rejected");
-            Packets.TryOrdinaryRoomCoordinates(dungeon,1,rooms[1],out var x1,out var y1);
-            var early=await Step(45,[x1,y1],"uncleared-door-denied");steps.Add(early);if(session.MapId!=rooms[0])throw new InvalidDataException("Original dungeon5 admitted uncleared exit");
-            bool staleActorChecked=false;
-            foreach(int index in path){
-                uint map=rooms[index];if(session.MapId!=map){Packets.TryOrdinaryRoomCoordinates(dungeon,index,map,out var x,out var y);steps.Add(await Step(45,[x,y],"move"));steps.Add(await Step(37,[],"load"));if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Original dungeon5 move rejected");if((dungeon is 9 or 1000 || district)&&!staleActorChecked){await SilentStep(39,BitConverter.GetBytes((uint)Packets.BaseRoomMonsters(rooms[0]).First().Item1),"stale-old-room-kill");staleActorChecked=true;}}
+            bool staleActorChecked=false,earlyDoorChecked=false;
+            for(int pathIndex=0;pathIndex<path.Length;pathIndex++){
+                int index=path[pathIndex];
+                uint map=rooms[index];
+                if(session.MapId!=map){
+                    uint previousMap=session.MapId;
+                    Packets.TryOrdinaryRoomCoordinates(dungeon,index,map,out var x,out var y);
+                    steps.Add(await Step(45,[x,y],"move"));steps.Add(await Step(37,[],"load"));
+                    if(session.MapId!=map||session.Phase!="Dungeon")throw new InvalidDataException("Original ordinary move rejected");
+                    if((dungeon is 9 or 1000 || district)&&!staleActorChecked){
+                        var currentIds=Packets.BaseRoomMonsters(map).Select(actor=>actor.Item1).ToHashSet();
+                        var stale=Packets.BaseRoomMonsters(previousMap).FirstOrDefault(actor=>!currentIds.Contains(actor.Item1));
+                        if(stale.Item1!=0){
+                            await SilentStep(39,BitConverter.GetBytes((uint)stale.Item1),"stale-old-room-kill");
+                            staleActorChecked=true;
+                        }
+                    }
+                }
+                // Original dungeon 190 genuinely begins in an empty room.
+                // Test the uncleared door only once a real enemy room exists.
+                if(!earlyDoorChecked&&Packets.BaseRoomMonsters(map).Any()&&pathIndex+1<path.Length){
+                    int nextIndex=path[pathIndex+1];
+                    Packets.TryOrdinaryRoomCoordinates(dungeon,nextIndex,rooms[nextIndex],out var x1,out var y1);
+                    var early=await Step(45,[x1,y1],"uncleared-door-denied");steps.Add(early);
+                    if(session.MapId!=map)throw new InvalidDataException("Original ordinary admitted uncleared exit");
+                    earlyDoorChecked=true;
+                }
                 if(district)foreach(var power in powerObjects.Where(row=>row.GetProperty("Map").GetUInt32()==map)){
                     uint code=power.GetProperty("Code").GetUInt32();
                     int total=power.GetProperty("Count").GetInt32();
@@ -964,6 +990,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                     }
                 }
             }
+            if(!earlyDoorChecked||((dungeon is 9 or 1000 || district)&&!staleActorChecked))throw new InvalidDataException("Original ordinary guard coverage missing");
             if(killed!=expectedKills||!session.SettlementStarted||session.SettlementPublished||!picked)throw new InvalidDataException("Original dungeon5 requires full eight-room clear and observed pickup");
             steps.Add(await Step(46,[],"clear"));steps.Add(await Step(46,[],"repeat-clear"));steps.Add(await Step(69,[],"scroll"));steps.Add(await Step(70,[],"card-layout"));
             var reward=new{FreeItem=session.CardEquipment,FreeGold=session.CardRound!.Gold[0]};

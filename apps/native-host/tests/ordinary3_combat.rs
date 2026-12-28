@@ -445,7 +445,13 @@ fn gate32_registered_provider_resources() {
 #[ignore = "actual original Gate32 provider tapes, generated in focused Actions only"]
 fn gate32_actual_source_loot_tapes() {
     verify_district_actual_source_loot_tapes(
-        &[(190, 1590), (191, 1650), (192, 1320), (193, 1575), (194, 1950)],
+        &[
+            (190, 1590),
+            (191, 1650),
+            (192, 1320),
+            (193, 1575),
+            (194, 1950),
+        ],
         8085,
         "GATE32",
     );

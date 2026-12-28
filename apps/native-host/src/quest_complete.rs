@@ -307,6 +307,7 @@ fn add_exp(row: &CharacterRecord, amount: u32) -> Result<CharacterRecord, StoreE
 struct Candidate {
     next: CharacterRecord,
     exp: u32,
+    capped_adventure: Option<Value>,
 }
 fn plan(
     snapshot: &NativeAccountSnapshot,
@@ -342,7 +343,8 @@ fn plan(
     };
     let quests = NativeQuestCatalog::pinned()?;
     let progress = NativeQuestProgressCatalog::pinned()?;
-    if (row.level >= 100 && id != 6595)
+    let capped_daily = row.level == 100 && matches!(id, 13050 | 13053);
+    if (row.level >= 100 && id != 6595 && !capped_daily)
         || !data.quests.contains_key(&id)
         || (!matches!(id, 13050 | 13053) && !quests.manual_acceptance_scope(id))
         || (progress.is_npc_objective(id) && phase != "Town")
@@ -529,7 +531,7 @@ fn plan(
     }
     let mut candidate = row.clone();
     candidate.state_json = next.to_string();
-    if award.exp > 0 {
+    if award.exp > 0 && row.level < 100 {
         candidate = add_exp(&candidate, award.exp)?;
     }
     if award.exp != 0 || award.gold != 0 || !award.items.is_empty() {
@@ -546,6 +548,7 @@ fn plan(
         }
     }
     if candidate.level >= 100
+        && !capped_daily
         && (id != 6595 || row.level != 100 || award.exp != 0 || award.gold != 0)
     {
         return Ok(None);
@@ -555,9 +558,24 @@ fn plan(
     } else {
         crate::selection_switch::commit_projection(snapshot, row, &candidate, now)?
     };
+    // Original characters already at Lv100 contribute the earned quest EXP
+    // to the account and eligible character mastery, not ordinary row EXP.
+    // The resulting account document must be committed with the item and
+    // daily receipt, and the C34 ACK's ordinary experience is zero.
+    let capped_adventure = if capped_daily {
+        Some(crate::tutorial_combat::credit_capped_experience(
+            snapshot,
+            row,
+            u64::from(award.exp),
+            now,
+        )?)
+    } else {
+        None
+    };
     Ok(Some(Candidate {
         next: candidate,
-        exp: award.exp,
+        exp: if capped_daily { 0 } else { award.exp },
+        capped_adventure,
     }))
 }
 
@@ -674,6 +692,8 @@ pub fn execute_scoped(
         };
         let saved = if is_shared {
             store.save_native_quest_cube_stage(&snapshot, &candidate.next, id)?
+        } else if let Some(globals) = candidate.capped_adventure.as_ref() {
+            store.save_native_quest_adventure_stage(&snapshot, &candidate.next, globals, id)?
         } else {
             store.save_native_character_no_cera_delta_stage(&snapshot, &candidate.next)?
         };
