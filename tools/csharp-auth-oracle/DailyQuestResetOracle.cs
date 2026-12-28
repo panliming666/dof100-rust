@@ -140,7 +140,7 @@ internal static class NativeDailyQuestResetOracle
             }
             cases.Add(new{Name=$"daily-quest-{variant}",Variant=variant,Now=time.ToUnixTimeSeconds(),Today=today,Old=old,InputSequence=sequence,Account=account,AllAccounts=new[]{account},AllCharacters=new[]{input},Input=input,InputRevision=world.Revision,InputGlobals=world.Globals,InputRoster=new[]{input},InputSelected=row,InputRuntime=runtime,Owner=row.AccountId,Captures=captures,Attempted=attempted,Frames=frames,FaultAt=failAt,SqlFault=variant==9,Wrote=wrote,Error=error,TransportFailed=failed,Final=final,AfterCharacters=new[]{final},AfterRevision=after.Revision,AfterGlobals=after.Globals,FinalSelected=finalSelected,Runtime=finalRuntime,Repeat=repeat,RejoinFrames=rejoin,RejoinRole=rejoinRole});
         }
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rust,DailyIds=ids,Normalization=normalization,Cases=cases}));
+        System.IO.File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit,RustCommit=rust,DailyIds=ids,Normalization=normalization,Cases=cases}));
         Console.WriteLine("CSHARP_DAILY_QUEST_RESET_PASS daily=103 normalization=20 cases=16 faults=5 SQL=actual rejoin=actual");
     }
 }
