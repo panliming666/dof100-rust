@@ -638,3 +638,278 @@ pub(crate) fn execute(
         packets,
     })
 }
+
+/// Sort only the existing ordinary list-46 rows. No socket or worn slot is
+/// relocated, and no attached metadata is interpreted as a new asset.
+pub(crate) fn sort_request(body: &[u8]) -> Option<Option<u32>> {
+    fn field(body: &[u8], at: &mut usize, tag: u8) -> Option<u32> {
+        if *body.get(*at)? != tag {
+            return None;
+        }
+        *at += 1;
+        let mut value = 0;
+        for shift in [0, 7, 14, 21, 28] {
+            let byte = *body.get(*at)?;
+            *at += 1;
+            if shift == 28 && byte > 15 {
+                return None;
+            }
+            value |= u32::from(byte & 127) << shift;
+            if byte < 128 {
+                return Some(value);
+            }
+        }
+        None
+    }
+    if !(10..=22).contains(&body.len())
+        || u32::from_le_bytes(body[..4].try_into().ok()?) as usize != body.len() - 4
+    {
+        return None;
+    }
+    let mut at = 4;
+    if field(body, &mut at, 16) != Some(46) {
+        return None;
+    }
+    Some((|| {
+        field(body, &mut at, 24)?;
+        let order = field(body, &mut at, 32)?;
+        (at == body.len()).then_some(order)
+    })())
+}
+
+fn sort_ack(ok: bool) -> EntryPacket {
+    let mut b = vec![u8::from(ok)];
+    if !ok {
+        b.extend(0u16.to_le_bytes());
+    }
+    b.extend(4u32.to_le_bytes());
+    b.extend([8, 46, 16, 0]);
+    packet(1, 20, b)
+}
+
+fn ordinary_sort_row(row: &CopyRow, cat: &Catalog, stone: bool) -> bool {
+    let Some(rule) = cat.entry(row.item) else {
+        return false;
+    };
+    let Ok(bytes) = row.bytes() else {
+        return false;
+    };
+    if stone {
+        cat.stone(row.item)
+            && matches!(rule[1], 1 | 2)
+            && bytes.len() == 3
+            && bytes.iter().all(|v| (1..=5).contains(v))
+            && bytes.iter().collect::<BTreeSet<_>>().len() == 3
+    } else {
+        cat.rune(row.item) && rule[1] == 0 && bytes.is_empty()
+    }
+}
+
+fn sort_plan(row: &CharacterRecord) -> Result<Option<CharacterRecord>, StoreError> {
+    let mut state = row.state()?;
+    let cat = Catalog::pinned()?;
+    // The source sort has no lock migration contract for this list;
+    // leave any explicitly recorded or ambiguous lock state untouched.
+    if [
+        "inventory_locks",
+        "equipment_lock",
+        "sort_lock",
+        "talisman_locks",
+        "rune_locks",
+    ]
+    .iter()
+    .any(|name| {
+        state
+            .get(*name)
+            .is_some_and(|v| !v.is_null() && v.as_object().is_none_or(|m| !m.is_empty()))
+    }) {
+        return Ok(None);
+    }
+    let bag = read(&state, "talisman_inventory")?;
+    let worn = read(&state, "worn_talisman")?;
+    // Require the exact ordinary persisted schema. Reject unknown per-copy
+    // fields instead of silently dropping them during canonical serialization.
+    for (key, rows) in [("talisman_inventory", &bag), ("worn_talisman", &worn)] {
+        if let Some(raw) = state.get(key).filter(|v| !v.is_null()) {
+            if *raw != serde_json::to_value(rows).map_err(|_| invalid())? {
+                return Ok(None);
+            }
+        }
+    }
+    if !unique(&bag)
+        || !unique(&worn)
+        || bag.iter().any(|r| match r.slot {
+            0..=79 => !ordinary_sort_row(r, cat, true),
+            80..=328 => !ordinary_sort_row(r, cat, false),
+            _ => true,
+        })
+        || worn
+            .iter()
+            .any(|r| !(34..=36).contains(&r.slot) || !ordinary_sort_row(r, cat, true))
+    {
+        return Ok(None);
+    }
+    let mut result = bag
+        .iter()
+        .filter(|r| r.slot >= 320)
+        .cloned()
+        .collect::<Vec<_>>();
+    for (lo, hi) in [(0, 80), (80, 320)] {
+        let mut group = bag
+            .iter()
+            .filter(|r| (lo..hi).contains(&r.slot))
+            .cloned()
+            .collect::<Vec<_>>();
+        group.sort_by_key(|r| r.item);
+        for (i, mut r) in group.into_iter().enumerate() {
+            r.slot = lo + i32::try_from(i).map_err(|_| invalid())?;
+            result.push(r);
+        }
+    }
+    if !unique(&result) || copies(&result, &worn)? != copies(&bag, &worn)? {
+        return Ok(None);
+    }
+    state["talisman_inventory"] = serde_json::to_value(result).map_err(|_| invalid())?;
+    state["worn_talisman"] = serde_json::to_value(worn).map_err(|_| invalid())?;
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(Some(next))
+}
+
+pub(crate) fn execute_sort(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    order: Option<u32>,
+    c: Context<'_>,
+) -> Result<Option<crate::personal_cargo_sort::SortResult>, StoreError> {
+    use crate::personal_cargo_sort::SortResult;
+    let deny = || {
+        Some(SortResult {
+            prepared: None,
+            packets: vec![sort_ack(false)],
+        })
+    };
+    let Some(selected) = selected.filter(|_| c.current && c.phase == "Town" && order == Some(0))
+    else {
+        return Ok(deny());
+    };
+    let snapshot = store.account_snapshot(&selected.account_id)?;
+    let Some(physical) = snapshot
+        .characters
+        .iter()
+        .find(|v| v.id == selected.id && v.account_id == selected.account_id)
+    else {
+        return Ok(deny());
+    };
+    let row = if selected.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, selected)?
+    } else {
+        selected.clone()
+    };
+    if crate::selection_switch::source_selected_physical(&snapshot, &row)
+        .ok()
+        .as_ref()
+        != Some(physical)
+        || crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
+            != c.fixed_revision
+    {
+        return Ok(deny());
+    }
+    let plan = match sort_plan(&row) {
+        Ok(Some(plan)) => plan,
+        Ok(None) | Err(StoreError::InvalidRecord) => return Ok(deny()),
+        Err(e) => return Err(e),
+    };
+    let list = crate::medal_rune::talisman_inventory(&plan)?;
+    let next =
+        crate::selection_switch::source_selected_physical(&snapshot, &plan).and_then(|next| {
+            crate::selection_switch::commit_projection(&snapshot, physical, &next, c.now)
+        })?;
+    let saved = match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
+        Ok(v) => v,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return Ok(deny());
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(Some(SortResult {
+        prepared: Some(saved),
+        packets: vec![packet(0, 13, list), sort_ack(true)],
+    }))
+}
+
+#[cfg(test)]
+mod ordinary_sort_tests {
+    use super::*;
+    use serde_json::json;
+    fn row(state: Value) -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "unit-fixture".into(),
+            slot: 0,
+            name: "排序".into(),
+            level: 100,
+            job: 0,
+            state_json: state.to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+    fn fixture() -> Value {
+        json!({"talisman_inventory":[
+            {"Slot":11,"Item":100400003,"Sockets":"AgME"},
+            {"Slot":7,"Item":100400002,"Sockets":"AwQF"},
+            {"Slot":3,"Item":100400002,"Sockets":"AQID"},
+            {"Slot":102,"Item":10605129,"Sockets":""},
+            {"Slot":99,"Item":10605126,"Sockets":""},
+            {"Slot":320,"Item":10605126,"Sockets":""}
+        ],"worn_talisman":[{"Slot":34,"Item":100400002,"Sockets":"AQID"}]})
+    }
+    #[test]
+    fn ordinary_rune_sort_keeps_copies() {
+        let before = fixture();
+        let after = sort_plan(&row(before.clone()))
+            .unwrap()
+            .unwrap()
+            .state()
+            .unwrap();
+        assert_eq!(after["worn_talisman"], before["worn_talisman"]);
+        let bag = after["talisman_inventory"].as_array().unwrap();
+        assert_eq!(
+            bag.iter()
+                .map(|r| r["Slot"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![320, 0, 1, 2, 80, 81]
+        );
+        assert_eq!(bag[1]["Sockets"], "AwQF");
+        assert_eq!(bag[2]["Sockets"], "AQID");
+        assert_eq!(bag[4]["Item"], 10605126);
+        assert_eq!(
+            sort_plan(&row(after.clone()))
+                .unwrap()
+                .unwrap()
+                .state()
+                .unwrap(),
+            after
+        );
+    }
+    #[test]
+    fn ordinary_rune_sort_rejects_uncertain_state() {
+        let mut locked = fixture();
+        locked["inventory_locks"] = json!({"3014663":true});
+        assert!(sort_plan(&row(locked)).unwrap().is_none());
+        let mut extra = fixture();
+        extra["talisman_inventory"][0]["Unknown"] = json!(1);
+        assert!(sort_plan(&row(extra)).unwrap().is_none());
+        let mut unknown = fixture();
+        unknown["talisman_inventory"][0]["Item"] = json!(1);
+        assert!(sort_plan(&row(unknown)).unwrap().is_none());
+        let mut dup = fixture();
+        dup["talisman_inventory"][0]["Slot"] = json!(7);
+        assert!(sort_plan(&row(dup)).unwrap().is_none());
+        assert_eq!(
+            sort_request(&[6, 0, 0, 0, 16, 46, 24, 0, 32, 0]),
+            Some(Some(0))
+        );
+    }
+}
