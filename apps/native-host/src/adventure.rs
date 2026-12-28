@@ -621,3 +621,7 @@ mod public_profile_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "adventure_candidate_pure_preflight.rs"]
+mod candidate_pure_preflight;
