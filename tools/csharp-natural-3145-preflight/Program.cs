@@ -366,6 +366,7 @@ try
                 CharStore.GetCera(returnedRow)==CharStore.GetCera(settled)&&CharStore.GetGold(returnedRow)==CharStore.GetGold(settled)+cardGold&&
                 Held(returnedRow,cardItem)==Held(settled,cardItem)+1&&OtherAssets(returnedRow)==OtherAssets(settled)&&
                 returnedState[CharStore.StoryCards]?[cardKey]==null&&returnedState["dungeon_reward_receipts"]?[cardKey]!=null);
+            var storyReturnLocation=storyCompare?new{Role=returnedRow.Id,home.Town,home.Area,home.X,home.Y,home.Dir}:null;
             Need((await Step("story-reselect-list",7,[])).Any(f=>f[0]==1&&Opcode(f)==7)&&Current(Capture())==null);
             Need(Reply(await Step("story-reselect-role",4,[0,0]),4));
             var selected=Role(Capture())!;
@@ -379,7 +380,7 @@ try
                 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                     SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
                     InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,
-                    StoryCases=cases.Skip(46),StoryReadiness=storyReadiness,Rooms=normalRooms.Length,
+                    StoryCases=cases.Skip(46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,Rooms=normalRooms.Length,
                     Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
                     ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
                         .Where(e=>e.ItemId is >0 and <=int.MaxValue)

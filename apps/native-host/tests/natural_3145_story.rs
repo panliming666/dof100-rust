@@ -149,6 +149,122 @@ fn story_fixture(cases: &[Value]) {
     assert_eq!(at, cases.len());
 }
 
+
+fn fixed_signal_labels(values: &[Value]) -> String {
+    if values.is_empty() {
+        return "empty".to_owned();
+    }
+    if values.len() > 32 {
+        return "overflow".to_owned();
+    }
+    values
+        .iter()
+        .map(|value| {
+            let opcode = value["Opcode"].as_u64().unwrap_or(0);
+            match value["Class"].as_u64() {
+                Some(0) if [21, 23, 24, 27, 28, 29, 30, 31, 34, 35, 37, 38, 561].contains(&opcode) => {
+                    format!("n{opcode}")
+                }
+                Some(1) if [4, 5, 15, 16, 31, 34, 37, 39, 42, 45, 46, 120, 475].contains(&opcode) => {
+                    let status = match value["Success"].as_u64() {
+                        Some(1) => "ok",
+                        Some(0) => "fail",
+                        _ => "other",
+                    };
+                    format!("a{opcode}{status}")
+                }
+                _ => "other".to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn return_diagnostics(
+    source: &[Value],
+    native: &[Value],
+    snapshot: &Value,
+    own_id: u16,
+    receipt_key: Option<&str>,
+) {
+    let mismatch = if source == native {
+        "none"
+    } else if source.len() != native.len() {
+        "count"
+    } else if source.iter().zip(native).any(|(left, right)| {
+        left["Class"] != right["Class"] || left["Opcode"] != right["Opcode"]
+    }) {
+        "kind-order"
+    } else {
+        "reply-status"
+    };
+    println!(
+        "NATURAL_3145_RETURN_SIGNALS source={} native={} mismatch={mismatch}",
+        fixed_signal_labels(source),
+        fixed_signal_labels(native)
+    );
+    let current = snapshot["Characters"].as_array().and_then(|rows| {
+        if rows.len() == 1 {
+            serde_json::from_str::<CharacterRecord>(rows[0].as_str()?).ok()
+        } else {
+            None
+        }
+    });
+    let same_role = current.as_ref().is_some_and(|row| row.id == own_id);
+    let state = current.and_then(|row| row.state().ok());
+    let same_entry = state.as_ref().zip(receipt_key).is_some_and(|(state, key)| {
+        state["story_clear_entry"]
+            .as_i64()
+            .is_some_and(|entry| format!("card:{entry}") == key)
+    });
+    let receipt = state.as_ref().zip(receipt_key).is_some_and(|(state, key)| {
+        state["dungeon_reward_receipts"][key] == true
+    });
+    let no_pending = state.as_ref().is_some_and(|state| {
+        state.get("pending_story_cards").is_none_or(|pending| {
+            pending.is_null() || pending.as_object().is_some_and(|cards| cards.is_empty())
+        })
+    });
+    println!(
+        "NATURAL_3145_RETURN_PERSIST current={same_role} entry={same_entry} receipt={receipt} no-pending={no_pending}"
+    );
+}
+
+fn verify_story_return_location(frames: &[Vec<u8>], source: &Value, own_id: u16) {
+    assert!(source["Role"].as_u64() == Some(u64::from(own_id)), "actual own source role");
+    let town = u32::try_from(source["Town"].as_u64().unwrap()).unwrap();
+    let area = u8::try_from(source["Area"].as_u64().unwrap()).unwrap();
+    let x = u16::try_from(source["X"].as_i64().unwrap()).unwrap();
+    let y = u16::try_from(source["Y"].as_i64().unwrap()).unwrap();
+    let dir = u8::try_from(source["Dir"].as_u64().unwrap()).unwrap();
+    assert!(town == 38 && area == 2 && x > 0 && y > 0 && dir <= 7);
+
+    // Existing original UserArea and AreaUsersSelf are distinct layouts.
+    // Compare only this private same-run current role's real return position.
+    let mut area_payload = own_id.to_le_bytes().to_vec();
+    area_payload.extend(town.to_le_bytes());
+    area_payload.push(area);
+    area_payload.extend(x.to_le_bytes());
+    area_payload.extend(y.to_le_bytes());
+    area_payload.extend([dir, 0]);
+    let mut own_users = town.to_le_bytes().to_vec();
+    own_users.push(area);
+    own_users.extend(1u16.to_le_bytes());
+    own_users.extend(own_id.to_le_bytes());
+    own_users.extend(x.to_le_bytes());
+    own_users.extend(y.to_le_bytes());
+    own_users.extend([dir, 0, 1]);
+    for (code, expected) in [(23, area_payload), (24, own_users)] {
+        let mut matching = frames.iter().filter(|frame| frame[0] == 0 && op(frame) == code);
+        let frame = matching.next().expect("actual own return location");
+        assert!(matching.next().is_none());
+        assert!(
+            frame.len() == 16 + expected.len() && frame[15] == 0 && frame[16..] == expected,
+            "actual original own return location projection"
+        );
+    }
+}
+
 fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, source: &Value) {
     assert!(
         source["Rooms"] == 6
@@ -180,7 +296,7 @@ fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, so
     let mut wear = 0;
     let mut first = false;
     let mut claimed = false;
-    let mut settled = None;
+    let mut settled: Option<(String, u64, u64)> = None;
     let mut ground = story3145_ground::GroundObservation::new();
     let initial = story_role(&snapshot(sql));
     let original_id = initial.id;
@@ -197,31 +313,44 @@ fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, so
         assert_eq!(story_ready(&prior), readiness["Before"].as_bool().unwrap());
 
         let frames = client.exchange(opcode, &decode(&step["Body"]));
+        let returning = name == "story-return";
+        let observed = signals(&frames);
+        if returning {
+            return_diagnostics(
+                step["Signals"].as_array().unwrap(),
+                &observed,
+                &snapshot(sql),
+                original_id,
+                settled.as_ref().map(|(key, _, _)| key.as_str()),
+            );
+        }
         println!("NATURAL_3145_STORY_CHECK {name} signals");
         assert!(
-            json!(signals(&frames)) == step["Signals"],
+            json!(observed) == step["Signals"],
             "ordered source story signals"
         );
+        if returning {
+            println!("NATURAL_3145_STORY_CHECK {name} map");
+        }
         verify_map(&frames, step);
+        if returning {
+            println!("NATURAL_3145_STORY_CHECK {name} capture");
+        }
         let after = snapshot(sql);
         let role = story_role(&after);
         let now = (clock.unix_millis().unwrap() / 1000) as i64;
-        let returning = name == "story-return";
         if returning {
+            println!("NATURAL_3145_STORY_CHECK {name} location");
             assert!(step["Runtime"]["Phase"] == "Town");
             assert!(step["Runtime"]["Town"] == 38 && step["Runtime"]["Area"] == 2);
-            // Existing original town exit publishers share the visible public
-            // location prefix. Compare only this own-role return projection.
-            for code in [23, 24] {
-                let frame = frames
-                    .iter()
-                    .find(|frame| frame[0] == 0 && op(frame) == code)
-                    .expect("own normal town return projection");
-                assert!(frame.len() >= 19 && frame[15] == 0 && frame[16..19] == [38, 0, 2]);
-            }
+            verify_story_return_location(&frames, &source["StoryReturnLocation"], original_id);
+            println!("NATURAL_3145_STORY_CHECK {name} projection");
         }
         story_projection(&progress(&after, now), &step["After"], claimed || returning);
         assert_eq!(role.id, original_id);
+        if returning {
+            println!("NATURAL_3145_STORY_CHECK {name} ready");
+        }
         assert_eq!(story_ready(&role), readiness["After"].as_bool().unwrap());
 
         if name.starts_with("story-load-") {
