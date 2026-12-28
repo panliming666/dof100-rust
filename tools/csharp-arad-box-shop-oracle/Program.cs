@@ -12,10 +12,11 @@ string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
 bool assaultClosed=args.Length==2&&args[1]=="--assault-gift-closed";
 bool mailOnly=args.Length==2&&args[1]=="--ordinary-mail-summary-boundary";
 bool heldOnly=args.Length==2&&args[1]=="--ordinary-held-custody";
+bool avatarCraftOnly=args.Length==2&&args[1]=="--ordinary-avatar-c99";
 bool weaponOnly=args.Length==2&&args[1]=="--ordinary-weapon-hero-power";
 bool gearOnly=weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
 bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
-if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!avatarCraftOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
@@ -36,13 +37,13 @@ if(store.Counts()!=(0,0))throw new InvalidDataException("Fresh isolated source")
 for(int i=0;i<owners.Length;i++)if(!store.CreateAccount(owners[i],passwords[i]))throw new InvalidDataException("Original synthetic account creation");
 // The new mode uses an original permitted normal creation choice only.
 // The existing box-shop/closed modes retain their prior creation unchanged.
-int creationJob=gearOnly?2:9;
+int creationJob=gearOnly?2:avatarCraftOnly?0:9;
 byte creationGrow=CharStore.NormalizeCareer(creationJob,1);
 Exception CreationFailure(){
     if(gearOnly)Console.WriteLine("CSHARP_ARAD_GEAR_HERO_POWER_FAIL phase=ordinary-creation");
     return new InvalidDataException("Original own low-level role");
 }
-if(gearOnly&&!SkillBranches.HasBranch(creationJob,creationGrow))throw CreationFailure();
+if((gearOnly||avatarCraftOnly)&&!SkillBranches.HasBranch(creationJob,creationGrow))throw CreationFailure();
 var first=store.CreateCharacter(viewer,"冒险观者",creationJob,0,creationGrow)??throw CreationFailure();
 // A test-only controlled historical preholding fixture, never a natural
 // acquisition, actual account modification, production grant or qualification.
@@ -140,6 +141,17 @@ if(mailOnly){
         throw;
     }
 }
+OrdinaryAvatarC99.Fixture? avatarCraftFixture=null;
+if(avatarCraftOnly){
+    avatarCraftFixture=OrdinaryAvatarC99.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
+        Env("CN100_TEST_GAME_OTHER_PASSWORD"),connection);
+    store=new CharStore(cfg,log,Path.Combine(dir,"arad-box-shop-source-world"));
+    first=store.ListCharacters(viewer).Single(r=>r.Id==avatarCraftFixture.Role.Id);
+    if(first!=avatarCraftFixture.Role){
+        Console.WriteLine("CSHARP_ORDINARY_AVATAR_C99_FAIL phase=prepare-reload");
+        throw new InvalidDataException("Original isolated preholding reload");
+    }
+}
 OrdinaryHeldCustody.Fixture? heldFixture=null;
 if(heldOnly){
     heldFixture=OrdinaryHeldCustody.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
@@ -156,8 +168,8 @@ using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Tok
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
-if((closedOnly||gearOnly||mailOnly||heldOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
-var settings=(closedOnly||gearOnly||mailOnly||heldOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
+if((closedOnly||gearOnly||mailOnly||heldOnly||avatarCraftOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
+var settings=(closedOnly||gearOnly||mailOnly||heldOnly||avatarCraftOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
 var entries=new List<object>();var steps=new List<object>();
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
@@ -319,6 +331,11 @@ async Task ClosedReject(NativeClient client,string label,string name,ushort opco
     steps.Add(new{Label=label,Name=name,Opcode=opcode,Body=body,Now=at,Before=before,After=after,Frames=frames});
 }
 try{
+    if(avatarCraftOnly){
+        await OrdinaryAvatarC99.ObserveAsync(store,game,avatarCraftFixture!,output,Pin,rust,
+            ()=>Open(0,"avatar-c99"),Capture,Sql,Exit);
+        return;
+    }
     if(heldOnly){
         await OrdinaryHeldCustody.ObserveAsync(store,game,heldFixture!,output,Pin,rust,
             ()=>Open(0,"held"),Capture,Sql,Exit);
