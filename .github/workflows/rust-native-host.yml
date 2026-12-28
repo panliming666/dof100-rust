@@ -154,7 +154,7 @@ jobs:
             ' "$projection_manifest" "$target")"
             test -f "$projected_source"
             local cargo_test_target=(--test "$target")
-            if [[ "$target" == selection_session_transaction && ( "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp || "$case_name" == selection_native_transport_test::actual_csharp_shop_close_native_tcp ) ]]; then
+            if [[ "$target" == selection_session_transaction && ( "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp || "$case_name" == selection_native_transport_test::actual_csharp_shop_close_native_tcp || "$case_name" == selection_native_transport_test::actual_csharp_roster_status_transport_native_tcp ) ]]; then
               cargo_test_target=(--lib)
             fi
             if ! CSHARP_AUTH_SOURCE_JSON="$projected_source" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${cargo_test_target[@]}" \
@@ -407,6 +407,11 @@ jobs:
           require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=AfterMail prefix=' artifacts/auth/source.log
           require_marker 'NATIVE_SELECTION_TRANSPORT_HOST_CSHARP_PASS stage=Ready prefix=' artifacts/auth/selection-transport-host-tcp.log
           require_marker 'CSHARP_SELECTION_TRANSPORT_HOST_SOURCE_PASS stage=Ready prefix=' artifacts/auth/source.log
+          parity selection_session_transaction selection_native_transport_test::actual_csharp_roster_status_transport_native_tcp roster-status-transport-tcp NATIVE_ROSTER_STATUS_TRANSPORT_CSHARP_PASS
+          require_marker 'NATIVE_ROSTER_STATUS_TRANSPORT_CSHARP_PASS mode=normal frames=' artifacts/auth/roster-status-transport-tcp.log
+          require_marker 'NATIVE_ROSTER_STATUS_TRANSPORT_CSHARP_PASS mode=wrong-length frames=' artifacts/auth/roster-status-transport-tcp.log
+          require_marker 'CSHARP_ROSTER_STATUS_TRANSPORT_SOURCE_PASS mode=normal original-handle-auth=true' artifacts/auth/source.log
+          require_marker 'CSHARP_ROSTER_STATUS_TRANSPORT_SOURCE_PASS mode=wrong-length original-handle-auth=true' artifacts/auth/source.log
           parity selection_session_transaction selection_native_transport_test::actual_csharp_shop_close_native_tcp shop-close-host-tcp NATIVE_SHOP_CLOSE_CSHARP_PASS
           require_marker 'NATIVE_SHOP_CLOSE_CSHARP_PASS mode=normal frames=' artifacts/auth/shop-close-host-tcp.log
           require_marker 'CSHARP_SHOP_CLOSE_SOURCE_PASS mode=normal positive-wallet=' artifacts/auth/source.log

@@ -325,7 +325,7 @@ jobs:
             printf '%s\t%s\t%s\t%s\n' "$target" "$case_name" "$marker" "$source_marker" >> "$evidence/targets.tsv"
             if ! grep -F "$source_marker" "$evidence/source.log"; then parity_failures=1; fi
             local cargo_test_target=(--test "$target")
-            if [[ "$target" == selection_session_transaction && ( "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp || "$case_name" == selection_native_transport_test::actual_csharp_shop_close_native_tcp ) ]]; then
+            if [[ "$target" == selection_session_transaction && ( "$case_name" == selection_native_transport_test::actual_csharp_selection_transport_host_tcp || "$case_name" == selection_native_transport_test::actual_csharp_shop_close_native_tcp || "$case_name" == selection_native_transport_test::actual_csharp_roster_status_transport_native_tcp ) ]]; then
               cargo_test_target=(--lib)
             fi
             if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${cargo_test_target[@]}" \
@@ -430,12 +430,17 @@ jobs:
                 if ! grep -F "NATIVE_SELECTION_NATIVE_FAULT_TCP_CSHARP_PASS stage=$stage attempts=" "$evidence/selection-native-fault-remaining-tcp.log"; then parity_failures=1; fi
                 if ! grep -F "CSHARP_SELECTION_NATIVE_FAULT_TCP_SOURCE_PASS stage=$stage variant=" "$evidence/source.log"; then parity_failures=1; fi
               done
+              parity selection_session_transaction selection_native_transport_test::actual_csharp_roster_status_transport_native_tcp roster-status-transport-tcp NATIVE_ROSTER_STATUS_TRANSPORT_CSHARP_PASS CSHARP_ROSTER_STATUS_TRANSPORT_SOURCE_PASS
+              for mode in normal wrong-length; do
+                if ! grep -F "NATIVE_ROSTER_STATUS_TRANSPORT_CSHARP_PASS mode=$mode frames=" "$evidence/roster-status-transport-tcp.log"; then parity_failures=1; fi
+                if ! grep -F "CSHARP_ROSTER_STATUS_TRANSPORT_SOURCE_PASS mode=$mode original-handle-auth=true" "$evidence/source.log"; then parity_failures=1; fi
+              done
               parity selection_session_transaction selection_native_transport_test::actual_csharp_shop_close_native_tcp shop-close-host-tcp NATIVE_SHOP_CLOSE_CSHARP_PASS CSHARP_SHOP_CLOSE_SOURCE_PASS
               for stage in normal Wallet AfterQuest; do
                 if ! grep -F "NATIVE_SHOP_CLOSE_CSHARP_PASS mode=$stage frames=" "$evidence/shop-close-host-tcp.log"; then parity_failures=1; fi
                 if ! grep -F "CSHARP_SHOP_CLOSE_SOURCE_PASS mode=$stage positive-wallet=" "$evidence/source.log"; then parity_failures=1; fi
               done
-              test "$parity_count" = 55
+              test "$parity_count" = 56
               ;;
             combat)
               parity ordinary3_combat actual_csharp_ordinary_three_loot_draws_weights_cards_and_books ordinary3-loot RUST_ORDINARY3_LOOT_SOURCE_PASS CSHARP_ORDINARY3_COMBAT_INPUT_SOURCE_PASS
