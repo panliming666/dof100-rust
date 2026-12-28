@@ -1,0 +1,60 @@
+name: PRD plain material source catalog
+on:
+  push:
+    branches: ['feat/prd-inventory-material-catalog']
+    paths:
+      - 'tools/csharp-plain-material-catalog/**'
+      - 'apps/native-host/resources/native-entry/plain-material-catalog.tsv.gz'
+      - '.github/workflows/rust-prd-plain-material-catalog.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: plain-material-catalog-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source-catalog:
+    if: ${{ github.repository == 'panliming666/dof100-rust' && toJSON(github.event.repository.private) == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify and generate pinned read-only material metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          target="$GITHUB_WORKSPACE/artifacts/plain-material-catalog"
+          mkdir -p "$target"
+          git rev-parse HEAD > "$target/rust-commit.txt"
+          git -C .csharp-reference rev-parse HEAD > "$target/source-commit.txt"
+          sha256sum "$source_root/account-cargo-policy.json.gz" "$source_root/CharStore.MaterialSortMerge.cs" "$source_root/CharStore.MaterialMoveMerge.cs" "$source_root/CharStore.SpiritStones.cs" "$source_root/CharStore.cs" > "$target/source-inputs.sha256"
+          dotnet run --project tools/csharp-plain-material-catalog/Oracle.csproj "-p:CSharpSourceRoot=$source_root" -- "$source_root/account-cargo-policy.json.gz" "$target/catalog.tsv" 2>&1 | tee "$target/source.log"
+          grep -q 'CSHARP_PLAIN_MATERIAL_CATALOG_PASS' "$target/source.log"
+          dotnet run --no-build --project tools/csharp-plain-material-catalog/Oracle.csproj "-p:CSharpSourceRoot=$source_root" -- "$source_root/account-cargo-policy.json.gz" "$target/catalog.repeat.tsv" > "$target/repeat.log"
+          cmp "$target/catalog.tsv" "$target/catalog.repeat.tsv"
+          sha256sum "$target/catalog.tsv" > "$target/catalog.sha256"
+          embedded=apps/native-host/resources/native-entry/plain-material-catalog.tsv.gz
+          if [[ -f "$embedded" ]]; then gzip -dc "$embedded" | cmp - "$target/catalog.tsv"; fi
+          # Compact deterministic public metadata transport in the build log.
+          # The artifact remains the authoritative source for the same bytes.
+          gzip -n -c "$target/catalog.tsv" | base64 -w0 | fold -w 4000 | awk '{printf "CATALOG_CHUNK_%05d:%s\n",NR,$0}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: plain-material-catalog-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/plain-material-catalog

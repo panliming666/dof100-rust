@@ -33,6 +33,10 @@ foreach(long item in new long[]{10002610,10002617}){
     if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||CharStore.SeparateCopies(item))
         throw new InvalidOperationException("Source finite bound material contract changed "+item);
 }
+foreach(var (item,start,cap) in new (long Item,int Start,long Capacity)[]{(2680313,121,1000),(3019,121,int.MaxValue),(3227,233,int.MaxValue)}){
+    if((long)capacity.Invoke(null,[item])! !=cap||CharStore.CategoryRange(item).Start!=start||!CharStore.IsPlainMoveMaterial(item)||!AccountCargoPolicy.Allows(item,false))
+        throw new InvalidOperationException("Pinned catalog representative changed "+item);
+}
 if((long)capacity.Invoke(null,[(long)prototype])! !=1||CharStore.SeparateCopies(prototype))
     throw new InvalidOperationException("Source prototype split contract changed");
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -48,13 +52,14 @@ var row=Physical(role.Id);var state=State(row);
 var inv=state["inventory"]!.AsArray();
 for(int i=inv.Count-1;i>=0;i--){
     int slot=inv[i]![0]!.GetValue<int>();
-    if(slot is 3 or 4 or >=65 and <=75 or >=121 and <=143 or 153 or 161 or 233 or 234)inv.RemoveAt(i);
+    if(slot is 3 or 4 or >=65 and <=75 or >=121 and <=143 or >=145 and <=147 or 153 or 161 or >=233 and <=236)inv.RemoveAt(i);
 }
 void Add(int slot,long item,long count)=>inv.Add(new JsonArray(slot,item,count));
 Add(121,3027,10);Add(122,3027,5);Add(123,3030,8);Add(124,3028,6);
 Add(125,3027,4);Add(126,3027,6);Add(127,3151,int.MaxValue-2);Add(128,3151,5);
 Add(130,3027,2);Add(131,3027,1);Add(134,3156,1);
 Add(137,10002610,995);Add(138,10002610,10);Add(139,10002617,15);Add(140,10002617,20);
+Add(142,2680313,995);Add(143,2680313,10);Add(145,3019,4);Add(146,3019,7);Add(235,3227,5);Add(236,3227,7);
 Add(65,6002,6);Add(66,6004,2);Add(233,3610,4);Add(234,3610,2);
 Add(68,prototype,2);Add(70,prototype,1);Add(71,prototype,1);Add(73,prototype,1);
 state["inventory_expansion_stage"]=1;
@@ -208,6 +213,14 @@ await Check("finite-material-explicit-over-cap",Move(138,10002610,137,10002610,1
 await Check("finite-material-empty-slot",Move(139,10002617,141,0),moved:0);
 await Check("finite-material-explicit-split",Move(140,10002617,141,10002617,10),moved:10);
 if(Count(140,10002617)!=10||Count(141,10002617)!=25)throw new InvalidOperationException("Source finite split conservation contract");
+await Check("catalog-finite-drag-cap",Move(143,2680313,142,2680313),moved:5);
+if(Count(142,2680313)!=1000||Count(143,2680313)!=5)throw new InvalidOperationException("Source catalog finite merge conservation");
+await Check("catalog-finite-explicit-over-cap",Move(143,2680313,142,2680313,1));
+await Check("catalog-unlimited-drag",Move(145,3019,146,3019),moved:4);
+await Check("catalog-unlimited-split",Move(146,3019,147,0,3),moved:3);
+if(Count(145,3019)!=0||Count(146,3019)!=8||Count(147,3019)!=3)throw new InvalidOperationException("Source catalog material split conservation");
+await Check("catalog-expert-tab-drag",Move(235,3227,236,3227),moved:5);
+if(Count(235,3227)!=0||Count(236,3227)!=12)throw new InvalidOperationException("Source catalog expert material conservation");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");
