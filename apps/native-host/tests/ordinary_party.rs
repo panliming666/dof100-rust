@@ -181,6 +181,51 @@ fn realtime(client: &mut Client, request: &[u8], expected: &Value, store: &Nativ
     assert_eq!(store.world_revision().unwrap(), before);
     assert!(store.world_globals().unwrap() == globals);
 }
+fn player_menu(
+    client: &mut Client,
+    target: u16,
+    expected: &Value,
+    refresh: &Value,
+    store: &NativeMysqlStore,
+) {
+    let _ = client.probe();
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let mut request = request(target);
+    request[2] = 15;
+    let frames = client.exchange(10, &request);
+    ack(&frames, 10, &[1]);
+    let menu = frames
+        .iter()
+        .position(|f| f[0] == 0 && op(f) == 7)
+        .expect("ordinary player menu");
+    assert_eq!(&frames[menu][16..], decode(expected));
+    let update = frames.iter().position(|f| f[0] == 0 && op(f) == 9);
+    if refresh.is_null() {
+        assert!(update.is_none());
+    } else {
+        let update = update.expect("same-party local refresh");
+        assert!(update < menu);
+        assert_eq!(&frames[update][16..], decode(refresh));
+    }
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
+}
+fn rejected_menu(client: &mut Client, request: &[u8], store: &NativeMysqlStore) {
+    let _ = client.probe();
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let frames = client.exchange(10, request);
+    ack(&frames, 10, &[0, 18, 0, 15]);
+    assert!(!frames.iter().any(|f| f[0] == 0 && matches!(op(f), 7 | 9)));
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
+}
+fn menu_request(target: u16) -> Vec<u8> {
+    let mut body = request(target);
+    body[2] = 15;
+    body
+}
 #[test]
 #[ignore = "pinned C# ordinary party views and isolated native TCP/MySQL; GitHub Actions only"]
 fn source_views_and_authorized_local_party_lifecycle() {
@@ -254,11 +299,25 @@ fn source_views_and_authorized_local_party_lifecycle() {
         .collect::<Vec<_>>();
     let (mut a, _) = open(&auth, address, "party_player0", "aabbccddee10", now);
     let (mut b, _) = open(&auth, address, "party_player1", "aabbccddee11", now);
+    rejected_menu(&mut b, &menu_request(ids[2]), &store);
     let (mut c, _) = open(&auth, address, "party_player2", "aabbccddee12", now);
     let (mut d, _) = open(&auth, address, "party_player3", "aabbccddee13", now);
     let (mut e, _) = open(&auth, address, "party_player4", "aabbccddee14", now);
     view(&mut a, &source["Solo"]);
     let locations = &source["Realtime"];
+    let menus = &source["Menus"];
+    let refresh = &source["MenuRefresh"];
+    assert_eq!(menus.as_object().unwrap().len(), 6);
+    player_menu(
+        &mut a,
+        ids[4],
+        &menus["SoloTarget"],
+        &refresh["SoloTarget"],
+        &store,
+    );
+    let mut invalid = menu_request(ids[4]);
+    invalid[3] = 1;
+    rejected_menu(&mut a, &invalid, &store);
     assert_eq!(locations.as_object().unwrap().len(), 12);
     realtime(&mut a, &[], &locations["Solo"], &store);
     ack(&e.exchange(11, &decision(ids[0], 0)), 11, &[0, 21, 0, 0]);
@@ -290,6 +349,14 @@ fn source_views_and_authorized_local_party_lifecycle() {
     update(&mut a, &source["Pair"]);
     view(&mut b, &source["Pair"]);
     realtime(&mut a, &[], &locations["Pair"], &store);
+    player_menu(
+        &mut a,
+        ids[1],
+        &menus["PairTarget"],
+        &refresh["PairTarget"],
+        &store,
+    );
+    assert!(!b.probe().iter().any(|f| f[0] == 0 && op(f) == 7));
     let mut movement = [194, 1, 74, 1, 2, 0, 0];
     movement[..2].copy_from_slice(&625u16.to_le_bytes());
     movement[2..4].copy_from_slice(&200u16.to_le_bytes());
@@ -309,8 +376,22 @@ fn source_views_and_authorized_local_party_lifecycle() {
     update(&mut a, &source["Full"]);
     view(&mut d, &source["Full"]);
     realtime(&mut a, &[], &locations["Full"], &store);
+    player_menu(
+        &mut e,
+        ids[0],
+        &menus["PublicOther"],
+        &refresh["PublicOther"],
+        &store,
+    );
     ack(&e.exchange(12, &create), 12, &[1]);
     realtime(&mut e, &[], &locations["Other"], &store);
+    player_menu(
+        &mut e,
+        ids[0],
+        &menus["OtherParty"],
+        &refresh["OtherParty"],
+        &store,
+    );
     realtime(&mut a, &[1, 2, 3], &locations["FullAgainstOther"], &store);
     assert!(!e.probe().iter().any(|f| f[0] == 0 && op(f) == 153));
     ack(&e.exchange(13, &[0; 4]), 13, &[1]);
@@ -350,6 +431,13 @@ fn source_views_and_authorized_local_party_lifecycle() {
     realtime(&mut b, &[], &locations["Last"], &store);
     let (mut c, _) = open(&auth, address, "party_player2", "aabbccddee22", now);
     realtime(&mut c, &[], &locations["Retired"], &store);
+    player_menu(
+        &mut b,
+        ids[2],
+        &menus["Reentered"],
+        &refresh["Reentered"],
+        &store,
+    );
     let left = b.exchange(13, &[0; 4]);
     ack(&left, 13, &[1]);
     assert_eq!(
@@ -367,6 +455,14 @@ fn source_views_and_authorized_local_party_lifecycle() {
     let _ = a.exchange(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
     let _ = a.exchange(35, &[194, 1, 74, 1, 2, 0, 0]);
     let _ = a.exchange(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
+    player_menu(
+        &mut a,
+        ids[4],
+        &menus["CrossTownTarget"],
+        &refresh["CrossTownTarget"],
+        &store,
+    );
+    rejected_menu(&mut b, &menu_request(ids[0]), &store);
     let fatigue = || {
         store.characters("party_player0").unwrap()[0]
             .state()
@@ -388,12 +484,14 @@ fn source_views_and_authorized_local_party_lifecycle() {
     );
     assert_eq!(fatigue(), before - 1);
     ack(&a.exchange(37, &[]), 37, &[1]);
+    rejected_menu(&mut a, &menu_request(ids[4]), &store);
     assert!(
         !a.exchange(166, &[])
             .iter()
             .any(|f| f[0] == 0 && op(f) == 153)
     );
     let _ = e.exchange(7, &[]);
+    rejected_menu(&mut e, &menu_request(ids[0]), &store);
     assert!(
         !e.exchange(166, &[])
             .iter()
@@ -402,6 +500,6 @@ fn source_views_and_authorized_local_party_lifecycle() {
     let _ = e.select_town(0);
     view(&mut e, &source["Solo"]);
     println!(
-        "ORDINARY_PARTY_NATIVE_PASS source_views=12 lifecycle=true capacity=true disconnect=true entry_guard=true realtime=12"
+        "ORDINARY_PARTY_NATIVE_PASS source_views=12 lifecycle=true capacity=true disconnect=true entry_guard=true realtime=12 menus=6"
     );
 }
