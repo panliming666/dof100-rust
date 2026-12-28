@@ -8315,6 +8315,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                1761 => {
+                    guild_application_delivery::hall_readonly(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 1774 => {
                     guild_application_delivery::circle(
                         &mut writer,

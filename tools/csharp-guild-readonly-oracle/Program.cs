@@ -26,7 +26,7 @@ var store=new CharStore(cfg,log,root);
 const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var players=new Dictionary<string,CharRow>();
-foreach(var (account,name) in new[]{("view_owner","ViewOwner"),("view_member","ViewMember"),("view_other","ViewOther"),("view_guest","ViewGuest")})
+foreach(var (account,name) in new[]{("view_owner","ViewOwner"),("view_member","ViewMember"),("view_other","ViewOther"),("view_guest","ViewGuest"),("view_safe","ViewSafe")})
 {
     if(!store.CreateAccount(account,gamePassword))throw new InvalidDataException("Source account creation rejected");
     var row=store.CreateCharacter(account,name,0,0,0)??throw new InvalidDataException("Source role creation rejected");
@@ -52,13 +52,29 @@ Physical Capture()
 
 var now=DateTimeOffset.UtcNow;long unix=now.ToUnixTimeSeconds();int day=GuildCN.Period(now).Day;
 CharRow Row(string account)=>store.FindCharacter(players[account].Id)!;
-foreach(var (account,name) in new[]{("view_owner","青云View1"),("view_other","苍月View2")}){
+foreach(var (account,name) in new[]{("view_owner","青云View1"),("view_other","苍月View2"),("view_safe","青云View3")}){
     if(!store.GuildDo(Row(account),GuildAction.Create,now,name).Ok||!store.GuildDo(Row(account),GuildAction.Login,now).Ok)
         throw new InvalidDataException("Source guild setup rejected");
 }
 if(!store.JoinGuildInvitation(Row("view_owner"),Row("view_member"),1,now).Ok||
     !store.GuildDo(Row("view_member"),GuildAction.Login,now).Ok)
     throw new InvalidDataException("Source member setup rejected");
+// This non-default hall contract is existing legitimate source state:
+// the isolated owner's already held test gold is actually debited by the
+// normal source donation, then the source contract actually charges funds.
+// Rust only reads the resulting stored state: no donation or contract route.
+var safeBefore=Row("view_safe");int donationAmount=60000;
+var donation=store.GuildDo(safeBefore,GuildAction.Donate,now,value:donationAmount);
+if(!donation.Ok||CharStore.GetGold(Row("view_safe"))!=CharStore.GetGold(safeBefore)-donationAmount)
+    throw new InvalidDataException("Source existing donation precondition rejected");
+var donated=store.GuildFor(Row("view_safe"),now)!.Group;
+if(donated.Funds!=donationAmount)throw new InvalidDataException("Source funds not conserved");
+var beforeContract=Row("view_safe");
+var contracted=store.GuildFacilityAction(beforeContract,"fixture-existing-hall-contract","fixture",400001064,2,0);
+var contractView=store.GuildFor(Row("view_safe"),now)!;
+var contractEnds=GuildExtensionRules.Facility(contractView.Group,400001064).Contract;
+if(!contracted.Ok||contractView.Group.Funds!=donated.Funds-3000||Row("view_safe")!=beforeContract||contractEnds<=unix)
+    throw new InvalidDataException("Source existing contract precondition rejected");
 // Install only pre-existing synthetic read-only ledger rows in the dedicated fixture.
 // Do not invoke GuildEnvelopeAction, issue items, claim, debit, credit, or change balances.
 var beforeSeed=Capture();
@@ -88,6 +104,15 @@ Extension(2)["Circles"]=JsonSerializer.SerializeToNode(new Dictionary<uint,Guild
     [99]=new(99,"OtherGroup","他会小组",circleCode,Row("view_other").Id,[Row("view_other").Id])
 });
 Extension(2)["NextCircle"]=100;
+// Negative-only pending craft records, using known source structures and
+// explicitly not invoking crafting, completion, reward planning or delivery.
+// Group1's due personal craft belongs to its owner; group2 has a global due
+// craft. They must never be acknowledged as a completed hall read.
+var personal=GuildBenefits.All[2001];var common=GuildBenefits.All[1004];
+if(!personal.Craft||personal.Common||!common.Craft||!common.Common)
+    throw new InvalidDataException("Unexpected source negative craft fixture");
+Extension(1)["Benefits"]=JsonSerializer.SerializeToNode(new[]{new GuildBenefit(personal.Id,Row("view_owner").Id,unix-1,personal.Value,true)});
+Extension(2)["Benefits"]=JsonSerializer.SerializeToNode(new[]{new GuildBenefit(common.Id,0,unix-1,common.Value,true)});
 guilds["EnvelopeAccounts"]=JsonSerializer.SerializeToNode(new Dictionary<string,GuildAccountDay>{
     ["view_owner"]=new(day,1234,1),["view_member"]=new(day,5678,4),["view_other"]=new(day-1,111,5)
 });
@@ -108,9 +133,33 @@ object Panel(string account){
     };
 }
 var panels=new Dictionary<string,object>{{"view_owner",Panel("view_owner")},{"view_member",Panel("view_member")},{"view_other",Panel("view_other")}};
+// Pure source hall projection on the safe branch only. The actual source
+// dispatch would complete due crafts; those negative cases are deliberately
+// not executed and are marked forbidden for the Rust read-only route.
+object Hall(string account,long at){
+    var row=Row(account);var view=store.GuildFor(row,DateTimeOffset.FromUnixTimeSeconds(at));
+    if(view==null||view.Group.Extension.Benefits.Any(b=>b.Craft&&b.Ends<=at&&(b.Character==0||b.Character==row.Id)))
+        return new{Ready=false};
+    var trainer=view.Group.Extension.Trainer.GetValueOrDefault(row.Id,new byte[16]);
+    if(GuildExtensionRules.Facility(view.Group,400001064).Contract<=at)
+        trainer=trainer.Select(b=>b==3?(byte)2:b).ToArray();
+    return new{Ready=true,Packets=new[]{
+        new{Opcode=(ushort)283,Body=GuildExtensionPackets.Actor(view)},
+        new{Opcode=(ushort)1819,Body=GuildExtensionPackets.Facilities(view.Group)},
+        new{Opcode=(ushort)1821,Body=GuildExtensionPackets.Benefits(view.Group,view.Character,at)},
+        new{Opcode=(ushort)1822,Body=trainer},
+        new{Opcode=(ushort)1912,Body=GuildExtensionPackets.Circles(view,99)},
+        new{Opcode=(ushort)1914,Body=GuildExtensionPackets.CircleMembers(view,99)}
+    }};
+}
+var halls=new Dictionary<string,object>();
+foreach(string account in new[]{"view_owner","view_member","view_other","view_guest","view_safe"})
+    halls[account]=Hall(account,unix);
+var expiredAt=contractEnds+1;
+var expiredHall=Hall("view_safe",expiredAt);
 var after=Capture();
 if(initial.Revision!=after.Revision||initial.Globals!=after.Globals||!initial.Accounts.SequenceEqual(after.Accounts)||!initial.Characters.SequenceEqual(after.Characters))
     throw new InvalidDataException("Source query modified persistence");
-File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=unix,Panels=panels},new JsonSerializerOptions{WriteIndented=true}));
-Console.WriteLine("GUILD_READONLY_SOURCE_PASS panels=3 capped=500 read-only=true");
+File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=unix,Panels=panels,Halls=halls,ExpiredAt=expiredAt,ExpiredHall=expiredHall},new JsonSerializerOptions{WriteIndented=true}));
+Console.WriteLine("GUILD_READONLY_SOURCE_PASS panels=3 capped=500 read-only=true hall_views=6");
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters);

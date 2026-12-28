@@ -1131,6 +1131,42 @@ pub(super) fn account_join_chat(
     publish(writer, &feedback(&message, true).map_err(db)?)
 }
 
+pub(super) fn hall_readonly(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let fail = |writer: &mut SharedWriter| send(writer, 1, 1761, &[0, 34, 0]);
+    if body.iter().any(|&byte| byte != 0) {
+        return fail(writer);
+    }
+    let Some(binding) = membership_town_binding(session, services)? else {
+        return fail(writer);
+    };
+    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
+        return fail(writer);
+    };
+    let now = (now / 1000) as i64;
+    let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else {
+        return fail(writer);
+    };
+    // The source requires craft delivery when eligible work is already due.
+    // Until that separate transaction exists, do not acknowledge or mutate it.
+    if !app::hall_readonly_allowed(&view, now).unwrap_or(false) {
+        return fail(writer);
+    }
+    let all = peers(services)?;
+    let runtime = online_runtime(&all, session.guild_circles.clone());
+    let packets =
+        crate::guild_packets::hall_readonly_show(&row, &view, now, &runtime).map_err(db)?;
+    send(writer, 1, 1761, &[1])?;
+    publish(writer, &packets)?;
+    session.guild_circles = view.group["Extension"]["Circles"].clone();
+    Ok(())
+}
+
 pub(super) fn readonly_chat(
     writer: &mut SharedWriter,
     session: &mut Session,
