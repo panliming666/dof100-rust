@@ -253,10 +253,16 @@ fn packet(opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn plan_change(row: &CharacterRecord, serial: u32) -> Result<Option<PetChange>, StoreError> {
+// For worn slots, only the snapshot-validated current owner path below may
+// supply the observed count. All other ordinary growth guards stay in place.
+fn plan_change(
+    row: &CharacterRecord,
+    serial: u32,
+    verified_worn: usize,
+) -> Result<Option<PetChange>, StoreError> {
     let mut state = row.state()?;
     // No opaque slot-scoped pet maps, no automatic evolution/quest form, no
-    // experience artifact (including an unknown worn artifact).
+    // experience artifact with an unverified rule, ownership or effect.
     if state.as_object().ok_or_else(invalid)?.keys().any(|k| {
         k.to_ascii_lowercase().starts_with("pet")
             && !matches!(
@@ -272,6 +278,11 @@ fn plan_change(row: &CharacterRecord, serial: u32) -> Result<Option<PetChange>, 
     };
     if raw.len() != typed.len()
         || raw.len() > 277
+        || typed
+            .iter()
+            .filter(|p| matches!(p.slot, 1027..=1029))
+            .count()
+            != verified_worn
         || typed.iter().map(|p| p.slot).collect::<BTreeSet<_>>().len() != typed.len()
         || typed
             .iter()
@@ -293,7 +304,7 @@ fn plan_change(row: &CharacterRecord, serial: u32) -> Result<Option<PetChange>, 
         };
         if p.serial == 0
             || p.item == 0
-            || !((0..=271).contains(&p.slot) || matches!(p.slot, 1000 | 1001))
+            || !((0..=271).contains(&p.slot) || matches!(p.slot, 1000 | 1001 | 1027..=1029))
             || map.keys().any(|k| {
                 !matches!(
                     k.as_str(),
@@ -379,6 +390,36 @@ fn plan_change(row: &CharacterRecord, serial: u32) -> Result<Option<PetChange>, 
         new,
     }))
 }
+// Ordinary settlement calls this only after checking current ownership and
+// the existing natural paid-clear guards. The physical row must be the exact
+// current snapshot row, with the same projected pet inventory as the runtime.
+fn plan_current_owned_change(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    physical: &CharacterRecord,
+    serial: u32,
+) -> Result<Option<PetChange>, StoreError> {
+    let state = row.state()?;
+    if state.get("pet_inventory") != physical.state()?.get("pet_inventory") {
+        return Err(invalid());
+    }
+    let worn = crate::pet_inventory::read_pets(row)?
+        .iter()
+        .filter(|p| matches!(p.slot, 1027..=1029))
+        .count();
+    if worn != 0 {
+        let observed = crate::pet_artifact_moves::observe_existing_ordinary_artifact_fame(
+            snapshot,
+            physical,
+            Some(true),
+        )?
+        .ok_or_else(invalid)?;
+        if observed.worn_count != worn || observed.experience_rate != 0 {
+            return Err(invalid());
+        }
+    }
+    plan_change(row, serial, worn)
+}
 pub(crate) fn prepare(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -411,7 +452,7 @@ pub(crate) fn prepare(
     if crate::selection_switch::source_selected_physical(snapshot, row)? != *physical {
         return Err(invalid());
     }
-    let changed = plan_change(row, r.entry_pet_serial)?;
+    let changed = plan_current_owned_change(snapshot, row, physical, r.entry_pet_serial)?;
     Ok(Some(Pending {
         owner: row.account_id.clone(),
         role: row.id,
@@ -561,15 +602,67 @@ mod tests {
     #[test]
     fn no_direct_serial_substitution_or_artifact_growth() {
         let r=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":63008,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
-        assert!(plan_change(&r, 102).is_err());
+        assert!(plan_change(&r, 102, 0).is_err());
         let mut worn = r.clone();
         let mut state = r.state().unwrap();
         state["pet_inventory"].as_array_mut().unwrap().push(json!({"Slot":1027,"Item":1234,"Serial":1,"Name":"","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}));
         worn.state_json = state.to_string();
-        assert!(plan_change(&worn, 101).is_err());
-        let p = plan_change(&r, 101).unwrap().unwrap();
+        assert!(plan_change(&worn, 101, 0).is_err());
+        let p = plan_change(&r, 101, 0).unwrap().unwrap();
         assert_eq!(p.row.state().unwrap()["pet_inventory"][0]["Exp"], 1);
         assert_eq!(r.state().unwrap()["pet_inventory"][0]["Exp"], 0);
+    }
+    #[test]
+    fn known_zero_rate_worn_records_keep_original_growth_and_assets() {
+        // Pure persisted-state inputs only: no item acquisition, no dungeon
+        // event or fabricated fatigue payment. The ordinary live entry and
+        // settlement guards remain exclusively in prepare.
+        let mut row=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":63008,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
+        let bare = plan_change(&row, 101, 0).unwrap().unwrap();
+        let mut state = row.state().unwrap();
+        for (i, item) in [2747155u32, 2747170, 2747185].into_iter().enumerate() {
+            state["pet_inventory"].as_array_mut().unwrap().push(json!({"Slot":1027+i,"Item":item,"Serial":1,"Name":"","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}));
+        }
+        row.state_json = state.to_string();
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({}),
+            account: crate::store::AccountRecord {
+                id: row.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![row.clone()],
+        };
+        let change = plan_current_owned_change(&snapshot, &row, &row, 101)
+            .unwrap()
+            .unwrap();
+        let mut expected = state.clone();
+        expected["pet_inventory"][0] = bare.row.state().unwrap()["pet_inventory"][0].clone();
+        assert_eq!(change.row.state().unwrap(), expected);
+        assert_eq!(row.state().unwrap(), state);
+        assert_eq!(snapshot.characters, vec![row.clone()]);
+        assert!(plan_current_owned_change(&snapshot, &row, &row, 102).is_err());
+        let mut foreign = snapshot.clone();
+        foreign.account.id = "other".into();
+        assert!(plan_current_owned_change(&foreign, &row, &row, 101).is_err());
+        for (idx, replacement) in [(1, 999999), (2, 2747155), (3, 2747187), (1, 63501)] {
+            let mut invalid = row.clone();
+            let mut invalid_state = state.clone();
+            invalid_state["pet_inventory"][idx]["Item"] = json!(replacement);
+            invalid.state_json = invalid_state.to_string();
+            let mut own = snapshot.clone();
+            own.characters[0] = invalid.clone();
+            assert!(plan_current_owned_change(&own, &invalid, &invalid, 101).is_err());
+        }
+        let mut locked = row.clone();
+        let mut locked_state = state.clone();
+        locked_state["pet_locks"] = json!({"1027":true});
+        locked.state_json = locked_state.to_string();
+        let mut own = snapshot.clone();
+        own.characters[0] = locked.clone();
+        assert!(plan_current_owned_change(&own, &locked, &locked, 101).is_err());
     }
     #[test]
     fn additional_ordinary_old_forms_keep_same_growth_and_rejections() {
@@ -585,8 +678,8 @@ mod tests {
             .chain(LEGACY_FINAL_BATCH.into_iter().map(|v| v[0]))
         {
             let row=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":item,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
-            let first = plan_change(&row, 101).unwrap().unwrap().row;
-            let second = plan_change(&first, 101).unwrap().unwrap().row;
+            let first = plan_change(&row, 101, 0).unwrap().unwrap().row;
+            let second = plan_change(&first, 101, 0).unwrap().unwrap().row;
             let original = row.state().unwrap()["pet_inventory"][0].clone();
             let mut expected = original.clone();
             expected["Exp"] = json!(2);
@@ -597,9 +690,9 @@ mod tests {
                 state["pet_inventory"][0]["Item"] = json!(unknown);
                 let mut modified = row.clone();
                 modified.state_json = state.to_string();
-                assert!(plan_change(&modified, 101).is_err());
+                assert!(plan_change(&modified, 101, 0).is_err());
             }
-            assert!(plan_change(&row, 102).is_err());
+            assert!(plan_change(&row, 102, 0).is_err());
         }
     }
 }

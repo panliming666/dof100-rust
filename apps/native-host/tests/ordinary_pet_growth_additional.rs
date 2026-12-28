@@ -171,6 +171,14 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         .unwrap()
         .parse::<u64>()
         .unwrap();
+    let artifact_mode = std::env::var("ORDINARY_PET_GROWTH_ZERO_ARTIFACT").ok();
+    let zero_artifact = artifact_mode.as_deref() == Some("2747170");
+    assert!(artifact_mode.is_none() || (zero_artifact && adult == 63040));
+    if zero_artifact {
+        assert_eq!(source["ZeroArtifact"], 2747170);
+    } else {
+        assert!(source.get("ZeroArtifact").is_none());
+    }
     const EXACT_ADDITIONAL_FORMS: [(u64, u64); 107] = [
         (63040, 63039),
         (63042, 63041),
@@ -365,6 +373,26 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             .unwrap()
             .clone()
     };
+    let artifact = |db: &mut Conn| -> Value {
+        let row = read_row(db, id);
+        let state = row.state().unwrap();
+        let mut found = state["pet_inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["Serial"].as_u64() == Some(713));
+        let original = found.next().unwrap().clone();
+        assert!(found.next().is_none());
+        assert_eq!(original["Item"], 2747170);
+        original
+    };
+    let initial_artifact = if zero_artifact {
+        let original = artifact(&mut db);
+        assert_eq!(original["Slot"], 162);
+        Some(original)
+    } else {
+        None
+    };
     db.query_drop("CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM")
         .unwrap();
     let clock = Arc::new(RealClock(
@@ -395,11 +423,19 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
     let mut killed = 0;
     let mut growth = 0;
     let mut fault_attempts = 0;
+    let mut worn = 0;
     for step in source["Steps"].as_array().unwrap() {
         let name = step["Name"].as_str().unwrap();
         eprintln!("ordinary additional pet growth stage: {name}");
         let op = step["Opcode"].as_u64().unwrap() as u16;
         assert_eq!(pet(&mut db), step["Before"], "{name}: original pet before");
+        if zero_artifact {
+            assert_eq!(
+                artifact(&mut db),
+                step["ArtifactBefore"],
+                "{name}: original artifact before"
+            );
+        }
         if name == "settle-1" {
             db.query_drop(format!("CREATE TRIGGER ordinary_pet_growth_write_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') <> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') THEN INSERT INTO ordinary_pet_growth_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pet growth save failure'; END IF; END")).unwrap();
         }
@@ -423,6 +459,31 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             step["After"],
             "{name}: actual native pet instance and all original fields"
         );
+        if zero_artifact {
+            let original = artifact(&mut db);
+            assert_eq!(
+                original, step["ArtifactAfter"],
+                "{name}: original artifact after"
+            );
+            let mut expected = initial_artifact.as_ref().unwrap().clone();
+            if name == "existing-zero-artifact-wear" {
+                assert_eq!(
+                    require(&frames, 1, op)[0],
+                    1,
+                    "original ordinary artifact wear"
+                );
+                assert_eq!(worn, 0);
+                worn += 1;
+                assert_eq!(pet(&mut db)["Slot"], 1000);
+                let stored = read_row(&mut db, id);
+                let snapshot = stored.state().unwrap();
+                assert_eq!(snapshot["pet_inventory"][0]["Serial"], serial);
+            }
+            if worn == 1 {
+                expected["Slot"] = 1027.into();
+            }
+            assert_eq!(original, expected, "{name}: all artifact fields preserved");
+        }
         if name == "existing-egg-hatch" || name == "existing-pet-wear" {
             assert_eq!(
                 require(&frames, 1, op)[0],
@@ -494,6 +555,15 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         }
     }
     assert_eq!((paid, killed, growth, fault_attempts), (3, 96, 2, 1));
+    assert_eq!(worn, usize::from(zero_artifact));
+    if zero_artifact {
+        let mut expected = initial_artifact.unwrap();
+        expected["Slot"] = 1027.into();
+        assert_eq!(artifact(&mut db), expected);
+        println!(
+            "NATIVE_ORDINARY_ZERO_ARTIFACT_TCP_PASS worn=1 rate=0 paid=3 kills=96 pet-exp=2 rollback=1"
+        );
+    }
     let final_pet = pet(&mut db);
     assert_eq!(
         (

@@ -86,6 +86,18 @@ internal static class NativeOrdinaryPetGrowthOracle
            (!uint.TryParse(requested,out adultItem)||!AllowedForms.Any(v=>v.Adult==adultItem)))
             throw new InvalidOperationException("Exact original ordinary form required");
         uint eggItem=AllowedForms.Single(v=>v.Adult==adultItem).Egg;
+        var artifactMode=Environment.GetEnvironmentVariable("ORDINARY_PET_GROWTH_ZERO_ARTIFACT");
+        bool zeroArtifact=artifactMode=="2747170";
+        if(artifactMode!=null&&(!zeroArtifact||adultItem!=63040||eggItem!=63039))
+            throw new InvalidOperationException("Exact separately verified ordinary pet and artifact pair required");
+        const uint artifactTemplate=2747170,artifactSerial=713;
+        var artifactBeforeWear=new PetItem(162,artifactTemplate,artifactSerial);
+        var artifactAfterWear=artifactBeforeWear with{Slot=1027};
+        if(zeroArtifact&&(!PetArtifacts.Items.TryGetValue(artifactTemplate,out var originalRule)||
+           originalRule.Group!=PetArtifacts.Color.Blue||originalRule.OwnerLevel!=10||originalRule.PetLevel!=0||
+           originalRule.Fame!=21||originalRule.ExperienceRate!=0||originalRule.First!=0||originalRule.Second!=0||
+           FestivalSupplies.EventOf(artifactTemplate)!=0||CharStore.VoucherDays(artifactTemplate)!=0))
+            throw new InvalidOperationException("Original zero-rate ordinary artifact rule required");
         phase="environment";
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
@@ -112,7 +124,11 @@ internal static class NativeOrdinaryPetGrowthOracle
         state["gold"]=10000;
         const uint serial=7101;
         // An already-owned ordinary egg in the isolated role; no EXP seeded.
-        state["pet_inventory"]=JsonSerializer.SerializeToNode(new[]{PetProgress.New(0,eggItem,serial)});
+        var existingEgg=PetProgress.New(0,eggItem,serial);
+        // Exact already-verified low artifact fixture from #211; no claim of
+        // natural acquisition. Never seed the worn slot or any pet experience.
+        state["pet_inventory"]=JsonSerializer.SerializeToNode(zeroArtifact?
+            new[]{existingEgg,artifactBeforeWear}:new[]{existingEgg});
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         role=(CharRow)commit.Invoke(store,[store.FindCharacter(role.Id)!,state.ToJsonString()])!;
         if(role==null)throw new InvalidOperationException("Source existing egg fixture rejected");
@@ -130,6 +146,8 @@ internal static class NativeOrdinaryPetGrowthOracle
         };
         CharRow Physical()=>JsonSerializer.Deserialize<CharRow>(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={role.Id}"))!;
         PetItem Owned()=>PetInventory.Read(Physical()).Single(p=>p.Serial==serial);
+        PetItem? Artifact()=>zeroArtifact?PetInventory.Read(Physical()).Single(p=>p.Serial==artifactSerial):null;
+        if(zeroArtifact&&Artifact()!=artifactBeforeWear)throw new InvalidOperationException("Exact isolated preheld artifact");
         var initial=Snapshot();
         var game=new GameServer(cfg,store,log,new AuthPending());
         using var stream=new MemoryStream();
@@ -138,15 +156,22 @@ internal static class NativeOrdinaryPetGrowthOracle
         var steps=new List<object>();
         async Task<byte[][]> Step(string name,ushort op,byte[] body){
             phase=name+"-before";
-            var before=Owned();int fatigue=CharStore.GetFatigue(Physical());
+            var before=Owned();var artBefore=Artifact();int fatigue=CharStore.GetFatigue(Physical());
             stream.SetLength(0);stream.Position=0;
             phase=name+"-dispatch";
             await(Task)dispatch.Invoke(game,[stream,session,"ordinary-pet-growth-source",op,body])!;
             using var capture=new MemoryStream(stream.ToArray(),writable:false);
             var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));
             phase=name+"-verify";
-            var after=Owned();int remaining=CharStore.GetFatigue(Physical());
-            steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining});
+            var after=Owned();var artAfter=Artifact();int remaining=CharStore.GetFatigue(Physical());
+            if(zeroArtifact){
+                if(name=="existing-zero-artifact-wear"){
+                    if(artBefore!=artifactBeforeWear||artAfter!=artifactAfterWear||before!=after)
+                        throw new InvalidOperationException("Original artifact wear did not conserve instances");
+                }else if(artBefore!=artAfter)
+                    throw new InvalidOperationException("Unrelated ordinary step changed original artifact");
+                steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining,ArtifactBefore=artBefore,ArtifactAfter=artAfter});
+            }else steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining});
             return frames.ToArray();
         }
         byte[] Select()=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==role.Id)));
@@ -165,6 +190,21 @@ internal static class NativeOrdinaryPetGrowthOracle
         await Step("gate",35,[194,1,74,1,2,0,0]);
         await Step("street-2",36,[38,0,0,0,2,44,1,250,0,5]);
         if(session.Phase!="Town"||session.Town!=38||session.Area!=2)throw new InvalidOperationException("Source ordinary entry location not reached");
+        if(zeroArtifact){
+            var current=Physical();
+            if(current.AccountId!=owner||current.Id!=role.Id||Owned() is not{Slot:1000,Level:1,Exp:0,Serial:serial}||
+               PetProgress.Definition(Owned().Item) is not{Egg:false,Start:1,Max:>0,Kind:not(178 or 377)}||
+               !PetArtifacts.Items[artifactTemplate].Allows(current,Owned())||Artifact()!=artifactBeforeWear)
+                throw new InvalidOperationException("Existing current owned adult and source artifact eligibility");
+            // Same explicit Blue ordinary artifact movement as #211, via real dispatcher.
+            await Step("existing-zero-artifact-wear",19,Move(7,162,artifactTemplate,3,27));
+            current=Physical();
+            var originalActive=PetArtifacts.Active(current,PetInventory.Read(current)).ToArray();
+            if(originalActive.Length!=1||originalActive[0]!=PetArtifacts.Items[artifactTemplate]||
+               originalActive.Sum(v=>v.ExperienceRate)!=0||Artifact()!=artifactAfterWear||
+               PetInventory.Read(current)[0].Serial!=serial)
+                throw new InvalidOperationException("Actual zero-rate artifact not active or main pet save guard changed");
+        }
         const string fault="ordinary_pet_growth_write_fault";
         Sql("CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM");
         int killed=0,paid=0;
@@ -221,7 +261,12 @@ internal static class NativeOrdinaryPetGrowthOracle
             Sql("DROP TABLE IF EXISTS ordinary_pet_growth_attempts");
         }
         using var final=JsonDocument.Parse(JsonSerializer.Serialize(Snapshot()));
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=final.RootElement,Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem}));
+        if(zeroArtifact){
+            if(Artifact()!=artifactAfterWear||PetArtifacts.Active(Physical(),PetInventory.Read(Physical())).Sum(v=>v.ExperienceRate)!=0)
+                throw new InvalidOperationException("Original zero-rate artifact and fields not retained on reselect");
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=final.RootElement,Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,ZeroArtifact=artifactTemplate}));
+            Console.WriteLine("CSHARP_ORDINARY_ZERO_ARTIFACT_PASS worn=1 rate=0 paid=3 kills=96 pet-exp=2 rollback=1");
+        }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=final.RootElement,Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem}));
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_PASS paid={paid} kills={killed} pet-exp=2 pet-level=2 rollback=1");
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult={adultItem} egg={eggItem}");
         }catch(Exception error){
