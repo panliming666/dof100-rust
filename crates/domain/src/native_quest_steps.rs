@@ -512,3 +512,107 @@ pub fn plan_map_step(
         })
         .map(|step| step.child)
 }
+
+/// Detached, narrow progress-list candidate after a trusted ordinary 3054
+/// map step. These are the expected and proposed raw lists, not a stored
+/// character, completion receipt or permission to submit a map event.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MapStep3054Projection {
+    pub expected_active: Vec<u16>,
+    pub expected_completed: Vec<u16>,
+    pub next_active: Vec<u16>,
+    pub next_completed: Vec<u16>,
+}
+
+/// The existing current-entry proof must first identify exactly the native
+/// 3054 map step. The physical caller would still have to check the current
+/// owner, character eligibility, complete snapshot and atomic revision, then
+/// publish only a successful actual save. This function is not wired to the
+/// native host; it performs no persistence, grants no rewards and cannot
+/// create the validated map event.
+pub fn plan_3054_projection(
+    snapshot: MapStepSnapshot,
+    proof: VerifiedMapStepClear,
+    active: &[u16],
+    completed: &[u16],
+) -> Option<MapStep3054Projection> {
+    if plan_map_step(snapshot, proof, active, completed) != Some(3054) {
+        return None;
+    }
+    project_3054_lists(active, completed)
+}
+
+fn project_3054_lists(active: &[u16], completed: &[u16]) -> Option<MapStep3054Projection> {
+    // The ordinary natural chain is already past the two village hand-ins.
+    // Only a current actual child after 3157 is in this narrow projection;
+    // legacy missing-child repairs remain outside this operation.
+    if ![3145, 4873, 3157].iter().all(|id| completed.contains(id))
+        || !active.contains(&3054)
+        || child_eligibility(3054, active, completed) != ChildEligibility::Eligible
+        || active
+            .iter()
+            .enumerate()
+            .any(|(i, id)| active[..i].contains(id))
+        || completed
+            .iter()
+            .enumerate()
+            .any(|(i, id)| completed[..i].contains(id))
+        || active.iter().any(|id| completed.contains(id))
+    {
+        return None;
+    }
+    let next_active: Vec<_> = active.iter().copied().filter(|id| *id != 3054).collect();
+    let mut next_completed = completed.to_vec();
+    next_completed.push(3054);
+    // Original AddNextSteps must have nothing else to repair. Don't partially
+    // normalize an unrelated active parent in this deliberately narrow path.
+    if !missing_child_entries(&next_active, &next_completed).is_empty() {
+        return None;
+    }
+    Some(MapStep3054Projection {
+        expected_active: active.to_vec(),
+        expected_completed: completed.to_vec(),
+        next_active,
+        next_completed,
+    })
+}
+
+#[cfg(test)]
+mod map_3054_projection_tests {
+    use super::*;
+
+    #[test]
+    fn detached_catalog_lists_preserve_parent_order_and_unrelated_entries() {
+        // Abstract list arithmetic only. This test does not construct a
+        // character, an owner, an admitted route or a verified map event.
+        let active = [3146, 3054, 9];
+        let completed = [3145, 4873, 3157, 10];
+        let candidate = project_3054_lists(&active, &completed).unwrap();
+        assert_eq!(candidate.expected_active, active);
+        assert_eq!(candidate.expected_completed, completed);
+        assert_eq!(candidate.next_active, [3146, 9]);
+        assert_eq!(candidate.next_completed, [3145, 4873, 3157, 10, 3054]);
+        assert_eq!(
+            parent_ready(3146, &candidate.next_completed, &candidate.next_completed),
+            Some(true)
+        );
+        assert!(!candidate.next_completed.contains(&3146));
+        assert!(project_3054_lists(&candidate.next_active, &candidate.next_completed).is_none());
+    }
+
+    #[test]
+    fn detached_invalid_lists_cannot_produce_a_map_step_projection() {
+        for (active, completed) in [
+            (vec![3146, 3054], vec![3145, 4873]),
+            (vec![3146, 3054], vec![3145, 4873, 3157, 3146]),
+            (vec![3146, 3054], vec![3145, 4873, 3157, 3054]),
+            (vec![3054], vec![3145, 4873, 3157]),
+            (vec![3146], vec![3145, 4873, 3157]),
+            (vec![3146, 3054, 3054], vec![3145, 4873, 3157]),
+            (vec![3146, 3054], vec![3145, 4873, 3157, 3157]),
+            (vec![3146, 3054, 8736], vec![3145, 4873, 3157]),
+        ] {
+            assert!(project_3054_lists(&active, &completed).is_none());
+        }
+    }
+}

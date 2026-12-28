@@ -171,6 +171,255 @@ fn arad_packets(
     Ok(packets)
 }
 
+/// Pure post-save projection for the narrow ordinary C19 case in which the
+/// original Arad overview changes only an already-existing owner's power.
+/// This is not an equipment permission check, persistence API, or C1395
+/// implementation. Both snapshots must come from the legitimate caller's
+/// consecutive physical saves; no account state is initialized here.
+pub fn warm_owned_hero_power_change(
+    before: &NativeAccountSnapshot,
+    after: &NativeAccountSnapshot,
+    cache: &AdventureSession,
+    now: i64,
+) -> Result<Option<Value>, StoreError> {
+    let id = cache.owner;
+    let Some((prior, current)) = consecutive_owner_rows(before, after, id) else {
+        return Ok(None);
+    };
+    let a = prior.state()?;
+    let b = current.state()?;
+    if a.get("grow_type") != b.get("grow_type")
+        || a.get("equipment") == b.get("equipment")
+        || [
+            "pending_arad_conquest_mail",
+            "pending_adventure_weekly_mail",
+            "pending_title_section_mail",
+        ]
+        .iter()
+        .any(|key| current.state_json.contains(*key) || b.get(*key).is_some())
+        || warm_owner_overview(before, prior, cache, now)?.is_none()
+    {
+        return Ok(None);
+    }
+    // A changed character can also change challenges. This component owns
+    // no such change, and returns no projection if one would be needed.
+    let catalog = AradCatalog::pinned()?;
+    let challenges = ChallengeCatalog::pinned()?;
+    let check = challenges.refresh_roster(after, now, catalog)?;
+    if check.changed || challenges.has_unclaimed_completed(&check.account)? {
+        return Ok(None);
+    }
+    let previous = account(after).ok_or(StoreError::InvalidRecord)?;
+    let saved = AradAccountState::read_native(previous["AradState"].as_str())?;
+    // The prior warm-state proof excludes a due campaign, rollover, queue,
+    // challenge or login change. Only the existing roster calculation runs
+    // for the new character row, without drawing, crediting or publishing.
+    let synchronized =
+        crate::arad_roster::synchronize_owned(&saved, &after.characters, catalog, now)?;
+    let Some(next_state) = exact_existing_hero_power(&saved, &synchronized, id) else {
+        return Ok(None);
+    };
+    let mut next = previous.clone();
+    next["AradState"] = json!(next_state.write_native()?);
+    if account_challenges(Some(previous), &next, now)? != next {
+        return Ok(None);
+    }
+    Ok(Some(globals(after, next)))
+}
+
+fn consecutive_owner_rows<'a>(
+    before: &'a NativeAccountSnapshot,
+    after: &'a NativeAccountSnapshot,
+    id: u16,
+) -> Option<(&'a CharacterRecord, &'a CharacterRecord)> {
+    if before.account.id != after.account.id
+        || before.account.created != after.account.created
+        || before.account.password_hash != after.account.password_hash
+        || before.account.other != after.account.other
+        || before.globals != after.globals
+        || before.revision.checked_add(1) != Some(after.revision)
+        || before.characters.len() != after.characters.len()
+        || before
+            .characters
+            .iter()
+            .any(|r| r.account_id != before.account.id)
+        || after
+            .characters
+            .iter()
+            .any(|r| r.account_id != after.account.id)
+    {
+        return None;
+    }
+    let prior: Vec<_> = before.characters.iter().filter(|r| r.id == id).collect();
+    let current: Vec<_> = after.characters.iter().filter(|r| r.id == id).collect();
+    let ([prior], [current]) = (prior.as_slice(), current.as_slice()) else {
+        return None;
+    };
+    // The ordinary warehouse/wear operation owns the character transaction.
+    // Do not allow a different roster, header, job, or specialization here.
+    let mut expected = (**prior).clone();
+    expected.state_json.clone_from(&current.state_json);
+    if &expected != *current
+        || before
+            .characters
+            .iter()
+            .zip(&after.characters)
+            .any(|(a, b)| a.id != b.id || (a.id != id && a != b))
+    {
+        return None;
+    }
+    Some((*prior, *current))
+}
+
+fn exact_existing_hero_power(
+    old: &AradAccountState,
+    synchronized: &AradAccountState,
+    owner: u16,
+) -> Option<AradAccountState> {
+    let owner = i32::from(owner);
+    if owner == 0
+        || old
+            .roster
+            .heroes
+            .iter()
+            .filter(|hero| hero.id == owner)
+            .count()
+            != 1
+        || synchronized
+            .roster
+            .heroes
+            .iter()
+            .filter(|hero| hero.id == owner)
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let mut expected = old.clone();
+    let old_hero = expected
+        .roster
+        .heroes
+        .iter_mut()
+        .find(|hero| hero.id == owner)?;
+    let new_hero = synchronized
+        .roster
+        .heroes
+        .iter()
+        .find(|hero| hero.id == owner)?;
+    if old_hero.base_power == new_hero.base_power {
+        return None;
+    }
+    old_hero.base_power = new_hero.base_power;
+    (&expected == synchronized).then_some(expected)
+}
+
+#[cfg(test)]
+mod warm_hero_power_tests {
+    use super::*;
+    use crate::arad_state::AradUnit;
+
+    // This fixture has no warm account data, inventory or equipment. It
+    // tests only the physical pairing precondition, not C19 qualification.
+    #[test]
+    fn consecutive_owner_scope_rejects_unrelated_physical_changes() {
+        use crate::store::AccountRecord;
+        use std::collections::BTreeMap;
+        let role = |id, slot| CharacterRecord {
+            id,
+            account_id: "hero-scope-fixture".into(),
+            slot,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level: 1,
+            job: 0,
+            state_json: "{}".into(),
+            other: BTreeMap::new(),
+        };
+        let old = NativeAccountSnapshot {
+            revision: 5,
+            globals: json!({}),
+            account: AccountRecord {
+                id: "hero-scope-fixture".into(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![role(1, 0), role(2, 1)],
+        };
+        let mut next = old.clone();
+        next.revision += 1;
+        next.characters[0].state_json = json!({"fixture": true}).to_string();
+        assert!(consecutive_owner_rows(&old, &next, 1).is_some());
+        let mut wrong = next.clone();
+        wrong.account.id = "unrelated-fixture".into();
+        assert!(consecutive_owner_rows(&old, &wrong, 1).is_none());
+        let mut wrong = next.clone();
+        wrong.characters[0].account_id = "unrelated-fixture".into();
+        assert!(consecutive_owner_rows(&old, &wrong, 1).is_none());
+        let mut wrong = next.clone();
+        wrong.characters[1].state_json = json!({"unrelated": true}).to_string();
+        assert!(consecutive_owner_rows(&old, &wrong, 1).is_none());
+        let mut wrong = next.clone();
+        wrong.revision += 1;
+        assert!(consecutive_owner_rows(&old, &wrong, 1).is_none());
+        let mut wrong = next.clone();
+        wrong.characters[0].name = "changed".into();
+        assert!(consecutive_owner_rows(&old, &wrong, 1).is_none());
+        let mut wrong = next.clone();
+        wrong.globals = json!({"unrelated": true});
+        assert!(consecutive_owner_rows(&old, &wrong, 1).is_none());
+        let mut wrong_before = old.clone();
+        let mut wrong_after = next.clone();
+        wrong_before.characters.push(role(1, 2));
+        wrong_after.characters.push(role(1, 2));
+        assert!(consecutive_owner_rows(&wrong_before, &wrong_after, 1).is_none());
+        assert!(consecutive_owner_rows(&old, &next, 3).is_none());
+    }
+
+    #[test]
+    fn existing_hero_power_only() {
+        let mut old = AradAccountState::default();
+        old.roster.heroes = vec![
+            AradUnit {
+                id: 1,
+                grade: 5,
+                base_power: 10,
+                ..AradUnit::default()
+            },
+            AradUnit {
+                id: 2,
+                grade: 5,
+                base_power: 20,
+                ..AradUnit::default()
+            },
+        ];
+        let mut changed = old.clone();
+        changed.roster.heroes[0].base_power = 15;
+        assert_eq!(
+            exact_existing_hero_power(&old, &changed, 1),
+            Some(changed.clone())
+        );
+        assert_eq!(exact_existing_hero_power(&old, &old, 1), None);
+        assert_eq!(exact_existing_hero_power(&old, &changed, 2), None);
+        let mut other = changed.clone();
+        other.roster.heroes[1].base_power += 1;
+        assert_eq!(exact_existing_hero_power(&old, &other, 1), None);
+        let mut extra = changed.clone();
+        extra.roster.capsules += 1;
+        assert_eq!(exact_existing_hero_power(&old, &extra, 1), None);
+        let mut duplicate = changed.clone();
+        duplicate
+            .roster
+            .heroes
+            .push(changed.roster.heroes[0].clone());
+        assert_eq!(exact_existing_hero_power(&old, &duplicate, 1), None);
+        let mut missing = old.clone();
+        missing.roster.heroes.remove(0);
+        assert_eq!(exact_existing_hero_power(&missing, &changed, 1), None);
+        assert_eq!(old.roster.heroes[0].base_power, 10);
+    }
+}
+
 /// The warm, already initialized owner UI only. A source C1395 can also
 /// flush mail, refresh login/challenges, initialize and advance Arad, or
 /// claim an award. Those paths are deliberately not admitted here.
