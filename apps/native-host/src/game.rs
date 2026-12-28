@@ -5038,6 +5038,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         },
                     )?;
                 }
+                1632 | 1633 | 1769 => {
+                    // The existing contract projection is read-only. These
+                    // selected service actions remain explicitly closed.
+                    let reply = crate::privilege_view::denial(packet.key.opcode)
+                        .expect("closed privilege action");
+                    send(&mut writer, 1, packet.key.opcode, &reply)?;
+                }
+                64 if crate::privilege_view::protected_product(&packet.body) => {
+                    let reply = crate::privilege_view::denial(64)
+                        .expect("closed privilege purchase");
+                    send(&mut writer, 1, 64, &reply)?;
+                }
                 64 => {
                     if let Some(result) = crate::personal_cargo_expansion::execute(
                         &services.store,
@@ -9010,8 +9022,24 @@ fn publish_roster_snapshot(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
+    let schedule = services.journey_schedule.current();
+    // Read the durable owner-scoped document, not a client GUI hint. Failed
+    // or pending reads cannot advertise an entitlement. The existing mailbox
+    // cache / roster image pipeline below remains unchanged.
+    let privilege = if schedule.privilege_read_only && session.selected.is_none() {
+        services.store.load_journey_document().ok().and_then(|saved| {
+            crate::privilege_view::RosterPrivilege::read(
+                saved.document.as_ref(),
+                &snapshot,
+                true,
+                now,
+            )
+        })
+    } else {
+        None
+    };
     let display =
-        crate::live_activity_schedule::visibility_body(&services.journey_schedule.current())?;
+        crate::live_activity_schedule::roster_visibility_body(&schedule, privilege.is_some())?;
     writer.write_packet(
         MessageKey {
             class: 0,
@@ -9026,7 +9054,7 @@ fn publish_roster_snapshot(
         writer,
         0,
         1631,
-        &[255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0],
+        &crate::privilege_view::body(privilege),
     )?;
     if !primed {
         send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
@@ -9327,3 +9355,7 @@ mod game_aura_travel_proof;
 #[cfg(test)]
 #[path = "game_role_create_proof.rs"]
 mod game_role_create_proof;
+
+#[cfg(test)]
+#[path = "game_privilege_view_proof.rs"]
+mod game_privilege_view_proof;
