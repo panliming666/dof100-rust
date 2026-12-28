@@ -162,6 +162,51 @@ pub(super) fn actor_supported(
         && crate::story3148_room::enemy_ids(runtime.map_id)?.contains(&actor))
 }
 
+/// A replay after the genuine terminal clear is not a new combat action.
+/// This is restricted to a retained private current terminal, the actual
+/// current map's already-confirmed original enemy, and the original pre-
+/// settlement interval. Raw killed flags alone can never authorize it.
+fn retained_terminal_replay(
+    runtime: &RoomRuntime,
+    actor: u32,
+) -> Result<Option<&VerifiedStory3148PostTerminal>, StoreError> {
+    let Some(terminal) = runtime.story3148_terminal.as_ref() else {
+        return Ok(None);
+    };
+    if runtime.phase != "Dungeon"
+        || runtime.dungeon_id != 9
+        || runtime.siroco_chain_quest != 3148
+        || !runtime.settlement_started
+        || runtime.settlement_published
+        || runtime.story3148_settled.is_some()
+        || actor > u32::from(u16::MAX)
+        || !runtime
+            .killed_by_map
+            .get(&runtime.map_id)
+            .is_some_and(|dead| dead.contains(&actor))
+        || !crate::story3148_room::enemy_ids(runtime.map_id)?.contains(&actor)
+    {
+        return Ok(None);
+    }
+    Ok(Some(terminal))
+}
+
+pub(super) fn terminal_replay_supported(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    actor: u32,
+) -> Result<bool, StoreError> {
+    if !current_owner {
+        return Ok(false);
+    }
+    let Some(terminal) = retained_terminal_replay(runtime, actor)? else {
+        return Ok(false);
+    };
+    terminal.matches_current(snapshot, row, runtime, current_owner)
+}
+
 fn full_target(runtime: &RoomRuntime) -> Result<bool, StoreError> {
     let layout = crate::story3148_room::layout()?;
     if layout.target != layout.boss
@@ -330,5 +375,31 @@ mod tests {
         detached.kills = 1;
         assert!(!crate::story3148_movement::room_history_consistent(&detached).unwrap());
         assert!(!full_target(&detached).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod terminal_replay_tests {
+    use super::*;
+    #[test]
+    fn detached_killed_flag_cannot_authorize_postterminal_replay() {
+        let source = crate::story3148_room::layout().unwrap();
+        let actor = *crate::story3148_room::enemy_ids(source.target)
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap();
+        // Detached source-shaped fields only, no private witness, owner,
+        // real kill, request, store result or new authority.
+        let runtime = RoomRuntime {
+            phase: "Dungeon".into(),
+            dungeon_id: 9,
+            siroco_chain_quest: 3148,
+            map_id: source.target,
+            settlement_started: true,
+            killed_by_map: BTreeMap::from([(source.target, BTreeSet::from([actor]))]),
+            ..RoomRuntime::default()
+        };
+        assert!(retained_terminal_replay(&runtime, actor).unwrap().is_none());
     }
 }
