@@ -65,6 +65,8 @@ mod game_medal_gem_ordinary_proof;
 #[cfg(test)]
 mod game_medal_moves_ordinary_proof;
 #[cfg(test)]
+mod game_ordinary_pet_items_proof;
+#[cfg(test)]
 mod game_pet_artifact_ordinary_proof;
 pub mod guild;
 pub mod guild_packets;
@@ -114,6 +116,7 @@ pub mod personal_cargo_sort;
 mod pet_artifact_moves;
 pub mod pet_bead;
 mod pet_feed;
+mod pet_food_moves;
 mod pet_hatch;
 pub mod pet_inventory;
 mod pet_moves;

@@ -5726,6 +5726,37 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::pet_food_moves::parse(&packet.body) {
+                        let context = crate::pet_food_moves::Context {
+                            current: current_town_owner(&session, services)?
+                                && session.room_runtime.active_dungeon_route.is_none()
+                                && session.room_runtime.siroco_chain_quest == 0,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            guild: (session.scene_guild, session.scene_circle),
+                        };
+                        let outcome = crate::pet_food_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::pet_artifact_moves::parse(&packet.body) {
                         let events = crate::skin_slot_unlock::visible_configured_events(
                             services.activity_file.as_deref(),
