@@ -108,9 +108,9 @@ fn place(state: &Value, bag: &mut Vec<(i32, i64, i64)>) -> Option<(i32, i64)> {
         entry.2 += 1;
         return Some((entry.0, entry.2));
     }
-    let slot = (65..=end).chain(3..=8).find(|slot| {
-        !used.contains(slot) && !crate::tutorial_flags::locked(state, *slot)
-    })?;
+    let slot = (65..=end)
+        .chain(3..=8)
+        .find(|slot| !used.contains(slot) && !crate::tutorial_flags::locked(state, *slot))?;
     bag.push((slot, ITEM, 1));
     Some((slot, 1))
 }
@@ -120,7 +120,14 @@ pub fn warm_box_shop(
     snapshot: &NativeAccountSnapshot,
     scope: WarmBoxShopScope<'_>,
 ) -> Result<Option<PreparedWarmBoxShop>, StoreError> {
-    let WarmBoxShopScope { row, cache, body, now, runtime, guild } = scope;
+    let WarmBoxShopScope {
+        row,
+        cache,
+        body,
+        now,
+        runtime,
+        guild,
+    } = scope;
     if !ordinary_box_request(body)
         || warm_owner_overview_coin_operations(snapshot, row, cache, now)?.is_none()
     {
@@ -148,18 +155,19 @@ pub fn warm_box_shop(
         return Ok(None);
     }
     let Some((slot, total)) = place(&state, &mut bag) else {
-        return Ok(Some(declined("请检查背包对应栏的可用空间和物品锁定状态。")?));
+        return Ok(Some(declined(
+            "请检查背包对应栏的可用空间和物品锁定状态。",
+        )?));
     };
-    let Some(candidate) = crate::tutorial_flags::write_received_untimed(
-        physical,
-        state,
-        &bag,
-        now,
-        |item| (item == ITEM).then_some(0),
-    )? else {
+    let Some(candidate) =
+        crate::tutorial_flags::write_received_untimed(physical, state, &bag, now, |item| {
+            (item == ITEM).then_some(0)
+        })?
+    else {
         return Ok(None);
     };
-    let candidate = crate::selection_switch::commit_projection(snapshot, physical, &candidate, now)?;
+    let candidate =
+        crate::selection_switch::commit_projection(snapshot, physical, &candidate, now)?;
     let next_data = account_challenges(Some(previous), &next_data, now)?;
     if ChallengeCatalog::pinned()?.has_unclaimed_outside_coin_milestones(&next_data)? {
         return Ok(None);
@@ -167,13 +175,22 @@ pub fn warm_box_shop(
     let next = globals(snapshot, next_data);
     let mut planned = snapshot.clone();
     planned.globals = next.clone();
-    let planned_role = planned.characters.iter_mut().find(|r| r.id == row.id)
+    let planned_role = planned
+        .characters
+        .iter_mut()
+        .find(|r| r.id == row.id)
         .ok_or(StoreError::InvalidRecord)?;
     *planned_role = candidate.clone();
     let post = after_tutorial_command(
         &planned,
         &candidate,
-        &AdventureCommandContext { before: row, runtime, cache, now, guild },
+        &AdventureCommandContext {
+            before: row,
+            runtime,
+            cache,
+            now,
+            guild,
+        },
     )?;
     let mut expected_progress = cache.progress.clone();
     expected_progress.coins -= PRICE;
@@ -188,14 +205,25 @@ pub fn warm_box_shop(
     // Direct PublishAdventureAsync remembers the new coin balance; unlike
     // the separate progress-update path it does not send N1337 here.
     packets.extend(post.packets.into_iter().filter(|p| p.opcode != 1337));
-    packets.push(EntryPacket { class: 1, opcode: 1406, body: vec![1], compressed: false });
-    let tab = if (3..=8).contains(&slot) { "快捷栏" } else { "消耗品栏" };
+    packets.push(EntryPacket {
+        class: 1,
+        opcode: 1406,
+        body: vec![1],
+        compressed: false,
+    });
+    let tab = if (3..=8).contains(&slot) {
+        "快捷栏"
+    } else {
+        "消耗品栏"
+    };
     crate::mailbox_commands::activity(
         &mut packets,
         &format!("冒险团商店 · 冒险礼盒 [1阶段] ×1 已放入{tab}"),
         true,
     )?;
-    let arad = AradAccountState::read_native(next["AdventureAccounts"][&row.account_id]["AradState"].as_str())?;
+    let arad = AradAccountState::read_native(
+        next["AdventureAccounts"][&row.account_id]["AradState"].as_str(),
+    )?;
     if super::warm_arad_reward::login_due(&arad, crate::journey::service_day(now)?) > 0 {
         return Ok(None);
     }
@@ -224,13 +252,25 @@ mod tests {
         };
         assert_eq!(next["Coins"], 40);
         assert_eq!(next["Purchases"][ITEM.to_string()], 1);
-        assert!(matches!(purchase(&next, 1, 1).unwrap(), Purchase::Denied(_)));
-        assert!(matches!(purchase(&data, 1, 0).unwrap(), Purchase::Denied(_)));
-        assert!(matches!(purchase(&data, 1, 11).unwrap(), Purchase::Denied(_)));
+        assert!(matches!(
+            purchase(&next, 1, 1).unwrap(),
+            Purchase::Denied(_)
+        ));
+        assert!(matches!(
+            purchase(&data, 1, 0).unwrap(),
+            Purchase::Denied(_)
+        ));
+        assert!(matches!(
+            purchase(&data, 1, 11).unwrap(),
+            Purchase::Denied(_)
+        ));
         let mut future = next.clone();
         future["Coins"] = json!(100);
         future["Purchases"][ITEM.to_string()] = json!(10);
-        assert!(matches!(purchase(&future, 1, 1).unwrap(), Purchase::Denied(_)));
+        assert!(matches!(
+            purchase(&future, 1, 1).unwrap(),
+            Purchase::Denied(_)
+        ));
     }
 
     #[test]

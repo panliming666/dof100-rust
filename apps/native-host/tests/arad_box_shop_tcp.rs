@@ -243,8 +243,21 @@ fn scope(frame: &[u8], opcode: u16) -> bool {
         || (frame[0] == 0
             && matches!(
                 op(frame),
-                13 | 14 | 1331 | 1337 | 1763 | 1765 | 488 | 1878 | 1879 | 1880
-                    | 1881 | 1882 | 1883 | 1884 | 1970 | 1969
+                13 | 14
+                    | 1331
+                    | 1337
+                    | 1763
+                    | 1765
+                    | 488
+                    | 1878
+                    | 1879
+                    | 1880
+                    | 1881
+                    | 1882
+                    | 1883
+                    | 1884
+                    | 1970
+                    | 1969
             ))
 }
 
@@ -327,9 +340,9 @@ fn source_arad_box_shop() {
     .unwrap();
     seed(&mut sql, &source);
     let owner = std::env::var("CN100_TEST_GAME_OWNER").unwrap();
-    let world: Value =
+    let initial_world: Value =
         serde_json::from_str(source["Initial"]["Globals"].as_str().unwrap()).unwrap();
-    let data = world["AdventureAccounts"].get(&owner).unwrap();
+    let data = initial_world["AdventureAccounts"].get(&owner).unwrap();
     let arad: Value = serde_json::from_str(data["AradState"].as_str().unwrap()).unwrap();
     assert_eq!(arad["TutorialGift"], true);
     assert_eq!(data["Materials"]["Ticket"], 10);
@@ -408,7 +421,9 @@ fn source_arad_box_shop() {
             );
             for (f, want) in selected.iter().zip(expected) {
                 compare_frame(f, want);
-                if opcode == 4 { check_heroes(f, 0); }
+                if opcode == 4 {
+                    check_heroes(f, 0);
+                }
             }
             continue;
         }
@@ -419,7 +434,8 @@ fn source_arad_box_shop() {
         }
         let frames = clients.get_mut(label).unwrap().exchange(opcode, &body);
         if step["Fault"] == true {
-            sql.query_drop("DROP TRIGGER ordinary_box_shop_fault").unwrap();
+            sql.query_drop("DROP TRIGGER ordinary_box_shop_fault")
+                .unwrap();
         }
         let actual: Vec<_> = frames.into_iter().filter(|f| scope(f, opcode)).collect();
         let expected = step["Frames"].as_array().unwrap();
@@ -449,7 +465,10 @@ fn source_arad_box_shop() {
             let mut old_state = role_state(&before);
             let new_state = role_state(&after);
             assert_eq!(count_box(&new_state) - count_box(&old_state), 1);
-            assert_eq!(count_box(&new_state), count_box(&role_state(&step["After"])));
+            assert_eq!(
+                count_box(&new_state),
+                count_box(&role_state(&step["After"]))
+            );
             old_state["inventory"] = new_state["inventory"].clone();
             assert!(old_state == new_state, "unrelated physical role {name}");
             assert!(
@@ -461,10 +480,17 @@ fn source_arad_box_shop() {
                     next_world["AdventureAccounts"][&owner][field].clone();
             }
         } else if name == "earned-naturally" {
-            assert!(before["Characters"] == after["Characters"], "income changed role");
+            assert!(
+                before["Characters"] == after["Characters"],
+                "income changed role"
+            );
             assert_eq!(
-                next_world["AdventureAccounts"][&owner]["Coins"].as_i64().unwrap()
-                    - old_world["AdventureAccounts"][&owner]["Coins"].as_i64().unwrap(),
+                next_world["AdventureAccounts"][&owner]["Coins"]
+                    .as_i64()
+                    .unwrap()
+                    - old_world["AdventureAccounts"][&owner]["Coins"]
+                        .as_i64()
+                        .unwrap(),
                 100
             );
             for field in ["Coins", "AradState", "ChallengeState"] {
@@ -477,7 +503,8 @@ fn source_arad_box_shop() {
         assert!(old_world == next_world, "unrelated sealed world {name}");
         assert_eq!(
             after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
-            step["After"]["Revision"].as_i64().unwrap() - step["Before"]["Revision"].as_i64().unwrap(),
+            step["After"]["Revision"].as_i64().unwrap()
+                - step["Before"]["Revision"].as_i64().unwrap(),
             "source transaction revision {name}"
         );
         compared += 1;
@@ -486,7 +513,10 @@ fn source_arad_box_shop() {
     assert_eq!(compared, 10);
     let final_state = snapshot(&mut sql);
     assert_eq!(count_box(&role_state(&final_state)), 1);
-    assert_eq!(world(&final_state)["AdventureAccounts"][&owner]["Coins"], 40);
+    assert_eq!(
+        world(&final_state)["AdventureAccounts"][&owner]["Coins"],
+        40
+    );
     drop(clients);
     drop(game);
     drop(auth);
@@ -495,7 +525,5 @@ fn source_arad_box_shop() {
         serde_json::to_vec(&json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Compared":compared,"Cases":proof})).unwrap(),
     )
     .unwrap();
-    println!(
-        "NATIVE_ARAD_BOX_SHOP_PASS cases=10 natural-income=true sealed-only=true"
-    );
+    println!("NATIVE_ARAD_BOX_SHOP_PASS cases=10 natural-income=true sealed-only=true");
 }
