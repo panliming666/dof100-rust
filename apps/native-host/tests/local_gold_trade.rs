@@ -53,6 +53,44 @@ fn ready(
     trade.confirm(b, 2).unwrap();
     trade
 }
+fn seed_material(sql: &mut Conn, row: &CharacterRecord, stacks: Vec<Value>, restricted: bool) {
+    let mut row = row.clone();
+    let mut state = row.state().unwrap();
+    let bag = state["inventory"].as_array_mut().unwrap();
+    bag.retain(|r| {
+        !r[0]
+            .as_i64()
+            .is_some_and(|slot| (121..=176).contains(&slot))
+    });
+    bag.extend(stacks);
+    if restricted {
+        state["inventory_locks"] = json!({"122":true});
+        state["adventure_item_expiry"] = json!({"123":[3030,1798400000]});
+    }
+    row.state_json = state.to_string();
+    sql.exec_drop(
+        "UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id",
+        params! {"row"=>serde_json::to_string(&row).unwrap(),"id"=>row.id},
+    )
+    .unwrap();
+}
+fn ready_material(
+    store: &NativeMysqlStore,
+    a: &LocalTradeActor,
+    b: &LocalTradeActor,
+    now: u64,
+    amounts: [u64; 2],
+) -> LocalGoldTrade {
+    let mut trade = LocalGoldTrade::invite_material(a.clone(), b.clone(), now, 1000).unwrap();
+    trade.answer(b, true, now + 1).unwrap();
+    trade.offer_material(store, a, 0, 5, amounts[0]).unwrap();
+    trade.offer_material(store, b, 1, 0, amounts[1]).unwrap();
+    trade.lock(store, a, 2).unwrap();
+    trade.lock(store, b, 2).unwrap();
+    trade.confirm(a, 2).unwrap();
+    trade.confirm(b, 2).unwrap();
+    trade
+}
 #[test]
 #[ignore = "loopback isolated MySQL; GitHub Actions only"]
 fn local_gold_trade_mysql_atomicity_and_receipt() {
@@ -189,6 +227,152 @@ fn local_gold_trade_mysql_atomicity_and_receipt() {
     assert_eq!(
         [gold(&stored(&after, a)), gold(&stored(&after, b))],
         [75, 35]
+    );
+    // The adjacent material-mode tests intentionally use the same fresh
+    // isolated schema and current participants, but independently seed only
+    // physical ordinary material stock before opening the next invitation.
+    seed_material(
+        &mut sql,
+        &stored(&after, a),
+        vec![
+            json!([121, 3030, 20]),
+            json!([122, 3030, 7]),
+            json!([123, 3030, 5]),
+            json!([124, 3027, 11]),
+        ],
+        true,
+    );
+    seed_material(
+        &mut sql,
+        &stored(&after, b),
+        vec![json!([121, 3030, 4])],
+        false,
+    );
+    let baseline = [stored(&after, a), stored(&after, b)];
+    let rev = after.world_revision().unwrap();
+    let mut not_authorized =
+        LocalGoldTrade::invite_material(a.clone(), b.clone(), now as u64 + 80, 1000).unwrap();
+    not_authorized.answer(b, true, now as u64 + 81).unwrap();
+    assert_eq!(
+        not_authorized.offer_material(&after, a, 0, 0, 21),
+        Err(LocalTradeError::Trade(TradeError::InvalidOffer))
+    );
+    assert_eq!(not_authorized.generation(), 0);
+    let mut forged = a.clone();
+    forged.account_id = b.account_id.clone();
+    assert_eq!(
+        not_authorized.offer_material(&after, &forged, 0, 0, 1),
+        Err(LocalTradeError::Trade(TradeError::InvalidParty))
+    );
+    not_authorized.cancel(a).unwrap();
+    let mut material = ready_material(&after, a, b, now as u64 + 100, [15, 3]);
+    assert_eq!(
+        material.commit(&after, 2, [a, &new_session]),
+        Err(LocalTradeError::Trade(TradeError::InvalidParty))
+    );
+    assert_eq!(after.world_revision().unwrap(), rev);
+    sql.query_drop(format!("CREATE TRIGGER local_trade_test_fail BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test failure'; END IF; END",b.character_id)).unwrap();
+    assert_eq!(
+        material.commit(&after, 2, [a, b]),
+        Err(LocalTradeError::Store(StoreError::Unavailable))
+    );
+    assert_eq!([stored(&after, a), stored(&after, b)], baseline);
+    assert_eq!(after.world_revision().unwrap(), rev);
+    let receipts: u64 = sql
+        .exec_first(
+            "SELECT COUNT(*) FROM cn100_documents WHERE document_key=:id",
+            params! {"id"=>material.id()},
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipts, 0);
+    sql.query_drop("DROP TRIGGER local_trade_test_fail")
+        .unwrap();
+    let receipt = material.commit(&after, 2, [a, b]).unwrap();
+    assert_eq!(receipt.world_revision, rev + 1);
+    for (i, prior) in baseline.iter().enumerate() {
+        let mut expected = prior.state().unwrap();
+        expected["gold"] = json!([70, 40][i]);
+        let stack = expected["inventory"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r[0] == 121)
+            .unwrap();
+        stack[2] = json!([8, 16][i]);
+        assert_eq!(receipt.characters[i].state().unwrap(), expected);
+    }
+    let saved: Value = serde_json::from_str(
+        &sql.exec_first::<String, _, _>(
+            "SELECT payload FROM cn100_documents WHERE document_key=:id",
+            params! {"id"=>&receipt.id},
+        )
+        .unwrap()
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["Kind"], "local-material-trade");
+    assert_eq!(saved["MaterialOutgoing"], json!([15, 3]));
+    let reopened = NativeMysqlStore::open(config()).unwrap();
+    assert_eq!(
+        [stored(&reopened, a), stored(&reopened, b)],
+        receipt.characters
+    );
+    assert_eq!(
+        material.commit(&reopened, 2, [a, b]),
+        Err(LocalTradeError::Trade(TradeError::WrongPhase))
+    );
+    // Full destination tab: all occupied by other stock. Do not credit gold
+    // or remove either owner's property when the physical placement fails.
+    seed_material(
+        &mut sql,
+        &stored(&reopened, b),
+        (121..=152).map(|slot| json!([slot, 3027, 10])).collect(),
+        false,
+    );
+    let full = [stored(&reopened, a), stored(&reopened, b)];
+    let rev = reopened.world_revision().unwrap();
+    let mut denied = ready_material(&reopened, a, b, now as u64 + 140, [1, 0]);
+    assert_eq!(
+        denied.commit(&reopened, 2, [a, b]),
+        Err(LocalTradeError::Store(StoreError::InvalidRecord))
+    );
+    assert_eq!([stored(&reopened, a), stored(&reopened, b)], full);
+    assert_eq!(reopened.world_revision().unwrap(), rev);
+    // A current role changing outside the previously locked snapshot still
+    // invalidates the offer, even when the test fixture leaves the revision alone.
+    let mut stale_material = ready_material(&reopened, a, b, now as u64 + 180, [8, 0]);
+    seed_material(
+        &mut sql,
+        &stored(&reopened, b),
+        vec![json!([121, 3027, 10])],
+        false,
+    );
+    let fresh = [stored(&reopened, a), stored(&reopened, b)];
+    assert_eq!(
+        stale_material.commit(&reopened, 2, [a, b]),
+        Err(LocalTradeError::Trade(TradeError::StaleRevision))
+    );
+    assert_eq!([stored(&reopened, a), stored(&reopened, b)], fresh);
+    let mut whole = ready_material(&reopened, a, b, now as u64 + 220, [8, 0]);
+    let receipt = whole.commit(&reopened, 2, [a, b]).unwrap();
+    for (i, prior) in fresh.iter().enumerate() {
+        let mut expected = prior.state().unwrap();
+        expected["gold"] = json!([65, 45][i]);
+        let bag = expected["inventory"].as_array_mut().unwrap();
+        if i == 0 {
+            bag.retain(|r| r[0] != 121);
+        } else {
+            bag.push(json!([122, 3030, 8]));
+        }
+        assert_eq!(receipt.characters[i].state().unwrap(), expected);
+    }
+    assert_eq!(
+        [stored(&reopened, a), stored(&reopened, b)],
+        receipt.characters
+    );
+    println!(
+        "LOCAL_MATERIAL_TRADE_MYSQL_PASS conservation=true bound_state_preserved=true capacity_rejected=true atomic_rollback=true durable_receipt=true whole_stack=true stale_snapshot=true"
     );
     println!(
         "LOCAL_GOLD_TRADE_MYSQL_PASS atomic_commit=true rollback=true persistent_receipt=true reloaded=true stale_revision_rejected=true"

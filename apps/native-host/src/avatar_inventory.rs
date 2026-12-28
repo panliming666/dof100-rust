@@ -207,6 +207,30 @@ pub fn bag_row(a: &Avatar, now: i64) -> Result<Vec<u8>, StoreError> {
     row[59..63].copy_from_slice(&end.to_le_bytes());
     Ok(row)
 }
+pub(crate) fn bag_delta(row: &CharacterRecord, slot: u16, now: i64) -> Result<Vec<u8>, StoreError> {
+    let state = row.state()?;
+    let avatar = read_bag(&state)
+        .into_iter()
+        .find(|a| a.slot == i32::from(slot))
+        .unwrap_or(Avatar {
+            slot: i32::from(slot),
+            item: 0,
+            period: 3,
+            started: 0,
+            count: 1,
+            ability: 0,
+        });
+    let mut bytes = bag_row(&avatar, now)?;
+    let colors = tints(&state)?;
+    if let Some(tint) = colors
+        .get(&avatar.slot)
+        .and_then(Option::as_ref)
+        .filter(|t| t.item == avatar.item)
+    {
+        add_color(&mut bytes, 160, tint.color);
+    }
+    Ok(bytes)
+}
 pub fn bag_body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, StoreError> {
     let state = row.state()?;
     let items = read_bag(&state);

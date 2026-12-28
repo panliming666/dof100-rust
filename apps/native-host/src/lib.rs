@@ -17,6 +17,7 @@ pub mod auth;
 pub mod auth_http;
 mod avatar_dye;
 pub mod avatar_inventory;
+mod avatar_moves;
 pub mod bag_delete;
 pub mod career_preview;
 pub mod cera_package;
