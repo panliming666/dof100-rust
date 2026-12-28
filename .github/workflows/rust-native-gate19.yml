@@ -69,7 +69,14 @@ jobs:
               assert [row['Difficulty'] for row in d['DifficultyBodies']]==list(range(5))
               assert sum(row['Count'] for row in d['PowerObjects'])==power
               assert d['PowerReward']=={'Item':3341,'Weight':1500}
-              assert any(item['Item']==3341 for item in d['Items'])
+              assert {3330,3331,3341} <= {item['Item'] for item in d['Items']}
+              stones=d['StoryStones']
+              assert [r['Difficulty'] for r in stones]==list(range(5))
+              assert len({(r['Map'],r['Actor'],r['Monster']) for r in stones})==1
+              for diff,row in enumerate(stones):
+                  assert row['Rows']==[
+                      {'Item':3330,'Count':[1,2,3,4,4][diff],'Rate':[300000,300000,300000,600000,600000][diff]},
+                      {'Item':3331,'Count':[1,2,3,4,2][diff],'Rate':[50000,150000,200000,250000,250000][diff]}]
           PY
           sha256sum artifacts/gate19/catalog.json artifacts/gate19/ordinary101-source-catalog.json artifacts/gate19/ordinary102-source-catalog.json > artifacts/gate19/catalog.sha256
           printf '%s\n' "$SOURCE_COMMIT" > artifacts/gate19/source-commit.txt

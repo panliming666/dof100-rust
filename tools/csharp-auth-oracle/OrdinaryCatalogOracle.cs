@@ -77,6 +77,56 @@ internal static class NativeOrdinaryCatalogOracle
             Ordinary=rooms.Select((id,index)=>{Packets.TryOrdinaryRoomCoordinates(dungeon,index,id,out var x,out var y);return new{Id=id,X=x,Y=y,Layer=false};}).ToArray(),Layouts=layouts,Maps=maps,
             StoryDropWithoutAccepted=(bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[new GameSession{DungeonId=dungeon}])!,Rules=new{Rates=rates,Rarity=data.GetProperty("Rarity").Deserialize<int[]>(),Type=data.GetProperty("Type").Deserialize<double[]>(),Difficulty=data.GetProperty("Difficulty").Deserialize<double[]>(),Party=data.GetProperty("Party").Deserialize<double[]>(),Gold=Matrix("Gold")[level-1],Range=range,Gear=gear,Stacks=stacks},StackWeights=stacks.Select(r=>new{Item=r[0],Weight=(int)weight.Invoke(null,[r[0]])!}).ToArray(),WorldMaterials=world,Independent=cards,Books=new{Sources=books,Pools=pools},AdditionalProviderChecks=extras,Items=items,Clear=clear};
     }
+    // Boundary draws only exercise the repository's own original source
+    // rule provider. Never used as runtime game entropy.
+    private sealed class StoneBoundaryRandom(int target,int value):Random
+    {
+        internal int Calls;
+        public override int Next(int max)
+        {
+            if(max!=1000000)throw new InvalidDataException("Unexpected stone random bound.");
+            return Calls++==target?value:max-1;
+        }
+    }
+
+    private static object[] Gate19StoneRows(uint dungeon)
+    {
+        var sources=new List<object>();
+        foreach(uint map in Packets.DungeonRooms(dungeon))
+        foreach(var actor in Packets.BaseRoomMonsters(map))
+        for(int difficulty=0;difficulty<=4;difficulty++)
+        {
+            var rng=new MinRandom();
+            var min=new List<(long Item,long Count)>();
+            DungeonRewards.AppendStoryStones(min,dungeon,0,map,checked((ushort)actor.Item1),actor.Item2,difficulty,rng);
+            if(min.Count==0)
+            {
+                if(rng.Calls.Count!=0)throw new InvalidDataException("Unexpected empty source stone draw.");
+                continue;
+            }
+            if(min.Count!=2 || rng.Calls.Count!=2 || rng.Calls.Any(c=>c!=(0L,1000000L)))
+                throw new InvalidDataException("Unexpected Gate19 original stone source.");
+            var rows=min.Select((item,index)=>{
+                bool Hits(int value)
+                {
+                    var random=new StoneBoundaryRandom(index,value);
+                    var drops=new List<(long Item,long Count)>();
+                    DungeonRewards.AppendStoryStones(drops,dungeon,0,map,checked((ushort)actor.Item1),actor.Item2,difficulty,random);
+                    if(random.Calls!=2)throw new InvalidDataException("Source stone calls changed at boundary.");
+                    return drops.Contains(item);
+                }
+                if(!Hits(0))throw new InvalidDataException("Source minimum draw changed.");
+                int lo=0,hi=1000000;
+                while(lo+1<hi){int mid=lo+(hi-lo)/2;if(Hits(mid))lo=mid;else hi=mid;}
+                if(hi<1000000&&Hits(hi))throw new InvalidDataException("Invalid source rate boundary.");
+                return new{item.Item,item.Count,Rate=hi};
+            }).ToArray();
+            sources.Add(new{Map=map,Actor=actor.Item1,Monster=actor.Item2,Difficulty=difficulty,Rows=rows});
+        }
+        Console.WriteLine($"CSHARP_GATE19_STONES_PASS dungeon={dungeon} sources={sources.Count} exact-original-boundaries=true");
+        return sources.ToArray();
+    }
+
     // Gate 19 uses the original no-active-quest base room variants. The
     // probe proved both complete base maps have uniform level 82 and no
     // special/friend actors; preserve all five source difficulty bodies.
@@ -98,19 +148,22 @@ internal static class NativeOrdinaryCatalogOracle
             Packets.DungeonRooms(dungeon).SelectMany(map => codes.Select(code => new {
                 Map = map, Code = code, Count = (int)count.Invoke(null,[dungeon,map,code])!
             })).Where(row => row.Count>0).ToArray());
-        const long item=3341;
-        var category=CharStore.CategoryRange(item);
+        result["StoryStones"]=JsonSerializer.SerializeToNode(Gate19StoneRows(dungeon));
         var capacity=typeof(CharStore).GetMethod("StackCapacity",StaticPrivate)!;
         var voucher=typeof(CharStore).GetMethod("VoucherDays",StaticPrivate)!;
         var shared=typeof(CharStore).GetMethod("SharedStone",StaticPrivate)!;
         var items=result["Items"]!.AsArray();
-        if(!items.Any(row => row!["Item"]!.GetValue<long>()==item))
-            items.Add(JsonSerializer.SerializeToNode(new { Item=item, Equipment=DungeonRewards.IsEquipment(item),
-                Start=category.Start, End=category.End, Rarity=EquipmentMetadata.Rarity(item),
-                WornSlot=EquipmentMetadata.WornSlot(item), Durability=RepairCatalog.MaxDurability((int)item),
-                StackCapacity=(long)capacity.Invoke(null,[item])!, SeparateCopies=CharStore.SeparateCopies(item),
-                VoucherDays=(int)voucher.Invoke(null,[item])!, SharedStone=(bool)shared.Invoke(null,[item])! }));
-        result["PowerReward"] = JsonSerializer.SerializeToNode(new { Item=item, Weight=1500 });
+        foreach(long item in new long[]{3330,3331,3341})
+        {
+            var category=CharStore.CategoryRange(item);
+            if(!items.Any(row => row!["Item"]!.GetValue<long>()==item))
+                items.Add(JsonSerializer.SerializeToNode(new { Item=item, Equipment=DungeonRewards.IsEquipment(item),
+                    Start=category.Start, End=category.End, Rarity=EquipmentMetadata.Rarity(item),
+                    WornSlot=EquipmentMetadata.WornSlot(item), Durability=RepairCatalog.MaxDurability((int)item),
+                    StackCapacity=(long)capacity.Invoke(null,[item])!, SeparateCopies=CharStore.SeparateCopies(item),
+                    VoucherDays=(int)voucher.Invoke(null,[item])!, SharedStone=(bool)shared.Invoke(null,[item])! }));
+        }
+        result["PowerReward"] = JsonSerializer.SerializeToNode(new { Item=3341L, Weight=1500 });
         return result;
     }
 
