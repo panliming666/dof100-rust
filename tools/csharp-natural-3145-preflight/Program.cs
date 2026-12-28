@@ -94,8 +94,13 @@ try
         .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
     async Task<byte[][]> Step(string name,ushort op,byte[] body,bool zero=false){
         phase=name;
+        bool settlementDiagnostic=storyOnly&&name=="story-settlement";
+        if(settlementDiagnostic)phase="story-settlement-before-capture";
         var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
-        var frames=await client.Exchange(op,body);var after=Capture();
+        if(settlementDiagnostic)phase="story-settlement-dispatch";
+        var frames=await client.Exchange(op,body);
+        if(settlementDiagnostic)phase="story-settlement-after-capture";
+        var after=Capture();
         if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
         cases.Add(new{Name=name,Opcode=op,Body=body,Now=now,Zero=zero,BeforeRevision=before.Revision,AfterRevision=after.Revision,
             Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(frames)});
@@ -303,17 +308,31 @@ try
             uint basis=checked(Packets.ClearExpFor(storyDungeon,1.0,current.DungeonDifficulty)*3u);
             uint clearExp=AdventureRules.ClearReward(basis,current.Adventure.Level);
             var settlement=await Step("story-settlement",46,new byte[16]);
+            phase="story-settlement-role";
             var settled=Role(Capture())!;
+            phase="story-settlement-state";
             var settledState=JsonNode.Parse(settled.StateJson)!.AsObject();
             string cardKey=$"card:{currentEntry.UtcTicks}";
+            phase="story-settlement-pending";
             var pendingCards=settledState[CharStore.StoryCards]!.AsObject();
+            phase="story-settlement-card-key";
             var card=pendingCards[cardKey]!.AsObject();
+            phase="story-settlement-card-read";
             uint cardItem=card["item"]!.GetValue<uint>();int cardGold=card["gold"]!.GetValue<int>();
-            Need(current.SettlementPublished&&Has(settlement,34)&&Has(settlement,35)&&!Reply(settlement,46)&&Ready(settled)&&
-                CharStore.GetExp(settled)==CharStore.GetExp(cleared)+clearExp&&CharStore.GetFatigue(settled)==paidFatigue&&
-                CharStore.GetGold(settled)==CharStore.GetGold(cleared)&&CharStore.GetCera(settled)==CharStore.GetCera(cleared)&&Assets(settled)==Assets(cleared)&&
-                settledState["story_clear_entry"]!.GetValue<long>()==currentEntry.UtcTicks&&pendingCards.Count==1&&
-                DungeonRewards.OrdinaryCardItem(cardItem)&&cardGold is >=170 and <=23000);
+            phase="story-settlement-signals";
+            Need(current.SettlementPublished&&Has(settlement,34)&&Has(settlement,35)&&!Reply(settlement,46));
+            phase="story-settlement-ready";
+            Need(Ready(settled));
+            phase="story-settlement-exp";
+            Need(CharStore.GetExp(settled)==CharStore.GetExp(cleared)+clearExp);
+            phase="story-settlement-fatigue";
+            Need(CharStore.GetFatigue(settled)==paidFatigue);
+            phase="story-settlement-assets";
+            Need(CharStore.GetGold(settled)==CharStore.GetGold(cleared)&&CharStore.GetCera(settled)==CharStore.GetCera(cleared)&&Assets(settled)==Assets(cleared));
+            phase="story-settlement-receipt";
+            Need(settledState["story_clear_entry"]!.GetValue<long>()==currentEntry.UtcTicks&&pendingCards.Count==1);
+            phase="story-settlement-card-rule";
+            Need(DungeonRewards.OrdinaryCardItem(cardItem)&&cardGold is >=170 and <=23000);
             var repeatSettlement=await Step("story-repeat-settlement",46,new byte[16],true);
             Need(!Has(repeatSettlement,34)&&!Has(repeatSettlement,35));
             var returned=await Step("story-return",42,[]);
