@@ -7806,6 +7806,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                1294 | 1296 | 1775 => {
+                    guild_application_delivery::extension_readonly(
+                        &mut writer,
+                        &session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 126 | 740 | 741 => {
                     guild_application_delivery::grade(
                         &mut writer,

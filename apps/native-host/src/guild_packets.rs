@@ -689,3 +689,74 @@ pub(crate) fn members_legacy(
     }
     Ok(out)
 }
+
+pub(crate) fn circle_info(view: &GuildView, id: u32) -> Result<Vec<u8>, StoreError> {
+    let mut out = vec![1];
+    let Some(circle) = view.group["Extension"]["Circles"].get(id.to_string()) else {
+        u32v(&mut out, 1);
+        out.extend([0; 91]);
+        return Ok(out);
+    };
+    u32v(&mut out, 0);
+    u32v(&mut out, n(circle, "Id")?);
+    // Source discloses only the private-group indicator, not the access code.
+    out.push(u8::from(!s(circle, "Password")?.is_empty()));
+    fixed(&mut out, s(circle, "Name")?, 30, true)?;
+    fixed(&mut out, s(circle, "Description")?, 51, true)?;
+    u32v(&mut out, n(circle, "Leader")?);
+    out.push(99);
+    Ok(out)
+}
+pub(crate) fn envelope_list(
+    panel: &crate::guild::application::EnvelopeView,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    let view = &panel.view;
+    let mut rows = Vec::new();
+    for envelope in list(&view.group["Extension"]["Envelopes"])? {
+        let ends = n(envelope, "Ends")?;
+        if ends.checked_add(86_400).ok_or_else(invalid)? > now {
+            rows.push(envelope);
+            if rows.len() == 500 {
+                break;
+            }
+        }
+    }
+    let mut out = vec![1];
+    out.extend((view.members.len() as u16).to_le_bytes());
+    out.extend(panel.spent.to_le_bytes());
+    out.extend(panel.taken.to_le_bytes());
+    out.extend((rows.len() as u32).to_le_bytes());
+    for row in rows {
+        let shares = u8::try_from(n(row, "Shares")?).map_err(|_| invalid())?;
+        let taken = u8::try_from(list(&row["Takes"])?.len()).map_err(|_| invalid())?;
+        let remaining = shares.checked_sub(taken).ok_or_else(invalid)?;
+        u32v(&mut out, n(row, "Id")?);
+        u32v(&mut out, n(row, "Item")?);
+        fixed(&mut out, s(row, "Sender")?, 30, true)?;
+        out.push(remaining);
+        out.push(u8::from(n(row, "Ends")? <= now || remaining == 0));
+        u32v(&mut out, n(row, "Ends")?);
+    }
+    Ok(out)
+}
+pub(crate) fn envelope_history(view: &GuildView, id: u32) -> Result<Vec<u8>, StoreError> {
+    let mut out = vec![1];
+    let Some(envelope) = list(&view.group["Extension"]["Envelopes"])?
+        .iter()
+        .find(|row| n(row, "Id") == Ok(i64::from(id)))
+    else {
+        out.extend([0; 4]);
+        return Ok(out);
+    };
+    let takes = list(&envelope["Takes"])?;
+    out.extend((takes.len() as u32).to_le_bytes());
+    for (index, take) in takes.iter().enumerate() {
+        out.push(u8::try_from(index + 1).map_err(|_| invalid())?);
+        // Only the display name and the previously persisted amount are visible.
+        fixed(&mut out, s(take, "Name")?, 30, true)?;
+        u32v(&mut out, n(take, "Amount")?);
+        out.push(0);
+    }
+    Ok(out)
+}
