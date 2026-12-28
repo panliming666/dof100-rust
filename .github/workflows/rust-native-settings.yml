@@ -1,0 +1,81 @@
+name: Native character settings focused regression
+
+on:
+  push:
+    branches: ['feat/prd-session-town']
+    paths:
+      - 'apps/native-host/src/character_options.rs'
+      - 'apps/native-host/src/store/native_options.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/game.rs'
+      - '.github/workflows/rust-native-settings.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: native-character-settings-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  character-settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate selected settings unit cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/character-settings
+          git rev-parse HEAD > artifacts/character-settings/rust-commit.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked character_options::tests -- --nocapture 2>&1 | tee artifacts/character-settings/unit.log
+          grep -F 'test result: ok. 3 passed; 0 failed;' artifacts/character-settings/unit.log
+      - name: Settings persistence against isolated local MySQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="settings-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          export RUST_SETTINGS_DATABASE="dnf100_settings_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$RUST_SETTINGS_DATABASE" "$RUST_SETTINGS_DATABASE"
+          } | sql
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline store::native_options::tests::settings_mysql_commit_reopen_and_failure -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/mysql.log
+          grep -F 'NATIVE_SETTINGS_MYSQL_PASS owner-isolation=true persistence=true duplicate=true rollback=true' artifacts/character-settings/mysql.log
+          sha256sum artifacts/character-settings/*.log > artifacts/character-settings/logs.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: character-settings-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/character-settings
+          retention-days: 7

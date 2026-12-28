@@ -6194,6 +6194,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
                 }
+                197 | 198 | 368 | 439 | 1932 => {
+                    save_native_settings(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                    )?;
+                }
                 135 => {
                     let mut success = false;
                     if session.selected.is_none()
@@ -6776,6 +6785,80 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .unix_millis()
         .and_then(|now| sync_town_presence(&session, services, 0, &[], now, true));
     result.and(remembered).and(cleanup).and(presence)
+}
+
+/// Native settings are account-local preferences. Only the authenticated
+/// current owner may modify a selected character's settings, and the roster
+/// may save account-only options after its account profile has been sent.
+fn save_native_settings(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+) -> io::Result<()> {
+    use crate::character_options::SettingsEdit;
+    let Some(owner) = session.account.as_deref().filter(|owner| !owner.is_empty()) else {
+        return Ok(());
+    };
+    let current = current_town_owner(session, services)?;
+    let role = session.selected.as_ref().map(|row| row.id);
+    if role.is_some() {
+        if !current {
+            return Ok(());
+        }
+    } else if matches!(opcode, 198 | 439)
+        || !session.options_sent
+        || !matches!(session.room_runtime.phase.as_str(), "Connected" | "Roster" | "CharacterList")
+    {
+        return Ok(());
+    }
+    let feedback = |writer: &mut SharedWriter, text: &str| -> io::Result<()> {
+        for short in [false, true] {
+            send(writer, 0, 488, &crate::town_entry::activity_body(text, short).map_err(db)?)?;
+        }
+        Ok(())
+    };
+    let edit = match SettingsEdit::parse(opcode, body) {
+        Ok(Some(edit)) => edit,
+        Ok(None) => return Ok(()),
+        Err(_) => return feedback(writer, "快捷键设置未完整收到，已保留上次设置。请重新保存。"),
+    };
+    let saved = match services.store.save_native_options(owner, role, &edit) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return Ok(()),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return if current {
+                feedback(writer, "游戏设置未能保存，已保留上次设置，请稍后重新保存。")
+            } else {
+                Ok(())
+            };
+        }
+        Err(error) => return Err(db(error)),
+    };
+    // Adopt only this exact committed settings revision. Do not refresh stale
+    // selected or roster rows as a side effect of saving preferences.
+    if let Some(snapshot) = &mut session.owner_snapshot
+        && snapshot.account.id == owner
+        && snapshot.revision == saved.before_revision
+        && snapshot.globals == saved.before
+    {
+        snapshot.globals = saved.globals.clone();
+        snapshot.revision = saved.revision;
+    }
+    if edit.binding_update()
+        && let Some(row) = &session.selected
+    {
+        let profile = saved.globals["NativeOptions"][owner]["Characters"][row.id.to_string().as_str()]["Bindings"]
+            .as_str()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+        let raw = STANDARD.decode(profile).map_err(io::Error::other)?;
+        let mut message = vec![u8::from(row.job == 10)];
+        message.extend((raw.len() as u32).to_le_bytes());
+        message.extend(raw);
+        send(writer, 0, 440, &message)?;
+    }
+    Ok(())
 }
 
 fn publish_roster(
