@@ -244,7 +244,7 @@ await Check("catalog-expert-tab-drag",Move(235,3227,236,3227),moved:5);
 if(Count(235,3227)!=0||Count(236,3227)!=12)throw new InvalidOperationException("Source catalog expert material conservation");
 // Existing instances, including equal templates and stored switch references,
 // travel with their original metadata. No new instance is minted by movement.
-await Check("gear-stale-empty-source",Move(18,10400,17,0),resync:true);
+await Check("gear-stale-empty-source",Move(18,10400,16,10400),resync:true);
 await Check("gear-locked-source",Move(15,10425,17,0));
 await Check("gear-locked-empty-target",Move(9,10401,14,0));
 await Check("gear-quantity-two-rejected",Move(9,10401,17,0,2));
