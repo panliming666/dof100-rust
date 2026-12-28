@@ -121,6 +121,11 @@ fn weapon_quest_skill_allowed(row: &CharacterRecord, item: i32) -> Result<bool, 
         .iter()
         .any(|&(id, rank, _)| id == required && rank > 0))
 }
+/// Original selection is limited to the ordinary Town phase. A retained
+/// unknown special-run route does not establish appearance authority.
+pub(crate) fn ordinary_town(phase: &str, active_route: bool) -> bool {
+    phase == "Town" && !active_route
+}
 pub(crate) fn request_kind(body: &[u8]) -> Option<u8> {
     let kind = i32::from_le_bytes(body.get(..4)?.try_into().ok()?);
     u8::try_from(kind).ok().filter(|kind| width(*kind) > 0)
@@ -356,4 +361,127 @@ fn skin_packets_for(
         });
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn row() -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "synthetic-owner".into(),
+            slot: 0,
+            name: "SkinA".into(),
+            level: 50,
+            job: 0,
+            favorite_slot: 0,
+            other: Default::default(),
+            state_json: json!({"skills":[[1,1,0]],"test_marker":1}).to_string(),
+        }
+    }
+    fn form(kind: i32, choices: &[i32]) -> [u8; 44] {
+        let mut body = [0; 44];
+        body[..4].copy_from_slice(&kind.to_le_bytes());
+        for (index, &choice) in choices.iter().enumerate() {
+            let offset = 4 + index * 4;
+            body[offset..offset + 4].copy_from_slice(&choice.to_le_bytes());
+        }
+        body
+    }
+    #[test]
+    fn pinned_source_public_and_current_role_choices_cover_five_kinds() {
+        let row = row();
+        let catalog = AradCatalog::pinned().unwrap();
+        for (kind, choices) in [
+            (0, vec![20000, 50000]),
+            (1, vec![430000161, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (2, vec![1]),
+            (3, vec![410000054, 0, 0, 0]),
+            (4, vec![27000]),
+        ] {
+            assert_eq!(
+                validated_choice(&row, catalog, &form(kind, &choices)).unwrap(),
+                Some((kind as u8, choices))
+            );
+        }
+    }
+    #[test]
+    fn malformed_position_wrong_job_retired_face_and_unknown_weapon_stay_closed() {
+        let row = row();
+        let catalog = AradCatalog::pinned().unwrap();
+        for invalid in [
+            form(0, &[50000, 20000]),
+            form(1, &[430000162]),
+            form(2, &[999999]),
+            form(3, &[410000089]),
+            form(4, &[29000]),
+            form(9, &[1]),
+        ] {
+            assert!(validated_choice(&row, catalog, &invalid).unwrap().is_none());
+        }
+        let mut bad = form(2, &[1]);
+        bad[43] = 1;
+        assert!(validated_choice(&row, catalog, &bad).unwrap().is_none());
+        assert!(
+            validated_choice(&row, catalog, &bad[..43])
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            validated_choice(&row, catalog, &form(4, &[28200]))
+                .unwrap()
+                .is_none()
+        );
+        let trained = CharacterRecord {
+            state_json: json!({"skills":[[33,1,0]]}).to_string(),
+            ..row
+        };
+        assert_eq!(
+            validated_choice(&trained, catalog, &form(4, &[28200])).unwrap(),
+            Some((4, vec![28200]))
+        );
+    }
+    #[test]
+    fn legacy_owned_faces_and_explicit_source_list_leave_retired_holes_read_only() {
+        let catalog = AradCatalog::pinned().unwrap();
+        let row = row();
+        let owned = InstantEmotes {
+            account: Some(vec![410000054]),
+            selected: Some(BTreeMap::from([(1, Some(vec![410000054, 0, 0, 0]))])),
+        };
+        let view = selection_view(&row, catalog, Some(&owned), 3).unwrap();
+        assert_eq!(&view[1..5], &410000054i32.to_le_bytes());
+        let mut state = row.state().unwrap();
+        state["skin_choices_cn"] = json!({"3":[410000054,410000089,0,0]});
+        let explicit = CharacterRecord {
+            state_json: state.to_string(),
+            ..row
+        };
+        let before = explicit.state_json.clone();
+        let view = selection_view(&explicit, catalog, Some(&owned), 3).unwrap();
+        assert_eq!(&view[1..5], &410000054i32.to_le_bytes());
+        assert!(view[5..].iter().all(|b| *b == 0));
+        assert_eq!(explicit.state_json, before);
+    }
+    #[test]
+    fn ordinary_town_gate_and_durable_weapon_project_only_valid_current_job() {
+        assert!(ordinary_town("Town", false));
+        assert!(!ordinary_town("Town", true));
+        assert!(!ordinary_town("Dungeon", false));
+        let row = row();
+        let mut state = row.state().unwrap();
+        state["skin_choices_cn"] = json!({"4":[27000]});
+        let valid = CharacterRecord {
+            state_json: state.to_string(),
+            ..row.clone()
+        };
+        assert_eq!(weapon_choice(&valid, &state).unwrap(), 27000);
+        state["skin_choices_cn"] = json!({"4":[29000]});
+        let wrong = CharacterRecord {
+            state_json: state.to_string(),
+            ..row
+        };
+        assert_eq!(weapon_choice(&wrong, &state).unwrap(), 0);
+    }
 }
