@@ -118,15 +118,16 @@ fn target(body: &[u8]) -> Option<Target> {
 }
 
 // Explicit ordinary destinations from GameServer.NpcQuests.cs. Only
-// catalog meetings without item costs, event-step completion, or another
-// specialized handler are in this verified ordinary meeting scope.
+// Ordinary meetings without automatic event-step completion or another
+// specialized handler. Cost objectives below only mark the conversation;
+// the independently verified hand-in path owns material consumption.
 fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
     match id {
         3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
-        3161 | 3165 | 3167 | 3176 => Some(&[(40, 0), (40, 3)]),
+        3161 | 3165 | 3167 | 3173 | 3176 => Some(&[(40, 0), (40, 3)]),
         3166 | 3184 | 3186 | 3289 | 3329 => Some(&[(39, 0)]),
         3172 | 3180 | 3195 => Some(&[(40, 0)]),
-        3174 | 3175 | 3219 | 3220 | 3253 | 3288 => Some(&[(40, 2)]),
+        3174 | 3175 | 3193 | 3219 | 3220 | 3253 | 3288 => Some(&[(40, 2)]),
         3192 | 3217 | 3225 | 3252 | 3279 | 3280 => Some(&[(39, 1)]),
         3194 | 3196 | 3207 | 3208 | 3216 => Some(&[(40, 1), (40, 4), (40, 6)]),
         3226 | 3234 | 3235 | 3251 | 3254 => Some(&[(41, 0)]),
@@ -135,6 +136,7 @@ fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
         3266 | 3276 => Some(&[(42, 0)]),
         3282 | 3290 | 3294 | 3298 | 3324 | 3328 => Some(&[(43, 0)]),
         3331 => Some(&[(40, 1), (40, 6)]),
+        3269 | 3345 => Some(&[(40, 1), (40, 3)]),
         _ => None,
     }
 }
@@ -351,7 +353,12 @@ pub(crate) fn execute(
     }
 }
 
-pub(crate) fn ack(body: &[u8]) -> [u8; 7] {
+pub(crate) fn ack(
+    body: &[u8],
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<[u8; 7], StoreError> {
     let quest = target(body)
         .map(|t| t.id)
         .or_else(|| npc_target(body))
@@ -359,7 +366,20 @@ pub(crate) fn ack(body: &[u8]) -> [u8; 7] {
     let mut ack = [0; 7];
     ack[0] = 1;
     ack[1..3].copy_from_slice(&(quest as u16).to_le_bytes());
-    ack
+    // Preserve the existing direct arrival and plain meeting acknowledgments.
+    // Material meetings report the source remaining count from authoritative
+    // inventory (locked/expired instances do not count). They do not consume.
+    if matches!(quest, 3173 | 3193 | 3269 | 3345) {
+        let logical = crate::inventory::runtime_row(snapshot, row, now)?;
+        let remaining = NativeQuestProgressView::new(
+            &logical,
+            NativeQuestCatalog::pinned()?,
+            NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?.remaining(quest)?;
+        ack[3..7].copy_from_slice(&remaining.to_le_bytes());
+    }
+    Ok(ack)
 }
 
 pub(crate) fn active(
@@ -416,7 +436,8 @@ mod npc_tests {
             3174, 3175, 3219, 3220, 3253, 3288, 3192, 3217, 3225, 3252,
              3279, 3280, 3194, 3196, 3207, 3208, 3216, 3226, 3234, 3235,
              3251, 3254, 3227, 3231, 3250, 3268, 3255, 3267, 3277, 3266,
-             3276, 3282, 3290, 3294, 3298, 3324, 3328, 3331] {
+             3276, 3282, 3290, 3294, 3298, 3324, 3328, 3331,
+             3173, 3193, 3269, 3345] {
             let row = character(id);
             let body = meeting(id, 0);
             assert!(request(&body));
@@ -453,8 +474,8 @@ mod npc_tests {
     }
 
     #[test]
-    fn unknown_and_cost_or_event_meetings_stay_outside_scope() {
-        for id in [0, 3173, 3193, 3269, 3345, 3609, 6420, 8925, 30000] {
+    fn unknown_and_unimplemented_cost_or_event_meetings_stay_outside_scope() {
+        for id in [0, 3182, 3209, 3270, 3346, 3609, 6420, 8925, 30000] {
             assert!(!request(&meeting(id, 0)));
         }
     }
