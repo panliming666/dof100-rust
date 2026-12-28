@@ -688,9 +688,10 @@ pub(crate) fn staged_job9_scope(
 /// This is only a restriction on staging, never an equipment grant.
 pub(crate) fn natural_job9_wear_scope(row: &CharacterRecord) -> Result<bool, StoreError> {
     let state = row.state()?;
-    if state.get("adventure_item_expiry").is_some_and(|value| {
-        !value.is_null() && !value.as_object().is_some_and(|entries| entries.is_empty())
-    }) {
+    // Source GetEquipment filters time-limited worn instances using the
+    // canonical equipment_craft key. This natural starter path owns none of
+    // those complex records; they retain their existing legacy behavior.
+    if state.get("equipment_craft").is_some_and(|value| !value.is_null() && !value.is_object()) {
         return Ok(false);
     }
     let Some(equipment) = state.get("equipment").and_then(Value::as_array) else {
@@ -716,11 +717,16 @@ pub(crate) fn natural_job9_wear_scope(row: &CharacterRecord) -> Result<bool, Sto
         let Some(template) = entry.get(1).and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()) else {
             return Ok(false);
         };
-        let maximum = max_durability(template)?;
+        let Ok(maximum) = max_durability(template) else {
+            return Ok(false);
+        };
         if entry.len() != 2 || !parts.insert(part) || !(20..=45).contains(&maximum) {
             return Ok(false);
         }
         let key = (65536 + part).to_string();
+        if state.get("equipment_craft").and_then(|values| values.get(&key)).is_some_and(|value| !value.is_null()) {
+            return Ok(false);
+        }
         if state.get("durability").and_then(|values| values.get(&key)).is_some_and(|value| {
             !value.as_i64().is_some_and(|actual| (2..=i64::from(maximum)).contains(&actual))
         }) {

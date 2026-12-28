@@ -309,7 +309,10 @@ fn tutorial_physical_role(snapshot: &Value) -> CharacterRecord {
     serde_json::from_str(rows[0].as_str().unwrap()).unwrap()
 }
 
-fn tutorial_wear_limits(state: &Value, evidence: &Value) -> std::collections::BTreeMap<String, (i64, i64)> {
+fn tutorial_wear_limits(
+    state: &Value,
+    evidence: &Value,
+) -> std::collections::BTreeMap<String, (i64, i64)> {
     let actual = state["equipment"].as_array().unwrap();
     let mut equipped = std::collections::BTreeMap::new();
     for entry in actual {
@@ -320,7 +323,10 @@ fn tutorial_wear_limits(state: &Value, evidence: &Value) -> std::collections::BT
             assert!(equipped.insert(part, item).is_none());
         }
     }
-    assert!(equipped.keys().copied().eq(11..=16), "actual natural six worn slots, no offhand");
+    assert!(
+        equipped.keys().copied().eq(11..=16),
+        "actual natural six worn slots, no offhand"
+    );
     let limits = evidence["Limits"].as_array().unwrap();
     assert_eq!(limits.len(), equipped.len());
     let mut result = std::collections::BTreeMap::new();
@@ -330,7 +336,11 @@ fn tutorial_wear_limits(state: &Value, evidence: &Value) -> std::collections::BT
         assert!((20..=45).contains(&max));
         let item = limit["Item"].as_u64().unwrap();
         assert!(equipped.get(&part).copied() == Some(item));
-        assert!(result.insert((65536 + part).to_string(), (part, max)).is_none());
+        assert!(
+            result
+                .insert((65536 + part).to_string(), (part, max))
+                .is_none()
+        );
     }
     result
 }
@@ -351,7 +361,10 @@ fn tutorial_actual_wear(
     for (key, &(_, max)) in limits {
         for values in [old, new] {
             if let Some(value) = values.get(key) {
-                assert!((0..=max).contains(&value.as_i64().unwrap()), "actual original wear bound");
+                assert!(
+                    (0..=max).contains(&value.as_i64().unwrap()),
+                    "actual original wear bound"
+                );
             }
         }
     }
@@ -371,7 +384,10 @@ fn tutorial_actual_wear(
         armor += usize::from((12..=16).contains(&part));
     }
     assert!(armor <= 1 && changed <= 2);
-    assert!(changed > 0 || before == after, "unchanged wear representation");
+    assert!(
+        changed > 0 || before == after,
+        "unchanged wear representation"
+    );
     changed
 }
 
@@ -416,18 +432,29 @@ fn check_native_tutorial_wear(
 ) -> i64 {
     let prior = tutorial_physical_role(before);
     let current = tutorial_physical_role(after);
-    assert!(prior.id == current.id && prior.account_id == current.account_id && prior.job == 9 && current.job == 9);
+    assert!(
+        prior.id == current.id
+            && prior.account_id == current.account_id
+            && prior.job == 9
+            && current.job == 9
+    );
     let a = prior.state().unwrap();
     let b = current.state().unwrap();
     for key in ["inventory", "equipment", "gold", "cera"] {
         assert!(a[key] == b[key], "no tutorial wear asset mutation");
     }
     for key in ["Accounts", "Documents"] {
-        assert!(before[key] == after[key], "no unrelated tutorial wear record mutation");
+        assert!(
+            before[key] == after[key],
+            "no unrelated tutorial wear record mutation"
+        );
     }
     let changed = tutorial_actual_wear(&a["durability"], &b["durability"], limits, eligible);
     assert_eq!(
-        frames.iter().filter(|frame| frame[0] == 0 && op(frame) == 14).count(),
+        frames
+            .iter()
+            .filter(|frame| frame[0] == 0 && op(frame) == 14)
+            .count(),
         changed,
         "actual independent own wear notifications"
     );
@@ -565,7 +592,9 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         &mac,
         clock.unix_millis().unwrap(),
     );
-    let wear_cases = source["TutorialWear"].as_array().expect("actual same-run source tutorial wear");
+    let wear_cases = source["TutorialWear"]
+        .as_array()
+        .expect("actual same-run source tutorial wear");
     assert_eq!(wear_cases.len(), 17);
     let mut wear_index = 0;
     let mut eligible_wear_count = 0;
@@ -600,7 +629,12 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
             let evidence = &wear_cases[wear_index];
             wear_index += 1;
             println!("NATURAL_3145_PREFLIGHT_CHECK {name} source-wear");
-            Some(check_source_tutorial_wear(evidence, step, &before, eligible_wear))
+            Some(check_source_tutorial_wear(
+                evidence,
+                step,
+                &before,
+                eligible_wear,
+            ))
         } else {
             None
         };
@@ -668,7 +702,11 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
             );
             println!("NATURAL_3145_PREFLIGHT_CHECK {name} native-wear");
             let expected_commits = check_native_tutorial_wear(
-                &before, &after, &frames, wear_limits.as_ref().unwrap(), eligible_wear,
+                &before,
+                &after,
+                &frames,
+                wear_limits.as_ref().unwrap(),
+                eligible_wear,
             );
             assert!(eligible_wear && matches!(expected_commits, 1 | 2));
             assert_eq!(eligible_wear_count, 6);
@@ -705,7 +743,13 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         );
         let native_commits = if let Some(limits) = wear_limits.as_ref() {
             println!("NATURAL_3145_PREFLIGHT_CHECK {name} native-wear");
-            Some(check_native_tutorial_wear(&before, &after, &frames, limits, eligible_wear))
+            Some(check_native_tutorial_wear(
+                &before,
+                &after,
+                &frames,
+                limits,
+                eligible_wear,
+            ))
         } else {
             None
         };
