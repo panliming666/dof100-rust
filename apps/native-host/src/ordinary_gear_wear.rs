@@ -14,9 +14,6 @@ use std::collections::BTreeSet;
 const INTERNAL: i32 = 13;
 const ACTOR: u16 = 14;
 const WORN: i32 = 65536 + INTERNAL;
-fn invalid() -> StoreError {
-    StoreError::InvalidRecord
-}
 #[derive(Clone, Copy)]
 pub(crate) struct Request {
     first_list: u8,
