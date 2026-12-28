@@ -651,7 +651,11 @@ mod scope_tests {
         let unadopted = verify_target_clear(&before, &row, &runtime, true)
             .unwrap()
             .unwrap();
-        assert!(unadopted.into_post_terminal(&before, &row, &runtime, true).is_err());
+        assert!(
+            unadopted
+                .into_post_terminal(&before, &row, &runtime, true)
+                .is_err()
+        );
         let verified = verify_target_clear(&before, &row, &runtime, true)
             .unwrap()
             .unwrap();
@@ -673,43 +677,84 @@ mod scope_tests {
         let mut adopted = before.clone();
         adopted.revision = before.revision.checked_add(1).unwrap();
         adopted.characters = vec![projected_row.clone()];
-        runtime.accepted_quests = projection.next_active().iter().copied().map(u32::from).collect();
+        runtime.accepted_quests = projection
+            .next_active()
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect();
         runtime.settlement_started = true;
         let witness = verified
             .into_post_terminal(&adopted, &projected_row, &runtime, true)
             .expect("detached projected source state");
         runtime.story3146_terminal = Some(witness);
         let witness = runtime.story3146_terminal.as_ref().unwrap();
-        assert!(witness.matches_current(&adopted, &projected_row, &runtime, true).unwrap());
-        assert!(!witness.matches_current(&adopted, &projected_row, &runtime, false).unwrap());
+        assert!(
+            witness
+                .matches_current(&adopted, &projected_row, &runtime, true)
+                .unwrap()
+        );
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &runtime, false)
+                .unwrap()
+        );
 
         let mut wrong = adopted.clone();
         wrong.account.id = "detached-other".into();
-        assert!(!witness.matches_current(&wrong, &projected_row, &runtime, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&wrong, &projected_row, &runtime, true)
+                .unwrap()
+        );
 
         let mut wrong_row = projected_row.clone();
         wrong_row.level += 1;
-        assert!(!witness.matches_current(&adopted, &wrong_row, &runtime, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&adopted, &wrong_row, &runtime, true)
+                .unwrap()
+        );
 
         let mut wrong = adopted.clone();
         wrong.revision = before.revision;
-        assert!(!witness.matches_current(&wrong, &projected_row, &runtime, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&wrong, &projected_row, &runtime, true)
+                .unwrap()
+        );
 
         let mut wrong = runtime.clone();
         wrong.dungeon_entered_at_ticks += 1;
-        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
 
         let mut wrong = runtime.clone();
         wrong.loaded_rooms.clear();
-        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
 
         let mut wrong = runtime.clone();
         wrong.killed_by_map.clear();
-        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
 
         let mut wrong = runtime.clone();
         wrong.settlement_published = true;
-        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
 
         let mut wrong_row = projected_row.clone();
         let mut wrong_state = wrong_row.state().unwrap();
@@ -717,7 +762,11 @@ mod scope_tests {
         wrong_row.state_json = wrong_state.to_string();
         let mut wrong = adopted.clone();
         wrong.characters = vec![wrong_row.clone()];
-        assert!(!witness.matches_current(&wrong, &wrong_row, &runtime, true).unwrap());
+        assert!(
+            !witness
+                .matches_current(&wrong, &wrong_row, &runtime, true)
+                .unwrap()
+        );
 
         // Even the genuinely returned validator object in this local unit
         // test cannot be serialized into, or recovered from, runtime data.
