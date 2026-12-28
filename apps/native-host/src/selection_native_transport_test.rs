@@ -1292,6 +1292,44 @@ fn overview_compare(actual: &[u8], expected: &[u8], label: &str) {
     assert_eq!(&actual[13..], &expected[13..], "exact frame body {label}");
 }
 
+fn warm_overview_database() -> (NativeMysqlStore, Conn) {
+    let name = std::env::var("RUST_WARM_OVERVIEW_DATABASE").unwrap();
+    assert!(
+        name.strip_prefix("dnf100_warm_overview_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|s| s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &name,
+            &user,
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = match NativeMysqlStore::initialize_empty(config()) {
+        Ok(store) => store,
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(config()).unwrap(),
+        Err(error) => panic!("selection service schema {error}"),
+    };
+    let sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(&name))
+            .user(Some("cn100_audit"))
+            .pass(Some(&password)),
+    )
+    .unwrap();
+    (store, sql)
+}
 #[test]
 #[ignore = "actual own-account ordinary C4 initialized C1395 overview; Actions only"]
 fn actual_csharp_warm_adventure_overview_tcp() {
@@ -1315,12 +1353,15 @@ fn actual_csharp_warm_adventure_overview_tcp() {
             "pending_title_section_mail"
         ])
     );
-    let (store, mut sql) = database();
-    let mut cleanup = WarmOverviewCleanup(database().1);
+    let (store, mut sql) = warm_overview_database();
+    let mut cleanup = WarmOverviewCleanup(warm_overview_database().1);
     let (initial, all) = seed(&mut sql, &source);
     assert_eq!(all.len(), 2);
     let owner = initial.account.id;
-    assert_eq!(owner, source["Owner"].as_str().unwrap());
+    assert!(owner == source["Owner"].as_str().unwrap());
+    assert!(owner == std::env::var("CN100_TEST_GAME_OWNER").unwrap());
+    let password = std::env::var("CN100_TEST_GAME_PASSWORD").unwrap();
+    let mac = std::env::var("CN100_TEST_GAME_MAC").unwrap();
     assert!(all.iter().all(|r| r.account_id == owner));
     let clock = Arc::new(Clock {
         now: AtomicU64::new(0),
@@ -1343,6 +1384,7 @@ fn actual_csharp_warm_adventure_overview_tcp() {
     }
     let mut all_frames = 0;
     let mut compared = 0;
+    let mut proof = Vec::new();
     let mut current_store = Arc::new(store);
     for (entry, start, end) in [("first", 0, 4), ("fresh", 4, 5)] {
         let login = entries.iter().find(|e| e["Label"] == entry).unwrap();
@@ -1377,15 +1419,16 @@ fn actual_csharp_warm_adventure_overview_tcp() {
             clock.clone(),
         )
         .unwrap();
-        assert_eq!(
-            http(auth_address, &bytes(&login["Body"])),
-            bytes(&login["Response"])
+        let body =
+            serde_json::to_vec(&serde_json::json!({"account":owner,"password":password,"mac":mac}))
+                .unwrap();
+        assert!(
+            http(auth_address, &body) == bytes(&login["Response"]),
+            "actual synthetic owner authentication"
         );
         let mut stream = connect(address);
         assert_eq!(frame(&mut stream)[..3], [1, 1, 0]);
         let mut seq = 0;
-        let login_body: Value = serde_json::from_slice(&bytes(&login["Body"])).unwrap();
-        let mac = login_body["mac"].as_str().unwrap();
         overview_request(
             &mut stream,
             &mut seq,
@@ -1438,10 +1481,7 @@ fn actual_csharp_warm_adventure_overview_tcp() {
                 .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
             let before = roster_status_transport_raw(&mut sql);
             let warm = current_store.account_snapshot(&owner).unwrap();
-            assert_eq!(
-                warm.globals, case["Globals"],
-                "source/native warm world {label}"
-            );
+            assert!(warm.globals == case["Globals"], "source/native warm world {label}");
             let expected_rows: Vec<CharacterRecord> =
                 serde_json::from_value(case["Rows"].clone()).unwrap();
             assert_eq!(warm.characters.len(), expected_rows.len());
@@ -1476,9 +1516,8 @@ fn actual_csharp_warm_adventure_overview_tcp() {
             assert_eq!(&actual[13][..3], &[1, 115, 5]);
             assert_eq!(actual[13][16], 1);
             overview_compare(actual.last().unwrap(), &bytes(&case["Barrier"]), label);
-            assert_eq!(
-                roster_status_transport_raw(&mut sql),
-                before,
+            assert!(
+                roster_status_transport_raw(&mut sql) == before,
                 "zero physical write {label}"
             );
             let attempts: u64 = sql
@@ -1488,6 +1527,10 @@ fn actual_csharp_warm_adventure_overview_tcp() {
             assert_eq!(attempts, 0);
             all_frames += expected.len();
             compared += 1;
+            proof.push(serde_json::json!({
+                "Label":label,"Target":target,"FrameCount":expected.len(),
+                "FramesCompared":true,"PhysicalUnchanged":true,"Attempts":attempts
+            }));
         }
         cleanup.clear();
         overview_request(&mut stream, &mut seq, 3, &[0]);
@@ -1495,9 +1538,18 @@ fn actual_csharp_warm_adventure_overview_tcp() {
         closed(&mut stream, entry);
         game.stop();
         auth.stop();
-        current_store = Arc::new(database().0);
+        current_store = Arc::new(warm_overview_database().0);
     }
     assert_eq!((compared, all_frames), (5, 70));
+    std::fs::write(
+        std::env::var("RUST_WARM_OVERVIEW_EVIDENCE").unwrap(),
+        serde_json::to_vec(&serde_json::json!({
+            "SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],
+            "Complete":true,"Cases":proof,"FrameCount":all_frames
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     println!(
         "NATIVE_WARM_ADVENTURE_OVERVIEW_PASS cases=5 frames=70 actual-own-http-c4=true zero-sql-attempts=true fresh-host=true"
     );
