@@ -330,7 +330,9 @@ fn compare_gear_case(
     let own = gear_role(&before);
     assert!(own.account_id == owner && own.level == 1 && own.job == 2);
     let source_role = gear_role(&step["Before"]);
-    assert!(source_role.id == own.id && source_role.account_id == owner && source_role.job == own.job);
+    assert!(
+        source_role.id == own.id && source_role.account_id == owner && source_role.job == own.job
+    );
     println!("ARAD_GEAR_HERO_CHECK {name} existing");
     let (mut old_arad, old_power) = existing_gear_hero(&before, owner, own.id);
     let (source_arad, source_power) = existing_gear_hero(&step["Before"], owner, own.id);
@@ -347,8 +349,13 @@ fn compare_gear_case(
     assert!(before_state["grow_type"] == 1 && role_state(&step["Before"])["grow_type"] == 1);
     if name == "ordinary-unequip" {
         assert!(old_power >= item_power);
-        assert!(before_state["inventory"].as_array().unwrap().iter()
-            .all(|row| row[0] != destination));
+        assert!(
+            before_state["inventory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row[0] != destination)
+        );
         assert_eq!(
             before_state["equipment"]
                 .as_array()
