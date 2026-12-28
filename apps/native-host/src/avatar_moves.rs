@@ -506,16 +506,23 @@ pub(crate) fn execute(
             .iter()
             .find(|(slot, _)| *slot == actor)
             .map_or(0, |(_, item)| *item);
-        packets.push(packet(
-            0,
-            14,
-            crate::worn_inventory::worn_update(
-                &state,
-                actor,
-                crate::worn_inventory::internal_slot(actor),
-                item,
-            )?,
-        ));
+        let mut worn = crate::worn_inventory::worn_update(
+            &state,
+            actor,
+            crate::worn_inventory::internal_slot(actor),
+            item,
+        )?;
+        // The native list3 avatar delta uses uint.MaxValue for its equipped
+        // value and an additional 12-byte empty avatar block. A cleared
+        // slot retains the ordinary 153-byte zero-count row.
+        if item > 0 {
+            if worn.len() != 156 {
+                return Err(invalid());
+            }
+            worn[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
+            worn.extend([0; 12]);
+        }
+        packets.push(packet(0, 14, worn));
     }
     Ok(Outcome {
         prepared: Some(saved),
