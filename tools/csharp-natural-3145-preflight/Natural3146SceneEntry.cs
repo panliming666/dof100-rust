@@ -82,12 +82,14 @@ internal static class Natural3146SceneEntry
         var selector = await step("next-scene-select-open", 15, [], false);
         Require(selector.Any(frame => Reply(frame, 15, true)) &&
             selector.Any(frame => Notice(frame, 27)));
-        var preEntry = role(capture()) ?? throw new InvalidOperationException();
+        var preEntryPhysical = capture();
+        var preEntry = role(preEntryPhysical) ?? throw new InvalidOperationException();
         int remaining = CharStore.GetFatigue(preEntry);
         Require(remaining > 0);
         var entry = await step("next-scene-entry", 16, ordinaryDungeonSelection, false);
         var live = current(capture()) ?? throw new InvalidOperationException();
-        var afterEntry = role(capture()) ?? throw new InvalidOperationException();
+        var afterEntryPhysical = capture();
+        var afterEntry = role(afterEntryPhysical) ?? throw new InvalidOperationException();
         var layout = SirocoQuestChain.ForQuest(Parent) ?? throw new InvalidOperationException();
         var rooms = layout.Rooms.ToArray();
         Require(entry.Any(frame => Reply(frame, 16, true)) && entry.Any(frame => Notice(frame, 29)) &&
@@ -98,14 +100,28 @@ internal static class Natural3146SceneEntry
             CharStore.GetExp(afterEntry) == CharStore.GetExp(preEntry) &&
             CharStore.GetGold(afterEntry) == CharStore.GetGold(preEntry) &&
             CharStore.GetCera(afterEntry) == CharStore.GetCera(preEntry) &&
+            afterEntryPhysical.Revision == preEntryPhysical.Revision + 1 &&
+            afterEntryPhysical.Globals == preEntryPhysical.Globals &&
+            afterEntryPhysical.Accounts.SequenceEqual(preEntryPhysical.Accounts) &&
+            afterEntryPhysical.Documents.SequenceEqual(preEntryPhysical.Documents) &&
+            CharStore.GetEquipment(afterEntry).OrderBy(item => item.EquipSlot)
+                .SequenceEqual(CharStore.GetEquipment(preEntry).OrderBy(item => item.EquipSlot)) &&
             CharStore.GetInventory(afterEntry).OrderBy(item => item.Slot)
                 .SequenceEqual(CharStore.GetInventory(preEntry).OrderBy(item => item.Slot)));
         Pending(afterEntry, live);
 
         phase("next-scene-original-load");
         var visit = live.DungeonEnteredAt;
-        var load = await step("next-scene-load", 37, [], false);
-        var loaded = role(capture()) ?? throw new InvalidOperationException();
+        // The original load may legitimately resume a pending event or
+        // repair a broken item. Verify neither condition on this real
+        // ordinary first room, and no actual map-step is due here.
+        Require(live.PendingStoryObject == null &&
+            EpicQuests.MapStep(live.MapId, Parent, CharStore.GetAcceptedQuests(afterEntry),
+                CharStore.GetCompletedQuests(afterEntry)) == 0 &&
+            !CharStore.GetDurability(afterEntry).ContainsValue(0));
+        var load = await step("next-scene-load", 37, [], true);
+        var loadedPhysical = capture();
+        var loaded = role(loadedPhysical) ?? throw new InvalidOperationException();
         live = current(capture()) ?? throw new InvalidOperationException();
         Require(load.Any(frame => Reply(frame, 37, true)) && load.Any(frame => Notice(frame, 30)) &&
             live.DungeonEnteredAt == visit && live.MapId == layout.First && live.Phase == "Dungeon" &&
@@ -114,8 +130,20 @@ internal static class Natural3146SceneEntry
             Packets.RoomMonsterCount(layout.First) == 0 &&
             live.DestroyedQuestObjects.Count == 0 &&
             !live.GroundDrops.Any() &&
+            loadedPhysical.Revision == afterEntryPhysical.Revision &&
+            loadedPhysical.Globals == afterEntryPhysical.Globals &&
+            loadedPhysical.Accounts.SequenceEqual(afterEntryPhysical.Accounts) &&
+            loadedPhysical.Characters.SequenceEqual(afterEntryPhysical.Characters) &&
+            loadedPhysical.Documents.SequenceEqual(afterEntryPhysical.Documents) &&
+            loaded == afterEntry &&
             CharStore.GetExp(loaded) == CharStore.GetExp(afterEntry) &&
-            CharStore.GetFatigue(loaded) == remaining - 1);
+            CharStore.GetFatigue(loaded) == remaining - 1 &&
+            CharStore.GetGold(loaded) == CharStore.GetGold(afterEntry) &&
+            CharStore.GetCera(loaded) == CharStore.GetCera(afterEntry) &&
+            CharStore.GetEquipment(loaded).OrderBy(item => item.EquipSlot)
+                .SequenceEqual(CharStore.GetEquipment(afterEntry).OrderBy(item => item.EquipSlot)) &&
+            CharStore.GetInventory(loaded).OrderBy(item => item.Slot)
+                .SequenceEqual(CharStore.GetInventory(afterEntry).OrderBy(item => item.Slot)));
         Pending(loaded, live);
 
         // Observe the original pending-scene doorway failure. No passive
@@ -123,7 +151,8 @@ internal static class Natural3146SceneEntry
         phase("next-scene-pending-door");
         var neighbor = rooms[1];
         Require(Math.Abs((int)neighbor.X - (int)rooms[0].X) +
-            Math.Abs((int)neighbor.Y - (int)rooms[0].Y) == 1);
+            Math.Abs((int)neighbor.Y - (int)rooms[0].Y) == 1 &&
+            StoryRouteDoors.CanMove(live, layout, neighbor));
         var denied = await step("next-scene-door-rejected", 45,
             ordinaryRoomMove(neighbor.X, neighbor.Y), true);
         live = current(capture()) ?? throw new InvalidOperationException();

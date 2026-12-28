@@ -41,6 +41,8 @@ jobs:
       - name: Compile the exact source fixture
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           dotnet build tools/csharp-natural-3145-preflight/Oracle.csproj -p:CSharpSourceRoot="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
       - name: Actual original 4873 hand-in and pending 3146 entry
         run: |
