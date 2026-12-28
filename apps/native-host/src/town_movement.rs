@@ -833,3 +833,62 @@ fn plan_inner(
     packets.push(packet(0, 27, vec![0; 47], false));
     Ok(finish(row, runtime, packets))
 }
+
+/// Source GameServer.Wuling.cs C745 is a pre-check, not an area transition.
+/// It has its own Wuling level table rather than the public-town movement
+/// catalog; a positive result cannot authorize or enter an unsupported C36.
+pub fn precheck_area(
+    row: Option<&CharacterRecord>,
+    owner: bool,
+    runtime: &mut crate::room_loading::RoomRuntime,
+    body: &[u8],
+    mut publish: impl FnMut(&EntryPacket) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let valid =
+        body.len() == 17 && body[16] == 3 && owner && row.is_some() && runtime.phase == "Town";
+    let mut denial = None;
+    if valid {
+        let town = u32::from_le_bytes(body[..4].try_into().expect("checked precheck shape"));
+        let area = body[4];
+        let level = match (town, area) {
+            (117, 0) => 0,
+            (117, 1 | 2 | 4) | (121 | 122, 0) => 17,
+            (117, 3) => 95,
+            (117 | 121 | 122, _) => -1,
+            _ => 0,
+        };
+        if level < 0 {
+            denial = Some("五陵没有这个区域，请从原入口重新移动。");
+        } else if i32::from(row.expect("valid owner").level) < level {
+            denial = Some(if level == 95 {
+                "五陵的选图房间需要95级，子午街可从五陵街道进入。"
+            } else {
+                "达到17级后可前往五陵街道、星罗馆和司天鉴。"
+            });
+        }
+        // This volatile bit changes before the ACK. Position, phase, saved
+        // public location and all balances are untouched.
+        if denial.is_none() && runtime.in_login_room && town == 38 && area == 0 {
+            runtime.in_login_room = false;
+        }
+    }
+    publish(&EntryPacket {
+        class: 1,
+        opcode: 745,
+        body: if valid && denial.is_none() {
+            vec![1]
+        } else {
+            vec![0, 19, 0]
+        },
+        compressed: false,
+    })?;
+    if let Some(denial) = denial {
+        let mut feedback = Vec::new();
+        crate::mailbox_commands::activity(&mut feedback, denial, true)
+            .map_err(|_| std::io::Error::other("town area precheck feedback"))?;
+        for frame in feedback {
+            publish(&frame)?;
+        }
+    }
+    Ok(())
+}

@@ -4467,6 +4467,25 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                745 => {
+                    let owner = current_town_owner(&session, services)?;
+                    crate::town_movement::precheck_area(
+                        session.selected.as_ref(),
+                        owner,
+                        &mut session.room_runtime,
+                        &packet.body,
+                        |response| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )
+                        },
+                    )?;
+                }
                 132 => {
                     let owner = current_town_owner(&session, services)?;
                     crate::town_movement::resend_area(
