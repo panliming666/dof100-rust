@@ -42,6 +42,30 @@ internal static class NativeOrdinaryThreeCombatOracle
         Console.WriteLine($"CSHARP_ORDINARY_DUNGEON{dungeon}_LOOT_SOURCE_PASS cases={cases.Count} actual-original-providers=true");
         return new{Cases=cases,Equipment=GmPanelRates.Equipment,World=GmPanelRates.World};
     }
+    // Gate19 has five source-allowed difficulties. Each actual placement
+    // gets original seeded/minimum/maximum tapes per difficulty.
+    internal static object Gate19LootTapes(uint dungeon)
+    {
+        if(dungeon is not(101 or 102))throw new ArgumentOutOfRangeException(nameof(dungeon));
+        var cases=new List<object>();
+        foreach(uint map in Packets.DungeonRooms(dungeon))
+        foreach(var actor in Packets.BaseRoomMonsters(map))
+        for(int difficulty=0;difficulty<=4;difficulty++)
+        for(int mode=0;mode<3;mode++)
+        {
+            var rng=new TraceRandom(checked((int)map+actor.Item1+difficulty),mode);
+            var loot=DungeonRewards.StoryLoot(actor.Item3,actor.Item4,difficulty,1,rng,true);
+            DungeonRewards.AppendIndependentMaterials(loot,actor.Item2,rng);
+            DungeonRewards.AppendMonsterItems(loot,map,actor.Item2,difficulty,rng);
+            DungeonRewards.AppendStoryFragments(loot,map,actor.Item2,difficulty,rng);
+            DungeonRewards.AppendStoryStones(loot,dungeon,0,map,actor.Item1,actor.Item2,difficulty,rng);
+            DungeonRewards.AppendStoryBooks(loot,map,actor.Item2,actor.Item4==5,rng);
+            cases.Add(new{Map=map,Actor=actor.Item1,Monster=actor.Item2,Level=actor.Item3,
+                Kind=actor.Item4,Difficulty=difficulty,Mode=mode,Calls=rng.Calls,Loot=Rows(loot)});
+        }
+        Console.WriteLine($"CSHARP_GATE19_LOOT_TAPE_PASS dungeon={dungeon} cases={cases.Count} five-difficulties=true");
+        return new{Cases=cases,Equipment=GmPanelRates.Equipment,World=GmPanelRates.World};
+    }
     internal static object Metadata(){
         using var raw=typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;using var gzip=new GZipStream(raw,CompressionMode.Decompress);using var document=JsonDocument.Parse(gzip);var data=document.RootElement;
         int[][] Matrix(string key)=>data.GetProperty(key).Deserialize<int[][]>()!;var rates=Matrix("Rates").Single(r=>r[0]<=5&&r[1]>=5);var range=Matrix("Ranges")[4];int min=Math.Max(1,5-range[1]),end=5+range[2];var gear=Matrix("Gear").Where(r=>r[1]>=min&&r[1]<end).ToArray();var stacks=Matrix("Stacks").Where(r=>r[1]>=min&&r[1]<end).ToArray();

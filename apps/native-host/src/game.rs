@@ -1777,6 +1777,90 @@ fn run_ordinary_toby_object(
     Ok(true)
 }
 
+/// The dedicated object path consumes the valid source placement before
+/// attempting a material save, including a miss or a failed asset save.
+fn run_gate19_power_object(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: i64,
+) -> io::Result<bool> {
+    if !crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body).map_err(db)? {
+        return Ok(false);
+    }
+    let Some(selected) = session.selected.clone() else {
+        return Ok(true);
+    };
+    let snapshot = services
+        .store
+        .account_snapshot(&selected.account_id)
+        .map_err(db)?;
+    let previous = session
+        .owner_snapshot
+        .as_ref()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let logical =
+        crate::selection_switch::source_selected_runtime(previous, &selected).map_err(db)?;
+    let row = crate::selection_switch::source_selected_physical(previous, &logical).map_err(db)?;
+    let owner = ordinary_card_owner(session, services)?;
+    let fixed_revision =
+        crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)
+            .map_err(db)?;
+    let current = session
+        .roster_authority
+        .get(&selected.id)
+        .is_some_and(|view| view.fixed_revision == fixed_revision)
+        && crate::ordinary3_card_session::selected_matches_current(&snapshot, &logical)
+            .map_err(db)?;
+    let context = crate::ordinary3_pickup::Gate19PowerContext {
+        runtime: &session.room_runtime,
+        current_owner: owner,
+        store_ok: current,
+        now,
+    };
+    let Some(mut plan) = crate::ordinary3_pickup::plan_gate19_power(
+        &snapshot,
+        &row,
+        body,
+        &context,
+        &mut crate::ordinary3_combat::TrustedLootRandom,
+    )
+    .map_err(db)?
+    else {
+        return Ok(false);
+    };
+    if let Some(candidate) = plan.candidate.as_ref() {
+        match services
+            .store
+            .save_native_world_stage(&snapshot, candidate, &snapshot.globals, true)
+        {
+            Ok(saved) => {
+                session.selected = Some(saved.character);
+                session.adopt_roster_snapshot(&saved.snapshot);
+                session.owner_snapshot = Some(saved.snapshot);
+            }
+            Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                // Do not reroll or restore the consumed source object count.
+                plan.packets = plan.failed_packets;
+            }
+            Err(error) => return Err(db(error)),
+        }
+    }
+    session.room_runtime = plan.runtime;
+    for packet in plan.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(true)
+}
+
 /// Called only while command_gate is held. Refresh the shared world revision,
 /// retaining the source Selected row and the process-wide auction cache.
 fn run_ordinary_three(
@@ -4727,22 +4811,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     // Only an admitted, supported ordinary route reaches the
                     // Source remember boundary before pre-dungeon state and fatigue.
-                    let minimum = crate::ordinary3_entry::minimum_level(dungeon).map_err(db)?;
                     let remember_admitted = if let Some(row) = session.selected.as_ref() {
-                        row.level >= minimum
-                            && (dungeon == 3
-                                || session.room_runtime.accepted_quests.is_empty()
-                                    && crate::quests::accepted_ids(&row.state().map_err(db)?)
-                                        .map_err(db)?
-                                        .is_empty())
+                        crate::ordinary3_entry::remember_admitted(
+                            row,
+                            &session.room_runtime,
+                            dungeon,
+                            packet.body[4],
+                        )
+                        .map_err(db)?
                     } else {
                         false
                     };
-                    if session.room_runtime.phase == "Town"
-                        && session.room_runtime.town == 38
-                        && session.room_runtime.area == 2
-                        && remember_admitted
-                    {
+                    if remember_admitted {
                         remember_public_town(&mut session, services, now)?;
                     }
                     let row = session
@@ -4766,10 +4846,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             prepared.packets
                         }
                         Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
-                            let failed = crate::ordinary3_entry::save_failed_for(
+                            let failed = crate::ordinary3_entry::save_failed_for_request(
                                 row,
                                 &session.room_runtime,
                                 dungeon,
+                                packet.body[4],
                             )
                             .map_err(db)?;
                             session.room_runtime = failed.runtime;
@@ -5166,6 +5247,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if packet.key.opcode == 39
+                        && run_gate19_power_object(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )?
+                    {
+                        continue;
+                    }
                     if packet.key.opcode == 39
                         && run_ordinary_toby_object(
                             &mut writer,

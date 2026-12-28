@@ -55,6 +55,8 @@ fn assert_ordinary3_tapes(data: &Value) {
     for case in components {
         let context = LootContext {
             dungeon: 3,
+            map: case["Map"].as_u64().unwrap() as u32,
+            actor: case["Actor"].as_u64().unwrap() as u32,
             level: case["Level"].as_i64().unwrap() as i32,
             kind: case["Kind"].as_i64().unwrap() as i32,
             difficulty: case["Difficulty"].as_i64().unwrap() as i32,
@@ -268,6 +270,8 @@ fn ordinary_catalog_required_for_requested_dungeon() {
     }
     let mut context = LootContext {
         dungeon: 3,
+        map: 58548,
+        actor: 402,
         level: 6,
         kind: 0,
         difficulty: 0,
@@ -317,7 +321,7 @@ fn ordinary_catalog_all_registered_provider_resources() {
         }
     }
     let mut placements = 0;
-    for dungeon in [5, 6, 7, 8, 9, 1000] {
+    for dungeon in [5, 6, 7, 8, 9, 1000, 101, 102] {
         let (_, route) = ordinary_catalog::additional(dungeon).unwrap();
         let source: Value = serde_json::from_slice(route.metadata).unwrap();
         for row in source["AdditionalProviderChecks"].as_array().unwrap() {
@@ -335,6 +339,8 @@ fn ordinary_catalog_all_registered_provider_resources() {
             let mut provider = ProviderDraw::default();
             let context = LootContext {
                 dungeon,
+                map: row["Map"].as_u64().unwrap() as u32,
+                actor: row["Actor"].as_u64().unwrap() as u32,
                 level: actor["Level"].as_i64().unwrap() as i32,
                 kind: actor["Kind"].as_i64().unwrap() as i32,
                 difficulty: 0,
@@ -357,6 +363,56 @@ fn ordinary_catalog_all_registered_provider_resources() {
             placements += 1;
         }
     }
-    assert!(placements > 300);
+    assert_eq!(placements, 512);
     println!("RUST_ORDINARY_CATALOG_PROVIDER_PASS placements={placements}");
+}
+
+#[test]
+#[ignore = "actual original Gate19 provider tapes, generated in focused Actions only"]
+fn gate19_actual_source_loot_tapes() {
+    use dof100_native_host::ordinary_catalog::additional;
+    let root = std::path::PathBuf::from(std::env::var("GATE19_SOURCE_DIR").unwrap());
+    let mut cases_checked = 0;
+    let mut draws_checked = 0;
+    for (dungeon, expected_count) in [(101, 1320), (102, 1200)] {
+        let data: Value = serde_json::from_slice(
+            &std::fs::read(root.join(format!("ordinary{dungeon}-loot-tapes.json"))).unwrap(),
+        )
+        .unwrap();
+        let source_catalog: Value = serde_json::from_slice(
+            &std::fs::read(root.join(format!("ordinary{dungeon}-source-catalog.json"))).unwrap(),
+        )
+        .unwrap();
+        let (_, route) = additional(dungeon).unwrap();
+        let pinned: Value = serde_json::from_slice(route.metadata).unwrap();
+        assert_eq!(source_catalog, pinned);
+        let cases = data["Cases"].as_array().unwrap();
+        assert_eq!(cases.len(), expected_count);
+        for case in cases {
+            let context = LootContext {
+                dungeon,
+                map: case["Map"].as_u64().unwrap() as u32,
+                actor: case["Actor"].as_u64().unwrap() as u32,
+                level: case["Level"].as_i64().unwrap() as i32,
+                kind: case["Kind"].as_i64().unwrap() as i32,
+                difficulty: case["Difficulty"].as_i64().unwrap() as i32,
+                members: 1,
+                monster: case["Monster"].as_u64().unwrap() as u32,
+                allow_items: true,
+                equipment_percent: data["Equipment"].as_i64().unwrap() as i32,
+                world_percent: data["World"].as_i64().unwrap() as i32,
+            };
+            let mut tape = Tape {
+                calls: case["Calls"].as_array().unwrap(),
+                at: 0,
+            };
+            let result = roll_loot(&context, &mut tape).unwrap();
+            assert_eq!(serde_json::to_value(result).unwrap(), case["Loot"]);
+            assert_eq!(tape.at, tape.calls.len());
+            cases_checked += 1;
+            draws_checked += tape.at;
+        }
+    }
+    assert_eq!(cases_checked, 2520);
+    println!("RUST_GATE19_LOOT_TAPES_PASS cases={cases_checked} draws={draws_checked}");
 }

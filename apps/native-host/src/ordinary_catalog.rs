@@ -17,6 +17,10 @@ pub const DUNGEON9: &[u8] =
     include_bytes!("../resources/native-entry/ordinary9-source-catalog.json");
 pub const DUNGEON1000: &[u8] =
     include_bytes!("../resources/native-entry/ordinary1000-source-catalog.json");
+pub const DUNGEON101: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary101-source-catalog.json");
+pub const DUNGEON102: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary102-source-catalog.json");
 pub const DIRECTORY: &[u8] =
     include_bytes!("../resources/native-entry/ordinary-source-directory.json");
 
@@ -27,7 +31,7 @@ pub struct AdditionalBase {
     pub monster_level: u8,
     pub metadata: &'static [u8],
 }
-pub const ADDITIONAL_COUNT: usize = 6;
+pub const ADDITIONAL_COUNT: usize = 8;
 const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
     AdditionalBase {
         dungeon: 5,
@@ -58,6 +62,16 @@ const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
         dungeon: 1000,
         monster_level: 16,
         metadata: DUNGEON1000,
+    },
+    AdditionalBase {
+        dungeon: 101,
+        monster_level: 82,
+        metadata: DUNGEON101,
+    },
+    AdditionalBase {
+        dungeon: 102,
+        monster_level: 82,
+        metadata: DUNGEON102,
     },
 ];
 pub fn additional(dungeon: u32) -> Option<(usize, &'static AdditionalBase)> {
@@ -91,6 +105,12 @@ pub fn source_directory() -> Result<&'static Value, StoreError> {
 pub fn native_ordinary(dungeon: u32) -> bool {
     dungeon == 3 || additional(dungeon).is_some()
 }
+/// Only the locations with explicitly registered ordinary base routes are
+/// admitted to the native ordinary gate selector synchronization.
+pub(crate) fn native_gate_location(town: u32, area: u32) -> bool {
+    matches!((town, area), (38, 2) | (14, 2))
+}
+
 pub fn base_map(dungeon: u32, map: u32) -> Result<bool, StoreError> {
     if dungeon == 3 {
         return Ok((58548..=58553).contains(&map));

@@ -29,8 +29,27 @@ struct ItemRule {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct PowerObjectRule {
+    map: u32,
+    code: u32,
+    count: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PowerRewardRule {
+    item: i64,
+    weight: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct Catalog {
     items: Vec<ItemRule>,
+    #[serde(default)]
+    power_objects: Vec<PowerObjectRule>,
+    #[serde(default)]
+    power_reward: Option<PowerRewardRule>,
 }
 fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
     if let Some((index, route)) = crate::ordinary_catalog::additional(dungeon) {
@@ -586,4 +605,176 @@ fn plan43_inner(
     cera.extend([0; 8]);
     out.packets.push(packet(0, 53, cera));
     Ok(out)
+}
+
+fn source_power_rule(
+    runtime: &RoomRuntime,
+    body: &[u8],
+) -> Result<Option<(&'static PowerObjectRule, &'static PowerRewardRule)>, StoreError> {
+    if !matches!(runtime.dungeon_id, 101 | 102) || !crate::ordinary3_object::is_object_report(body)
+    {
+        return Ok(None);
+    }
+    let code = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+    let catalog = catalog(runtime.dungeon_id)?;
+    let Some(rule) = catalog
+        .power_objects
+        .iter()
+        .find(|row| row.map == runtime.map_id && row.code == code)
+    else {
+        return Ok(None);
+    };
+    let reward = catalog.power_reward.as_ref().ok_or_else(invalid)?;
+    if rule.count <= 0 || reward.item != 3341 || reward.weight != 1500 {
+        return Err(invalid());
+    }
+    Ok(Some((rule, reward)))
+}
+
+/// Recognizes a source object placement before the ordinary monster branch.
+pub(crate) fn is_gate19_power_report(
+    runtime: &RoomRuntime,
+    body: &[u8],
+) -> Result<bool, StoreError> {
+    Ok(source_power_rule(runtime, body)?.is_some())
+}
+
+pub struct Gate19PowerContext<'a> {
+    pub runtime: &'a RoomRuntime,
+    pub current_owner: bool,
+    pub store_ok: bool,
+    pub now: i64,
+}
+
+pub struct Gate19PowerPlan {
+    pub runtime: RoomRuntime,
+    pub candidate: Option<CharacterRecord>,
+    pub packets: Vec<EntryPacket>,
+    pub failed_packets: Vec<EntryPacket>,
+}
+
+/// Source scene object material attempt. A recognized, permitted placement
+/// consumes a finite per-entry count before drawing. A miss or failed bag
+/// save preserves the consumed attempt; it is not a monster/ground pickup.
+pub fn plan_gate19_power(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Gate19PowerContext<'_>,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<Option<Gate19PowerPlan>, StoreError> {
+    let Some((rule, reward)) = source_power_rule(context.runtime, body)? else {
+        return Ok(None);
+    };
+    let mut out = Gate19PowerPlan {
+        runtime: context.runtime.clone(),
+        candidate: None,
+        packets: vec![],
+        failed_packets: vec![],
+    };
+    if !context.current_owner
+        || out.runtime.phase != "Dungeon"
+        || out.runtime.dungeon_entered_at_ticks == 0
+        || out.runtime.player_dead
+        || out.runtime.siroco_chain_quest != 0
+        || out.runtime.active_dungeon_route.is_some()
+        || out.runtime.settlement_started
+        || out.runtime.settlement_published
+        || snapshot.account.id != row.account_id
+    {
+        return Ok(Some(out));
+    }
+    let used = out
+        .runtime
+        .destroyed_quest_objects
+        .entry(rule.map)
+        .or_default()
+        .entry(rule.code)
+        .or_default();
+    if *used < 0 || *used >= rule.count {
+        return Ok(Some(out));
+    }
+    *used += 1;
+    let attempt = *used;
+    let draw = random.draw(crate::ordinary3_combat::DrawKind::NextMax, 0, 10_000)?;
+    if !(0..10_000).contains(&draw) {
+        return Err(invalid());
+    }
+    if draw >= reward.weight {
+        return Ok(Some(out));
+    }
+
+    crate::ordinary3_entry::feedback(
+        &mut out.failed_packets,
+        "材料未能放入，请检查材料栏剩余空间。",
+    )?;
+    if !context.store_ok {
+        crate::ordinary3_entry::feedback(&mut out.packets, "材料未能放入，请检查材料栏剩余空间。")?;
+        return Ok(Some(out));
+    }
+    let state = row.state()?;
+    let receipt = format!(
+        "power:{}:{}:{}:{}",
+        context.runtime.dungeon_entered_at_ticks, rule.map, rule.code, attempt
+    );
+    if state["dungeon_reward_receipts"]
+        .as_object()
+        .is_some_and(|receipts| receipts.contains_key(&receipt))
+    {
+        return Ok(Some(out));
+    }
+    let item_rule = catalog(context.runtime.dungeon_id)?
+        .items
+        .iter()
+        .find(|item| item.item == reward.item)
+        .ok_or_else(invalid)?;
+    if item_rule.equipment
+        || item_rule.shared_stone
+        || item_rule.voucher_days != 0
+        || item_rule.stack_capacity <= 0
+    {
+        return Err(invalid());
+    }
+    let logical = crate::inventory::runtime_row(snapshot, row, context.now)?;
+    let before = crate::tutorial_flags::inventory(&logical.state()?, context.now);
+    let mut after = before.clone();
+    if !place(&state, &mut after, item_rule, 1) {
+        crate::ordinary3_entry::feedback(&mut out.packets, "材料未能放入，请检查材料栏剩余空间。")?;
+        return Ok(Some(out));
+    }
+    let Some(written) = crate::tutorial_flags::write_received_items(
+        &logical,
+        state.clone(),
+        &after,
+        context.now,
+        |item| (item == reward.item).then_some(item_rule.durability),
+    )?
+    else {
+        crate::ordinary3_entry::feedback(&mut out.packets, "材料未能放入，请检查材料栏剩余空间。")?;
+        return Ok(Some(out));
+    };
+    let mut next = written.state()?;
+    next["talisman_inventory"] = talismans(&state)?;
+    if !next["dungeon_reward_receipts"].is_object() {
+        next["dungeon_reward_receipts"] = json!({});
+    }
+    next["dungeon_reward_receipts"][&receipt] = json!(true);
+    let candidate = commit_candidate(snapshot, row, next, context.now)?;
+    let logical_after = crate::inventory::runtime_row(snapshot, &candidate, context.now)?;
+    for (slot, item, count) in
+        crate::tutorial_flags::inventory(&logical_after.state()?, context.now)
+            .into_iter()
+            .filter(|item| item.1 == reward.item && !before.contains(item))
+    {
+        out.packets.push(packet(
+            0,
+            14,
+            item_update(&candidate.state()?, slot, item, count, item_rule.durability)?,
+        ));
+    }
+    if out.packets.is_empty() {
+        return Err(invalid());
+    }
+    out.candidate = Some(candidate);
+    Ok(Some(out))
 }

@@ -569,7 +569,10 @@ pub fn plan46(
         .iter()
         .find(|row| row.id == selected.id && row.account_id == selected.account_id)
         .ok_or_else(invalid)?;
-    if !crate::quests::accepted_ids(&persisted.state()?)?.is_empty() {
+    if !crate::ordinary3_combat::ordinary_quest_scope(
+        out.runtime.dungeon_id,
+        &crate::quests::accepted_ids(&persisted.state()?)?,
+    ) {
         return Err(invalid());
     }
     // Base3 has neither a matching specific-clear challenge nor a recommended
