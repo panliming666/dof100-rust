@@ -10,7 +10,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
+bool rollover=args.Length==2&&args[1]=="--rollover";
+if(args.Length!=1&&!rollover)throw new ArgumentException("Explicit evidence output");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
@@ -56,7 +57,7 @@ string Physical()=>JsonSerializer.Serialize(new{
     Documents=Rows("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key")
 });
 long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-var headers=new List<object>();var cases=new List<object>();
+var headers=new List<object>();var cases=new List<object>();var rollovers=new List<object>();
 AuthPending pending=new();var auth=new AuthHttpHost(store,log,pending);var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
 ushort seq=0;
@@ -154,6 +155,46 @@ async Task<bool> Probe(TcpClient client,string label,ushort quest,bool success,b
 try{
     for(int i=0;i<4;i++)using(var warm=await Join("prepare-"+i,i))await Exit(warm);
     await Restart();var initial=Capture();
+    if(rollover){
+        using(var c=await Join("first",0)){await Probe(c,"capped-13050",13050,true);await Exit(c);}
+        using(var c=await Join("second",1)){await Probe(c,"capped-13053",13053,true);await Exit(c);}
+        await Restart();
+        var local=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+        var boundary=new DateTimeOffset(local.AddHours(-6).Date.AddDays(1).AddHours(6),TimeSpan.FromHours(8));
+        foreach(var entry in new[]{(Label:"first",Slot:0,Quest:13050u),(Label:"second",Slot:1,Quest:13053u)}){
+            var row=Roles().Single(r=>r.Slot==entry.Slot);
+            var before=Capture();var rev=Revision();string globals=Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1");
+            var same=store.RefreshDailyFatigue(row,boundary.AddSeconds(-1));
+            if(same==null||same.StateJson!=row.StateJson||Revision()!=rev)throw new InvalidOperationException("Before source service day no reset "+entry.Label);
+            var updated=store.RefreshDailyFatigue(row,boundary)??throw new InvalidOperationException("Original service day save "+entry.Label);
+            var old=JsonNode.Parse(row.StateJson)!;var next=JsonNode.Parse(updated.StateJson)!;
+            if(Revision()!=rev+1||Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1")!=globals||
+                old["quest_daily_day"]?.GetValue<string>()!=CharStore.FatigueDay(boundary.AddSeconds(-1))||
+                next["quest_daily_day"]?.GetValue<string>()!=CharStore.FatigueDay(boundary)||
+                !CharStore.GetCompletedQuests(row).Contains(entry.Quest)||
+                CharStore.GetCompletedQuests(updated).Contains(entry.Quest)||
+                !CharStore.GetCompletedQuests(updated).SequenceEqual(CharStore.GetCompletedQuests(row).Where(x=>x!=entry.Quest))||
+                !CharStore.GetAcceptedQuests(updated).SequenceEqual(CharStore.GetAcceptedQuests(row))||
+                !CharStore.GetInventory(updated).SequenceEqual(CharStore.GetInventory(row))||
+                CharStore.GetExp(updated)!=CharStore.GetExp(row))
+                throw new InvalidOperationException("Original daily cap conservation "+entry.Label);
+            var after=Capture();
+            foreach(var at in new[]{boundary,boundary.AddSeconds(-1)})
+                if(store.RefreshDailyFatigue(updated,at)?.StateJson!=updated.StateJson||Revision()!=rev+1)
+                    throw new InvalidOperationException("Original same/future date protection "+entry.Label);
+            await Restart();
+            using(var c=await Join("rollover-"+entry.Label,entry.Slot)){
+                var again=Roles().Single(r=>r.Slot==entry.Slot);
+                if(JsonNode.Parse(again.StateJson)!["quest_daily_day"]?.GetValue<string>()!=CharStore.FatigueDay(boundary)||
+                    CharStore.GetCompletedQuests(again).Contains(entry.Quest))throw new InvalidOperationException("Original actual rejoin future day "+entry.Label);
+                await Exit(c);
+            }
+            rollovers.Add(new{entry.Label,entry.Slot,entry.Quest,Boundary=boundary.ToUnixTimeMilliseconds(),Before=before,After=after,RowBefore=row,RowAfter=updated,Mastery=store.CharacterMastery(updated)});
+        }
+        if(cases.Count!=2||rollovers.Count!=2)throw new InvalidOperationException("Missing rollovers");
+        File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,Rollovers=rollovers,Complete=true}));
+        Console.WriteLine("CSHARP_DAILYCAP_ROLLOVER_PASS handins=2 service-days=2 future-protection=true");
+    }else{
     using(var c=await Join("partial",3)){await Probe(c,"not-ready",13050,false);await Exit(c);}
     using(var c=await Join("fault",0)){if(!await Probe(c,"account-save-fault",13050,false,true))await Exit(c);}
     await Restart();
@@ -165,4 +206,5 @@ try{
     if(cases.Count!=7)throw new InvalidOperationException("Missing capped daily task cases");
     File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,Complete=true}));
     Console.WriteLine("CSHARP_DAILYCAP_PASS cases=7 ordinary-warm=true fresh-relogin=true");
+    }
 }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
