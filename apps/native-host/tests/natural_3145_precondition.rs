@@ -484,19 +484,21 @@ fn run_precondition(fault: bool) {
 
 type StoryCheck = fn(&mut Client, &mut Conn, &SystemHostClock, &Value);
 
-fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
-    let required = |name| std::env::var(name).expect("missing isolated environment");
-    let raw = std::fs::read(required("NATURAL_PREFLIGHT_SOURCE_JSON")).unwrap();
-    let source: Value = serde_json::from_slice(&raw).expect("actual same-run source evidence");
-    assert!(source["SourceCommit"] == "68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
-    assert!(source["RustCommit"] == required("RUST_COMMIT"));
-    assert!(source["InitialAccounts"] == 1 && source["InitialCharacters"] == 0);
-    let cases = source["Cases"]
-        .as_array()
-        .expect("actual natural source cases");
-    assert_eq!(cases.len(), 46);
-    check_fixture(cases);
+struct ActualIsolatedSession {
+    client: Client,
+    sql: Conn,
+    clock: Arc<SystemHostClock>,
+    game: NativeGameServer,
+    store: Arc<NativeMysqlStore>,
+    auth: AuthService<NativeMysqlStore>,
+    address: SocketAddr,
+}
 
+// Shared unchanged normal isolated setup, for the natural precondition and
+// the separately explicit controlled-initial-state regression. No new
+// registration, authentication, listener or game transport implementation.
+fn open_actual_isolated_session(fault: bool) -> ActualIsolatedSession {
+    let required = |name| std::env::var(name).expect("missing isolated environment");
     let database = required(if fault {
         "NATURAL_PREFLIGHT_FAULT_DATABASE"
     } else {
@@ -574,7 +576,7 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
     let address = listener.local_addr().unwrap();
     let game = NativeGameServer::start_with_clock(
         listener,
-        store,
+        store.clone(),
         pending,
         NativeGameConfig {
             public_address: Ipv4Addr::LOCALHOST,
@@ -584,7 +586,7 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         clock.clone(),
     )
     .unwrap();
-    let mut client = connect(
+    let client = connect(
         address,
         &auth,
         &account,
@@ -592,6 +594,40 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         &mac,
         clock.unix_millis().unwrap(),
     );
+    ActualIsolatedSession {
+        client,
+        sql,
+        clock,
+        game,
+        store,
+        auth,
+        address,
+    }
+}
+
+fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
+    let required = |name| std::env::var(name).expect("missing isolated environment");
+    let raw = std::fs::read(required("NATURAL_PREFLIGHT_SOURCE_JSON")).unwrap();
+    let source: Value = serde_json::from_slice(&raw).expect("actual same-run source evidence");
+    assert!(source["SourceCommit"] == "68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
+    assert!(source["RustCommit"] == required("RUST_COMMIT"));
+    assert!(source["InitialAccounts"] == 1 && source["InitialCharacters"] == 0);
+    let cases = source["Cases"]
+        .as_array()
+        .expect("actual natural source cases");
+    assert_eq!(cases.len(), 46);
+    check_fixture(cases);
+
+    let ActualIsolatedSession {
+        mut client,
+        mut sql,
+        clock,
+        game,
+        store: held_store,
+        auth: _auth,
+        address: _address,
+    } = open_actual_isolated_session(fault);
+    drop(held_store);
     let wear_cases = source["TutorialWear"]
         .as_array()
         .expect("actual same-run source tutorial wear");

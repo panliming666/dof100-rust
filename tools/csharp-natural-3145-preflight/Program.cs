@@ -15,13 +15,14 @@ try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    bool controlled10100=args.Length==2&&args[1]=="--controlled-10100";
     bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
     bool storyHandInCompare=nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -253,7 +254,7 @@ try
             Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(name,frames)});
         return frames;
     }
-    try{
+    async Task ConnectNormal(NativeClient target){
         phase="natural-login";
         var loginBody=JsonSerializer.SerializeToUtf8Bytes(new{account,password=loginSecret,mac});
         using(var http=new TcpClient()){
@@ -264,20 +265,43 @@ try
             using var buffer=new MemoryStream();await stream.CopyToAsync(buffer,timeout.Token);
             Need(Encoding.UTF8.GetString(buffer.ToArray()).StartsWith("HTTP/1.1 200 ",StringComparison.Ordinal));
         }
-        await client.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
+        await target.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
         using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20))){
-            var welcome=await client.Read(timeout.Token);Need(welcome[0]==1&&Opcode(welcome)==1);
-            await client.Send(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),timeout.Token);
+            var welcome=await target.Read(timeout.Token);Need(welcome[0]==1&&Opcode(welcome)==1);
+            await target.Send(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),timeout.Token);
         }
         var mid=new List<byte>();Wire.PutU32(mid,(uint)account.Length);mid.AddRange(Encoding.ASCII.GetBytes(account));mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
-        Need(Reply(await client.Exchange(1,mid.ToArray()),1));
-        Need((await client.Exchange(8,[])).Any(f=>Opcode(f)==2));
+        Need(Reply(await target.Exchange(1,mid.ToArray()),1));
+        Need((await target.Exchange(8,[])).Any(f=>Opcode(f)==2));
+    }
+    try{
+        await ConnectNormal(client);
         byte[] name=Encoding.GetEncoding(54936).GetBytes("自然主线九");
         byte[] create=new byte[5+name.Length+4+4];
         create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
         Need(Reply(await Step("fresh-create",5,create),5));
         var born=Role(Capture())!;
         Need(born.Level==1&&born.Job==9&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        if(controlled10100){
+            async Task<CharRow> ReconnectControlled(){
+                client.Dispose();
+                for(int wait=0;wait<100&&Current(Capture())!=null;wait++)await Task.Delay(20);
+                Need(Current(Capture())==null);
+                using var back=new NativeClient();
+                await ConnectNormal(back);
+                Need(Reply(await back.Exchange(4,[0,0]),4));
+                Need(Has(await back.Exchange(36,Controlled10100Story.ExitHome()),23));
+                var actual=Role(Capture())??throw new InvalidDataException();
+                Need(Current(Capture())?.Town==39&&Current(Capture())?.Area==0);
+                return actual;
+            }
+            var result=await Controlled10100Story.RunAsync(store,game,born,Capture,Role,Current,Step,
+                ReconnectControlled,Pin,Required("RUST_COMMIT"));
+            phase="controlled-10100-private-summary";
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
+            Console.WriteLine("CSHARP_CONTROLLED_10100_PASS accepted=1 ready=1 handin=1 duplicate-zero=1 relogin=1 controlled-prior=true");
+            return;
+        }
         Need(Reply(await Step("select",4,[0,0]),4));
         Need(Current(Capture())?.Phase=="Town");
 
