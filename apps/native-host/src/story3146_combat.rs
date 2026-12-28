@@ -495,4 +495,33 @@ mod scope_tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn detached_complete_source_terminal_projects_only_the_child_lists() {
+        // This is a detached validator contract, not a live completion:
+        // the fixed original catalog supplies the complete terminal actor set.
+        let layout = story3146_layout().unwrap();
+        let (snapshot, row, mut runtime) = detached_scope(layout.boss);
+        let enemies = story3146_enemy_ids(layout.boss).unwrap();
+        assert!(!enemies.is_empty());
+        runtime.kills = i32::try_from(enemies.len()).unwrap();
+        runtime.killed_by_map.insert(layout.boss, enemies);
+        assert!(route_supported(&snapshot, &row, &runtime, true).unwrap());
+
+        // Only the existing verifier can return the private candidate.
+        let verified = verify_target_clear(&snapshot, &row, &runtime, true)
+            .unwrap()
+            .expect("complete detached original terminal scope");
+        let active = [QUEST as u16, MAP_STEP as u16];
+        let completed = [3145, 4873, SCENE_STEP as u16];
+        let projection = verified
+            .domain_projection(&snapshot, &row, &runtime, true, &active, &completed)
+            .unwrap()
+            .expect("exact detached source parent and child projection");
+        assert_eq!(projection.expected_active(), &active);
+        assert_eq!(projection.expected_completed(), &completed);
+        assert_eq!(projection.next_active(), &[3146]);
+        assert_eq!(projection.next_completed(), &[3145, 4873, 3157, 3054]);
+        assert_eq!(snapshot.characters, vec![row]);
+    }
 }
