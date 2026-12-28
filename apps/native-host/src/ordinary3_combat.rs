@@ -554,8 +554,7 @@ pub type OrdinaryCombatPlan = TutorialCombatPlan;
 /// Initial complete scope is the ordinary six-room route with no active quest
 /// objectives. Story mazes and quest reward callbacks own separate plans.
 pub(crate) fn ordinary_quest_scope(dungeon: u32, quests: &[u32]) -> bool {
-    quests.is_empty()
-        || matches!(dungeon, 101 | 102) && quests.iter().all(|id| *id == 13050)
+    quests.is_empty() || matches!(dungeon, 101 | 102) && quests.iter().all(|id| *id == 13050)
 }
 
 /// Return only the original normal/boss placement after the combat planner
@@ -574,7 +573,9 @@ pub(crate) fn gate19_hunt_target(
         .find(|map| map.map == runtime.map_id)
         .and_then(|map| {
             map.actors.iter().find(|monster| {
-                monster.id == actor && !monster.friend && monster.special == 0
+                monster.id == actor
+                    && !monster.friend
+                    && monster.special == 0
                     && matches!(monster.kind, 0 | 3)
             })
         })
@@ -590,7 +591,10 @@ pub fn combat_supported(
         && runtime.active_dungeon_route.is_none()
         && runtime.siroco_chain_quest == 0
         && ordinary_quest_scope(runtime.dungeon_id, &runtime.accepted_quests)
-        && ordinary_quest_scope(runtime.dungeon_id, &crate::quests::accepted_ids(&row.state()?)?)
+        && ordinary_quest_scope(
+            runtime.dungeon_id,
+            &crate::quests::accepted_ids(&row.state()?)?,
+        )
         && snapshot
             .globals
             .get("DevilServices")

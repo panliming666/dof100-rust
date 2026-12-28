@@ -4982,11 +4982,11 @@ mod host_tcp {
         let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
         let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
         peer.command(1715, &[]);
-        let before = read_row(&mut db, id);
-        let rejected = peer.command(16, &dungeon_request(dungeon, 0));
-        assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
-        assert_eq!(read_row(&mut db, id), before);
         if !gate19 {
+            let before = read_row(&mut db, id);
+            let rejected = peer.command(16, &dungeon_request(dungeon, 0));
+            assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
+            assert_eq!(read_row(&mut db, id), before);
             peer.command(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
             peer.command(35, &[194, 1, 74, 1, 2, 0, 0]);
             peer.command(36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5]);
@@ -5007,7 +5007,7 @@ mod host_tcp {
         let mut power_hits = 0;
         let mut power_exhausted = 0;
         let mut power_counts = std::collections::BTreeMap::new();
-        for step in steps.iter().skip(3) {
+        for step in steps.iter().skip(if gate19 { 2 } else { 3 }) {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
             let name = step["Name"].as_str().unwrap();
@@ -5082,13 +5082,17 @@ mod host_tcp {
                         power_hits += 1;
                         assert!(!require(&frames, 0, 14).is_empty());
                         let suffix = format!(":{current_map}:{code}:{used}");
-                        assert!(after.state().unwrap()["dungeon_reward_receipts"]
-                            .as_object()
-                            .unwrap()
-                            .iter()
-                            .any(|(key, value)| {
-                                key.starts_with("power:") && key.ends_with(&suffix) && value.as_bool() == Some(true)
-                            }));
+                        assert!(
+                            after.state().unwrap()["dungeon_reward_receipts"]
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .any(|(key, value)| {
+                                    key.starts_with("power:")
+                                        && key.ends_with(&suffix)
+                                        && value.as_bool() == Some(true)
+                                })
+                        );
                     } else {
                         assert!(frames.is_empty());
                         assert_eq!(before, after);
@@ -5126,6 +5130,14 @@ mod host_tcp {
                     );
                     rejected_progress += 1;
                 }
+                (16, "wrong-entrance") => {
+                    assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                }
                 (16, "entry-sql-rejected") => {
                     assert_eq!(require(&frames, 1, 16), require(&source_frames, 1, 16));
                     assert_eq!(before, after);
@@ -5152,10 +5164,7 @@ mod host_tcp {
                             after.state().unwrap()["accepted_quests"],
                             serde_json::json!([13050])
                         );
-                        assert_eq!(
-                            require(&frames, 0, 561),
-                            require(&source_frames, 0, 561)
-                        );
+                        assert_eq!(require(&frames, 0, 561), require(&source_frames, 0, 561));
                     }
                     current_map = metadata["FirstMap"].as_u64().unwrap() as u32;
                     visited.insert(current_map);
@@ -5217,10 +5226,7 @@ mod host_tcp {
                             source_after.state().unwrap()["epic_hunt_counts"]["13050"]
                         );
                         assert_eq!(state["epic_hunt_counts"]["13050"][0], kills);
-                        assert_eq!(
-                            require(&frames, 0, 561),
-                            require(&source_frames, 0, 561)
-                        );
+                        assert_eq!(require(&frames, 0, 561), require(&source_frames, 0, 561));
                         let quest_at = frames
                             .iter()
                             .position(|frame| packet_key(frame) == (0, 561))

@@ -7767,8 +7767,8 @@ mod game_character_settings_proof;
 mod game_role_order_proof;
 
 #[cfg(test)]
-#[path = "game_roster_image_proof.rs"]
-mod game_roster_image_proof;
-#[cfg(test)]
 #[path = "game_rename_activation_proof.rs"]
 mod game_rename_activation_proof;
+#[cfg(test)]
+#[path = "game_roster_image_proof.rs"]
+mod game_roster_image_proof;

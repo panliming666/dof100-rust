@@ -740,14 +740,15 @@ where
                 let candidate = crate::ordinary3_pickup::commit_candidate(
                     &result.state.snapshot,
                     &physical,
-                    updated.state().map_err(|e| failure(OrdinaryStage::HuntSave, e))?,
+                    updated
+                        .state()
+                        .map_err(|e| failure(OrdinaryStage::HuntSave, e))?,
                     now,
                 )
                 .map_err(|error| failure(OrdinaryStage::HuntSave, error))?;
-                match store.save_native_character_no_cera_delta_stage(
-                    &result.state.snapshot,
-                    &candidate,
-                ) {
+                match store
+                    .save_native_character_no_cera_delta_stage(&result.state.snapshot, &candidate)
+                {
                     Ok(saved) => {
                         adopt(&mut result.state, saved);
                         result.state.character = crate::selection_switch::source_selected_runtime(
@@ -795,12 +796,9 @@ where
     // session still supplied the earlier kill formula and drop calculation.
     // Within the admitted wallet/fixed-view delta those formula inputs agree;
     // reusing the observed loot preserves both draw count and ground keys.
-    let physical_before = selected_authority(
-        &result.state.snapshot,
-        &result.state.character,
-        false,
-    )
-    .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
+    let physical_before =
+        selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
         let loot = planned
             .runtime

@@ -428,13 +428,13 @@ fn base_quest_scope(
     if dungeon == 3 {
         return Ok(true);
     }
-    Ok(crate::ordinary3_combat::ordinary_quest_scope(
-        dungeon,
-        &runtime.accepted_quests,
-    ) && crate::ordinary3_combat::ordinary_quest_scope(
-        dungeon,
-        &crate::quests::accepted_ids(&row.state()?)?,
-    ))
+    Ok(
+        crate::ordinary3_combat::ordinary_quest_scope(dungeon, &runtime.accepted_quests)
+            && crate::ordinary3_combat::ordinary_quest_scope(
+                dungeon,
+                &crate::quests::accepted_ids(&row.state()?)?,
+            ),
+    )
 }
 
 /// The source remembers the valid gate before the independent fatigue debit.
@@ -539,8 +539,8 @@ pub fn plan(
     let mut candidate = row.clone();
     candidate.state_json = state.to_string();
     if matches!(dungeon, 101 | 102) {
-        if let Some(accepted) = crate::quests::NativeQuestCatalog::pinned()?
-            .auto_entry_13050(&candidate, dungeon)?
+        if let Some(accepted) =
+            crate::quests::NativeQuestCatalog::pinned()?.auto_entry_13050(&candidate, dungeon)?
         {
             candidate = accepted;
             state = candidate.state()?;
