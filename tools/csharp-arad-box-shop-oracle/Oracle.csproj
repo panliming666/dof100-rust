@@ -5,4 +5,5 @@
     <AssemblyName>CN100.FullFeatureRegression</AssemblyName>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="$(CSharpSourceRoot)/FreshRoot.csproj" /></ItemGroup>
+  <ItemGroup><Compile Include="../csharp-main-bag-move-oracle/OrdinaryWearFixture.cs" Link="OrdinaryWearFixture.cs" /></ItemGroup>
 </Project>
