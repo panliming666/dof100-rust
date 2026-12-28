@@ -1,0 +1,125 @@
+name: Native natural 3145 hand-in continuation
+
+on:
+  push:
+    branches: ['feat/prd-natural-3145-hand-in']
+    paths:
+      - 'apps/native-host/tests/natural_3145_precondition.rs'
+      - 'apps/native-host/tests/natural_3145_story.rs'
+      - 'apps/native-host/tests/natural_3145_hand_in.rs'
+      - 'apps/native-host/tests/support/story3145_ground.rs'
+      - 'apps/native-host/resources/native-entry/story3145-combat-catalog.json'
+      - 'apps/native-host/src/**'
+      - 'tools/csharp-natural-3145-preflight/**'
+      - '.github/workflows/rust-native-natural-3145-hand-in.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: natural-3145-hand-in-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  natural-3145-hand-in:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /100CN/02-开发源码/精灵的诗歌/src/FreshRoot/
+            /100CN/02-开发源码/MOD管理核心/PVF合并/ModRules.cs
+            /100CN/02-开发源码/RemoteTransport/*.cs
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile the exact ordinary hand-in continuation fixture
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/natural_3145_precondition.rs apps/native-host/tests/natural_3145_story.rs apps/native-host/tests/support/story3145_ground.rs apps/native-host/tests/natural_3145_hand_in.rs
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test natural_3145_hand_in --locked --offline -- -D warnings
+          dotnet build tools/csharp-natural-3145-preflight/Oracle.csproj -p:CSharpSourceRoot="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+      - name: Actual isolated original and native natural hand-in continuation
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          evidence=$(mktemp -d "$RUNNER_TEMP/natural-3145.XXXXXXXX")
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-natural-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          db_password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          owner="natural_$(openssl rand -hex 4)"
+          login_secret="$(openssl rand -hex 24)"
+          mac="$(openssl rand -hex 6)"
+          for value in "$root_password" "$db_password" "$db_user" "$owner" "$login_secret" "$mac"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          phase=isolated-db
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            printf 'NATURAL_3145_RUN phase=%s exit=%d\n' "$phase" "$status"
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null 2>&1 || status=1
+            fi
+            rm -rf -- "$evidence" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          docker pull "$image" >"$evidence/docker.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$evidence/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_natural_source_$suffix"
+          rust_db="dnf100_natural_rust_$suffix"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$db_password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql >"$evidence/sql.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$db_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$db_password"
+          export NATURAL_PREFLIGHT_OWNER="$owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$login_secret" NATURAL_PREFLIGHT_MAC="$mac"
+          export NATURAL_PREFLIGHT_RUST_DATABASE="$rust_db" NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source.json"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          phase=source-hand-in
+          source_status=0
+          dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --story-hand-in-compare >"$evidence/source.log" 2>&1 || source_status=$?
+          grep -Ex 'CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=[a-z0-9-]{1,80}|CSHARP_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0' "$evidence/source.log" || true
+          test "$source_status" = 0
+          grep -qxE 'CSHARP_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0' "$evidence/source.log"
+          test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
+          phase=native-hand-in
+          rust_status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3145_hand_in actual_source_natural_3145_hand_in_continuation -- --ignored --exact --nocapture --test-threads=1 >"$evidence/native.log" 2>&1 || rust_status=$?
+          grep -Ex 'NATURAL_3145_PREFLIGHT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero|source-wear|native-wear)|NATURAL_3145_STORY_CASE [a-z0-9-]{1,80}|NATURAL_3145_STORY_CHECK [a-z0-9-]{1,80} (signals|reservation|conservation|ground|map|capture|location|projection|ready|receipt)|NATURAL_3145_(RETURN|RESELECT)_SIGNALS source=(empty|overflow|(n(21|23|24|27|28|29|30|31|34|35|37|38|561)|a(4|5|15|16|31|34|37|39|42|45|46|120|475)(ok|fail|other)|other)(,(n(21|23|24|27|28|29|30|31|34|35|37|38|561)|a(4|5|15|16|31|34|37|39|42|45|46|120|475)(ok|fail|other)|other)){0,31}) native=(empty|overflow|(n(21|23|24|27|28|29|30|31|34|35|37|38|561)|a(4|5|15|16|31|34|37|39|42|45|46|120|475)(ok|fail|other)|other)(,(n(21|23|24|27|28|29|30|31|34|35|37|38|561)|a(4|5|15|16|31|34|37|39|42|45|46|120|475)(ok|fail|other)|other)){0,31}) mismatch=(none|count|kind-order|reply-status)|NATURAL_3145_(RETURN|RESELECT)_PERSIST current=(true|false) entry=(true|false) receipt=(true|false) no-pending=(true|false)|NATIVE_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+|NATURAL_3145_HAND_IN_CASE [a-z0-9-]{1,80}|NATURAL_3145_HAND_IN_CHECK [a-z0-9-]{1,80} (before|signals|after|conservation|location|revision|zero)|NATURAL_3145_HAND_IN_SIGNALS source=(empty|overflow|(n(21|23|24|27|28|29|30|31|34|35|37|38|342|561)|a(4|5|7|15|16|31|33|34|36|37|39|42|45|46|120|475)(ok|fail|other)|other)(,(n(21|23|24|27|28|29|30|31|34|35|37|38|342|561)|a(4|5|7|15|16|31|33|34|36|37|39|42|45|46|120|475)(ok|fail|other)|other)){0,31}) native=(empty|overflow|(n(21|23|24|27|28|29|30|31|34|35|37|38|342|561)|a(4|5|7|15|16|31|33|34|36|37|39|42|45|46|120|475)(ok|fail|other)|other)(,(n(21|23|24|27|28|29|30|31|34|35|37|38|342|561)|a(4|5|7|15|16|31|33|34|36|37|39|42|45|46|120|475)(ok|fail|other)|other)){0,31})|NATIVE_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 16 || true
+          test "$rust_status" = 0
+          grep -qxF 'NATIVE_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0' "$evidence/native.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/native.log"
+          phase=complete
