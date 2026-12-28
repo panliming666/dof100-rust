@@ -4961,6 +4961,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 5, &[0, 20, 0])?;
                     }
                 }
+                6 => {
+                    let Some(account) = session.account.as_deref() else {
+                        continue;
+                    };
+                    let Some(request) = crate::store::DeleteRequest::parse(&packet.body) else {
+                        send(&mut writer, 1, 6, &[0, 20, 0])?;
+                        continue;
+                    };
+                    let removed = if session.selected.is_none() {
+                        let online = services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?;
+                        if online.contains_key(&request.id) {
+                            false
+                        } else if let Some(expected) = session.roster_authority.get(&request.id) {
+                            match services.store.remove_character_confirmed(
+                                account,
+                                &request,
+                                expected,
+                                (now / 1000) as i64,
+                            ) {
+                                Ok(removed) => removed,
+                                Err(crate::store::StoreError::CommitOutcomeUnknown) => {
+                                    return Err(io::Error::other(
+                                        "role removal commit outcome unknown",
+                                    ));
+                                }
+                                Err(_) => false,
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if removed {
+                        let mut body = vec![1];
+                        body.extend(request.id.to_le_bytes());
+                        send(&mut writer, 1, 6, &body)?;
+                    } else {
+                        send(&mut writer, 1, 6, &[0, 20, 0])?;
+                    }
+                    publish_roster(&mut writer, &mut session, services, now)?;
+                }
                 4 => {
                     let Some(account) = session.account.as_deref() else {
                         send(&mut writer, 1, 4, &[0, 1, 0])?;
@@ -5575,6 +5620,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
+                        let adventure_before = (result.quest == 13050).then(|| before.clone());
                         let packets =
                             if let Some((prior, physical)) = result.shared_before.as_ref() {
                                 crate::quest_complete::packets_with_pool(
@@ -5613,6 +5659,60 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 packet.compressed,
                             )
                         })?;
+                        // The original C34 dispatch refreshes the owner's
+                        // adventure progress after the saved hand-in frames.
+                        // Only the verified 13050 path is opened here.
+                        if let Some(before) = adventure_before {
+                            let row = session.selected.as_ref().expect("completed selected owner");
+                            let at = (now / 1000) as i64;
+                            if let Some(cache) = session
+                                .endpoint
+                                .adventure()
+                                .map_err(db)?
+                                .filter(|cache| current && cache.owner == row.id)
+                                && cache.day == crate::journey::service_day(at).map_err(db)?
+                            {
+                                let post = crate::adventure_session::after_tutorial_command(
+                                    &saved.snapshot,
+                                    row,
+                                    &crate::adventure_session::AdventureCommandContext {
+                                        before: &before,
+                                        runtime: &session.room_runtime,
+                                        cache: &cache,
+                                        now: at,
+                                        guild: (session.scene_guild, session.scene_circle),
+                                    },
+                                )
+                                .map_err(db)?;
+                                let physical = saved
+                                    .snapshot
+                                    .characters
+                                    .iter()
+                                    .find(|physical| physical.id == row.id)
+                                    .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                                let synced = services
+                                    .store
+                                    .save_ordinary3_adventure(
+                                        &saved.snapshot,
+                                        physical,
+                                        &post.globals,
+                                    )
+                                    .map_err(db)?;
+                                session.owner_snapshot = Some(synced.snapshot.clone());
+                                session.adopt_roster_snapshot(&synced.snapshot);
+                                crate::town_title::publish(&post.packets, |packet| {
+                                    writer.write_packet(
+                                        MessageKey {
+                                            class: packet.class,
+                                            opcode: packet.opcode,
+                                        },
+                                        &packet.body,
+                                        packet.compressed,
+                                    )
+                                })?;
+                                session.endpoint.set_adventure(Some(post.cache)).map_err(db)?;
+                            }
+                        }
                     } else {
                         for packet in crate::quest_complete::failure_packets(&result).map_err(db)? {
                             writer.write_packet(
@@ -6754,10 +6854,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .and_then(|raw| NativeEncodedRoleName::new(profile().ok()?, raw).ok());
                     let allowed = if session.account.is_some() {
                         if let Some(name) = name {
+                            // Availability is advisory and read-only. A read
+                            // failure must never report a name as free or expose
+                            // any persisted role, even to an authenticated user.
                             services
                                 .store
                                 .character_name_available(&name, (now / 1000) as i64)
-                                .map_err(db)?
+                                .unwrap_or(false)
                         } else {
                             false
                         }
@@ -7772,3 +7875,11 @@ mod game_rename_activation_proof;
 #[cfg(test)]
 #[path = "game_roster_image_proof.rs"]
 mod game_roster_image_proof;
+
+#[cfg(test)]
+#[path = "game_role_delete_proof.rs"]
+mod game_role_delete_proof;
+
+#[cfg(test)]
+#[path = "game_name_check_proof.rs"]
+mod game_name_check_proof;

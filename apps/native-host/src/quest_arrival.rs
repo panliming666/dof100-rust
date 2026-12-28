@@ -181,7 +181,13 @@ fn plan_npc(
     if !progress.is_npc_objective(id)
         || !accepted.contains(&id)
         || done.contains(&id)
-        || !catalog.character_eligible_state(row, &state, id, &accepted, &done.into_iter().collect())?
+        || !catalog.character_eligible_state(
+            row,
+            &state,
+            id,
+            &accepted,
+            &done.into_iter().collect(),
+        )?
         || !catalog.effective_accepted(row, false)?.contains(&id)
     {
         return Ok(None);
@@ -376,7 +382,8 @@ pub(crate) fn ack(
             NativeQuestCatalog::pinned()?,
             NativeQuestProgressCatalog::pinned()?,
             now,
-        )?.remaining(quest)?;
+        )?
+        .remaining(quest)?;
         ack[3..7].copy_from_slice(&remaining.to_le_bytes());
     }
     Ok(ack)
@@ -397,7 +404,6 @@ pub(crate) fn active(
     .active561()
 }
 
-
 #[cfg(test)]
 mod npc_tests {
     use super::*;
@@ -417,7 +423,8 @@ mod npc_tests {
                 "npc_quest_ready": {"123": true},
                 "gold": 42,
                 "unknown": {"preserve": [1, 2]}
-            }).to_string(),
+            })
+            .to_string(),
             favorite_slot: 0,
             other: BTreeMap::new(),
         }
@@ -431,13 +438,13 @@ mod npc_tests {
 
     #[test]
     fn every_plain_meeting_records_only_its_flag_and_retries_without_mutation() {
-        for id in [3159, 3181, 3221, 3222, 3330, 3161, 3165, 3167, 3176, 3166,
-            3184, 3186, 3289, 3329, 3172, 3180, 3195,
-            3174, 3175, 3219, 3220, 3253, 3288, 3192, 3217, 3225, 3252,
-             3279, 3280, 3194, 3196, 3207, 3208, 3216, 3226, 3234, 3235,
-             3251, 3254, 3227, 3231, 3250, 3268, 3255, 3267, 3277, 3266,
-             3276, 3282, 3290, 3294, 3298, 3324, 3328, 3331,
-             3173, 3193, 3269, 3345] {
+        for id in [
+            3159, 3181, 3221, 3222, 3330, 3161, 3165, 3167, 3176, 3166, 3184, 3186, 3289, 3329,
+            3172, 3180, 3195, 3174, 3175, 3219, 3220, 3253, 3288, 3192, 3217, 3225, 3252, 3279,
+            3280, 3194, 3196, 3207, 3208, 3216, 3226, 3234, 3235, 3251, 3254, 3227, 3231, 3250,
+            3268, 3255, 3267, 3277, 3266, 3276, 3282, 3290, 3294, 3298, 3324, 3328, 3331, 3173,
+            3193, 3269, 3345,
+        ] {
             let row = character(id);
             let body = meeting(id, 0);
             assert!(request(&body));
@@ -453,7 +460,12 @@ mod npc_tests {
                 let mut expected = row.state().unwrap();
                 expected["npc_quest_ready"][id.to_string()] = json!(true);
                 assert_eq!(saved.state().unwrap(), expected);
-                assert!(plan_npc(&saved, &runtime, &body).unwrap().unwrap().is_none());
+                assert!(
+                    plan_npc(&saved, &runtime, &body)
+                        .unwrap()
+                        .unwrap()
+                        .is_none()
+                );
                 let mut wrong_location = runtime.clone();
                 wrong_location.town = 999;
                 assert!(plan_npc(&row, &wrong_location, &body).unwrap().is_none());
@@ -479,7 +491,6 @@ mod npc_tests {
             assert!(!request(&meeting(id, 0)));
         }
     }
-
 
     #[test]
     #[ignore = "isolated MySQL transaction and retry; Actions only"]
@@ -537,15 +548,19 @@ mod npc_tests {
         };
         let body = meeting(3159, 0);
         let run = |row: &CharacterRecord, view: &RequestedRoster, current: bool| {
-            execute(&store, Scope {
-                row: Some(row),
-                account: Some(&account.id),
-                current,
-                authority: Some(view),
-                runtime: &runtime,
-                body: &body,
-                now: 1798300000,
-            }).unwrap()
+            execute(
+                &store,
+                Scope {
+                    row: Some(row),
+                    account: Some(&account.id),
+                    current,
+                    authority: Some(view),
+                    runtime: &runtime,
+                    body: &body,
+                    now: 1798300000,
+                },
+            )
+            .unwrap()
         };
         assert!(run(&row, &authority, false).is_none());
         assert_eq!(store.world_revision().unwrap(), before.revision);

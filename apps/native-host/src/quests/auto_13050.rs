@@ -43,7 +43,7 @@ impl NativeQuestCatalog {
                     .any(|q| active_set.contains(q) || done.contains(q))
             })
             || level < q.min
-            || (level > q.max && !(done.contains(&3697) && !done.contains(&3757)))
+            || (level > q.max && (!done.contains(&3697) || done.contains(&3757)))
         {
             return Ok(None);
         }

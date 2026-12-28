@@ -17,6 +17,7 @@ on:
       - 'apps/native-host/src/ordinary3_combat.rs'
       - 'apps/native-host/src/ordinary3_pickup.rs'
       - 'apps/native-host/src/ordinary3_session.rs'
+      - 'apps/native-host/src/quests/auto_13050.rs'
       - 'apps/native-host/src/ordinary3_settlement.rs'
       - 'apps/native-host/src/ordinary3_settlement_session.rs'
       - 'apps/native-host/tests/gate19_power.rs'
@@ -116,6 +117,8 @@ jobs:
           grep -F 'RUST_GATE19_LOOT_TAPES_PASS cases=2520' artifacts/gate19/loot-tapes.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib gate19_original_admission_rules -- --nocapture 2>&1 | tee artifacts/gate19/admission.log
           grep -F 'test result: ok. 1 passed; 0 failed' artifacts/gate19/admission.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib auto_13050_tests -- --nocapture 2>&1 | tee artifacts/gate19/auto-quest.log
+          grep -F 'test result: ok. 3 passed; 0 failed' artifacts/gate19/auto-quest.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gate19_power -- --nocapture 2>&1 | tee artifacts/gate19/power.log
           grep -F 'test result: ok. 2 passed; 0 failed' artifacts/gate19/power.log
           cargo +1.88.0 check --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_card_dispatch_transaction 2>&1 | tee artifacts/gate19/companion-check.log
@@ -213,7 +216,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{game,town_movement,ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup,ordinary3_session,ordinary3_settlement,ordinary3_settlement_session}.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction}.rs 2>&1 | tee artifacts/gate19/format.log
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{game,town_movement,ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup,ordinary3_session,ordinary3_settlement,ordinary3_settlement_session}.rs apps/native-host/src/quests/auto_13050.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction}.rs 2>&1 | tee artifacts/gate19/format.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
