@@ -1,0 +1,112 @@
+name: Native ordinary epic liquid exchange focused regression
+on:
+  push:
+    branches: ['feat/prd-epic-liquid']
+    paths:
+      - apps/native-host/src/epic_liquid.rs
+      - apps/native-host/src/game.rs
+      - apps/native-host/src/lib.rs
+      - apps/native-host/src/town_entry.rs
+      - apps/native-host/tests/support/epic_liquid_tcp.rs
+      - apps/native-host/tests/support/daily_rental_refresh.rs
+      - apps/native-host/tests/support/daily_quest_reset.rs
+      - apps/native-host/tests/daily_session.rs
+      - tools/csharp-epic-liquid-oracle/**
+      - .github/workflows/rust-native-epic-liquid.yml
+permissions:
+  contents: read
+concurrency:
+  group: native-epic-liquid-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  actual-source-and-local-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Initialize random synthetic login fixture
+        run: bash tools/ci/init-synthetic-fixture.sh
+      - name: Actual source first, then Rust local ordinary liquid fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export SOURCE_COMMIT=68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{epic_liquid,game,lib,town_entry}.rs apps/native-host/tests/support/{epic_liquid_tcp,daily_rental_refresh}.rs apps/native-host/tests/daily_session.rs
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="epic-liquid-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          export MYSQL_DATABASE="epic_liquid_cs_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          export CN100_LIQUID_RUST_DATABASE="epic_liquid_rs_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          export CN100_LIQUID_DB_USER="epic_$(openssl rand -hex 8)"
+          export CN100_LIQUID_DB_PASSWORD="$(openssl rand -hex 32)"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$CN100_LIQUID_DB_USER"
+          echo "::add-mask::$CN100_LIQUID_DB_PASSWORD"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          export MYSQL_USER="$CN100_LIQUID_DB_USER" MYSQL_PASSWORD="$CN100_LIQUID_DB_PASSWORD"
+          [[ "$MYSQL_DATABASE" =~ ^epic_liquid_cs_[0-9]+$ && "$CN100_LIQUID_RUST_DATABASE" =~ ^epic_liquid_rs_[0-9]+$ && "$MYSQL_USER" =~ ^epic_[a-f0-9]+$ ]]
+          private_log="$(mktemp)"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null 2>&1 || true
+            fi
+            rm -f "$private_log"
+            unset CN100_MYSQL_CONNECTION MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MYSQL_USER CN100_LIQUID_DB_USER CN100_LIQUID_DB_PASSWORD CN100_SYNTHETIC_LOGIN_SECRET
+          }
+          trap cleanup EXIT
+          docker pull "$image" >/dev/null
+          cid="$(docker run -d --label "dof100-audit=$label" -p 127.0.0.1::3306 -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD "$image" --log-bin-trust-function-creators=1)"
+          export CN100_LIQUID_DB_PORT="$(docker port "$cid" 3306/tcp | awk -F: '{print $NF}')"
+          [[ "$CN100_LIQUID_DB_PORT" =~ ^[0-9]+$ ]]
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld && MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT 1"' >/dev/null 2>&1; then
+              ready=1; break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          printf "CREATE DATABASE \`%s\`; GRANT ALL ON \`%s\`.* TO '%s'@'%%';\n" "$CN100_LIQUID_RUST_DATABASE" "$CN100_LIQUID_RUST_DATABASE" "$MYSQL_USER" | docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root' >/dev/null 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=$CN100_LIQUID_DB_PORT;User ID=$CN100_LIQUID_DB_USER;Password=$CN100_LIQUID_DB_PASSWORD;Database=$MYSQL_DATABASE;SslMode=None;AllowPublicKeyRetrieval=True"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          # Source is the first real database gate. Never publish raw source or fixture logs.
+          if ! dotnet run --project tools/csharp-epic-liquid-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$private_log" 2>&1; then
+            grep -oE 'error [A-Z]+[0-9]+|LIQUID_SOURCE_FAILURE stage=[a-z_-]+|Build FAILED' "$private_log" | sort -u || true
+            exit 1
+          fi
+          grep -Fx 'CSHARP_EPIC_LIQUID_LOCAL_PASS commits=3 denied=2 sql_rollbacks=1 relogins=2 exact_costs=true' "$private_log"
+          unset CN100_MYSQL_CONNECTION
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib epic_liquid::tests > "$private_log" 2>&1; then
+            grep -oE 'error\[E[0-9]+\]|epic_liquid\.rs:[0-9]+:[0-9]+|test result: FAILED' "$private_log" | sort -u || true
+            exit 1
+          fi
+          grep -F 'test result: ok. 7 passed; 0 failed' "$private_log"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test daily_session daily_rental_refresh::epic_liquid_tcp::native_epic_liquid_owned_exchange -- --ignored --exact --nocapture > "$private_log" 2>&1; then
+            grep -oE 'error\[E[0-9]+\]|(epic_liquid_tcp|epic_liquid|daily_rental_refresh)\.rs:[0-9]+:[0-9]+|test result: FAILED' "$private_log" | sort -u || true
+            exit 1
+          fi
+          grep -Fx 'NATIVE_EPIC_LIQUID_LOCAL_PASS commits=3 denied=5 sql_rollbacks=1 relogins=1 exact_costs=true' "$private_log"
+          grep -F 'test result: ok. 1 passed; 0 failed' "$private_log"
+      - name: Clear ephemeral login fixture environment
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '%s\n' 'CN100_SYNTHETIC_LOGIN_SECRET=' >> "$GITHUB_ENV"

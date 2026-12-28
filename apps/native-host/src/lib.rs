@@ -49,6 +49,7 @@ pub mod entry_dungeons;
 pub mod entry_selection;
 pub mod entry_static;
 pub(crate) mod epic_catalog;
+pub(crate) mod epic_liquid;
 mod equipment_repair;
 pub mod event_skill;
 mod expert_enchant;

@@ -209,8 +209,10 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "terranium_sale_count",
         // Original N733 is a complete, read-only per-character projection.
         "npc_favor_cn",
+        "epic_production",
         "role_friends", // validated durable per-role friend IDs
     ];
+    crate::epic_liquid::validate_row(row)?;
     crate::character_rename::validate_archive(&state)?;
     crate::pet_moves::validate_pet_quest_serial(&state)?;
     let _ = crate::pet_moves::existing_jades(&state)?;
@@ -788,6 +790,9 @@ fn guild_packets(
         skill19_body(row, NativeTpCatalog::pinned()?, premium.skill_contract(now))?,
     ));
     out.push(packet(120, TownLiteral::N120.body()));
+    if let Some(body) = crate::epic_liquid::view(row, now) {
+        out.push(packet(1346, body));
+    }
     out.push(packet(
         1140,
         crate::epic_catalog::view(&snapshot.globals, &row.account_id)?,
