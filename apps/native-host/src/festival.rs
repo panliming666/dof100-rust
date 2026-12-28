@@ -121,10 +121,20 @@ impl NativeFestivalCatalog {
         Ok(value)
     }
     pub fn require_supported(&self, account: &Value) -> Result<(), StoreError> {
+        // These four fields have a real owner-scoped roster preference and
+        // expiry-aware projection. All other activity gates remain intact.
+        crate::roster_image::RosterImages::read(Some(account))?;
         for (key, default) in self.account.as_object().ok_or_else(invalid)? {
             if !matches!(
                 key.as_str(),
-                "Abaddon" | "Grave" | "DazzleWeek" | "DazzleSeats"
+                "Abaddon"
+                    | "Grave"
+                    | "DazzleWeek"
+                    | "DazzleSeats"
+                    | "RosterImageGroup"
+                    | "RosterImageNumber"
+                    | "DestinyImageUntil"
+                    | "HasForestImage"
             ) && account.get(key) != Some(default)
             {
                 return Err(invalid());

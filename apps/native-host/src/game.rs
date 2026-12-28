@@ -6323,6 +6323,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
                 }
+                1724 => {
+                    select_roster_image(&mut writer, &session, services, &packet.body, now)?;
+                }
                 197 | 198 | 368 | 439 | 1932 => {
                     save_native_settings(
                         &mut writer,
@@ -7134,7 +7137,7 @@ fn publish_roster(
     .map_err(db)?;
     send(writer, 0, 2, &body)?;
     session.adopt_roster_snapshot(&snapshot);
-    let globals = snapshot.globals;
+    let globals = &snapshot.globals;
     if !session.options_sent {
         send(
             writer,
@@ -7173,51 +7176,89 @@ fn publish_roster(
     if !primed {
         send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
     }
-    let shared = services
-        .store
-        .native_document("auction-mailbox")
+    // Source roster display itself loads the shared auction cache. Keep the
+    // original version for subsequent preference edits and stale-write checks.
+    let images = {
+        let mut cache = services
+            .auction
+            .lock()
+            .map_err(|_| io::Error::other("shared auction cache"))?;
+        crate::ordinary3_session::initialize_shared_auction_cache(
+            &services.store,
+            &snapshot,
+            &mut cache,
+        )
         .map_err(db)?;
-    let festival = shared
-        .as_ref()
-        .and_then(|v| v.get("Festivals"))
-        .and_then(|v| v.get(&account));
-    send(
-        writer,
-        0,
-        1767,
-        &roster_images(festival, (now / 1000) as i64)?,
-    )
+        crate::roster_image::view(
+            cache.as_ref().and_then(|saved| saved.document.as_ref()),
+            &account,
+            (now / 1000) as i64,
+        )
+        .map_err(db)?
+    };
+    send(writer, 0, 1767, &images)
 }
 
-fn roster_images(festival: Option<&Value>, now: i64) -> io::Result<Vec<u8>> {
-    let number = |key: &str| {
-        festival
-            .and_then(|v| v.get(key))
-            .map_or(Some(0), Value::as_i64)
-            .ok_or_else(|| io::Error::other("roster image record"))
+/// The roster choice is not an unlock. On invalid, duplicate or failed
+/// preference saves, publish the original cached view without a new grant.
+fn select_roster_image(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let Some(owner) = session.account.as_deref().filter(|owner| !owner.is_empty()) else {
+        return Ok(());
     };
-    let until = number("DestinyImageUntil")?;
-    let destiny = until > now && until <= i64::from(i32::MAX);
-    let forest = festival
-        .and_then(|v| v.get("HasForestImage"))
-        .map_or(Some(false), Value::as_bool)
-        .ok_or_else(|| io::Error::other("roster forest image"))?;
-    let group = u8::try_from(number("RosterImageGroup")?).map_err(io::Error::other)?;
-    let image = u16::try_from(number("RosterImageNumber")?).map_err(io::Error::other)?;
-    let mut body = vec![0; 4];
-    if group == 0 && image <= 5 || group == 1 && (image == 5 && destiny || image == 8 && forest) {
-        body[0] = group;
-        body[1..3].copy_from_slice(&image.to_le_bytes());
+    if body.len() != 3
+        || session.selected.is_some()
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "Connected" | "Roster" | "CharacterList"
+        )
+    {
+        return Ok(());
     }
-    for (number, end, include) in [(5u16, until as i32, destiny), (8, i32::MAX, forest)] {
-        if include {
-            body[3] += 1;
-            body.push(1);
-            body.extend(number.to_le_bytes());
-            body.extend(end.to_le_bytes());
+    let snapshot = services.store.account_snapshot(owner).map_err(db)?;
+    let now = (now / 1000) as i64;
+    let images = {
+        let mut cache = services
+            .auction
+            .lock()
+            .map_err(|_| io::Error::other("shared auction cache"))?;
+        crate::ordinary3_session::initialize_shared_auction_cache(
+            &services.store,
+            &snapshot,
+            &mut cache,
+        )
+        .map_err(db)?;
+        let expected = cache
+            .as_ref()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+        if let Some(change) =
+            crate::roster_image::plan(expected.document.as_ref(), owner, body, now).map_err(db)?
+        {
+            match services.store.commit_auction_document(expected, change) {
+                Ok(saved) => *cache = Some(saved),
+                // The Source logs rejected writes and then reads the still
+                // cached original record, not a newly loaded SQL version.
+                Err(
+                    StoreError::Unavailable
+                    | StoreError::RevisionConflict
+                    | StoreError::InvalidRecord,
+                ) => {}
+                Err(error) => return Err(db(error)),
+            }
         }
-    }
-    Ok(body)
+        crate::roster_image::view(
+            cache.as_ref().and_then(|saved| saved.document.as_ref()),
+            owner,
+            now,
+        )
+        .map_err(db)?
+    };
+    send(writer, 0, 1767, &images)
 }
 
 pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
@@ -7370,3 +7411,7 @@ mod game_character_settings_proof;
 #[cfg(test)]
 #[path = "game_role_order_proof.rs"]
 mod game_role_order_proof;
+
+#[cfg(test)]
+#[path = "game_roster_image_proof.rs"]
+mod game_roster_image_proof;
