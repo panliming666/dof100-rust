@@ -75,7 +75,7 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_PERSONAL_CARGO_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 73);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 87);
     let name = std::env::var("RUST_PERSONAL_CARGO_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_personal_rust_")
@@ -85,6 +85,7 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
     let sql_user = std::env::var("RUST_PERSONAL_CARGO_SQL_USER").unwrap();
     let test_account = std::env::var("RUST_PERSONAL_CARGO_TEST_ACCOUNT").unwrap();
     let login_password = std::env::var("RUST_PERSONAL_CARGO_LOGIN_PASSWORD").unwrap();
+    let mac = std::env::var("RUST_PERSONAL_CARGO_TEST_MAC").unwrap();
     fn random_suffix(value: &str, prefix: &str, n: usize) -> bool {
         value.strip_prefix(prefix).is_some_and(|v| {
             v.len() == n
@@ -94,6 +95,7 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
     }
     assert!(random_suffix(&sql_user, "cn100_audit_", 12));
     assert!(random_suffix(&test_account, "personal_", 8));
+    assert!(random_suffix(&mac, "", 12));
     assert!(random_suffix(&password, "", 48) && random_suffix(&login_password, "", 48));
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
@@ -135,7 +137,10 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
     let auth = AuthService::new(store.clone(), pending.clone());
     assert_eq!(
         auth.login(
-            &serde_json::to_vec(&serde_json::json!({"account":test_account,"password":login_password,"mac":"aabbccddee10"})).unwrap(),
+            &serde_json::to_vec(
+                &serde_json::json!({"account":test_account,"password":login_password,"mac":mac})
+            )
+            .unwrap(),
             now
         )
         .unwrap()
@@ -164,7 +169,7 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
     client(
         &mut stream,
         585,
-        &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
+        &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
     );
     client(&mut stream, 8, &[]);
     drain(&mut stream);
@@ -212,7 +217,7 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
         if case["Name"] == "gear-deposit-stale-count"
             || case["Name"]
                 .as_str()
-                .is_some_and(|name| name.starts_with("prototype-"))
+                .is_some_and(|name| name.starts_with("prototype-") || name.starts_with("recovery-"))
         {
             stream
                 .set_read_timeout(Some(Duration::from_millis(300)))
