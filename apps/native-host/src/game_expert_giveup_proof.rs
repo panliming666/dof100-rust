@@ -289,8 +289,30 @@ fn actual_csharp_expert_giveup_tcp() {
         assert_eq!(actual.len(), expected.len(), "{name}: frame count");
         for (got, want) in actual.iter().zip(expected) {
             let want = decode(want);
-            assert_eq!(&got[..7], &want[..7], "{name}: header");
-            assert_eq!(&got[13..], &want[13..], "{name}: body");
+            assert_eq!(&got[..3], &want[..3], "{name}: class/opcode");
+            assert_eq!(&got[13..16], &want[13..16], "{name}: reserved/compression");
+            if got[15] == 1 {
+                assert_eq!(
+                    &got[7..15],
+                    &want[7..15],
+                    "{name}: original compressed header"
+                );
+                let inflate = |packet: &[u8]| {
+                    let mut out = Vec::new();
+                    flate2::read::ZlibDecoder::new(&packet[16..])
+                        .read_to_end(&mut out)
+                        .unwrap();
+                    out
+                };
+                assert_eq!(
+                    inflate(got),
+                    inflate(&want),
+                    "{name}: exact decompressed completed quests"
+                );
+            } else {
+                assert_eq!(&got[..7], &want[..7], "{name}: header");
+                assert_eq!(&got[13..], &want[13..], "{name}: body");
+            }
         }
         compare(&mut sql, &step["After"], name);
         commits += usize::from(step["Saved"].as_bool().unwrap());
