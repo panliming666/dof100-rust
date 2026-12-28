@@ -720,7 +720,7 @@ mod synthetic_exit_persistence_test {
         net::{Ipv4Addr, SocketAddr},
     };
 
-    fn isolated_config() -> NativeMysqlConfig {
+    pub(super) fn isolated_config() -> NativeMysqlConfig {
         let port = env::var("SYNTHETIC_STORE_PORT")
             .expect("isolated store port")
             .parse::<u16>()
@@ -737,7 +737,7 @@ mod synthetic_exit_persistence_test {
         .expect("valid isolated store config")
     }
 
-    fn seed_pair(sql: &mut mysql::Conn, owner: &str, id: u16) {
+    pub(super) fn seed_pair(sql: &mut mysql::Conn, owner: &str, id: u16) {
         let account = AccountRecord {
             id: owner.into(),
             created: 0,
@@ -876,5 +876,95 @@ mod synthetic_exit_persistence_test {
         assert_eq!(durable_b.characters, vec![second_owner]);
         assert_eq!(durable_mail.revision, 1);
         assert_eq!(durable_mail.document.as_ref(), Some(&first_mail));
+    }
+}
+
+#[cfg(test)]
+mod synthetic_life_rejection_test {
+    use super::{
+        NativeMysqlStore, StoreError,
+        synthetic_exit_persistence_test::{isolated_config, seed_pair},
+    };
+    use crate::{
+        revival_refill::{self, Context},
+        room_loading::RoomRuntime,
+    };
+    use serde_json::json;
+
+    #[test]
+    #[ignore = "requires a new isolated MySQL schema; targeted workflow only"]
+    fn synthetic_life_rejection_preserves_role_and_runtime() {
+        let store = NativeMysqlStore::initialize_empty(isolated_config()).unwrap();
+        let mut sql = NativeMysqlStore::connection(&isolated_config()).unwrap();
+        seed_pair(&mut sql, "synthetic-owner", 1);
+        drop(sql);
+
+        let before = store.account_snapshot("synthetic-owner").unwrap();
+        let row = before.characters[0].clone();
+        assert_eq!(before.revision, 0);
+        let before_document = store.load_journey_document().unwrap();
+
+        // This is an existing registered ordinary runtime, never a new admission.
+        let runtime = RoomRuntime {
+            dungeon_id: 3,
+            phase: "Dungeon".to_owned(),
+            ..RoomRuntime::default()
+        };
+        let mut dead = runtime.clone();
+        dead.player_dead = true;
+        let mut settled = dead.clone();
+        settled.settlement_started = true;
+        let mut town = dead.clone();
+        town.phase = "Town".to_owned();
+
+        // Only malformed empty inputs; do not construct a valid life action.
+        for state in [runtime.clone(), dead, settled, town] {
+            for operation in [40, 41] {
+                let (prepared, after) = store
+                    .prepare_tutorial_life(&row, &state, operation, &[], 0)
+                    .unwrap();
+                assert_eq!(prepared.snapshot.revision, 0);
+                assert_eq!(prepared.character, row);
+                assert_eq!(after, state);
+            }
+        }
+
+        for (selected, owner, phase) in [
+            (Some(&row), false, "Dungeon"),
+            (Some(&row), true, "CharacterList"),
+            (None, true, "Town"),
+            (Some(&row), true, "Town"),
+        ] {
+            let outcome = revival_refill::execute(
+                &store,
+                selected,
+                &[],
+                &Context {
+                    current_owner: owner,
+                    phase,
+                    now: 0,
+                    retained_snapshot: Some(&before),
+                    fixed_revision: None,
+                },
+            )
+            .unwrap();
+            assert!(outcome.prepared.is_none());
+        }
+
+        let mut stale = row.clone();
+        stale.state_json = json!({"synthetic_stage": 0}).to_string();
+        assert!(matches!(
+            store.prepare_tutorial_life(&stale, &runtime, 41, &[], 0),
+            Err(StoreError::RevisionConflict)
+        ));
+
+        let reopened = NativeMysqlStore::open(isolated_config()).unwrap();
+        let durable = reopened.account_snapshot(&row.account_id).unwrap();
+        let durable_document = reopened.load_journey_document().unwrap();
+        assert_eq!(durable.revision, 0);
+        assert_eq!(durable.characters, before.characters);
+        assert_eq!(durable.globals, before.globals);
+        assert_eq!(durable_document.revision, before_document.revision);
+        assert_eq!(durable_document.document, before_document.document);
     }
 }
