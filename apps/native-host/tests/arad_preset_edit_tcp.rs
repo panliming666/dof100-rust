@@ -296,11 +296,11 @@ fn source_arad_preset_edit() {
     seed(&mut sql, &source);
     let entries = source["Entries"].as_array().unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 18);
     let owner = source["Owner"].as_str().unwrap();
     let clock = Arc::new(Clock(AtomicU64::new(0)));
     let mut evidence = Vec::new();
-    for (label, start, end) in [("first", 0, 16), ("fresh", 16, 17)] {
+    for (label, start, end) in [("first", 0, 17), ("fresh", 17, 18)] {
         let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
         let login = entries.iter().find(|e| e["Label"] == label).unwrap();
         let entered = entries
@@ -419,7 +419,7 @@ fn source_arad_preset_edit() {
         drop(game);
         drop(auth);
     }
-    assert_eq!(evidence.len(), 17);
+    assert_eq!(evidence.len(), 18);
     std::fs::write(std::env::var("RUST_ARAD_PRESET_EDIT_EVIDENCE").unwrap(),serde_json::to_vec(&json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":evidence})).unwrap()).unwrap();
-    println!("NATIVE_ARAD_PRESET_EDIT_PASS cases=17 ordinary-warm=true fresh-relogin=true");
+    println!("NATIVE_ARAD_PRESET_EDIT_PASS cases=18 ordinary-warm=true fresh-relogin=true");
 }

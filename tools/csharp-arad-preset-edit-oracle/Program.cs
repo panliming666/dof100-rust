@@ -170,6 +170,8 @@ try{
         var invalid=Rename(1,encoding.GetBytes("x"));invalid[4]=2;
         await Probe(live,"bad-name-length",1799,invalid,null);
         await Probe(live,"short-seats",1798,Seats(1,[member])[..72],null);
+        const string punctuation="+<&'>`\"\\";
+        await Probe(live,"name-punctuation",1799,Rename(2,encoding.GetBytes(punctuation)),Expected(2,punctuation,[]));
         await Probe(live,"name-two",1799,Rename(2,encoding.GetBytes("队伍二")),Expected(2,"队伍二",[]));
         await Probe(live,"set-current",1798,Seats(0,[member]),Expected(0,"",[member]));
         await Probe(live,"repeat-current",1798,Seats(0,[member]),Expected(0,"",[member]));
@@ -180,7 +182,7 @@ try{
         await Probe(fresh,"fresh-repeat",1798,Seats(0,[member]),Expected(0,"",[member]));
         await Exit(fresh);
     }
-    if(cases.Count!=17)throw new InvalidOperationException("Missing preset cases");
+    if(cases.Count!=18)throw new InvalidOperationException("Missing preset cases");
     File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,Complete=true}));
-    Console.WriteLine("CSHARP_ARAD_PRESET_EDIT_PASS cases=17 ordinary-warm=true fresh-relogin=true");
+    Console.WriteLine("CSHARP_ARAD_PRESET_EDIT_PASS cases=18 ordinary-warm=true fresh-relogin=true");
 }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}

@@ -5,6 +5,9 @@ on:
     paths:
       - 'apps/native-host/src/adventure_day.rs'
       - 'apps/native-host/src/arad_roster.rs'
+      - 'apps/native-host/src/arad_state.rs'
+      - 'apps/native-host/src/store/arad.rs'
+      - 'apps/native-host/src/store/entry.rs'
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/tests/arad_preset_edit_tcp.rs'
       - 'tools/csharp-arad-preset-edit-oracle/**'
@@ -77,14 +80,14 @@ jobs:
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           dotnet run --project tools/csharp-arad-preset-edit-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ARAD_PRESET_EDIT_JSON" > "$evidence/source.log" 2>&1 || { tail -160 "$evidence/source.log"; exit 1; }
-          grep -F "CSHARP_ARAD_PRESET_EDIT_PASS cases=17 ordinary-warm=true fresh-relogin=true" "$evidence/source.log"
+          grep -F "CSHARP_ARAD_PRESET_EDIT_PASS cases=18 ordinary-warm=true fresh-relogin=true" "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test arad_preset_edit_tcp --locked -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F "NATIVE_ARAD_PRESET_EDIT_PASS cases=17 ordinary-warm=true fresh-relogin=true" "$evidence/rust.log"
+          grep -F "NATIVE_ARAD_PRESET_EDIT_PASS cases=18 ordinary-warm=true fresh-relogin=true" "$evidence/rust.log"
           (cd "$evidence" && sha256sum source.json rust.json > sums.txt)
       - name: Focused Rust formatting check
         if: always()
         run: |
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/adventure_day.rs apps/native-host/src/arad_roster.rs apps/native-host/tests/arad_preset_edit_tcp.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/adventure_day.rs apps/native-host/src/arad_roster.rs apps/native-host/src/arad_state.rs apps/native-host/tests/arad_preset_edit_tcp.rs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
