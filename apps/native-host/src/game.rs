@@ -834,9 +834,11 @@ fn visible_adventure_profile(
     let Some(viewer) = session.endpoint.binding().map_err(db)? else {
         return Ok(None);
     };
-    if session.selected.as_ref().is_none_or(|row| {
-        row.id != viewer.character || row.account_id != viewer.account
-    }) {
+    if session
+        .selected
+        .as_ref()
+        .is_none_or(|row| row.id != viewer.character || row.account_id != viewer.account)
+    {
         return Ok(None);
     }
     let resolve = || -> io::Result<Option<(u32, crate::online_delivery::OwnerBinding)>> {
@@ -866,9 +868,10 @@ fn visible_adventure_profile(
         return Ok(None);
     };
     if snapshot.account.id != subject.account
-        || !snapshot.characters.iter().any(|row| {
-            row.id == subject.character && row.account_id == subject.account
-        })
+        || !snapshot
+            .characters
+            .iter()
+            .any(|row| row.id == subject.character && row.account_id == subject.account)
     {
         return Ok(None);
     }
@@ -4648,8 +4651,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 1395 => {
-                    let target = <[u8; 2]>::try_from(packet.body.as_slice())
-                        .map(u16::from_le_bytes);
+                    let target =
+                        <[u8; 2]>::try_from(packet.body.as_slice()).map(u16::from_le_bytes);
                     if let Ok(target) = target
                         && !matches!(target, 0 | u16::MAX)
                         && session.selected.as_ref().is_none_or(|row| row.id != target)
@@ -8614,6 +8617,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             continue;
                         }
                     }
+                    if let Some(replies) = crate::avatar_option_change::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        owner
+                            && session.room_runtime.phase == "Town"
+                            && session.room_runtime.active_dungeon_route.is_none(),
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(replies) = crate::avatar_dye::open_dialog(
                         session.selected.as_ref(),
                         &packet.body,
@@ -8956,6 +8974,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(&saved.snapshot);
                     }
                     for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
+                451 => {
+                    let current = current_town_owner(&session, services)?
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.active_dungeon_route.is_none();
+                    let outcome = crate::avatar_option_change::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        current,
+                        (now / 1000) as i64,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.replies {
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }

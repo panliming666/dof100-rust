@@ -242,6 +242,38 @@ pub(crate) fn relocate_avatar_refs(
     state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
     Ok(())
 }
+/// C451 changes the saved option of one exact existing bag costume copy.
+/// A malformed registered loadout is a business rejection, never a grant.
+pub(crate) fn change_avatar_option_ref(
+    state: &mut Value,
+    before: &CharacterRecord,
+    target: &crate::avatar_inventory::Avatar,
+    option: i32,
+) -> Result<bool, StoreError> {
+    if !before.state_json.contains("\"skill_switch_cn\"") {
+        return Ok(true);
+    }
+    let Some(mut loadout) = stored(before, &before.state()?) else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    for part in &mut loadout.parts {
+        if part.list == 1
+            && i32::from(part.slot) == target.slot
+            && part.item == target.item
+            && part.period == target.period
+            && part.mark == target.started
+            && part.ability == target.ability
+        {
+            part.ability = option;
+            changed = true;
+        }
+    }
+    if changed {
+        state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    }
+    Ok(true)
+}
 /// Original bag-to-bag instance movement. The saved buff-switch location
 /// follows the existing copy, including exchanges of identical templates.
 pub(crate) fn relocate_bag_refs(
