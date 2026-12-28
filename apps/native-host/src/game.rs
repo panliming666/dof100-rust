@@ -6170,6 +6170,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         if success { &[1] } else { &[0, 19, 0] },
                     )?;
                 }
+                191 => {
+                    let runtime = &session.room_runtime;
+                    let ordinary_phase = runtime.phase == "Town" && runtime.dungeon_id == 0
+                        || matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+                            && runtime.active_dungeon_route.is_none()
+                            && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+                            && crate::ordinary_catalog::base_map(
+                                runtime.dungeon_id,
+                                runtime.map_id,
+                            )
+                            .map_err(db)?;
+                    if ordinary_phase
+                        && packet.body.len() >= 2
+                        && current_town_owner(&session, services)?
+                        && let Some(row) = session.selected.as_ref()
+                    {
+                        let id = row.id.to_le_bytes();
+                        send(
+                            &mut writer,
+                            0,
+                            170,
+                            &[id[0], id[1], packet.body[0], packet.body[1]],
+                        )?;
+                        if packet.body[0] == 1 {
+                            send(&mut writer, 0, 3, &[1, id[0], id[1], 1])?;
+                        }
+                    }
+                }
                 684 => {
                     let name = packet
                         .body
