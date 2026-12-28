@@ -49,6 +49,54 @@ fn same(stage: &str, before: &NativeAccountSnapshot, after: &NativeAccountSnapsh
     assert!(before.globals == after.globals);
     assert_eq!(before.revision, after.revision);
 }
+// The existing ordinary dispatcher can perform its own AdventureAccounts
+// service-day login/challenge/Arad refresh after the first selected command.
+// Settle this through the existing read-only query of this fixture's own
+// already-held name, not through a costume form or another account lookup.
+fn settle_existing_day(
+    stream: &mut std::net::TcpStream,
+    seq: &mut u16,
+    store: &NativeMysqlStore,
+    owner: &str,
+    name: &NativeEncodedRoleName,
+) -> NativeAccountSnapshot {
+    let before = snapshot(store, owner);
+    let mut body = (name.raw().len() as u32).to_le_bytes().to_vec();
+    body.extend_from_slice(name.raw());
+    request(stream, seq, 684, &body);
+    let replies = drain_to_idle(stream);
+    assert!(
+        replies
+            .iter()
+            .any(|f| f.len() >= 16 && f[0] == 1 && opcode(f) == 684 && &f[16..] == [0, 1, 0])
+    );
+    let after = snapshot(store, owner);
+    assert!(before.characters == after.characters);
+    let mut old_other = before.globals.clone();
+    let mut new_other = after.globals.clone();
+    old_other
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("AdventureAccounts");
+    new_other
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("AdventureAccounts");
+    assert!(old_other == new_other);
+    assert!((0..=3).contains(&after.revision.saturating_sub(before.revision)));
+    // The second identical ordinary query must show the same-day settled
+    // baseline, including exact world, role and revision equality.
+    request(stream, seq, 684, &body);
+    let replies = drain_to_idle(stream);
+    assert!(
+        replies
+            .iter()
+            .any(|f| f.len() >= 16 && f[0] == 1 && opcode(f) == 684 && &f[16..] == [0, 1, 0])
+    );
+    let settled = snapshot(store, owner);
+    same("day_settled", &after, &settled);
+    settled
+}
 fn form() -> [u8; 144] {
     let mut body = [0; 144];
     body[13..15].copy_from_slice(&65u16.to_le_bytes());
@@ -145,7 +193,7 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
 
     let account = snapshot(&store, owner).account;
     let (host, mut stream, mut seq, _) = join(store.clone(), &account, "d00000000001", now);
-    let baseline = snapshot(&store, owner);
+    let baseline = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
     let original = baseline.characters[0].state().unwrap();
     let mut open = [0; 10];
     open[..2].copy_from_slice(&65u16.to_le_bytes());
@@ -243,7 +291,7 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
     host.stop();
 
     let (host, mut stream, mut seq, _) = join(store.clone(), &account, "d00000000002", now);
-    let reloaded = snapshot(&store, owner);
+    let reloaded = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
     let state = reloaded.characters[0].state().unwrap();
     assert_eq!(state["avatar_inventory"], after["avatar_inventory"]);
     assert_eq!(state["avatar_dyes"], after["avatar_dyes"]);
