@@ -6377,13 +6377,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         if let Some(before) = adventure_before {
                             let row = session.selected.as_ref().expect("completed selected owner");
                             let at = (now / 1000) as i64;
-                            if let Some(cache) = session
+                            if let Some(mut cache) = session
                                 .endpoint
                                 .adventure()
                                 .map_err(db)?
                                 .filter(|cache| current && cache.owner == row.id)
                                 && cache.day == crate::journey::service_day(at).map_err(db)?
                             {
+                                // A pre-existing Lv100 character earns
+                                // mastery only after the successful daily
+                                // hand-in. The ordinary C34 EXP field is 0.
+                                if row.level == 100 {
+                                    let total = crate::tutorial_combat::character_mastery(
+                                        &saved.snapshot.globals,
+                                        row,
+                                    )
+                                    .map_err(db)?;
+                                    if total != cache.last_mastery_experience {
+                                        let p = crate::tutorial_combat::experience_packet(
+                                            row,
+                                            &saved.snapshot.globals,
+                                        )
+                                        .map_err(db)?;
+                                        cache.last_mastery_experience = total;
+                                        session
+                                            .endpoint
+                                            .set_adventure(Some(cache.clone()))
+                                            .map_err(db)?;
+                                        writer.write_packet(
+                                            MessageKey {
+                                                class: p.class,
+                                                opcode: p.opcode,
+                                            },
+                                            &p.body,
+                                            p.compressed,
+                                        )?;
+                                    }
+                                }
                                 let post = crate::adventure_session::after_tutorial_command(
                                     &saved.snapshot,
                                     row,
