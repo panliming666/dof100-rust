@@ -63,7 +63,7 @@ pub(crate) fn product_metadata() -> Result<Value, StoreError> {
     ))
     .map_err(|_| invalid())
 }
-type Bag = Vec<(i32, i64, i64)>;
+pub(crate) type Bag = Vec<(i32, i64, i64)>;
 fn fixed(item: i64) -> Option<SharedMaterialKind> {
     u32::try_from(item)
         .ok()
@@ -75,7 +75,13 @@ fn legal_fixed(state: &Value, slot: i32, item: i64) -> bool {
             || item == 3262 && (121..=152 + crate::tutorial_flags::expansion(state)).contains(&slot)
     })
 }
-fn consume(state: &Value, bag: &mut Bag, item: i64, mut amount: i64, gold: &mut i32) -> bool {
+pub(crate) fn consume(
+    state: &Value,
+    bag: &mut Bag,
+    item: i64,
+    mut amount: i64,
+    gold: &mut i32,
+) -> bool {
     if item == 0 {
         let Ok(amount) = i32::try_from(amount) else {
             return false;
@@ -309,7 +315,7 @@ fn plan(
 }
 /// Canonical material slots are projected role views, not independently saved
 /// role copies. Validate all twelve before forming a single-account delta.
-fn fixed_counts(state: &Value) -> Result<[i64; 12], StoreError> {
+pub(crate) fn fixed_counts(state: &Value) -> Result<[i64; 12], StoreError> {
     let mut counts = [0; 12];
     if let Some(rows) = state.get("inventory").and_then(Value::as_array) {
         for v in rows {
@@ -332,7 +338,7 @@ fn fixed_counts(state: &Value) -> Result<[i64; 12], StoreError> {
     Ok(counts)
 }
 /// The only global edit accepted by the dedicated production transaction.
-fn raw_fixed_rows(state: &Value) -> Vec<Value> {
+pub(crate) fn raw_fixed_rows(state: &Value) -> Vec<Value> {
     state
         .get("inventory")
         .and_then(Value::as_array)
