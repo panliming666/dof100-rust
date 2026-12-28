@@ -215,7 +215,24 @@ impl ActivityControl {
 
     // The caller must be an authorized local operator. No network-facing
     // endpoint should call this method without its own authorization check.
-    pub fn update(&self, revision: i64, master_enabled: bool, changes: &[ActivityEntry]) -> io::Result<ActivitySnapshot> {
+    pub fn update(
+        &self,
+        revision: i64,
+        master_enabled: bool,
+        changes: &[ActivityEntry],
+    ) -> io::Result<ActivitySnapshot> {
+        self.update_validated(revision, master_enabled, changes, |_| Ok(()))
+    }
+
+    /// The local administration entry point can preflight host support
+    /// constraints before publishing any proposed configuration.
+    pub fn update_validated(
+        &self,
+        revision: i64,
+        master_enabled: bool,
+        changes: &[ActivityEntry],
+        validate_host: impl FnOnce(&ActivitySnapshot) -> io::Result<()>,
+    ) -> io::Result<ActivitySnapshot> {
         let parent = self.path.parent().filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent)?;
@@ -223,6 +240,7 @@ impl ActivityControl {
         let _lock = WorkFile::create(lock_path)?;
         let current = self.read()?;
         let next = current.changed(revision, master_enabled, changes)?;
+        validate_host(&next)?;
         let raw = serde_json::to_vec_pretty(&next).map_err(|_| bad("activity serialization failed"))?;
         // The lock is held for the entirety of this operation. The unique
         // temporary name also guards against stale files after interruption.

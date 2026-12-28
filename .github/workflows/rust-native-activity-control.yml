@@ -5,6 +5,7 @@ on:
     branches: ['feat/prd-social-events-ops']
     paths:
       - 'apps/native-host/src/activity_control.rs'
+      - 'apps/native-host/src/main.rs'
       - 'apps/native-host/src/journey_schedule.rs'
       - 'apps/native-host/tests/activity_control.rs'
       - 'tools/csharp-activity-control-oracle/**'

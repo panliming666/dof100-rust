@@ -191,3 +191,68 @@ fn actual_csharp_activity_control_read_update_and_reopen() {
     assert_eq!(fs::read_to_string(&fixture.path).unwrap(), persisted);
     println!("ACTIVITY_CONTROL_CSHARP_PARITY_PASS");
 }
+
+#[test]
+fn authorized_local_cli_reads_and_updates_file_without_starting_services() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let fixture = Fixture::new();
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_dof100-native-host"));
+        cmd.env_clear();
+        cmd.env("DNF100_ACTIVITIES_FILE", &fixture.path);
+        cmd
+    };
+    let read = command().arg("--activities-read").output().unwrap();
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    let current: ActivitySnapshot = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(current.revision, 0);
+    assert!(!fixture.path.exists());
+    let apply = |revision: &str, body: &serde_json::Value| {
+        let mut child = command()
+            .args(["--activities-update", revision])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(body.to_string().as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let updated = apply("0", &json!({
+        "MasterEnabled": true,
+        "Changes": [{"Id": 601, "Name": "像素勇士大创造", "Enabled": true}]
+    }));
+    assert!(
+        updated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    let next: ActivitySnapshot = serde_json::from_slice(&updated.stdout).unwrap();
+    assert_eq!(next.revision, 1);
+    assert!(next.enabled(601));
+    assert_eq!(fixture.control().read().unwrap(), next);
+
+    let saved = fs::read(&fixture.path).unwrap();
+    assert!(!apply("0", &json!({"MasterEnabled": false, "Changes": []})).status.success());
+    // This mixed enabled Journey profile is unsupported. Preflight must
+    // reject it without changing the existing operator file.
+    assert!(!apply("1", &json!({"MasterEnabled": true, "Changes": [
+        {"Id": 389, "Name": "与土罐携手·阿拉德流浪之旅", "Enabled": true}
+    ]})).status.success());
+    assert_eq!(fs::read(&fixture.path).unwrap(), saved);
+    assert_eq!(fs::read_dir(fixture.path.parent().unwrap()).unwrap().count(), 1);
+
+    let without_path = Command::new(env!("CARGO_BIN_EXE_dof100-native-host"))
+        .env_clear()
+        .arg("--activities-read")
+        .output()
+        .unwrap();
+    assert!(!without_path.status.success());
+}

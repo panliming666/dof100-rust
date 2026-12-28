@@ -1,12 +1,15 @@
 use dof100_native_host::{
+    activity_control::{ActivityControl, ActivityEntry},
     auth::{AuthService, PendingLogins},
     auth_http::{AuthHttpServer, SystemHostClock},
     game::{NativeGameConfig, NativeGameServer},
+    journey_schedule::JourneySchedule,
     store::{NativeMysqlConfig, NativeMysqlStore},
 };
 use std::{
     env,
     error::Error,
+    io::Read,
     net::{Ipv4Addr, SocketAddr, TcpListener},
     sync::Arc,
 };
@@ -14,13 +17,64 @@ use std::{
 fn setting(key: &str) -> Result<String, Box<dyn Error>> {
     env::var(key).map_err(|_| format!("required environment variable: {key}").into())
 }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct ActivityChange {
+    master_enabled: bool,
+    changes: Vec<ActivityEntry>,
+}
+
+fn local_activity_control() -> Result<ActivityControl, Box<dyn Error>> {
+    let path = env::var_os("DNF100_ACTIVITIES_FILE")
+        .filter(|path| !path.is_empty())
+        .ok_or("DNF100_ACTIVITIES_FILE must be explicitly set for local administration")?;
+    Ok(ActivityControl::new(std::path::PathBuf::from(path)))
+}
+
+fn local_activity_update(revision: &str) -> Result<(), Box<dyn Error>> {
+    const MAX_CHANGE_BYTES: u64 = 1_048_576;
+    let mut raw = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(MAX_CHANGE_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_CHANGE_BYTES {
+        return Err("activity changes input exceeds 1 MiB".into());
+    }
+    let change: ActivityChange = serde_json::from_slice(&raw)?;
+    let next = local_activity_control()?.update_validated(
+        revision.parse()?,
+        change.master_enabled,
+        &change.changes,
+        |snapshot| {
+            let candidate = serde_json::to_string(snapshot).map_err(std::io::Error::other)?;
+            // Refuse a known unsupported combination before publishing a
+            // configuration which could prevent the native host starting.
+            JourneySchedule::from_shared_json(&candidate).map(|_| ())
+        },
+    )?;
+    println!("{}", serde_json::to_string_pretty(&next)?);
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] {
         println!(
-            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending."
+            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start, stop or reload the server; restart or reload separately as supported."
         );
         return Ok(());
+    }
+    match args.as_slice() {
+        [command] if command == "--activities-read" => {
+            let snapshot = local_activity_control()?.read()?;
+            println!("{}", serde_json::to_string_pretty(&snapshot)?);
+            return Ok(());
+        }
+        [command, revision] if command == "--activities-update" => {
+            return local_activity_update(revision);
+        }
+        _ => {}
     }
     if !args.is_empty() {
         return Err("use --help for native host configuration".into());
