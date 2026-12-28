@@ -126,11 +126,7 @@ fn count(state: &Value, key: &str, id: u32) -> i64 {
 /// Original EpicQuests.ClearRemaining uses a typed nullable Int32 read.
 /// Unlike other counter families, an existing malformed or out-of-range
 /// clear count is not an earned clear and must not be clamped to success.
-fn clear_remaining_from_state(
-    state: &Value,
-    id: u32,
-    goal: i32,
-) -> Result<u32, StoreError> {
+fn clear_remaining_from_state(state: &Value, id: u32, goal: i32) -> Result<u32, StoreError> {
     let root = state.as_object().ok_or_else(invalid)?;
     let count = match root.get("quest_clear_counts") {
         None | Some(Value::Null) => 0,
@@ -938,7 +934,6 @@ impl NativeQuestProgressCatalog {
         (slot, rarity)
     }
 }
-
 
 #[cfg(test)]
 mod typed_clear_progress_tests {

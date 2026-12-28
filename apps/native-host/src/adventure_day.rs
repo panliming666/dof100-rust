@@ -483,11 +483,14 @@ mod warm_hero_power_tests {
         assert!(collectible_weapon_changed(&prior, &current, now).unwrap());
         assert!(!collectible_weapon_changed(&prior, &prior, now).unwrap());
         assert!(collectible_weapon_changed(&prior, &make(90, 0, 0x21, 10, now), now).unwrap());
-        assert!(!collectible_weapon_changed(
-            &make(90, 0, 0x21, 10, now),
-            &make(90, 0, 0x21, 11, now),
-            now
-        ).unwrap());
+        assert!(
+            !collectible_weapon_changed(
+                &make(90, 0, 0x21, 10, now),
+                &make(90, 0, 0x21, 11, now),
+                now
+            )
+            .unwrap()
+        );
         for rejected in [
             make(89, 0, 0x21, 11, now + 1),
             make(90, 0, 0x11, 11, now + 1),
@@ -496,11 +499,14 @@ mod warm_hero_power_tests {
         ] {
             assert!(!collectible_weapon_changed(&prior, &rejected, now).unwrap());
         }
-        assert!(collectible_weapon_changed(
-            &make(90, 9, 0x20, 10, now + 1),
-            &make(90, 9, 0x20, 11, now + 1),
-            now
-        ).unwrap());
+        assert!(
+            collectible_weapon_changed(
+                &make(90, 9, 0x20, 10, now + 1),
+                &make(90, 9, 0x20, 11, now + 1),
+                now
+            )
+            .unwrap()
+        );
     }
 
     #[test]
