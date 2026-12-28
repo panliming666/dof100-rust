@@ -194,17 +194,17 @@ fn gear_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping, now: 
             return false;
         }
         // No clearing stale/unknown raw row or attribute at an empty target.
-        if !mapping.iter().any(|(f, _)| *f == to) {
-            if state["personal_cargo_items"].as_array().is_none_or(|rows| {
+        if !mapping.iter().any(|(f, _)| *f == to)
+            && (state["personal_cargo_items"].as_array().is_none_or(|rows| {
                 rows.iter()
                     .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(to - 131072)))
             }) || ATTRS.iter().any(|name| {
                 state[*name]
                     .get(to.to_string())
                     .is_some_and(|v| !v.is_null())
-            }) {
-                return false;
-            }
+            }))
+        {
+            return false;
         }
     }
     true
