@@ -12,6 +12,76 @@ const C99_FIRST: u32 = 39000;
 const C99_SECOND: u32 = 39020;
 const C99_EXPLICIT: u32 = 39086;
 
+// Only bounded stage labels and source/path line numbers leave this test
+// on failure. Never print panic payloads, SQL snapshots or actual identities.
+const C99_DIAG_PHASES: &[&str] = &[
+    "source",
+    "identity",
+    "native-store",
+    "fixture",
+    "register",
+    "create-roles",
+    "starter-bag",
+    "held-shape",
+    "canonical-wallet",
+    "host-start",
+    "auth",
+    "select",
+    "initial-projection",
+    "fixed-view",
+    "window-before",
+    "window-exchange",
+    "window-frames",
+    "window-physical",
+    "case-select",
+    "case-before",
+    "case-source",
+    "case-exchange",
+    "case-physical",
+    "case-frames",
+    "case-success",
+    "final",
+];
+static C99_DIAG_PHASE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+fn c99_phase(name: &'static str) {
+    let at = C99_DIAG_PHASES
+        .iter()
+        .position(|phase| *phase == name)
+        .expect("fixed test phase");
+    C99_DIAG_PHASE.store(at as u8, Ordering::SeqCst);
+    println!("AVATAR_C99_NATIVE_DIAG phase={name}");
+}
+fn c99_install_panic_diagnostic() {
+    std::panic::set_hook(Box::new(|info| {
+        let at = usize::from(C99_DIAG_PHASE.load(Ordering::SeqCst));
+        let phase = C99_DIAG_PHASES.get(at).copied().unwrap_or("source");
+        let (origin, line) = info.location().map_or(("other", 0), |loc| {
+            let file = loc.file();
+            let origin = if file.ends_with("ordinary_avatar_c99.rs") {
+                "test"
+            } else if file.ends_with("arad_box_shop_tcp.rs") {
+                "shared"
+            } else {
+                "other"
+            };
+            (origin, if origin == "other" { 0 } else { loc.line() })
+        });
+        eprintln!("AVATAR_C99_NATIVE_PANIC phase={phase} source={origin} line={line}");
+    }));
+}
+fn c99_projection_equal(actual: &Value, expected: &Value) -> bool {
+    println!(
+        "AVATAR_C99_NATIVE_PROJECTION bag={} avatars={} baglocks={} avatarlocks={} dyes={} last={}",
+        u8::from(actual["Bag"] == expected["Bag"]),
+        u8::from(actual["Avatars"] == expected["Avatars"]),
+        u8::from(actual["BagLocks"] == expected["BagLocks"]),
+        u8::from(actual["AvatarLocks"] == expected["AvatarLocks"]),
+        u8::from(actual["Dyes"] == expected["Dyes"]),
+        u8::from(actual["Last"] == expected["Last"])
+    );
+    actual == expected
+}
+
 fn c99_chars(snap: &Value) -> Vec<CharacterRecord> {
     snap["Characters"]
         .as_array()
@@ -42,7 +112,31 @@ fn c99_projection(row: &CharacterRecord) -> Value {
         "Last":119+dof100_native_host::avatar_inventory::extra_slots(&state)
     })
 }
+fn c99_other_raw(snap: &Value, id: u16) -> Vec<&Value> {
+    snap["Characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|raw| {
+            serde_json::from_str::<CharacterRecord>(raw.as_str().unwrap())
+                .unwrap()
+                .id
+                != id
+        })
+        .collect()
+}
 fn c99_physical(before: &Value, after: &Value, id: u16, changed: bool) {
+    println!(
+        "AVATAR_C99_NATIVE_STATE revision={} globals={} accounts={} documents={} characters={}",
+        u8::from(
+            after["Revision"].as_i64()
+                == before["Revision"].as_i64().map(|r| r + i64::from(changed))
+        ),
+        u8::from(before["Globals"] == after["Globals"]),
+        u8::from(before["Accounts"] == after["Accounts"]),
+        u8::from(before["Documents"] == after["Documents"]),
+        u8::from(before["Characters"] == after["Characters"])
+    );
     assert_eq!(
         after["Revision"].as_i64().unwrap(),
         before["Revision"].as_i64().unwrap() + i64::from(changed),
@@ -63,21 +157,8 @@ fn c99_physical(before: &Value, after: &Value, id: u16, changed: bool) {
     let mut comparable = old.clone();
     comparable.state_json = next.state_json.clone();
     assert!(comparable == next, "same original physical identity");
-    fn other_raw(snap: &Value, id: u16) -> Vec<&Value> {
-        snap["Characters"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|raw| {
-                serde_json::from_str::<CharacterRecord>(raw.as_str().unwrap())
-                    .unwrap()
-                    .id
-                    != id
-            })
-            .collect()
-    }
     assert!(
-        other_raw(before, id) == other_raw(after, id),
+        c99_other_raw(before, id) == c99_other_raw(after, id),
         "other physical characters unchanged byte-for-byte"
     );
     let mut old_state = old.state().unwrap();
@@ -94,6 +175,19 @@ fn c99_physical(before: &Value, after: &Value, id: u16, changed: bool) {
 fn c99_existing_zero_view(snap: &Value, owner: &str) {
     let globals = world(snap);
     let pool = &globals["AccountFixedMaterials"][owner];
+    println!(
+        "AVATAR_C99_NATIVE_ZERO version={} revision={} counts={} unblocked={}",
+        u8::from(pool["Version"] == 1),
+        u8::from(pool["Revision"] == 0),
+        u8::from(pool["Counts"].as_array().is_some_and(
+            |counts| counts.len() == 12 && counts.iter().all(|v| v.as_i64() == Some(0))
+        )),
+        u8::from(
+            globals.get("AccountFixedMaterialBlocks").is_none_or(
+                |v| v.is_null() || v.as_object().is_some_and(|m| !m.contains_key(owner))
+            )
+        )
+    );
     assert!(
         pool["Version"] == 1
             && pool["Revision"] == 0
@@ -107,6 +201,7 @@ fn c99_existing_zero_view(snap: &Value, owner: &str) {
     );
 }
 fn c99_connect(auth_address: SocketAddr, game_address: SocketAddr) -> Client {
+    c99_phase("auth");
     let account = std::env::var("CN100_TEST_GAME_OWNER").unwrap();
     let password = std::env::var("CN100_TEST_GAME_PASSWORD").unwrap();
     let mac = std::env::var("CN100_TEST_GAME_MAC").unwrap();
@@ -154,6 +249,7 @@ fn c99_connect(auth_address: SocketAddr, game_address: SocketAddr) -> Client {
     client
 }
 fn c99_select(client: &mut Client, id: u16) {
+    c99_phase("select");
     let frames = client.exchange(4, &[0, 0]);
     let ack = frames
         .iter()
@@ -187,6 +283,7 @@ fn c99_prepare_role(
             && sibling.slot == 1
             && other.slot == 0
     );
+    c99_phase("register");
     let registration = AuthService::new(store.clone(), Arc::new(PendingLogins::default()));
     for (account, password) in [
         (&owner, std::env::var("CN100_TEST_GAME_PASSWORD").unwrap()),
@@ -206,6 +303,7 @@ fn c99_prepare_role(
             200
         );
     }
+    c99_phase("create-roles");
     let profile = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
     let mut actual_roles = Vec::new();
     for expected in [&prototype, &sibling, &other] {
@@ -224,6 +322,17 @@ fn c99_prepare_role(
             )
             .unwrap()
             .unwrap();
+        println!(
+            "AVATAR_C99_NATIVE_ROLE identity={} branch={} ordinary={}",
+            u8::from(
+                actual.id == expected.id
+                    && actual.account_id == expected.account_id
+                    && actual.name == expected.name
+                    && actual.slot == expected.slot
+            ),
+            u8::from(actual.state().unwrap()["grow_type"] == original["grow_type"]),
+            u8::from(actual.job == expected.job && actual.level == expected.level)
+        );
         assert!(
             actual.id == expected.id
                 && actual.account_id == expected.account_id
@@ -240,6 +349,7 @@ fn c99_prepare_role(
         );
         actual_roles.push(actual);
     }
+    c99_phase("starter-bag");
     let row = actual_roles.remove(0);
     let mut state = row.state().unwrap();
     let controlled = prototype.state().unwrap();
@@ -250,6 +360,11 @@ fn c99_prepare_role(
         .filter(|r| r[0] != 65 && r[0] != 67)
         .cloned()
         .collect::<Vec<_>>();
+    println!(
+        "AVATAR_C99_NATIVE_STARTER same={} free={}",
+        u8::from(old_bag == kept),
+        u8::from(old_bag.iter().all(|r| r[0] != 65 && r[0] != 67))
+    );
     assert!(
         old_bag == kept && old_bag.iter().all(|r| r[0] != 65 && r[0] != 67),
         "unchanged legitimate native starter bag"
@@ -264,6 +379,7 @@ fn c99_prepare_role(
                 .filter(|r| r[0] == 67)
                 .eq([&json!([67, C99_TOOL, 1])])
     );
+    c99_phase("held-shape");
     let source_avatars = c99_raw_rows(&controlled, "avatar_inventory");
     let catalog = Catalog::pinned().unwrap();
     assert!(c99_raw_rows(&state, "avatar_inventory").is_empty() && source_avatars.len() == 13);
@@ -308,25 +424,74 @@ fn c99_prepare_role(
     }
     let mut held = row.clone();
     held.state_json = state.to_string();
-    let old: String = sql.exec_first(
-        "SELECT snapshot_json FROM cn100_characters WHERE character_id=:id AND account_id=:owner",
-        params!{"id"=>row.id,"owner"=>&owner}).unwrap().unwrap();
+    // This one test-only prior write uses the genuine Cera-preserving
+    // CommitCharacterState equivalent, as in the controlled ordinary story
+    // fixture. A last freshly created zero-Cera role may not yet have its
+    // durable wallet mapping; normalize only real missing zero mirrors before
+    // the actual commands. Do not relax any of their physical comparisons.
+    c99_phase("canonical-wallet");
+    let prior_raw = snapshot(sql);
+    let prior = store.account_snapshot(&owner).unwrap();
+    let all_rows = c99_chars(&prior_raw);
     assert!(
-        serde_json::from_str::<CharacterRecord>(&old).unwrap() == row,
-        "actual native created row"
+        all_rows.len() == 3
+            && c99_role(&prior_raw, row.id) == row
+            && prior.characters.iter().any(|r| r == &row)
+            && all_rows
+                .iter()
+                .all(|r| r.state().unwrap()["cera"].as_i64() == Some(0))
     );
-    sql.exec_drop(
-        "UPDATE cn100_characters SET snapshot_json=:new WHERE character_id=:id AND account_id=:owner AND snapshot_json=:old",
-        params!{"new"=>serde_json::to_string(&held).unwrap(),"id"=>row.id,"owner"=>&owner,"old"=>old}).unwrap();
-    assert_eq!(sql.affected_rows(), 1);
+    assert!(held.state().unwrap()["cera"].as_i64() == Some(0));
+    let mut expected_globals = world(&prior_raw);
+    assert!(expected_globals == prior.globals);
+    let wallets = expected_globals
+        .as_object_mut()
+        .unwrap()
+        .entry("AccountCera")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .unwrap();
+    assert!(wallets.iter().all(
+        |(account, value)| (account == &owner || account == &other_owner)
+            && value.as_i64() == Some(0)
+    ));
+    println!(
+        "AVATAR_C99_NATIVE_WALLET owner={} other={}",
+        u8::from(wallets.contains_key(&owner)),
+        u8::from(wallets.contains_key(&other_owner))
+    );
+    for role in all_rows {
+        wallets.entry(role.account_id).or_insert_with(|| json!(0));
+    }
+    let stored = store
+        .save_native_character_no_cera_delta_stage(&prior, &held)
+        .unwrap();
+    let after = snapshot(sql);
     assert!(
-        c99_projection(&held) == source["Initial"],
+        stored.snapshot.revision == prior.revision + 1
+            && after["Revision"].as_i64() == Some(prior.revision + 1)
+            && stored.snapshot.globals == expected_globals
+            && world(&after) == expected_globals
+            && prior_raw["Accounts"] == after["Accounts"]
+            && prior_raw["Documents"] == after["Documents"]
+            && c99_other_raw(&prior_raw, row.id) == c99_other_raw(&after, row.id)
+            && c99_role(&after, row.id) == held,
+        "real prior zero mirror normalization only"
+    );
+    assert!(
+        c99_projection_equal(&c99_projection(&held), &source["Initial"]),
         "exact original controlled preholding projection"
     );
     row.id
 }
 fn c99_frame_exact(actual: &[u8], expected: &Value) {
     let expected = decode(expected);
+    let adequate = actual.len() >= 16 && expected.len() >= 16;
+    println!(
+        "AVATAR_C99_NATIVE_FRAME_MATCH header={} body={}",
+        u8::from(adequate && actual[..7] == expected[..7]),
+        u8::from(adequate && actual[13..] == expected[13..])
+    );
     assert!(
         actual.len() >= 16
             && expected.len() >= 16
@@ -533,6 +698,8 @@ fn c99_success(
 #[test]
 #[ignore = "isolated source and native ordinary C99 controlled existing holdings, original actual server RNG; Actions only"]
 fn source_ordinary_avatar_c99() {
+    c99_install_panic_diagnostic();
+    c99_phase("source");
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_ORDINARY_AVATAR_C99_JSON").unwrap()).unwrap(),
     )
@@ -548,6 +715,7 @@ fn source_ordinary_avatar_c99() {
     assert_eq!(cases.len(), 14);
     let windows = source["Windows"].as_array().unwrap();
     assert_eq!(windows.len(), 2);
+    c99_phase("identity");
     let db = std::env::var("RUST_ORDINARY_AVATAR_C99_DATABASE").unwrap();
     let sql_user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
     let db_password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
@@ -580,6 +748,7 @@ fn source_ordinary_avatar_c99() {
             )
             && generated(&std::env::var("CN100_TEST_GAME_MAC").unwrap(), "", 12)
     );
+    c99_phase("native-store");
     let store = Arc::new(
         NativeMysqlStore::initialize_empty(
             NativeMysqlConfig::local(
@@ -603,12 +772,14 @@ fn source_ordinary_avatar_c99() {
     )
     .unwrap();
     let first_sec = windows[0]["Now"].as_i64().unwrap();
+    c99_phase("fixture");
     println!("AVATAR_C99_NATIVE_PHASE prepare");
     let id = c99_prepare_role(&store, &mut sql, &source, first_sec);
     let clock = Arc::new(Clock(
         AtomicU64::new(first_sec as u64 * 1000),
         AtomicU64::new(1_000_000),
     ));
+    c99_phase("host-start");
     let pending = Arc::new(PendingLogins::default());
     let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let auth_address = auth_listener.local_addr().unwrap();
@@ -634,8 +805,13 @@ fn source_ordinary_avatar_c99() {
     .unwrap();
     let mut client = c99_connect(auth_address, game_address);
     c99_select(&mut client, id);
+    c99_phase("initial-projection");
     let selected = snapshot(&mut sql);
-    assert!(c99_projection(&c99_role(&selected, id)) == source["Initial"]);
+    assert!(c99_projection_equal(
+        &c99_projection(&c99_role(&selected, id)),
+        &source["Initial"]
+    ));
+    c99_phase("fixed-view");
     c99_existing_zero_view(&selected, &owner);
     for (index, window) in windows.iter().enumerate() {
         assert_eq!(window["Opcode"], 44);
@@ -647,16 +823,25 @@ fn source_ordinary_avatar_c99() {
         let now = window["Now"].as_u64().unwrap();
         assert!(now * 1000 >= clock.0.load(Ordering::SeqCst));
         clock.0.store(now * 1000, Ordering::SeqCst);
+        c99_phase("window-before");
         println!("AVATAR_C99_NATIVE_PHASE window");
         let before = snapshot(&mut sql);
         assert!(c99_projection(&c99_role(&before, id)) == window["Before"]);
+        c99_phase("window-exchange");
         let frames = client.exchange(44, &decode(&window["Body"]));
+        c99_phase("window-frames");
         let expected = window["Frames"].as_array().unwrap();
         assert_eq!(frames.len(), if index == 0 { 2 } else { 1 });
+        println!(
+            "AVATAR_C99_NATIVE_FRAME actual={} expected={}",
+            frames.len(),
+            expected.len()
+        );
         assert_eq!(frames.len(), expected.len());
         for (actual, expected) in frames.iter().zip(expected) {
             c99_frame_exact(actual, expected);
         }
+        c99_phase("window-physical");
         let after = snapshot(&mut sql);
         c99_physical(&before, &after, id, false);
         assert!(c99_projection(&c99_role(&after, id)) == window["After"]);
@@ -686,6 +871,7 @@ fn source_ordinary_avatar_c99() {
         assert!(now * 1000 >= clock.0.load(Ordering::SeqCst));
         clock.0.store(now * 1000, Ordering::SeqCst);
         clock.1.fetch_add(1000, Ordering::SeqCst);
+        c99_phase("case-select");
         if case["Reselect"] == true {
             assert!(
                 client
@@ -703,8 +889,10 @@ fn source_ordinary_avatar_c99() {
             client = c99_connect(auth_address, game_address);
             c99_select(&mut client, id);
         }
+        c99_phase("case-before");
         let before = snapshot(&mut sql);
         c99_existing_zero_view(&before, &owner);
+        c99_phase("case-source");
         let prior = c99_role(&before, id);
         let projection = c99_projection(&prior);
         for k in ["Bag", "BagLocks", "AvatarLocks", "Dyes", "Last"] {
@@ -717,16 +905,25 @@ fn source_ordinary_avatar_c99() {
         if case["Fault"] == true {
             sql.query_drop("CREATE TRIGGER avatar_c99_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated avatar rollback'").unwrap();
         }
+        c99_phase("case-exchange");
         let actual = client.exchange(99, &decode(&case["Body"]));
+        println!(
+            "AVATAR_C99_NATIVE_FRAME actual={} expected={}",
+            actual.len(),
+            case["Frames"].as_array().unwrap().len()
+        );
         if case["Fault"] == true {
             sql.query_drop("DROP TRIGGER avatar_c99_fault").unwrap();
         }
         let after = snapshot(&mut sql);
         let changed = case["Success"] == true;
+        c99_phase("case-physical");
         println!("AVATAR_C99_NATIVE_CHECK physical");
         c99_physical(&before, &after, id, changed);
+        c99_phase("case-frames");
         println!("AVATAR_C99_NATIVE_CHECK frames");
         if changed {
+            c99_phase("case-success");
             let saved = c99_role(&after, id);
             c99_success(&actual, case, &prior, &saved, now as i64);
             success += 1;
@@ -739,6 +936,7 @@ fn source_ordinary_avatar_c99() {
             }
         }
     }
+    c99_phase("final");
     assert_eq!(success, 3);
     let final_role = c99_role(&snapshot(&mut sql), id);
     let final_projection = c99_projection(&final_role);
