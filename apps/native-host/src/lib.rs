@@ -183,6 +183,8 @@ pub(crate) mod story3145_combat;
 pub(crate) mod story3145_exit;
 pub(crate) mod story3145_ready;
 pub(crate) mod story3145_settlement;
+pub(crate) mod story3146_combat;
+pub(crate) mod story3146_map_step;
 pub mod switch_commands;
 mod texture_ordinary;
 pub(crate) mod town_beast;

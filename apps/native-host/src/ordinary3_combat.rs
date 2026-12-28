@@ -530,6 +530,52 @@ fn story3146_loot_catalog(level: u8) -> Result<&'static Catalog, StoreError> {
 pub fn validate_story3146_combat_catalog() -> Result<(), StoreError> {
     story3146_loot_catalog(5).map(|_| ())
 }
+/// Independent canonical layout for the explicitly supported 3146 combat
+/// route. The actual frozen provider and room-source validation must both
+/// succeed before this internal read-only authority is available.
+pub(crate) fn story3146_layout()
+-> Result<&'static crate::ordinary3_entry::Ordinary3Layout, StoreError> {
+    static LAYOUT: OnceLock<Result<crate::ordinary3_entry::Ordinary3Layout, StoreError>> =
+        OnceLock::new();
+    LAYOUT
+        .get_or_init(|| {
+            validate_story3146_combat_catalog()?;
+            let source = crate::ordinary3_room::metadata()?;
+            let route = source["Layouts"]
+                .as_array()
+                .ok_or_else(invalid)?
+                .iter()
+                .find(|route| route["Layout"]["Quest"] == 3146)
+                .ok_or_else(invalid)?;
+            serde_json::from_value(route["Layout"].clone()).map_err(|_| invalid())
+        })
+        .as_ref()
+        .map_err(|error| *error)
+}
+
+/// Only the original eligible enemy placements of a room in that layout.
+pub(crate) fn story3146_enemy_ids(
+    map_id: u32,
+) -> Result<std::collections::BTreeSet<u32>, StoreError> {
+    if !story3146_layout()?
+        .rooms
+        .iter()
+        .any(|cell| cell.id == map_id)
+    {
+        return Err(invalid());
+    }
+    let map = maps(3)?
+        .maps
+        .iter()
+        .find(|entry| entry.map == map_id)
+        .ok_or_else(invalid)?;
+    Ok(map
+        .actors
+        .iter()
+        .filter(|actor| !actor.friend && actor.special == 0 && matches!(actor.kind, 0 | 3))
+        .map(|actor| actor.id)
+        .collect())
+}
 pub fn combat_metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!(
         "../resources/native-entry/ordinary3-combat-catalog.json"
@@ -940,6 +986,7 @@ fn ground_death(
 enum CombatRoute {
     Base,
     Story3145,
+    Story3146,
 }
 fn plan39_core(
     snapshot: &NativeAccountSnapshot,
@@ -964,10 +1011,17 @@ fn plan39_core(
     if runtime.phase != "Dungeon" || body.len() < 4 {
         return Ok(out);
     }
-    let story = route == CombatRoute::Story3145;
-    if story
-        && !crate::story3145_combat::route_supported(snapshot, row, runtime, context.current_owner)?
-    {
+    let story = route != CombatRoute::Base;
+    let story_scope = match route {
+        CombatRoute::Base => true,
+        CombatRoute::Story3145 => {
+            crate::story3145_combat::route_supported(snapshot, row, runtime, context.current_owner)?
+        }
+        CombatRoute::Story3146 => {
+            crate::story3146_combat::route_supported(snapshot, row, runtime, context.current_owner)?
+        }
+    };
+    if !story_scope {
         return Err(invalid());
     }
     let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
@@ -999,13 +1053,23 @@ fn plan39_core(
         if context.battle_pass_open
             || context.equipment_percent != 100
             || context.world_percent != 100
-            || !crate::story3145_combat::actor_supported(
-                snapshot,
-                row,
-                runtime,
-                context.current_owner,
-                actor,
-            )?
+            || !match route {
+                CombatRoute::Story3145 => crate::story3145_combat::actor_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Story3146 => crate::story3146_combat::actor_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Base => false,
+            }
         {
             return Err(invalid());
         }
@@ -1053,10 +1117,10 @@ fn plan39_core(
         0,
         38,
         ground_death(
-            if story {
-                story3145_loot_catalog(monster.level)?
-            } else {
-                loot_catalog(runtime.dungeon_id, i32::from(monster.level))?
+            match route {
+                CombatRoute::Story3145 => story3145_loot_catalog(monster.level)?,
+                CombatRoute::Story3146 => story3146_loot_catalog(monster.level)?,
+                CombatRoute::Base => loot_catalog(runtime.dungeon_id, i32::from(monster.level))?,
             },
             actor as u16,
             &ground,
@@ -1186,6 +1250,48 @@ pub(crate) fn plan39_story3145(
         CombatRoute::Story3145,
         |monster| {
             let data = story3145_loot_catalog(monster.level)?;
+            if !data.monsters.contains(&monster.code) {
+                return Err(invalid());
+            }
+            roll_loot_data(
+                data,
+                &LootContext {
+                    dungeon: 3,
+                    map: context.runtime.map_id,
+                    actor: monster.id,
+                    monster: monster.code,
+                    level: i32::from(monster.level),
+                    kind: i32::from(monster.kind),
+                    difficulty: i32::from(context.runtime.dungeon_difficulty),
+                    members: 1,
+                    equipment_percent: context.equipment_percent,
+                    world_percent: context.world_percent,
+                    allow_items: true,
+                },
+                random,
+            )
+        },
+    )
+}
+
+/// Existing ordinary combat stages for the exact independently verified
+/// 3146 route. No caller-supplied outcome, no general story admission, and no
+/// base-room clear or task completion is added here.
+pub(crate) fn plan39_story3146(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    plan39_core(
+        snapshot,
+        row,
+        body,
+        context,
+        CombatRoute::Story3146,
+        |monster| {
+            let data = story3146_loot_catalog(monster.level)?;
             if !data.monsters.contains(&monster.code) {
                 return Err(invalid());
             }

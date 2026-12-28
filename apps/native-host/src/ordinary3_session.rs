@@ -769,9 +769,11 @@ where
     C: FnMut() -> i64,
 {
     let original_runtime = result.state.runtime.clone();
-    let story = original_runtime.siroco_chain_quest == 3145
+    let story3145 = original_runtime.siroco_chain_quest == 3145
         && original_runtime.active_dungeon_route.is_some();
-    let before = if story {
+    let story3146 = original_runtime.siroco_chain_quest == 3146
+        && original_runtime.active_dungeon_route.is_some();
+    let before = if story3145 || story3146 {
         // Only the current physical selected role and real production entropy.
         if observed.is_some() {
             return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
@@ -802,7 +804,14 @@ where
             &no_wear,
             observed.loot,
         ),
-        None if story => crate::ordinary3_combat::plan39_story3145(
+        None if story3145 => crate::ordinary3_combat::plan39_story3145(
+            &result.state.snapshot,
+            &before,
+            context.body,
+            &no_wear,
+            &mut TrustedLootRandom,
+        ),
+        None if story3146 => crate::ordinary3_combat::plan39_story3146(
             &result.state.snapshot,
             &before,
             context.body,
@@ -928,7 +937,7 @@ where
         selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
-        if story {
+        if story3145 || story3146 {
             return Err(failure(
                 OrdinaryStage::ExperienceSave,
                 StoreError::RevisionConflict,
@@ -1054,7 +1063,7 @@ where
         }
     }
     result.state.runtime = planned.runtime;
-    if story {
+    if story3145 {
         let current = selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
         if crate::story3145_combat::target_ready(
@@ -1121,6 +1130,99 @@ where
                 }],
                 publisher,
             )?;
+        }
+    }
+    if story3146 {
+        let current = selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+        if let Some(proof) = crate::story3146_combat::verify_target_clear(
+            &result.state.snapshot,
+            &current,
+            &result.state.runtime,
+            context.current_owner,
+        )
+        .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
+        {
+            let now = clock();
+            if let Some((candidate, ready_packets)) = crate::story3146_map_step::plan_3054(
+                &proof,
+                &result.state.snapshot,
+                &current,
+                &result.state.runtime,
+                context.current_owner,
+                now,
+            )
+            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
+            {
+                match store
+                    .save_native_character_no_cera_delta_stage(&result.state.snapshot, &candidate)
+                {
+                    Ok(saved) => {
+                        adopt(&mut result.state, saved);
+                        result.state.character = crate::selection_switch::source_selected_runtime(
+                            &result.state.snapshot,
+                            &result.state.character,
+                        )
+                        .map_err(|error| failure(OrdinaryStage::StoryReady561, error))?;
+                        let persisted = selected_authority(
+                            &result.state.snapshot,
+                            &result.state.character,
+                            false,
+                        )
+                        .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                        let state = persisted
+                            .state()
+                            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                        // Only the actually saved source child completion can
+                        // publish the parent-ready notices and original clear.
+                        // The parent remains active for its separate hand-in.
+                        let previous = current
+                            .state()
+                            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                        if persisted != candidate
+                            || state["accepted_quests"] != serde_json::json!([3146])
+                            || state["completed_quests"]
+                                != serde_json::json!([3145, 4873, 3157, 3054])
+                            || state["story_clear_entry"] != previous["story_clear_entry"]
+                            || state["dungeon_reward_receipts"]
+                                != previous["dungeon_reward_receipts"]
+                        {
+                            return Err(failure(
+                                OrdinaryStage::StoryReadySave,
+                                StoreError::InvalidRecord,
+                            ));
+                        }
+                        result.state.runtime.accepted_quests = vec![3146];
+                        publish(
+                            result,
+                            OrdinaryStage::StoryReady561,
+                            ready_packets,
+                            publisher,
+                        )?;
+                        result.state.runtime.settlement_started = true;
+                        publish(
+                            result,
+                            OrdinaryStage::RoomClear,
+                            vec![EntryPacket {
+                                class: 0,
+                                opcode: 31,
+                                body: vec![0],
+                                compressed: false,
+                            }],
+                            publisher,
+                        )?;
+                    }
+                    // The original FinishMapStep can fail without adopting
+                    // its candidate. Preserve the already committed kill/XP
+                    // and do not send task-ready or room-clear success.
+                    Err(error @ (StoreError::RevisionConflict | StoreError::Unavailable)) => {
+                        result
+                            .caught
+                            .push(failure(OrdinaryStage::StoryReadySave, error));
+                    }
+                    Err(error) => return Err(failure(OrdinaryStage::StoryReadySave, error)),
+                }
+            }
         }
     }
     if !planned.packets.is_empty() {
