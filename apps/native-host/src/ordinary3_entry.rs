@@ -616,6 +616,7 @@ pub fn plan(
     runtime.pending_room = None;
     runtime.pending_story_object = None;
     runtime.settlement_started = false;
+    runtime.story3146_terminal = None;
     runtime.settlement_published = false;
     runtime.cards = crate::ordinary3_settlement::OrdinaryCardState::default();
     runtime.entry_pet_serial = pet_serial(&character)?;

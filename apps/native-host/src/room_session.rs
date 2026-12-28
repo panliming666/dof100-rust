@@ -96,6 +96,7 @@ impl RoomRuntime {
         let mut next = self.clone();
         next.cards
             .selection_changed(previous_selected, Some(character.id))?;
+        next.story3146_terminal = None;
         // DispatchAsync/serialized wrapper and UnregisterOnline apply these
         // even though the retained dungeon/card data belongs to an older run.
         next.room_load = false;
@@ -132,6 +133,7 @@ impl RoomRuntime {
     ) -> Result<(), StoreError> {
         let mut next = self.clone();
         next.cards.selection_changed(previous_selected, None)?;
+        next.story3146_terminal = None;
         next.room_load = false;
         next.seria_entry_town = 0;
         next.seria_door_sent_until = 0;
@@ -189,6 +191,9 @@ impl RoomRuntime {
         }
     }
     pub fn apply_exit(&mut self, view: TownExitRuntime) {
+        if view.phase != "Dungeon" || view.dungeon_id != self.dungeon_id {
+            self.story3146_terminal = None;
+        }
         self.phase = view.phase;
         self.dungeon_id = view.dungeon_id;
         self.town = view.town;
@@ -229,6 +234,12 @@ impl RoomRuntime {
     }
 
     pub fn apply_transition(&mut self, view: RoomTransitionRuntime) {
+        if view.phase != "Dungeon"
+            || view.dungeon_id != self.dungeon_id
+            || view.map_id != self.map_id
+        {
+            self.story3146_terminal = None;
+        }
         self.phase = view.phase;
         self.dungeon_id = view.dungeon_id;
         self.dungeon_difficulty = view.dungeon_difficulty;

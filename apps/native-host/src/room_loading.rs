@@ -101,6 +101,9 @@ pub struct RoomRuntime {
     pub op31_sent: bool,
     pub settlement_started: bool,
     pub settlement_published: bool,
+    /// Opaque live authority, never loaded from a stored or external room view.
+    #[serde(skip)]
+    pub story3146_terminal: Option<crate::story3146_combat::VerifiedStory3146PostTerminal>,
     /// Original session card state; selection changes retain the same round.
     #[serde(default)]
     pub cards: crate::ordinary3_settlement::OrdinaryCardState,

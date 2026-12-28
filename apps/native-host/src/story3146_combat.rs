@@ -183,6 +183,7 @@ pub(crate) struct VerifiedStory3146Clear {
     character: u16,
     revision: i64,
     entry_ticks: i64,
+    prior_entry_ticks: i64,
     map: u32,
     maze: u8,
 }
@@ -232,12 +233,114 @@ pub(crate) fn verify_target_clear(
         character: row.id,
         revision: snapshot.revision,
         entry_ticks: runtime.dungeon_entered_at_ticks,
+        prior_entry_ticks: row.state()?["story_clear_entry"]
+            .as_i64()
+            .ok_or_else(invalid)?,
         map: runtime.map_id,
         maze: story3146_layout()?.maze,
     }))
 }
 
+// Connection-local evidence only. The opaque representation cannot be
+// deserialized or constructed by other modules, and never grants assets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStory3146PostTerminal {
+    account: String,
+    character: u16,
+    revision: i64,
+    entry_ticks: i64,
+    prior_entry_ticks: i64,
+    map: u32,
+    maze: u8,
+    loaded_rooms: Vec<[u32; 3]>,
+    killed_by_map: std::collections::BTreeMap<u32, BTreeSet<u32>>,
+}
+
+impl VerifiedStory3146PostTerminal {
+    pub(crate) fn matches_current(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if !current_owner
+            || snapshot.account.id != self.account
+            || row.account_id != self.account
+            || row.id != self.character
+            || row.job != 9
+            || !(3..100).contains(&row.level)
+            || snapshot.revision < self.revision
+            || !snapshot.characters.iter().any(|physical| physical == row)
+            || runtime.phase != "Dungeon"
+            || runtime.dungeon_id != DUNGEON
+            || runtime.dungeon_difficulty != 0
+            || runtime.siroco_chain_quest != QUEST
+            || runtime.dungeon_entered_at_ticks != self.entry_ticks
+            || runtime.map_id != self.map
+            || !runtime.material_run_paid
+            || runtime.entry_pet_serial != 0
+            || runtime.pet_fatigue_paid != 0
+            || runtime.player_dead
+            || !runtime.settlement_started
+            || runtime.settlement_published
+            || runtime.pending_room.is_some()
+            || runtime.room_load
+            || runtime.pending_story_object.is_some()
+            || runtime.pending_story_walk.is_some()
+            || runtime.accepted_quests.as_slice() != [QUEST]
+            || runtime.loaded_rooms != self.loaded_rooms
+            || runtime.killed_by_map != self.killed_by_map
+        {
+            return Ok(false);
+        }
+        let layout = story3146_layout()?;
+        let enemies = story3146_enemy_ids(layout.boss)?;
+        let state = row.state()?;
+        Ok(self.maze == layout.maze
+            && self.map == layout.boss
+            && runtime.active_dungeon_route.as_ref()
+                == Some(&serde_json::to_value(layout).map_err(|_| invalid())?)
+            && !enemies.is_empty()
+            && runtime.killed_by_map.get(&layout.boss) == Some(&enemies)
+            && state["tutorial_finished"].as_bool() == Some(true)
+            && state["accepted_quests"] == serde_json::json!([QUEST])
+            && state["completed_quests"] == serde_json::json!([3145, 4873, SCENE_STEP, MAP_STEP])
+            && state["story_clear_entry"].as_i64() == Some(self.prior_entry_ticks)
+            && original_archive(&state, self.entry_ticks))
+    }
+}
+
 impl VerifiedStory3146Clear {
+    /// Consume the original pre-save terminal witness only after the existing
+    /// host has adopted the real successful 3054 save and published clear.
+    pub(crate) fn into_post_terminal(
+        self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<VerifiedStory3146PostTerminal, StoreError> {
+        if snapshot.revision <= self.revision || runtime.story3146_terminal.is_some() {
+            return Err(invalid());
+        }
+        let proof = VerifiedStory3146PostTerminal {
+            account: self.account,
+            character: self.character,
+            revision: snapshot.revision,
+            entry_ticks: self.entry_ticks,
+            prior_entry_ticks: self.prior_entry_ticks,
+            map: self.map,
+            maze: self.maze,
+            loaded_rooms: runtime.loaded_rooms.clone(),
+            killed_by_map: runtime.killed_by_map.clone(),
+        };
+        if !proof.matches_current(snapshot, row, runtime, current_owner)? {
+            return Err(invalid());
+        }
+        Ok(proof)
+    }
+
     pub(super) fn matches_current(
         &self,
         snapshot: &NativeAccountSnapshot,
@@ -318,6 +421,16 @@ mod scope_tests {
     use crate::store::AccountRecord;
     use serde_json::json;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn external_room_view_cannot_restore_terminal_authority() {
+        let runtime = RoomRuntime::default();
+        let mut value = serde_json::to_value(runtime).unwrap();
+        assert!(value.get("Story3146Terminal").is_none());
+        value["Story3146Terminal"] = serde_json::json!({"untrusted": true});
+        let restored: RoomRuntime = serde_json::from_value(value).unwrap();
+        assert!(restored.story3146_terminal.is_none());
+    }
 
     // Detached in-memory values for the pure validator only. The admitted
     // layout and enemy IDs are read from the actual fixed-source catalog.
@@ -523,5 +636,143 @@ mod scope_tests {
         assert_eq!(projection.next_active(), &[3146]);
         assert_eq!(projection.next_completed(), &[3145, 4873, 3157, 3054]);
         assert_eq!(snapshot.characters, vec![row]);
+    }
+
+    #[test]
+    fn detached_post_terminal_remains_bound_to_the_validated_owner_and_entry() {
+        // Pure in-memory source-shaped validation, not a performed database
+        // save, actual room clear, client event, or granted quest state.
+        let layout = story3146_layout().unwrap();
+        let (before, row, mut runtime) = detached_scope(layout.boss);
+        let enemies = story3146_enemy_ids(layout.boss).unwrap();
+        assert!(!enemies.is_empty());
+        runtime.kills = i32::try_from(enemies.len()).unwrap();
+        runtime.killed_by_map.insert(layout.boss, enemies);
+        let unadopted = verify_target_clear(&before, &row, &runtime, true)
+            .unwrap()
+            .unwrap();
+        assert!(
+            unadopted
+                .into_post_terminal(&before, &row, &runtime, true)
+                .is_err()
+        );
+        let verified = verify_target_clear(&before, &row, &runtime, true)
+            .unwrap()
+            .unwrap();
+        let active = [QUEST as u16, MAP_STEP as u16];
+        let done = [3145, 4873, SCENE_STEP as u16];
+        let projection = verified
+            .domain_projection(&before, &row, &runtime, true, &active, &done)
+            .unwrap()
+            .unwrap();
+
+        // Represent the expected successful source projection in detached
+        // values only. The actual verifier, never a token constructor,
+        // must distinguish this adjacent revision from the pre-save input.
+        let mut projected_row = row.clone();
+        let mut state = row.state().unwrap();
+        state["accepted_quests"] = json!(projection.next_active());
+        state["completed_quests"] = json!(projection.next_completed());
+        projected_row.state_json = state.to_string();
+        let mut adopted = before.clone();
+        adopted.revision = before.revision.checked_add(1).unwrap();
+        adopted.characters = vec![projected_row.clone()];
+        runtime.accepted_quests = projection
+            .next_active()
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect();
+        runtime.settlement_started = true;
+        let witness = verified
+            .into_post_terminal(&adopted, &projected_row, &runtime, true)
+            .expect("detached projected source state");
+        runtime.story3146_terminal = Some(witness);
+        let witness = runtime.story3146_terminal.as_ref().unwrap();
+        assert!(
+            witness
+                .matches_current(&adopted, &projected_row, &runtime, true)
+                .unwrap()
+        );
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &runtime, false)
+                .unwrap()
+        );
+
+        let mut wrong = adopted.clone();
+        wrong.account.id = "detached-other".into();
+        assert!(
+            !witness
+                .matches_current(&wrong, &projected_row, &runtime, true)
+                .unwrap()
+        );
+
+        let mut wrong_row = projected_row.clone();
+        wrong_row.level += 1;
+        assert!(
+            !witness
+                .matches_current(&adopted, &wrong_row, &runtime, true)
+                .unwrap()
+        );
+
+        let mut wrong = adopted.clone();
+        wrong.revision = before.revision;
+        assert!(
+            !witness
+                .matches_current(&wrong, &projected_row, &runtime, true)
+                .unwrap()
+        );
+
+        let mut wrong = runtime.clone();
+        wrong.dungeon_entered_at_ticks += 1;
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
+
+        let mut wrong = runtime.clone();
+        wrong.loaded_rooms.clear();
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
+
+        let mut wrong = runtime.clone();
+        wrong.killed_by_map.clear();
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
+
+        let mut wrong = runtime.clone();
+        wrong.settlement_published = true;
+        assert!(
+            !witness
+                .matches_current(&adopted, &projected_row, &wrong, true)
+                .unwrap()
+        );
+
+        let mut wrong_row = projected_row.clone();
+        let mut wrong_state = wrong_row.state().unwrap();
+        wrong_state["dungeon_reward_receipts"]["card:1"] = json!(false);
+        wrong_row.state_json = wrong_state.to_string();
+        let mut wrong = adopted.clone();
+        wrong.characters = vec![wrong_row.clone()];
+        assert!(
+            !witness
+                .matches_current(&wrong, &wrong_row, &runtime, true)
+                .unwrap()
+        );
+
+        // Even the genuinely returned validator object in this local unit
+        // test cannot be serialized into, or recovered from, runtime data.
+        let encoded = serde_json::to_value(&runtime).unwrap();
+        assert!(encoded.get("Story3146Terminal").is_none());
+        let restored: RoomRuntime = serde_json::from_value(encoded).unwrap();
+        assert!(restored.story3146_terminal.is_none());
     }
 }
