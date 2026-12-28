@@ -243,7 +243,10 @@ fn compare_list(frames: &[Vec<u8>], want: &Value, name: &str) {
 fn encode(frames: &[Vec<u8>]) -> Vec<String> {
     frames.iter().map(|f| STANDARD.encode(f)).collect()
 }
-fn scoped(opcode: u16, frames: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+fn scoped(quest: u32, opcode: u16, frames: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    if quest != 3218 && matches!(opcode, 31 | 35 | 36 | 132) {
+        return frames;
+    }
     frames
         .into_iter()
         .filter(|frame| match opcode {
@@ -352,7 +355,7 @@ fn source_direct_arrival() {
     .unwrap();
     let mut cases = Vec::new();
     let sessions = source["Sessions"].as_array().unwrap();
-    assert_eq!(sessions.len(), 4);
+    assert_eq!(sessions.len(), 10);
     for session in sessions {
         let label = session["Label"].as_str().unwrap();
         let mut c = connect(auth_addr, game_addr, session);
@@ -366,12 +369,15 @@ fn source_direct_arrival() {
             let opcode = e["Opcode"].as_u64().unwrap() as u16;
             assert!(matches!(opcode, 4 | 7 | 31 | 33 | 35 | 36 | 132));
             let id = e["Role"].as_u64().unwrap() as u16;
+            let quest = e["Quest"].as_u64().unwrap() as u32;
+            assert!(matches!(quest, 3218 | 3223 | 3256 | 3278));
+            let key = quest.to_string();
             let before = snapshot(&mut sql);
             if e["Fault"] == true {
                 assert_eq!(opcode, 33);
                 trigger(&mut sql, id);
             }
-            let frames = scoped(opcode, c.exchange(opcode, &decode(&e["Body"])));
+            let frames = scoped(quest, opcode, c.exchange(opcode, &decode(&e["Body"])));
             if e["Fault"] == true {
                 sql.query_drop("DROP TRIGGER direct_arrival_fault").unwrap();
             }
@@ -398,23 +404,40 @@ fn source_direct_arrival() {
                         if old.get("wisdom_map_ready").is_none_or(Value::is_null) {
                             old["wisdom_map_ready"] = json!({});
                         }
-                        old["wisdom_map_ready"]["3218"] = json!(true);
+                        old["wisdom_map_ready"][key.as_str()] = json!(true);
                         assert_eq!(old, next);
-                        assert_eq!(next["wisdom_map_ready"]["3218"], true);
+                        assert_eq!(next["wisdom_map_ready"][key.as_str()], true);
                         assert_eq!(before["Globals"], after["Globals"]);
                         assert_eq!(before["Accounts"], after["Accounts"]);
                         assert_eq!(before["Documents"], after["Documents"]);
                     }
                 }
+                36 if quest != 3218 => {
+                    assert_eq!(
+                        role_state(&after, id)["last_public_town"],
+                        role_state(&e["After"], id)["last_public_town"]
+                    );
+                    assert_eq!(
+                        after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                        e["After"]["Revision"].as_i64().unwrap()
+                            - e["Before"]["Revision"].as_i64().unwrap()
+                    );
+                }
                 35 | 132 => assert_eq!(before, after),
                 4 if label.ends_with("-reconnect") => {
-                    assert_eq!(role_state(&before, id)["wisdom_map_ready"]["3218"], true);
-                    assert_eq!(role_state(&after, id)["wisdom_map_ready"]["3218"], true);
+                    assert_eq!(
+                        role_state(&before, id)["wisdom_map_ready"][key.as_str()],
+                        true
+                    );
+                    assert_eq!(
+                        role_state(&after, id)["wisdom_map_ready"][key.as_str()],
+                        true
+                    );
                 }
                 _ => {}
             }
             cases.push(json!({
-                "Account":e["Account"],"Label":label,"Name":name,"Role":id,
+                "Account":e["Account"],"Label":label,"Name":name,"Quest":quest,"Role":id,
                 "Opcode":opcode,"Body":e["Body"],"Fault":e["Fault"],
                 "Before":before,"After":after,"Frames":encode(&frames)
             }));
@@ -422,7 +445,7 @@ fn source_direct_arrival() {
     }
     drop(game);
     drop(auth);
-    assert_eq!(cases.len(), 21);
+    assert_eq!(cases.len(), 57);
     let evidence = json!({
         "SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],
         "Complete":true,"Cases":cases
@@ -432,5 +455,5 @@ fn source_direct_arrival() {
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_DIRECT_ARRIVAL_PASS cases=21 sessions=4 direct=4 sql=1");
+    println!("NATIVE_DIRECT_ARRIVAL_PASS cases=57 sessions=10 direct=10 sql=4 original=21");
 }

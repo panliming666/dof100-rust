@@ -97,9 +97,9 @@ jobs:
           export CSHARP_DIRECT_ARRIVAL_JSON="$evidence/source.json"
           export RUST_DIRECT_ARRIVAL_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-direct-arrival-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_DIRECT_ARRIVAL_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_DIRECT_ARRIVAL_PASS cases=21 sessions=4 direct=4 sql=1' "$evidence/source.log"
+          grep -F 'CSHARP_DIRECT_ARRIVAL_PASS cases=57 sessions=10 direct=10 sql=4 original=21' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test direct_arrival --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_DIRECT_ARRIVAL_PASS cases=21 sessions=4 direct=4 sql=1' "$evidence/rust.log"
+          grep -F 'NATIVE_DIRECT_ARRIVAL_PASS cases=57 sessions=10 direct=10 sql=4 original=21' "$evidence/rust.log"
 
 
           python3 - <<'PY'
@@ -123,50 +123,65 @@ jobs:
           def opcode(f):return int.from_bytes(f[0][1:],'little')
           def rows(p):return {r['Id']:r for r in map(json.loads,p['Characters'])}
           def state(p,id):return json.loads(rows(p)[id]['StateJson'])
-          def ready(p,id):
-              v=state(p,id).get('wisdom_map_ready');return isinstance(v,dict) and v.get('3218') is True
-          assert len(src['Sessions'])==4
+          def ready(p,id,q):
+              v=state(p,id).get('wisdom_map_ready');return isinstance(v,dict) and v.get(str(q)) is True
+          ranges={3218:[39,0,932,159,800,300],3223:[39,2,388,165,300,300],3256:[42,1,299,259,100,100],3278:[42,1,346,152,300,300]}
+          prior={3218:3217,3223:3222,3256:3255,3278:3277}
+          region={3218:3156,3223:3156,3256:3248,3278:3248}
+          walk={3218:(1000,250),3223:(500,250),3256:(350,280),3278:(500,270)}
+          assert {x['Quest']:x['Range'] for x in src['Targets']}==ranges
+          assert len(src['Sessions'])==10
           for d in (src,rust):
               assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT']
-              assert len(d['Cases'])==21
-              assert sum(e['Opcode']==33 and not e['Fault'] for e in d['Cases'])==4
-              assert sum(e['Fault'] for e in d['Cases'])==1
-              assert sum(e['Name']=='reselect' for e in d['Cases'])==2
+              assert len(d['Cases'])==57
+              original=[e for e in d['Cases'] if e['Quest']==3218]
+              assert len(original)==21 and sum(e['Opcode']==33 and not e['Fault'] for e in original)==4 and sum(e['Fault'] for e in original)==1 and sum(e['Name']=='reselect' for e in original)==2
+              for q in (3223,3256,3278):
+                  group=[e for e in d['Cases'] if e['Quest']==q]
+                  assert len(group)==12 and sum(e['Opcode']==33 and not e['Fault'] for e in group)==2 and sum(e['Fault'] for e in group)==1 and sum(e['Name']=='reselect' for e in group)==1 and sum(e['Name']=='area' for e in group)==1
+              assert sum(e['Opcode']==33 and not e['Fault'] for e in d['Cases'])==10
+              assert sum(e['Fault'] for e in d['Cases'])==4
+              assert sum(e['Name']=='reselect' for e in d['Cases'])==5
               for e in d['Cases']:
-                  a,b=e['Before'],e['After'];id=e['Role'];op=e['Opcode'];frames=payloads(e['Frames'])
+                  q=e['Quest'];a,b=e['Before'],e['After'];id=e['Role'];op=e['Opcode'];frames=payloads(e['Frames'])
                   if op==31:
-                      assert 3218 not in state(a,id)['accepted_quests']
-                      assert 3218 in state(b,id)['accepted_quests']
-                      assert not ready(b,id)
-                      assert 3156 in state(a,id)['completed_quests'] and 3217 in state(a,id)['completed_quests']
+                      assert q not in state(a,id)['accepted_quests']
+                      assert q in state(b,id)['accepted_quests']
+                      assert not ready(b,id,q)
+                      assert region[q] in state(a,id)['completed_quests'] and prior[q] in state(a,id)['completed_quests']
+                      if q!=3218:assert [opcode(f) for f in frames if opcode(f) in (31,345,561,342,21)]==[31,345,561,342,21]
                   elif op in (35,132):
                       assert a==b
+                  elif op==36 and q!=3218 and e['Name']=='area':
+                      w=state(b,id)['last_public_town'];assert (w['Town'],w['Area'])==tuple(ranges[q][:2])
                   elif op==33:
                       for k in ('Accounts','Globals','Documents'):assert a[k]==b[k]
                       assert all(r==rows(b)[i] for i,r in rows(a).items() if i!=id)
                       if e['Fault']:
-                          assert a==b and not ready(b,id)
+                          assert a==b and not ready(b,id,q)
                           assert [opcode(f) for f in frames]==[33] and frames[0][1]==bytes([0,7,0])
                       else:
                           assert [opcode(f) for f in frames]==[33,561] and frames[0][1][0]==1
-                          assert 3218 in state(a,id)['accepted_quests'] and 3218 not in state(b,id)['completed_quests']
+                          assert int.from_bytes(frames[0][1][1:3],'little')==q
+                          assert q in state(a,id)['accepted_quests'] and q not in state(b,id)['completed_quests']
                           x,y=state(a,id),state(b,id)
                           if not isinstance(x.get('wisdom_map_ready'),dict):x['wisdom_map_ready']={}
-                          x['wisdom_map_ready']['3218']=True
-                          assert x==y and ready(b,id)
+                          x['wisdom_map_ready'][str(q)]=True
+                          assert x==y and ready(b,id,q)
                   elif e['Name']=='reselect':
-                      assert ready(a,id) and ready(b,id)
+                      assert ready(a,id,q) and ready(b,id,q)
               for e in d['Cases']:
                   if e['Name']=='walk':assert e['Opcode']==35
           for a,b in zip(src['Cases'],rust['Cases']):
-              for k in ('Account','Label','Name','Role','Opcode','Body','Fault'):assert a[k]==b[k]
+              for k in ('Account','Label','Name','Quest','Role','Opcode','Body','Fault'):assert a[k]==b[k]
               assert payloads(a['Frames'])==payloads(b['Frames'])
-              if a['Opcode']==33:
+              if a['Opcode']==33 or a['Opcode']==36 and a['Quest']!=3218:
                   assert a['After']['Revision']-a['Before']['Revision']==b['After']['Revision']-b['Before']['Revision']
           for e in src['Cases']:
               if e['Name']=='walk':
-                  r=e['AfterRuntime'];assert (r['Phase'],r['Town'],r['Area'],r['X'],r['Y'])==('Town',39,0,1000,250)
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':21,'sessions':4,'direct':4,'sql_faults':1,'scope':'ordinary direct C33 quest 3218 after actual C31 and C36/C35; no reward, completion, pending retry or new region','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+                  q=e['Quest'];r=e['AfterRuntime'];assert (r['Phase'],r['Town'],r['Area'],r['X'],r['Y'])==('Town',*ranges[q][:2],*walk[q])
+                  _,_,x,y,width,height=ranges[q];assert x<=r['X']<x+width and y<=r['Y']<y+height
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':57,'sessions':10,'direct':10,'sql_faults':4,'original_cases':21,'targets':ranges,'scope':'ordinary direct C33 quests 3218/3223/3256/3278 after actual C31 and C36/C35; no reward, completion, pending retry or new region; full new movement and area frames','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_DIRECT_ARRIVAL_INDEPENDENT_PASS',proof)
           PY
