@@ -128,13 +128,18 @@ fn run_mailbox_fixture(boundary: bool) {
         &std::fs::read(std::env::var("CSHARP_MAILBOX_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), if boundary { 2 } else { 80 });
+    assert_eq!(
+        fixture["Cases"].as_array().unwrap().len(),
+        if boundary { 2 } else { 80 }
+    );
     if boundary {
         assert!(fixture["SourceCommit"] == "68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
         assert!(fixture["RustCommit"] == std::env::var("RUST_COMMIT").unwrap());
-        assert!(fixture["OrdinaryMailSummaryBoundary"] == true
-            && fixture["ControlledExistingLetters"] == true
-            && fixture["Complete"] == true);
+        assert!(
+            fixture["OrdinaryMailSummaryBoundary"] == true
+                && fixture["ControlledExistingLetters"] == true
+                && fixture["Complete"] == true
+        );
     }
     let prototype: CharacterRecord = serde_json::from_value(fixture["Role"].clone()).unwrap();
     let name = std::env::var("RUST_MAILBOX_TEST_DATABASE").unwrap();
@@ -335,34 +340,53 @@ fn run_mailbox_fixture(boundary: bool) {
     if boundary {
         let selection = mailbox_boundary_frames(&mut stream, 4, &[0, 0]);
         assert!(selection.iter().any(|f| {
-            f[0] == 1 && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 4 && f.get(16) == Some(&1)
+            f[0] == 1
+                && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 4
+                && f.get(16) == Some(&1)
         }));
         println!("MAILBOX_BOUNDARY_CHECK selection");
         let initial_doc = store.load_journey_document().unwrap();
         assert!(initial_doc.document.as_ref() == Some(&fixture["Initial"]));
-        assert_eq!(initial_doc.revision, fixture["InitialRevision"].as_i64().unwrap());
+        assert_eq!(
+            initial_doc.revision,
+            fixture["InitialRevision"].as_i64().unwrap()
+        );
         let letters = fixture["Initial"]["Mails"].as_array().unwrap();
         assert_eq!(letters.len(), 46);
-        let own = letters.iter().filter(|m| {
-            m["ToCharId"] == prototype.id && m["ToAccount"] == account
-        }).count();
-        let same_account_other_role = letters.iter().filter(|m| {
-            m["ToCharId"] == source_sibling.id && m["ToAccount"] == account
-        }).count();
-        let independent = letters.iter().filter(|m| {
-            m["ToCharId"] == source_other.id && m["ToAccount"] == other_account
-        }).count();
+        let own = letters
+            .iter()
+            .filter(|m| m["ToCharId"] == prototype.id && m["ToAccount"] == account)
+            .count();
+        let same_account_other_role = letters
+            .iter()
+            .filter(|m| m["ToCharId"] == source_sibling.id && m["ToAccount"] == account)
+            .count();
+        let independent = letters
+            .iter()
+            .filter(|m| m["ToCharId"] == source_other.id && m["ToAccount"] == other_account)
+            .count();
         assert_eq!((own, same_account_other_role, independent), (44, 1, 1));
         let physical = mail_boundary_physical(&mut sql);
-        for (case, expected_name) in fixture["Cases"].as_array().unwrap().iter().zip([
-            "ordinary-summary-boundary", "ordinary-summary-repeat"
-        ]) {
-            assert!(case["Name"] == expected_name && case["Opcode"] == 96
-                && case["Letters"] == 42 && case["Summaries"] == 252
-                && case["Outside"] == 2 && case["Waiting"] == 1 && case["Unread"] == 43
-                && case["DocumentRevision"] == fixture["InitialRevision"]);
+        for (case, expected_name) in fixture["Cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(["ordinary-summary-boundary", "ordinary-summary-repeat"])
+        {
+            assert!(
+                case["Name"] == expected_name
+                    && case["Opcode"] == 96
+                    && case["Letters"] == 42
+                    && case["Summaries"] == 252
+                    && case["Outside"] == 2
+                    && case["Waiting"] == 1
+                    && case["Unread"] == 43
+                    && case["DocumentRevision"] == fixture["InitialRevision"]
+            );
             println!("MAILBOX_BOUNDARY_CASE {expected_name}");
-            clock.0.store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+            clock
+                .0
+                .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
             let request = decode(&case["Body"]);
             assert!(request.is_empty());
             let actual = mailbox_boundary_frames(&mut stream, 96, &request);
@@ -372,8 +396,10 @@ fn run_mailbox_fixture(boundary: bool) {
                 let want = decode(want);
                 // Keep complete comparison, but only the safe marker on a
                 // mismatch: no raw message content or fixture bytes in logs.
-                assert!(got[..7] == want[..7] && got[13..] == want[13..],
-                    "source ordinary read frame");
+                assert!(
+                    got[..7] == want[..7] && got[13..] == want[13..],
+                    "source ordinary read frame"
+                );
                 assert!(dof100_wire::checksum(&got[11..]).to_le_bytes() == got[7..11]);
             }
             assert!(actual[0][16..] == [1, 2, 0]);
@@ -381,16 +407,23 @@ fn run_mailbox_fixture(boundary: bool) {
             assert!(actual[2][16..] == 43u16.to_le_bytes());
             assert!(actual[3][16] == 2 && actual[4][16] == 3);
             println!("MAILBOX_BOUNDARY_CHECK source-frames");
-            assert!(mail_boundary_physical(&mut sql) == physical,
-                "ordinary read must not modify any isolated physical records");
+            assert!(
+                mail_boundary_physical(&mut sql) == physical,
+                "ordinary read must not modify any isolated physical records"
+            );
             let current = store.load_journey_document().unwrap();
-            assert!(current.revision == initial_doc.revision
-                && current.document == initial_doc.document, "ordinary read must not save mail");
+            assert!(
+                current.revision == initial_doc.revision
+                    && current.document == initial_doc.document,
+                "ordinary read must not save mail"
+            );
             println!("MAILBOX_BOUNDARY_CHECK physical-unchanged");
         }
         drop(stream);
         server.stop();
-        println!("NATIVE_ORDINARY_MAIL_SUMMARY_BOUNDARY_PASS cases=2 visible=42 summaries=252 outside=2 waiting=1 unread=43 unchanged=2");
+        println!(
+            "NATIVE_ORDINARY_MAIL_SUMMARY_BOUNDARY_PASS cases=2 visible=42 summaries=252 outside=2 waiting=1 unread=43 unchanged=2"
+        );
         return;
     }
     client(&mut stream, 4, &[0, 0]);
