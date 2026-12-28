@@ -1,0 +1,53 @@
+name: Native ordinary NPC meeting focused
+on:
+  push:
+    branches: ['feat/prd-quest-skills']
+    paths:
+      - 'apps/native-host/src/quest_arrival.rs'
+      - '.github/workflows/rust-native-npc-meeting.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: npc-meeting-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run only NPC planning tests
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib quest_arrival::npc_tests -- --nocapture
+      - name: Isolated MySQL transaction, fault and repeat tests
+        run: |
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid="$(docker run -d -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          export RUST_NPC_MEET_DATABASE="dnf100_npc_meet_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          export RUST_NPC_MEET_PASSWORD="$password"
+          printf "CREATE DATABASE %s; CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$RUST_NPC_MEET_DATABASE" "$password" "$RUST_NPC_MEET_DATABASE" | sql
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib quest_arrival::npc_tests::durable_plain_meeting_rejects_wrong_owner_and_old_revision -- --ignored --exact --nocapture
+          echo "Rust revision: $(git rev-parse HEAD)"
+          echo "Source reference: $SOURCE_COMMIT"
