@@ -203,6 +203,51 @@ pub(crate) fn publish_candidates(
     send(body)
 }
 
+// C781/N705 is the account's own character name list. It does not read or
+// modify the weekly dungeon ledger, nor accept a target account or character.
+pub(crate) fn weekly_roster_body(
+    rows: &[CharacterRecord],
+    selected: &CharacterRecord,
+    region: u8,
+) -> Result<Vec<u8>, StoreError> {
+    if selected.account_id.is_empty()
+        || rows.is_empty()
+        || rows.len() > usize::from(u8::MAX)
+        || rows.iter().any(|row| row.account_id != selected.account_id)
+        || !rows.iter().any(|row| row.id == selected.id)
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    let mut roster: Vec<_> = rows.iter().collect();
+    roster.sort_by_key(|row| (row.slot, row.id));
+    let codec = codec()?;
+    let mut output = vec![region, roster.len() as u8];
+    for row in roster {
+        let name = codec
+            .encode_text(&row.name)
+            .map_err(|_| StoreError::InvalidRecord)?;
+        if name.is_empty() || name.len() >= 30 || row.name.contains('\0') {
+            return Err(StoreError::InvalidRecord);
+        }
+        output.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        output.extend_from_slice(&name);
+        output.push(u8::from(row.id == selected.id));
+        output.extend_from_slice(&u16::from(row.level.clamp(1, 100)).to_le_bytes());
+        output.extend([row.job, branch(row)?, stage(row)?, 0]);
+    }
+    Ok(output)
+}
+
+pub(crate) fn publish_weekly_roster(
+    body: Option<&[u8]>,
+    send: impl FnOnce(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if let Some(body) = body {
+        send(body)?;
+    }
+    Ok(())
+}
+
 impl NativeAdventureProfile {
     pub fn from_snapshot(snapshot: &NativeAccountSnapshot, now: i64) -> Result<Self, StoreError> {
         if !(0..=253_402_271_999).contains(&now)

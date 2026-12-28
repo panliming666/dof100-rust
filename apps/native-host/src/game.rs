@@ -3878,6 +3878,39 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                781 => {
+                    // CurrentPlayer is the original C781 guard. No selected
+                    // owner means silence, not a generic success response.
+                    if !current_town_owner(&session, services)? {
+                        continue;
+                    }
+                    let selected = session
+                        .selected
+                        .as_ref()
+                        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                    let response = if let [region] = packet.body.as_slice() {
+                        let rows = services
+                            .store
+                            .adventure_candidate_roles(&selected.account_id)
+                            .map_err(db)?;
+                        match crate::adventure::weekly_roster_body(&rows, selected, *region) {
+                            Ok(body) => Some(body),
+                            Err(StoreError::InvalidRecord) => None,
+                            Err(error) => return Err(db(error)),
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(body) = response {
+                        crate::adventure::publish_weekly_roster(Some(&body), |body| {
+                            send(&mut writer, 0, 705, body)
+                        })?;
+                    } else {
+                        crate::adventure::publish_weekly_roster(Some(&[0, 1, 0]), |body| {
+                            send(&mut writer, 1, 781, body)
+                        })?;
+                    }
+                }
                 1468 => {
                     // Original C1468 is an owner-only display query, not the
                     // display edit or shop paths. The request carries no ID.
@@ -6998,3 +7031,7 @@ mod game_title_return_query_proof;
 #[cfg(test)]
 #[path = "game_adventure_candidates_proof.rs"]
 mod game_adventure_candidates_proof;
+
+#[cfg(test)]
+#[path = "game_weekly_roster_proof.rs"]
+mod game_weekly_roster_proof;
