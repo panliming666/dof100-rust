@@ -62,6 +62,8 @@ pub mod game;
 #[cfg(test)]
 mod game_emblem_ordinary_proof;
 #[cfg(test)]
+mod game_land_assembly_ordinary_proof;
+#[cfg(test)]
 mod game_medal_gem_ordinary_proof;
 #[cfg(test)]
 mod game_medal_moves_ordinary_proof;
@@ -77,6 +79,7 @@ pub mod inventory;
 pub mod journey;
 pub mod journey_rewards;
 pub mod journey_schedule;
+mod land_assembly_ordinary;
 pub mod legacy_expedition;
 mod legacy_fixed;
 pub mod live_activity_schedule;
