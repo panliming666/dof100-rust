@@ -50,6 +50,7 @@ pub mod journey_rewards;
 pub mod journey_schedule;
 pub mod legacy_expedition;
 mod legacy_fixed;
+pub mod live_activity_schedule;
 pub mod mailbox;
 pub mod mailbox_commands;
 pub mod main_bag_moves;

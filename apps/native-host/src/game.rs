@@ -28,6 +28,8 @@ use std::{
     time::Duration,
 };
 
+#[path = "game_live_activity.rs"]
+mod live_activity_delivery;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 
@@ -72,7 +74,7 @@ struct Services {
     pending_mail_headers: Mutex<BTreeSet<(u16, String)>>,
     /// Fixed factory profile, validated before the listener accepts clients.
     pickup_rules: Value,
-    journey_schedule: crate::journey_schedule::JourneySchedule,
+    journey_schedule: crate::live_activity_schedule::LiveActivitySchedule,
     /// The native listener currently admits only the ordinary channel.
     town_resume: &'static crate::town_movement::resume::TownResumeCatalog,
 }
@@ -207,17 +209,10 @@ impl NativeGameServer {
             journey: journey_schedule_override,
         } = activity;
         crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
-        let journey_schedule = if let Some(schedule) = &journey_schedule_override {
-            schedule.clone()
-        } else if let Some(path) = activity_file.as_deref() {
-            match std::fs::read_to_string(path) {
-                Ok(raw) => crate::journey_schedule::JourneySchedule::from_shared_json(&raw)?,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
-                Err(error) => return Err(error),
-            }
-        } else {
-            Default::default()
-        };
+        let journey_schedule = crate::live_activity_schedule::LiveActivitySchedule::new(
+            activity_file.clone(),
+            journey_schedule_override.clone(),
+        )?;
         if !listener.local_addr()?.ip().is_loopback()
             || config.relay_port == 0
             || config.roster_slots > 50
@@ -330,6 +325,7 @@ struct Session {
     selected_resume_view: Option<crate::town_movement::resume::SelectedResumeView>,
     journey_shown: Option<crate::journey::JourneyView>,
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
+    live_activity: crate::live_activity_schedule::ActivitySession,
     journey_sample: Option<(u16, i64, i64)>,
     title_stay: Option<TownTitleStay>,
     arad_refresh_at: i64,
@@ -1344,23 +1340,20 @@ fn try_staged_selection(
             for mut packet in publication.packets {
                 if packet.class == 0
                     && packet.opcode == 1605
-                    && services.journey_schedule.weekly_enabled
+                    && services.journey_schedule.current().weekly_enabled
                 {
                     let outcome =
                         weekly_publish_locked(writer, session, services, &mut auction, true)
                             .map_err(|_| StoreError::Unavailable);
                     current.auction = auction.clone();
                     outcome?;
+                    session.live_activity.weekly_published();
                 }
-                if packet.class == 0
-                    && packet.opcode == 108
-                    && (services.journey_schedule.enabled
-                        || services.journey_schedule.weekly_enabled)
-                {
-                    packet.body = services
-                        .journey_schedule
-                        .visibility()
-                        .map_err(|_| StoreError::Unavailable)?;
+                if packet.class == 0 && packet.opcode == 108 {
+                    packet.body = crate::live_activity_schedule::visibility_body(
+                        &services.journey_schedule.current(),
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
                 }
                 if crate::town_rest_session::selection_full_profile(publication.stage, &packet) {
                     session.rest_cache = crate::town_rest_session::profile(
@@ -1384,6 +1377,9 @@ fn try_staged_selection(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
+                if packet.class == 0 && packet.opcode == 108 {
+                    session.live_activity.display_published(packet.body.clone());
+                }
                 if publication.stage == SelectionServiceStage::AdventurePublish
                     && packet.class == 0
                     && packet.opcode == 1331
@@ -1421,7 +1417,7 @@ fn try_staged_selection(
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
         session.completion_projection_character = None;
-        if services.journey_schedule.enabled {
+        if services.journey_schedule.current().enabled {
             drop(auction);
             journey_login(session, services, now)?;
             journey_publish(writer, session, services, now)?;
@@ -1807,7 +1803,7 @@ fn run_ordinary_three(
         (session.scene_guild, session.scene_circle),
         session.arad_refresh_at,
     );
-    context.journey_visible = services.journey_schedule.enabled;
+    context.journey_visible = services.journey_schedule.current().enabled;
     if session.room_runtime.phase != "Dungeon" {
         let snapshot = session
             .owner_snapshot
@@ -2147,7 +2143,7 @@ fn run_ordinary_card_dispatch(
     );
     // The full ordinary card dispatcher owns the real C43 route. It must
     // receive the same active Journey authority as the narrow core route.
-    command.journey_visible = services.journey_schedule.enabled;
+    command.journey_visible = services.journey_schedule.current().enabled;
     let context = crate::ordinary3_card_dispatch::CardDispatchContext {
         command,
         free_fatigue: false,
@@ -2340,7 +2336,7 @@ fn journey_time(
     leaving: bool,
     flush: bool,
 ) -> io::Result<()> {
-    if !services.journey_schedule.enabled
+    if !services.journey_schedule.current().enabled
         || !current_town_owner(session, services)?
         || !matches!(
             session.room_runtime.phase.as_str(),
@@ -2408,7 +2404,7 @@ fn journey_time(
     Ok(())
 }
 fn journey_login(session: &mut Session, services: &Services, now: u64) -> io::Result<()> {
-    if !services.journey_schedule.enabled || !current_town_owner(session, services)? {
+    if !services.journey_schedule.current().enabled || !current_town_owner(session, services)? {
         return Ok(());
     }
     let row = session.selected.as_ref().expect("current owner");
@@ -2465,7 +2461,7 @@ fn journey_fatigue(
     before: &CharacterRecord,
     now: u64,
 ) -> io::Result<()> {
-    if !services.journey_schedule.enabled
+    if !services.journey_schedule.current().enabled
         || !crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id)
         || !current_town_owner(session, services)?
     {
@@ -2550,7 +2546,7 @@ fn weekly_publish(
     services: &Services,
     entering: bool,
 ) -> io::Result<()> {
-    if !services.journey_schedule.weekly_enabled {
+    if !services.journey_schedule.current().weekly_enabled {
         return Ok(());
     }
     let mut cache = services
@@ -2566,7 +2562,7 @@ fn weekly_publish_locked(
     cache: &mut Option<crate::store::JourneyDocument>,
     entering: bool,
 ) -> io::Result<()> {
-    if !services.journey_schedule.weekly_enabled
+    if !services.journey_schedule.current().weekly_enabled
         || !current_town_owner(session, services)?
         || session.room_runtime.phase != "Town"
     {
@@ -2618,7 +2614,7 @@ fn weekly_publish_locked(
         row,
         &session.roster,
         day,
-        services.journey_schedule.weekly_start_day,
+        services.journey_schedule.current().weekly_start_day,
         clock.stamp_week,
     )
     .map_err(db)?
@@ -2655,7 +2651,7 @@ fn weekly_claim(
 ) -> io::Result<()> {
     use crate::weekly_attendance::{self, StampResult};
     let current = current_town_owner(session, services)?;
-    let enabled = services.journey_schedule.weekly_enabled;
+    let enabled = services.journey_schedule.current().weekly_enabled;
     let mut send_packet = |packet: &crate::town_entry::EntryPacket| {
         writer.write_packet(
             MessageKey {
@@ -2723,7 +2719,7 @@ fn weekly_claim(
             row,
             &session.roster,
             day,
-            services.journey_schedule.weekly_start_day,
+            services.journey_schedule.current().weekly_start_day,
             now,
         )
         .map_err(db)?;
@@ -2746,7 +2742,7 @@ fn weekly_claim(
             row,
             &session.roster,
             day,
-            services.journey_schedule.weekly_start_day,
+            services.journey_schedule.current().weekly_start_day,
             clock.stamp_week,
         )
         .map_err(db)?
@@ -2765,7 +2761,7 @@ fn journey_publish(
     now: u64,
 ) -> io::Result<()> {
     session.journey_shown = None;
-    if !services.journey_schedule.enabled
+    if !services.journey_schedule.current().enabled
         || !current_town_owner(session, services)?
         || session.room_runtime.phase != "Town"
     {
@@ -2801,7 +2797,7 @@ fn journey_publish(
             cached.document.as_ref(),
             row,
             (now / 1000) as i64,
-            services.journey_schedule.revision,
+            services.journey_schedule.current().revision,
             dismantled,
         )
         .map_err(db)?;
@@ -2825,7 +2821,7 @@ fn journey_rollover(
     services: &Services,
     now: u64,
 ) -> io::Result<()> {
-    if !services.journey_schedule.enabled {
+    if !services.journey_schedule.current().enabled {
         return Ok(());
     }
     journey_time(session, services, now, false, false)?;
@@ -2852,7 +2848,7 @@ fn journey_rollover(
             current_owner: current,
             visible312_389: true,
             shown: session.journey_shown.as_ref(),
-            schedule: services.journey_schedule.revision,
+            schedule: services.journey_schedule.current().revision,
             dismantled,
             rollover: true,
         },
@@ -2879,7 +2875,9 @@ fn journey_request(
     now: u64,
 ) -> io::Result<()> {
     let current = current_town_owner(session, services)?;
-    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let open = current
+        && session.room_runtime.phase == "Town"
+        && services.journey_schedule.current().enabled;
     let valid = open && body.len() == 4;
     if valid {
         journey_time(session, services, now, false, true)?;
@@ -2911,7 +2909,9 @@ fn journey_claim(
     now: u64,
 ) -> io::Result<()> {
     let current = current_town_owner(session, services)?;
-    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let open = current
+        && session.room_runtime.phase == "Town"
+        && services.journey_schedule.current().enabled;
     let mut ok = false;
     let mut notifications = Vec::new();
     if open && body.len() == 8 {
@@ -2943,7 +2943,7 @@ fn journey_claim(
                     row,
                     &crate::journey::JourneyClaimContext {
                         shown,
-                        schedule: services.journey_schedule.revision,
+                        schedule: services.journey_schedule.current().revision,
                         event: u32::from_le_bytes(body[..4].try_into().expect("event")),
                         slot: i32::from_le_bytes(body[4..].try_into().expect("slot")),
                         now: (now / 1000) as i64,
@@ -2999,7 +2999,7 @@ fn journey_claim(
             .map_err(db)?;
         }
     } else if current {
-        let reason = if services.journey_schedule.enabled {
+        let reason = if services.journey_schedule.current().enabled {
             "请在城镇重新打开流浪之旅，选择已完成的任务。"
         } else {
             "阿拉德流浪之旅当前未开启。"
@@ -3346,6 +3346,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         selected_resume_view: None,
         journey_shown: None,
         weekly_clock: None,
+        live_activity: crate::live_activity_schedule::ActivitySession::default(),
         journey_sample: None,
         title_stay: None,
         arad_refresh_at: 0,
@@ -3425,6 +3426,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .command_gate
                     .lock()
                     .map_err(|_| io::Error::other("native command gate"))?;
+                live_activity_delivery::refresh(&mut session, services)?;
                 poll_town_door(&mut writer, &mut session, services, now)?;
                 sync_peer_binding(&session, services)?;
                 sync_town_presence(&session, services, 0, &[], now, false)?;
@@ -3458,6 +3460,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .command_gate
                             .lock()
                             .map_err(|_| io::Error::other("native command gate"))?;
+                        live_activity_delivery::refresh(&mut session, services)?;
                         poll_ordinary_card_locked(&mut writer, &mut session, services)?;
                     }
                     continue;
@@ -3481,6 +3484,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            live_activity_delivery::refresh(&mut session, services)?;
             if run_career_preview(
                 &mut writer,
                 &mut session,
@@ -3526,7 +3530,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 packet.key.opcode,
                 (now / 1000) as i64,
             )?;
-            if services.journey_schedule.enabled
+            if services.journey_schedule.current().enabled
                 && matches!(packet.key.opcode, 16 | 45)
                 && let Some(post) = post_dispatch.as_mut()
             {
@@ -4940,9 +4944,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     for mut packet in prepared.packets {
                         if packet.class == 0
                             && packet.opcode == 1605
-                            && services.journey_schedule.weekly_enabled
+                            && services.journey_schedule.current().weekly_enabled
                         {
                             weekly_publish(&mut writer, &mut session, services, true)?;
+                            session.live_activity.weekly_published();
                         }
                         if packet.class == 0 && packet.opcode == 23 {
                             town_burst = true;
@@ -4950,12 +4955,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         if town_burst {
                             observe_full_rest_profile(&mut session, services, &packet)?;
                         }
-                        if packet.class == 0
-                            && packet.opcode == 108
-                            && (services.journey_schedule.enabled
-                                || services.journey_schedule.weekly_enabled)
-                        {
-                            packet.body = services.journey_schedule.visibility()?;
+                        if packet.class == 0 && packet.opcode == 108 {
+                            packet.body = crate::live_activity_schedule::visibility_body(
+                                &services.journey_schedule.current(),
+                            )?;
                         }
                         writer.write_packet(
                             MessageKey {
@@ -4965,6 +4968,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                        if packet.class == 0 && packet.opcode == 108 {
+                            session.live_activity.display_published(packet.body.clone());
+                        }
                         if packet.class == 0 && packet.opcode == 1331 {
                             share_account_profile(
                                 &session,
@@ -4974,7 +4980,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             )?;
                         }
                     }
-                    if services.journey_schedule.enabled {
+                    if services.journey_schedule.current().enabled {
                         journey_login(&mut session, services, now)?;
                         journey_publish(&mut writer, &mut session, services, now)?;
                         journey_time(&mut session, services, now, false, false)?;
@@ -6337,7 +6343,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &[1, packet.body[13], packet.body[14], packet.body[15], 0],
                     )?;
                     complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
-                    weekly_publish(&mut writer, &mut session, services, false)?;
+                    let activity_current = current_town_owner(&session, services)?
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Town" | "Dungeon" | "DungeonSelect"
+                        );
+                    if activity_current {
+                        live_activity_delivery::publish_changed(
+                            &mut writer,
+                            &mut session,
+                            services,
+                        )?;
+                    }
+                    let weekly_added = activity_current
+                        && session.room_runtime.phase == "Town"
+                        && session.live_activity.weekly_pending()
+                        && services.journey_schedule.current().weekly_enabled;
+                    weekly_publish(&mut writer, &mut session, services, weekly_added)?;
+                    if weekly_added {
+                        session.live_activity.weekly_published();
+                    }
                     journey_rollover(&mut writer, &mut session, services, now)?;
                 }
                 7 if session.account.is_some() => {
@@ -7144,6 +7169,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let _ = live_activity_delivery::refresh(&mut session, services);
     let _ = services
         .clock
         .unix_millis()
@@ -7294,13 +7320,8 @@ fn publish_roster(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
-    let display = if services.journey_schedule.enabled || services.journey_schedule.weekly_enabled {
-        services.journey_schedule.visibility()?
-    } else {
-        STANDARD
-            .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
-            .map_err(io::Error::other)?
-    };
+    let display =
+        crate::live_activity_schedule::visibility_body(&services.journey_schedule.current())?;
     writer.write_packet(
         MessageKey {
             class: 0,
@@ -7309,6 +7330,7 @@ fn publish_roster(
         &display,
         true,
     )?;
+    session.live_activity.display_published(display);
     send(writer, 0, 1588, &[0, 0, 255, 255, 255, 255, 0, 0, 0])?;
     send(
         writer,
