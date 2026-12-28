@@ -55,6 +55,11 @@ impl MedalRuneCatalog {
     pub(crate) fn dedicated(&self, item: i64) -> bool {
         self.flags.contains(&item) || self.gems.contains(&item)
     }
+    // Test-only observer of the existing display classifier; no new rule.
+    #[cfg(test)]
+    pub(crate) fn source_type_talisman_for_test(&self, item: u32) -> bool {
+        self.talisman(item)
+    }
     fn talisman(&self, item: u32) -> bool {
         matches!(item,100400000|100400002..=100400611|100400617..=100401470)
             || self.modern_talismans.contains(&i64::from(item))

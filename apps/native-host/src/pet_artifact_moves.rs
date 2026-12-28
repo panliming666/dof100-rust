@@ -872,6 +872,201 @@ mod tests {
     }
 
     #[test]
+    fn complete_original_ordinary_artifact_fame_observation() {
+        use dof100_domain::native_pet_artifact_metadata::{
+            PetArtifactRawColor, original_pet_artifact_catalog,
+        };
+        // Exact original source test uses detached prior held records, not
+        // creation, natural growth, current entitlement or applied Fame.
+        fn mix(digest: &mut u64, value: u32) {
+            for byte in value.to_le_bytes() {
+                *digest = (*digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+            }
+        }
+        fn boundaries(requirement: u32, maximum: u8) -> Vec<u8> {
+            let requirement = i64::from(requirement);
+            let maximum = i64::from(maximum);
+            let mut values = [
+                1,
+                maximum,
+                (requirement - 1).clamp(1, maximum),
+                requirement.clamp(1, maximum),
+                (requirement + 1).clamp(1, maximum),
+            ]
+            .map(|level| u8::try_from(level).unwrap())
+            .to_vec();
+            values.sort_unstable();
+            values.dedup();
+            values
+        }
+        fn observe(
+            owner: u8,
+            pet_level: u8,
+            worn: &[(u16, u32, u32)],
+        ) -> Option<ExistingOrdinaryPetArtifactFame> {
+            assert!((1..=100).contains(&owner) && (1..=50).contains(&pet_level));
+            let mut rows = vec![json!({
+                "Slot":1000,"Item":63008,"Serial":101,"Name":"",
+                "Level":pet_level,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0
+            })];
+            for &(slot, item, serial) in worn {
+                rows.push(json!({
+                    "Slot":slot,"Item":item,"Serial":serial,"Name":"",
+                    "Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0
+                }));
+            }
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "ordinary-fame-observation".into(),
+                slot: 0,
+                name: "FameObservation".into(),
+                level: owner,
+                job: 0,
+                state_json: json!({"pet_inventory":rows}).to_string(),
+                favorite_slot: 0,
+                other: Default::default(),
+            };
+            let snapshot = fame_snapshot(&row);
+            let before = row.clone();
+            let result =
+                observe_existing_ordinary_artifact_fame(&snapshot, &row, Some(true)).unwrap();
+            assert_eq!(row, before);
+            assert_eq!(snapshot.characters, vec![before]);
+            result
+        }
+        fn mix_result(digest: &mut u64, result: Option<ExistingOrdinaryPetArtifactFame>) {
+            // Source Active returns no rules for an ineligible worn record.
+            // The native owner observer instead rejects that record; this
+            // maps only the read-only count/contribution to source zero.
+            for value in result.map_or([0, 0, 0], |view| {
+                [
+                    u32::try_from(view.worn_count).unwrap(),
+                    view.fame,
+                    view.experience_rate,
+                ]
+            }) {
+                mix(digest, value);
+            }
+        }
+        let form = original_pet_form_source_metadata(63008).unwrap();
+        assert!(
+            !form.raw.egg
+                && form.raw.raw_start_level == 1
+                && form.raw.raw_maximum_level == 50
+                && form.raw.raw_output == 0
+                && form.raw.raw_evolution_level == 0
+                && !form.raw.raw_quest_flag
+        );
+        assert!(crate::pet_moves::known_adult(63008).unwrap());
+        let rules = original_pet_artifact_catalog()
+            .iter()
+            .filter_map(|value| rule(value.template))
+            .collect::<Vec<_>>();
+        assert_eq!(rules.len(), 56);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut boundary_cases = 0;
+        let mut eligible = 0;
+        let mut rejected = 0;
+        for meta in &rules {
+            let id = meta.template;
+            for owner in boundaries(meta.raw_owner_level, 100) {
+                for pet_level in boundaries(meta.raw_pet_level, 50) {
+                    for slot in [1027u16, 1028, 1029] {
+                        let allowed = u32::from(owner) >= meta.raw_owner_level
+                            && u32::from(pet_level) >= meta.raw_pet_level;
+                        let result = observe(owner, pet_level, &[(slot, id, 102)]);
+                        if allowed {
+                            assert_eq!(
+                                result,
+                                Some(ExistingOrdinaryPetArtifactFame {
+                                    worn_count: 1,
+                                    fame: meta.raw_fame,
+                                    experience_rate: 0
+                                })
+                            );
+                            eligible += 1;
+                        } else {
+                            assert_eq!(result, None);
+                            rejected += 1;
+                        }
+                        for value in [
+                            0,
+                            id,
+                            u32::from(owner),
+                            u32::from(pet_level),
+                            u32::from(slot),
+                        ] {
+                            mix(&mut digest, value);
+                        }
+                        mix_result(&mut digest, result);
+                        boundary_cases += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(boundary_cases, 1_557);
+        assert_eq!(eligible, 879);
+        assert_eq!(rejected, 678);
+        let reachable = rules
+            .iter()
+            .filter(|meta| meta.raw_owner_level <= 100 && meta.raw_pet_level <= 50)
+            .collect::<Vec<_>>();
+        assert_eq!(reachable.len(), 53);
+        assert_eq!(
+            rules.iter().filter(|meta| meta.raw_pet_level > 50).count(),
+            3
+        );
+        let group = |color| {
+            std::iter::once(0)
+                .chain(
+                    reachable
+                        .iter()
+                        .filter(|meta| meta.raw_color == color)
+                        .map(|meta| meta.template),
+                )
+                .collect::<Vec<_>>()
+        };
+        let red = group(PetArtifactRawColor::Red);
+        let blue = group(PetArtifactRawColor::Blue);
+        let green = group(PetArtifactRawColor::Green);
+        assert_eq!(
+            [red.len() - 1, blue.len() - 1, green.len() - 1],
+            [25, 21, 7]
+        );
+        let mut combinations = 0;
+        for &r in &red {
+            for &b in &blue {
+                for &g in &green {
+                    let mut worn = Vec::new();
+                    let mut fame = 0;
+                    for (index, id) in [r, b, g].into_iter().enumerate() {
+                        if id != 0 {
+                            worn.push((1027 + index as u16, id, 102 + index as u32));
+                            fame += rule(id).unwrap().raw_fame;
+                        }
+                    }
+                    let result = observe(100, 50, &worn);
+                    assert_eq!(
+                        result,
+                        Some(ExistingOrdinaryPetArtifactFame {
+                            worn_count: worn.len(),
+                            fame,
+                            experience_rate: 0
+                        })
+                    );
+                    for value in [1, r, b, g] {
+                        mix(&mut digest, value);
+                    }
+                    mix_result(&mut digest, result);
+                    combinations += 1;
+                }
+            }
+        }
+        assert_eq!(combinations, 4_576);
+        assert_eq!(format!("{digest:016x}"), "637c05ae3cece76c");
+    }
+
+    #[test]
     fn existing_ordinary_artifact_fame_observation_uses_original_rules() {
         for (items, expected) in [
             (&[][..], 0),

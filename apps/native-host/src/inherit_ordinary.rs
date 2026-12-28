@@ -485,3 +485,77 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod source_pair_tests {
+    use super::*;
+
+    #[test]
+    fn original_complete_ordered_inheritance_family_pairs() {
+        // Pure known template classification. This is not current held gear,
+        // an inheritance authorization, a transaction or any payment.
+        fn mix(digest: &mut u64, value: u32) {
+            for byte in value.to_le_bytes() {
+                *digest = (*digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+            }
+        }
+        let known = groups().unwrap();
+        assert_eq!(known.len(), 2_290);
+        let mut allowed = 0;
+        let mut positive = 0;
+        let mut negative = 0;
+        for &(item, family, ordinary) in known {
+            assert_eq!(group(item).unwrap(), Some((item, family, ordinary)));
+            if ordinary {
+                allowed += 1;
+            }
+            if family < 0 {
+                negative += 1;
+            } else {
+                positive += 1;
+            }
+        }
+        assert_eq!(allowed, 1_562);
+        assert_eq!(positive, 1_503);
+        assert_eq!(negative, 787);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut cases = 0;
+        let mut same = 0;
+        let mut ordinary_same = 0;
+        let mut negative_donors = 0;
+        let mut same_template = 0;
+        for &(material, material_family, ordinary_material) in known {
+            for &(receiver, receiver_family, ordinary_receiver) in known {
+                // Same signed-family comparison used in the existing plan.
+                // Distinct instance, original craft state, lock, ownership
+                // and fee are subsequent business conditions, not this read.
+                let actual =
+                    material_family.unsigned_abs() == receiver_family as u8 && receiver_family > 0;
+                let ordinary = actual && ordinary_material && ordinary_receiver;
+                if actual {
+                    same += 1;
+                    if material_family < 0 {
+                        negative_donors += 1;
+                    }
+                    if material == receiver {
+                        same_template += 1;
+                    }
+                }
+                if ordinary {
+                    ordinary_same += 1;
+                }
+                for value in [material, receiver, u32::from(actual), u32::from(ordinary)] {
+                    mix(&mut digest, value);
+                }
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 5_244_100);
+        assert_eq!(same, 428_692);
+        assert_eq!(ordinary_same, 267_272);
+        assert_eq!(negative_donors, 172_607);
+        assert_eq!(same_template, 1_503);
+        assert_eq!(format!("{digest:016x}"), "bf73433b19ae4e45");
+        assert_eq!(group(0).unwrap(), None);
+    }
+}
