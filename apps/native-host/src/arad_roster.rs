@@ -125,6 +125,31 @@ pub fn preset_edit(
     Ok(Some(next))
 }
 
+// Reuse the source GetWornAvatars typed reader. It returns the whole
+// empty list on a bad numeric field, before testing effective expiry.
+fn worn_avatar_slots(state: &Value, now: i64) -> BTreeSet<i32> {
+    let mut slots = BTreeSet::new();
+    for avatar in crate::avatar_inventory::read_worn(state) {
+        // Original AvatarExpiry is compiled unchecked. A positive timed
+        // addition overflowing Int64 wraps to an already-expired value
+        // at the ordinary nonnegative service time. Do not credit that row
+        // or discard the other valid avatars.
+        let expired = avatar.period != 3
+            && avatar
+                .started
+                .checked_add(if avatar.period == 1 {
+                    7 * 86400
+                } else {
+                    30 * 86400
+                })
+                .is_none_or(|end| end <= now);
+        if !expired {
+            slots.insert(avatar.slot);
+        }
+    }
+    slots
+}
+
 fn character_power(
     row: &CharacterRecord,
     catalog: &AradCatalog,
@@ -163,30 +188,10 @@ fn character_power(
             }
         }
     }
-    let mut avatar_slots = BTreeSet::new();
-    if let Some(rows) = state.get("worn_avatars").and_then(Value::as_array) {
-        for raw in rows {
-            let Some(cells) = raw.as_array().filter(|r| r.len() >= 5) else {
-                continue;
-            };
-            let slot = cells[0].as_i64().unwrap_or(-1);
-            let item = cells[1].as_i64().unwrap_or(0);
-            let period = cells[2].as_i64().unwrap_or(0);
-            let purchased = cells[3].as_i64().unwrap_or(0);
-            if slot < 0 || item <= 0 || !(1..=3).contains(&period) {
-                continue;
-            }
-            let expired = period != 3
-                && purchased
-                    .checked_add(if period == 1 { 7 * 86400 } else { 30 * 86400 })
-                    .ok_or_else(invalid)?
-                    <= now;
-            if !expired && avatar_slots.insert(slot) {
-                power = power
-                    .checked_add(catalog.arad_roster.avatar_power)
-                    .ok_or_else(invalid)?;
-            }
-        }
+    for _ in worn_avatar_slots(&state, now) {
+        power = power
+            .checked_add(catalog.arad_roster.avatar_power)
+            .ok_or_else(invalid)?;
     }
     if state
         .get("jade_inventory")
@@ -352,5 +357,95 @@ mod preset_edit_tests {
             .unwrap();
         assert_eq!(current.current.unwrap().seats[0].character, 22);
         assert_eq!(saved.roster.presets.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod worn_avatar_power_tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn source_typed_avatar_read_preserves_only_effective_worn_power() {
+        let now = 1_800_000_000;
+        let catalog = AradCatalog::pinned().unwrap();
+        // A pure read-only projection fixture. The gear identifier is from
+        // the pinned power table; the avatar rows exercise only source
+        // typed serialization and time calculations, never qualification.
+        let gear = catalog
+            .arad_roster
+            .gear_power
+            .chunks_exact(3)
+            .find(|range| range[0] > 0 && range[2] > 0)
+            .unwrap()[0];
+        let mut state = json!({"equipment": [[12, gear]]});
+        let mut character = CharacterRecord {
+            id: 1,
+            account_id: "avatar-power-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level: 1,
+            job: 0,
+            state_json: state.to_string(),
+            other: BTreeMap::new(),
+        };
+        let base = character_power(&character, catalog, now).unwrap();
+        assert!(base > 0);
+        let valid = json!([
+            [0, 1, 3, null, null],
+            [0, 2, 3, 0, 0],
+            [1, 3, 1, now - 7 * 86400 + 1, 0],
+            [2, 4, 1, now - 7 * 86400, 0],
+            [3, 5, 2, now - 30 * 86400, 0],
+            [4, 6, 2, now - 30 * 86400 + 1, 0],
+            [null, 7, 3, 0, 0],
+            [5, 8, null, 0, 0]
+        ]);
+        state["worn_avatars"] = valid.clone();
+        character.state_json = state.to_string();
+        let before = character.state_json.clone();
+        assert_eq!(worn_avatar_slots(&state, now), BTreeSet::from([0, 1, 4]));
+        assert_eq!(
+            character_power(&character, catalog, now).unwrap(),
+            base + 3 * catalog.arad_roster.avatar_power
+        );
+        assert_eq!(character.state_json, before);
+
+        // Source SDK explicitly disables checked overflow. The timed
+        // row's wrapped deadline is past, but the valid rows remain.
+        let mut overflow = valid.clone();
+        overflow
+            .as_array_mut()
+            .unwrap()
+            .push(json!([6, 1, 1, i64::MAX, 0]));
+        state["worn_avatars"] = overflow;
+        character.state_json = state.to_string();
+        let before = character.state_json.clone();
+        assert_eq!(worn_avatar_slots(&state, now), BTreeSet::from([0, 1, 4]));
+        assert_eq!(
+            character_power(&character, catalog, now).unwrap(),
+            base + 3 * catalog.arad_roster.avatar_power
+        );
+        assert_eq!(character.state_json, before);
+
+        for bad in [
+            json!([2147483648i64, 1, 3, 0, 0]),
+            json!([6, u64::MAX, 3, 0, 0]),
+            json!([6, 1, 1.5, 0, 0]),
+            json!([6, 1, 3, u64::MAX, 0]),
+            json!([6, 1, 3, 0, 2147483648i64]),
+            json!([-1, 0, 0, 0, 1.5]),
+        ] {
+            let mut malformed = valid.clone();
+            malformed.as_array_mut().unwrap().push(bad);
+            state["worn_avatars"] = malformed;
+            character.state_json = state.to_string();
+            let before = character.state_json.clone();
+            assert!(worn_avatar_slots(&state, now).is_empty());
+            assert_eq!(character_power(&character, catalog, now).unwrap(), base);
+            assert_eq!(character.state_json, before);
+        }
     }
 }
