@@ -120,26 +120,71 @@ mod elevator_room_observation_tests {
         // actual role, verified event, or combat action.
         let empty = ElevatorRoomObservation::default();
         for facts in [
-            ElevatorRoomObservation { current_owner: Some(false), ..empty },
-            ElevatorRoomObservation { ordinary_run: Some(false), ..empty },
-            ElevatorRoomObservation { chain_quest: Some(1), ..empty },
-            ElevatorRoomObservation { dungeon: Some(1), ..empty },
-            ElevatorRoomObservation { map: Some(1), ..empty },
             ElevatorRoomObservation {
-                route: Some(ObservedElevatorRoute { quest: 3352, dungeon: 53, maze: 1 }),
+                current_owner: Some(false),
                 ..empty
             },
             ElevatorRoomObservation {
-                current_room: Some(ObservedElevatorRoom { map: 76384, x: 1, y: 2, story_layer: false }),
+                ordinary_run: Some(false),
                 ..empty
             },
-            ElevatorRoomObservation { dungeon_phase: Some(false), ..empty },
-            ElevatorRoomObservation { room_loaded: Some(false), ..empty },
-            ElevatorRoomObservation { current_entry_present: Some(false), ..empty },
-            ElevatorRoomObservation { quest_currently_accepted: Some(false), ..empty },
-            ElevatorRoomObservation { player_dead: Some(true), ..empty },
-            ElevatorRoomObservation { settlement_started: Some(true), ..empty },
-            ElevatorRoomObservation { settlement_published: Some(true), ..empty },
+            ElevatorRoomObservation {
+                chain_quest: Some(1),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                dungeon: Some(1),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                map: Some(1),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                route: Some(ObservedElevatorRoute {
+                    quest: 3352,
+                    dungeon: 53,
+                    maze: 1,
+                }),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                current_room: Some(ObservedElevatorRoom {
+                    map: 76384,
+                    x: 1,
+                    y: 2,
+                    story_layer: false,
+                }),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                dungeon_phase: Some(false),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                room_loaded: Some(false),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                current_entry_present: Some(false),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                quest_currently_accepted: Some(false),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                player_dead: Some(true),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                settlement_started: Some(true),
+                ..empty
+            },
+            ElevatorRoomObservation {
+                settlement_published: Some(true),
+                ..empty
+            },
         ] {
             assert_eq!(observe_elevator_room(&facts), ElevatorRoomStatus::Mismatch);
         }
