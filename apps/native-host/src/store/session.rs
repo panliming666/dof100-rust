@@ -400,7 +400,17 @@ impl NativeMysqlStore {
                     guild: stage.guild,
                 },
             )?;
-            let mut packets = stage.expert_packet.clone().into_iter().collect::<Vec<_>>();
+            let mut packets = stage
+                .expert_packet
+                .as_ref()
+                .map(|packet| EntryPacket {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                    body: packet.body.clone(),
+                    compressed: packet.compressed,
+                })
+                .into_iter()
+                .collect::<Vec<_>>();
             packets.extend(post.packets);
             adventure = post.cache;
             Ok((post.globals, row.clone(), packets))
