@@ -82,18 +82,29 @@ internal static class Controlled3147Story
             [typeof(CharRow), typeof(string), typeof(int)], null)!;
         phase("controlled-prior-save");
         var seeded = (CharRow?)commit.Invoke(store, [currentBorn, state.ToJsonString(), InitialLevel]);
-        phase("controlled-prior-readback");
+        phase("controlled-prior-readback-result");
+        Require(seeded != null);
         var stored = capture();
-        Require(seeded != null
-            && JsonSerializer.Serialize(role(stored)) == JsonSerializer.Serialize(seeded)
-            && stored.Revision == physical.Revision + 1
-            && stored.Accounts.SequenceEqual(physical.Accounts) && stored.Globals == physical.Globals
-            && stored.Documents.SequenceEqual(physical.Documents)
-            && seeded.Level == InitialLevel && CharStore.GetExp(seeded) == CharStore.TotalExpForLevel(InitialLevel)
-            && CharStore.GetFatigue(seeded) == CharStore.GetFatigue(born)
-            && CharStore.GetGold(seeded) == CharStore.GetGold(born)
-            && CharStore.GetCera(seeded) == CharStore.GetCera(born)
-            && SameBag(Bag(born), seeded));
+        phase("controlled-prior-readback-row-projection");
+        Require(JsonSerializer.Serialize(role(stored)) == JsonSerializer.Serialize(seeded));
+        phase("controlled-prior-readback-revision");
+        Require(stored.Revision == physical.Revision + 1);
+        phase("controlled-prior-readback-account");
+        Require(stored.Accounts.SequenceEqual(physical.Accounts));
+        phase("controlled-prior-readback-globals");
+        Require(stored.Globals == physical.Globals);
+        phase("controlled-prior-readback-documents");
+        Require(stored.Documents.SequenceEqual(physical.Documents));
+        phase("controlled-prior-readback-level-exp");
+        Require(seeded!.Level == InitialLevel && CharStore.GetExp(seeded) == CharStore.TotalExpForLevel(InitialLevel));
+        phase("controlled-prior-readback-fatigue");
+        Require(CharStore.GetFatigue(seeded) == CharStore.GetFatigue(born));
+        phase("controlled-prior-readback-gold");
+        Require(CharStore.GetGold(seeded) == CharStore.GetGold(born));
+        phase("controlled-prior-readback-cera");
+        Require(CharStore.GetCera(seeded) == CharStore.GetCera(born));
+        phase("controlled-prior-readback-inventory");
+        Require(SameBag(Bag(born), seeded));
         phase("controlled-prior-observe");
         _ = new Controlled3147Observation(seeded!);
     }
