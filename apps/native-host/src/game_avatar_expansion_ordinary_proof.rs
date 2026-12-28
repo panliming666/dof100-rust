@@ -260,7 +260,8 @@ fn actual_csharp_avatar_expansion_ordinary_tcp() {
         eprintln!("avatar expansion stage: {name}");
         let op = step["Opcode"].as_u64().unwrap() as u16;
         let saved = step["Saved"].as_bool();
-        if saved.is_some() {
+        let movement = step["Movement"].as_bool().unwrap();
+        if saved.is_some() || movement {
             compare(&mut sql, &step["Before"], name);
         }
         let fault = step["SqlFault"].as_bool().unwrap();
@@ -279,7 +280,7 @@ fn actual_csharp_avatar_expansion_ordinary_tcp() {
             .iter()
             .map(decode)
             .collect::<Vec<_>>();
-        if saved.is_some() {
+        if saved.is_some() || movement {
             assert_eq!(
                 frames.len(),
                 expected.len(),
@@ -291,6 +292,12 @@ fn actual_csharp_avatar_expansion_ordinary_tcp() {
                     &actual[13..],
                     &source[13..],
                     "{name}: source exact message body"
+                );
+            }
+            if movement && op == 35 {
+                assert!(
+                    frames.iter().any(|v| v[..3] == [0, 23, 0]),
+                    "actual ordinary town exit"
                 );
             }
             if saved == Some(true) {

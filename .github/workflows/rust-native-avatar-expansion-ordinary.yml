@@ -136,6 +136,7 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game_avatar_expansion_ordinary_proof::actual_csharp_avatar_expansion_ordinary_tcp -- --ignored --exact --nocapture --test-threads=1 > "$rust_log" 2>&1 || rust_status=$?
           grep -E '^(NATIVE_AVATAR_EXPANSION_ORDINARY_TCP_PASS redeems=15 commits=17 slots=120|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s)$' "$rust_log" | tee -a "$diagnostic" > artifacts/avatar-expansion-ordinary/rust.log || true
+          grep -Ex 'avatar expansion stage: (select-main|town-ready|main-room-ready|main-exit-room|wrong-next-stage|wrong-source-template|atomic-rollback|stage-1|repeat-original-held-copy|actual-new-slot-use|locked-stage-2|stage-2-zero-code|stage-3-compact|consumed-coupon-repeat|stage-([4-9]|1[0-5])|actual-final-expanded-slot|roster|select-sibling|sibling-room-ready|sibling-exit-room|other-character-no-coupon|reselect-main)' "$rust_log" | tail -n 1 >> "$diagnostic" || true
           grep -oE 'src/game_avatar_expansion_ordinary_proof\.rs:[0-9]+:[0-9]+' "$rust_log" | head -n 1 >> "$diagnostic" || true
           test "$rust_status" = 0
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/avatar-expansion-ordinary/rust.log

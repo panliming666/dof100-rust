@@ -38,14 +38,14 @@ if(args[0]=="--rules-only"){
     }
     var stack=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(long)],null)
         ??throw new InvalidDataException("Pinned pure stack classification missing");
-    foreach(var (item,minimum,group) in new (long,int,int)[]{(8474,1,0),(1107,6,0),(1113,6,1)}){
+    foreach(var (item,minimum,group) in new (long,int,int)[]{(8474,1,0),(1107,6,0),(1113,6,1),(8,1,2)}){
         if(!RegularPotions.Items.TryGetValue(item,out var rule)||rule.Level!=minimum||rule.Delay!=10000||rule.Key!=group||rule.Keep||rule.Title!=0||rule.Second!=0||
            CharStore.CategoryRange(item).Start!=65||CharStore.SeparateCopies(item)||(long)stack.Invoke(null,[item])! != int.MaxValue)
             throw new InvalidDataException("Pinned ordinary recovery rule changed");
     }
     if(regular.Length!=83||separate.Length!=93||allHash!=0x044067757bf506f1UL||separateHash!=0x2e529229cc88b165UL)
         throw new InvalidDataException("Pinned aggregate rule metadata changed");
-    Console.WriteLine($"CSHARP_REGULAR_POTION_RULES_PASS ordinary=3 regular={regular.Length} separate={separate.Length} aggregate={allHash:x16}/{separateHash:x16}");
+    Console.WriteLine($"CSHARP_REGULAR_POTION_RULES_PASS ordinary=4 regular={regular.Length} separate={separate.Length} aggregate={allHash:x16}/{separateHash:x16}");
     return;
 }
 
@@ -81,10 +81,10 @@ foreach(var (role,id,level,mode) in new[]{(owner,account,80,0),(sibling,account,
     state["completed_quests"]=new JsonArray();
     state["grow_type"]=1;
     if(mode==0){
-        state["inventory"]=new JsonArray(new JsonArray(65,8474,2),new JsonArray(66,1107,1),new JsonArray(67,8474,1),new JsonArray(68,1113,2));
-        state["inventory_locks"]=new JsonObject{["67"]=true};
+        state["inventory"]=new JsonArray(new JsonArray(65,8474,2),new JsonArray(66,1107,1),new JsonArray(67,8474,1),new JsonArray(68,1113,2),new JsonArray(69,8,3),new JsonArray(70,8,1),new JsonArray(71,8474,1));
+        state["inventory_locks"]=new JsonObject{["67"]=true,["70"]=true};
     }else{
-        state["inventory"]=new JsonArray(new JsonArray(65,1107,2));
+        state["inventory"]=mode==2?new JsonArray(new JsonArray(65,1107,2),new JsonArray(66,8,1)):new JsonArray(new JsonArray(65,1107,2));
     }
     if(commit.Invoke(store,[store.FindCharacter(current.Id)!,state.ToJsonString()])==null)
         throw new InvalidDataException("Source persisted ordinary original consumables");
@@ -209,11 +209,27 @@ try{
     await Open("reconnect",3,account,password);
     await Step("reconnect","reconnect-select",4,[0,0],setup:true);
     await Step("reconnect","reconnect-final-mp-copy",44,Use(68,1113),true,owner.Id);
+    await Step("reconnect","group2-wrong-slot-reject",44,Use(70,1113),false);
+    await Step("reconnect","group2-locked-reject",44,Use(70,8),false);
+    await Step("reconnect","group2-sql-fault-reject",44,Use(69,8),false,sqlFault:true);
+    await Step("reconnect","group2-independent-from-mp",44,Use(69,8),true,owner.Id);
+    await Step("reconnect","hp-independent-from-group2",44,Use(71,8474),true,owner.Id);
+    await Step("reconnect","group2-repeat-cooldown-reject",44,Use(69,8,true),false);
+    await Step("peer","group2-other-owner-own",44,Use(66,8),true,peer.Id);
+    await Step("reconnect","group2-real-cooldown-expiry",44,Use(69,8),true,owner.Id,wait:true);
+    clients["reconnect"].Dispose();clients.Remove("reconnect");
+    for(int i=0;i<60&&game.IsOnline(owner.Id);i++)await Task.Delay(50);
+    if(game.IsOnline(owner.Id))throw new InvalidDataException("Source group2 owner did not disconnect");
+    foreach(var c in clients.Values)if(UseFrames(await c.Probe(),true).Length!=0)throw new InvalidDataException("Source group2 private replay on disconnect");
+    cases.Add(new{Name="group2-disconnect",Label="reconnect",Opcode=0,Body=Array.Empty<byte>(),Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),Setup=true,Own=Array.Empty<byte[]>(),Peers=new Dictionary<string,byte[][]>()});
+    await Open("owner-again",0,account,password);
+    await Step("owner-again","group2-reconnect-select",4,[0,0],setup:true);
+    await Step("owner-again","group2-reconnect-final-copy",44,Use(69,8,true),true,owner.Id);
 }finally{
     foreach(var c in clients.Values)c.Dispose();
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
 }
-if(cases.Count!=20)throw new InvalidDataException("Incomplete isolated recovery source cases");
+if(cases.Count!=31)throw new InvalidDataException("Incomplete isolated recovery source cases");
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_ORDINARY_RECOVERY_PASS cases={cases.Count}");
 record PhysicalDocument(string Key,long Revision,string Raw);

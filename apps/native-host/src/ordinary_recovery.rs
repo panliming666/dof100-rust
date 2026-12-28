@@ -18,6 +18,7 @@ fn rule(item: u32) -> Option<(u8, i64)> {
         8474 => Some((1, 0)),
         1107 => Some((6, 0)),
         1113 => Some((6, 1)),
+        8 => Some((1, 2)),
         _ => None,
     }
 }
@@ -241,6 +242,7 @@ mod tests {
         assert_eq!(rule(8474), Some((1, 0)));
         assert_eq!(rule(1107), Some((6, 0)));
         assert_eq!(rule(1113), Some((6, 1)));
+        assert_eq!(rule(8), Some((1, 2)));
         assert!(rule(0).is_none());
         let r = Request {
             slot: 65,
@@ -299,7 +301,7 @@ mod tests {
             ] {
                 all_hash = fold(all_hash, field);
             }
-            let expected = matches!(row.item, 8474 | 1107 | 1113);
+            let expected = matches!(row.item, 8474 | 1107 | 1113 | 8);
             assert_eq!(rule(row.item).is_some(), expected);
             if let Some((min, group)) = rule(row.item) {
                 assert_eq!(u32::from(min), row.minimum_level);
@@ -314,7 +316,7 @@ mod tests {
             separate_hash = fold(separate_hash, item);
             assert!(rule(item).is_none());
         }
-        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 3));
+        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 4));
         assert_eq!(
             (all_hash, separate_hash),
             (0x044067757bf506f1, 0x2e529229cc88b165)
@@ -323,6 +325,37 @@ mod tests {
             "NATIVE_REGULAR_POTION_RULES_PASS ordinary={admitted} regular={} separate={} aggregate={all_hash:016x}/{separate_hash:016x}",
             regular.len(),
             separate.len()
+        );
+    }
+    #[test]
+    fn ordinary_recovery_third_group_preserves_ordinary_stack() {
+        let request = Request {
+            slot: 69,
+            instance: 1,
+            item: 8,
+        };
+        let state = json!({"inventory":[[69,8,2],[65,8474,1],[66,1107,1],[68,1113,1]]});
+        let (next, left) = plan(&row(1, state.clone()), request, 1800000000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(left, 1);
+        assert_eq!(
+            next.state().unwrap()["inventory"],
+            json!([[65, 8474, 1], [66, 1107, 1], [68, 1113, 1], [69, 8, 1]])
+        );
+        let mut locked = state.clone();
+        locked["inventory_locks"] = json!({"69":true});
+        assert!(
+            plan(&row(1, locked), request, 1800000000)
+                .unwrap()
+                .is_none()
+        );
+        let mut unknown = state;
+        unknown["inventory"][0] = json!([69, 8, 2, 1]);
+        assert!(
+            plan(&row(1, unknown), request, 1800000000)
+                .unwrap()
+                .is_none()
         );
     }
     #[test]

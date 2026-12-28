@@ -134,11 +134,20 @@ fn unmapped(state: &Value, cargo: bool) -> bool {
     })
 }
 pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack) -> bool {
-    ordinary_recovery(stack.1)
+    // Item 8 is admitted only to the existing-consumable route, not to
+    // the independent movement, warehouse, or mailbox template catalogs.
+    let allowed = if stack.1 == 8 {
+        ((3..=8).contains(&stack.0)
+            || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&stack.0))
+            && !crate::tutorial_flags::locked(state, stack.0)
+    } else {
+        allowed_bag(state, stack.1, stack.0)
+    };
+    (ordinary_recovery(stack.1) || stack.1 == 8)
         && crate::period_inventory::classify(stack.1) == 0
         && stack.2 > 0
         && stack.2 <= stack_cap(stack.1)
-        && allowed_bag(state, stack.1, stack.0)
+        && allowed
         && exact_triple(state, false, stack)
         && !unmapped(state, false)
         && !slot_evidence(state, stack.0)

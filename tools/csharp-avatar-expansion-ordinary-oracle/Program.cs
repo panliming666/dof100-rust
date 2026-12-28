@@ -115,7 +115,7 @@ byte[] Move(byte from,ushort first,uint item,byte to,ushort second,uint other,ui
     var body=new byte[28];body[0]=from;BitConverter.GetBytes(first).CopyTo(body,1);BitConverter.GetBytes(item).CopyTo(body,3);BitConverter.GetBytes(count).CopyTo(body,7);
     body[11]=to;BitConverter.GetBytes(second).CopyTo(body,12);BitConverter.GetBytes(other).CopyTo(body,14);return body;
 }
-async Task Step(string name,ushort op,byte[] body,bool? saved=null,bool sqlFault=false){
+async Task Step(string name,ushort op,byte[] body,bool? saved=null,bool sqlFault=false,bool movement=false){
     sourcePhase=name+"-before";
     var before=Snapshot();var physical=Physical();long rev=Revision();
     var prior=actor.Selected==null?null:store.FindCharacter(actor.Selected.Id);
@@ -144,9 +144,20 @@ async Task Step(string name,ushort op,byte[] body,bool? saved=null,bool sqlFault
     }else if(saved==false&&Physical()!=physical)throw new InvalidOperationException("Source rejection mutated "+name);
     if(saved.HasValue&&!frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==op&&f[16]==(saved.Value?1:0)))throw new InvalidOperationException("Actual source result ACK "+name);
     sourcePhase=name+"-snapshot";
-    steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=Snapshot(),Saved=saved,SqlFault=sqlFault});
+    steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=Snapshot(),Saved=saved,SqlFault=sqlFault,Movement=movement});
+}
+// Reuse the previously verified ordinary pet-feed source route out of
+// the login room. These are ordinary real moves, never a synthetic phase.
+async Task PublicTown(string role)
+{
+    await Step(role+"-room-ready",36,[38,0,0,0,1,194,1,234,0,5],movement:true);
+    await Step(role+"-exit-room",35,[194,1,74,1,2,0,0],movement:true);
+    sourcePhase=role+"-public-town-verify";
+    if(actor.Phase!="Town"||actor.Town!=38||actor.Area!=0||actor.InLoginRoom)
+        throw new InvalidOperationException("Original ordinary public town movement did not arrive");
 }
 await Step("select-main",4,[0,0]);await Step("town-ready",1715,[]);
+await PublicTown("main");
 await Step("wrong-next-stage",44,Use(81,2683902),false);
 await Step("wrong-source-template",44,Use(65,2683903),false);
 await Step("atomic-rollback",44,Use(65,2683901),false,sqlFault:true);
@@ -162,6 +173,7 @@ for(int stage=4;stage<=15;stage++)await Step("stage-"+stage,44,Use((ushort)(64+s
 await Step("actual-final-expanded-slot",19,Move(1,1,39032,1,239,0),true);
 if(CharStore.AvatarExtraSlots(actor.Selected!)!=120||!CharStore.GetAvatarInventory(actor.Selected!).Any(v=>v.Slot==239&&v.ItemId==39032))throw new InvalidOperationException("Source expanded final slot not usable");
 await Step("roster",7,[]);await Step("select-sibling",4,[1,0]);await Step("town-ready",1715,[]);
+await PublicTown("sibling");
 await Step("other-character-no-coupon",44,Use(65,2683901),false);
 if(CharStore.AvatarExtraSlots(actor.Selected!)!=0)throw new InvalidOperationException("Source role capacity leaked");
 await Step("roster",7,[]);await Step("reselect-main",4,[0,0]);await Step("town-ready",1715,[]);
