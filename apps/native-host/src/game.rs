@@ -8429,6 +8429,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                17 if crate::guild::application::account_join_chat(&packet.body)
+                    .map_err(db)?
+                    .is_some() =>
+                {
+                    let name = crate::guild::application::account_join_chat(&packet.body)
+                        .map_err(db)?
+                        .expect("checked same-account guild join command");
+                    guild_application_delivery::account_join_chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &name,
+                        now,
+                    )?;
+                }
                 17 if crate::guild::application::readonly_chat(&packet.body)
                     .map_err(db)?
                     .is_some() =>

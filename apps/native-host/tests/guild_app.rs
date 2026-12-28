@@ -34,6 +34,7 @@ fn op(frame: &[u8]) -> u16 {
 struct Client {
     stream: TcpStream,
     outbound: u16,
+    account: String,
 }
 impl Client {
     fn frame(&mut self) -> Vec<u8> {
@@ -115,6 +116,7 @@ fn open(
     let mut c = Client {
         stream,
         outbound: 0,
+        account: account.to_owned(),
     };
     assert_eq!(&c.frame()[..3], &[1, 1, 0]);
     c.send(585, &[vec![0; 8], mac.as_bytes().to_vec()].concat());
@@ -188,9 +190,8 @@ fn feedback(frames: &[Vec<u8>], case: &Value) {
 }
 fn physical(store: &NativeMysqlStore, before: i64, case: &Value) {
     let expected: Value = serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        store.world_globals().unwrap()["Guilds"],
-        expected["Guilds"],
+    assert!(
+        store.world_globals().unwrap()["Guilds"] == expected["Guilds"],
         "{}",
         case["Label"]
     );
@@ -265,6 +266,106 @@ fn enter_ordinary(client: &mut Client) {
     let entered = client.exchange(16, &[3, 0, 0, 0, 0]);
     assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
     assert_eq!(body(&client.exchange(37, &[]), 1, 37).unwrap(), [1]);
+}
+fn join_chat(mode: u8, name: &str) -> Vec<u8> {
+    let mut body = vec![mode, 0, 0, 0, 0, 0, 0];
+    body.extend(encoded(&format!("公会加入 {name}")));
+    body
+}
+fn direct_case(
+    client: &mut Client,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    case: &Value,
+    mode: u8,
+) {
+    let before = store.world_revision().unwrap();
+    let mut globals = store.world_globals().unwrap();
+    let (snapshot, roster) = store
+        .account_snapshot_with_all_characters(&client.account)
+        .unwrap();
+    let accounts: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id")
+        .unwrap();
+    let characters: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+        .unwrap();
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("CREATE TRIGGER guild_alt_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild account join fault'").unwrap();
+    }
+    let frames = client.exchange(17, &join_chat(mode, case["Name"].as_str().unwrap()));
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("DROP TRIGGER guild_alt_fault").unwrap();
+    }
+    assert!(body(&frames, 1, 17).is_none());
+    assert!(
+        !frames
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 12 | 13 | 14 | 1714))
+    );
+    feedback(&frames, case);
+    physical(store, before, case);
+    let (after, roles) = store
+        .account_snapshot_with_all_characters(&client.account)
+        .unwrap();
+    assert!(
+        serde_json::to_vec(&snapshot.account).unwrap()
+            == serde_json::to_vec(&after.account).unwrap()
+            && roster == roles
+    );
+    let after_accounts: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id")
+        .unwrap();
+    let after_characters: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+        .unwrap();
+    assert!(accounts == after_accounts && characters == after_characters);
+    let mut current = store.world_globals().unwrap();
+    if case["Success"].as_bool().unwrap() {
+        assert_eq!(body(&frames, 0, 58).unwrap(), decode(&case["Entered"]));
+        assert_eq!(body(&frames, 0, 70).unwrap(), decode(&case["Info"]));
+        assert_eq!(
+            body(&frames, 0, 127).unwrap(),
+            &[case["Grade"].as_u64().unwrap() as u8]
+        );
+        globals["Guilds"] = Value::Null;
+        current["Guilds"] = Value::Null;
+    } else {
+        assert!(body(&frames, 0, 58).is_none() && body(&frames, 0, 70).is_none());
+        assert!(body(&frames, 0, 127).is_none());
+    }
+    assert!(current == globals, "non-membership data changed");
+}
+fn blocked_direct(client: &mut Client, store: &NativeMysqlStore) {
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let (snapshot, roles) = store
+        .account_snapshot_with_all_characters(&client.account)
+        .unwrap();
+    let frames = client.exchange(17, &join_chat(2, "青云Guild1"));
+    assert!(
+        !frames
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 12 | 58 | 70 | 127 | 488))
+    );
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
+    let (after_snapshot, after) = store
+        .account_snapshot_with_all_characters(&client.account)
+        .unwrap();
+    assert!(
+        roles == after
+            && serde_json::to_vec(&snapshot.account).unwrap()
+                == serde_json::to_vec(&after_snapshot.account).unwrap()
+    );
+}
+fn no_direct_notice(client: &mut Client) {
+    let frames = client.probe();
+    assert!(
+        !frames
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 12 | 58 | 70 | 127 | 488))
+    );
 }
 #[test]
 #[ignore = "pinned C# guild applications and isolated native TCP/MySQL; GitHub Actions only"]
@@ -445,7 +546,70 @@ fn source_applications_decisions_live_and_offline_ownership() {
     );
     assert_eq!(store.world_revision().unwrap(), before);
     assert!(store.world_globals().unwrap() == globals);
+    let direct = source["DirectCases"].as_array().unwrap();
+    assert_eq!(direct.len(), 10);
+    // Current unrelated role retains its legitimate application but cannot
+    // use the restricted own-account direct membership alias.
+    direct_case(&mut guest, &store, &mut sql, &direct[0], 2);
+    let _ = owner.exchange(7, &[]);
+    blocked_direct(&mut owner, &store);
+    let _ = owner.select_town(0);
+    direct_case(&mut owner, &store, &mut sql, &direct[1], 2);
+
+    let _ = owner.exchange(7, &[]);
+    let _ = owner.select_town(1);
+    enter_ordinary(&mut owner);
+    blocked_direct(&mut owner, &store);
+    let _ = owner.exchange(7, &[]);
+    let _ = owner.select_town(1);
+    for client in [&mut owner, &mut peer, &mut third, &mut other, &mut guest] {
+        let _ = client.probe();
+    }
+    for case in &direct[2..5] {
+        direct_case(&mut owner, &store, &mut sql, case, 3);
+        for client in [&mut peer, &mut third, &mut other, &mut guest] {
+            no_direct_notice(client);
+        }
+    }
+    let _ = owner.exchange(7, &[]);
+    let _ = owner.select_town(2);
+    direct_case(&mut owner, &store, &mut sql, &direct[5], 2);
+    let (mut full, _) = open(&auth, address, "guild_full", "aabbccddee31", now);
+    let _ = full.exchange(7, &[]);
+    let _ = full.select_town(1);
+    direct_case(&mut full, &store, &mut sql, &direct[6], 2);
+    let _ = full.exchange(7, &[]);
+    drop(full);
+
+    let _ = owner.exchange(7, &[]);
+    let _ = owner.select_town(1);
+    for client in [&mut owner, &mut peer, &mut third, &mut other, &mut guest] {
+        let _ = client.probe();
+    }
+    direct_case(&mut owner, &store, &mut sql, &direct[7], 3);
+    for client in [&mut peer, &mut third, &mut other, &mut guest] {
+        no_direct_notice(client);
+    }
+    direct_case(&mut owner, &store, &mut sql, &direct[8], 3);
+    for (client, key) in [(&mut peer, "PeerInfo"), (&mut third, "ThirdInfo")] {
+        let frames = client.probe();
+        assert_eq!(body(&frames, 0, 70).unwrap(), decode(&direct[8][key]));
+        assert!(body(&frames, 0, 58).is_none() && body(&frames, 0, 127).is_none());
+    }
+    for client in [&mut other, &mut guest] {
+        no_direct_notice(client);
+    }
+    direct_case(&mut owner, &store, &mut sql, &direct[9], 2);
+    for client in [&mut peer, &mut third, &mut other, &mut guest] {
+        no_direct_notice(client);
+    }
+    let _ = owner.exchange(7, &[]);
+    let selected = owner.select_town(1);
+    assert!(body(&selected, 0, 58).is_some());
+    let expected: Value =
+        serde_json::from_str(source["AfterAltLogin"]["Globals"].as_str().unwrap()).unwrap();
+    assert!(store.world_globals().unwrap()["Guilds"] == expected["Guilds"]);
     println!(
-        "GUILD_APP_NATIVE_PASS cases=15 online=true offline=true permissions=true durable=true sender_town=true"
+        "GUILD_APP_NATIVE_PASS cases=15 online=true offline=true permissions=true durable=true sender_town=true direct_cases=10 full=300"
     );
 }

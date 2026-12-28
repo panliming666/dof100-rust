@@ -530,6 +530,26 @@ pub(crate) fn created(
 }
 
 /// Source GuildShow, without the separate login/entry/rank receipts.
+/// Pure local packet projection for source same-account direct membership.
+/// The role is unchanged; unlike the login service, this never writes or
+/// performs contribution, reward, or inventory transactions.
+pub(crate) fn account_join_show(
+    row: &CharacterRecord,
+    view: &GuildView,
+    now: i64,
+    runtime: &GuildRuntime,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    Ok(login(row, row, view, Vec::new(), "", now, runtime)?
+        .into_iter()
+        .filter(|packet| {
+            matches!(
+                packet.opcode,
+                58 | 127 | 70 | 283 | 1819 | 1821 | 1822 | 1908 | 1909 | 1912 | 1914
+            )
+        })
+        .collect())
+}
+
 pub(crate) fn application_show(
     row: &CharacterRecord,
     view: &GuildView,

@@ -180,6 +180,108 @@ fn join(
     book["People"][row.id.to_string()] = member;
     remove_apps(book, row.id)
 }
+/// Source local chat alias: only the current role's own account can join
+/// a guild whose actual leader is another role of that very same account.
+/// This is not the ordinary cross-account application or invitation path.
+pub(crate) fn account_join_chat(body: &[u8]) -> Result<Option<String>, StoreError> {
+    if body.len() < 11 || !matches!(body[0], 2 | 3) {
+        return Ok(None);
+    }
+    let mut at = 7;
+    let Some(line) = read_text(body, &mut at, 154)?.filter(|_| at == body.len()) else {
+        return Ok(None);
+    };
+    let mut parts = line.trim().splitn(2, ' ');
+    Ok((parts.next().unwrap_or_default().trim() == "公会加入")
+        .then(|| parts.next().unwrap_or_default().trim().to_owned()))
+}
+
+pub(crate) struct AccountJoinOutcome {
+    pub saved: PreparedSessionCommand,
+    pub guild: i64,
+    pub name: String,
+}
+pub(crate) fn account_join(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    name: &str,
+    now: i64,
+) -> Result<Result<AccountJoinOutcome, &'static str>, StoreError> {
+    const CROSS_ACCOUNT: &str = "跨账号加入请先在公会界面申请，等待会长批准。";
+    if !current(snapshot, row) {
+        return Ok(Err("角色资料已更新，请重新操作。"));
+    }
+    let existing = book(snapshot)?;
+    let member = match existing.as_ref() {
+        Some(book) => member(book, row, now)?,
+        None => roll_member(member_defaults(), now)?,
+    };
+    let (day, week, month) = period(now)?;
+    if n(&member, "Week")? > week
+        || n(&member, "Month")? > month
+        || n(&member, "Login")? > day
+        || n(&member, "Speech")? > day
+    {
+        return Ok(Err("请检查本机日期。"));
+    }
+    if n(&member, "Guild")? != 0 {
+        return Ok(Err("本角色已加入公会。"));
+    }
+    if n(&member, "Left")? >= day {
+        return Ok(Err("退出公会后，次日早上 6 点才能重新加入或创建。"));
+    }
+    if !create::valid_name(name)? {
+        return Ok(Err("名称请用 2 至 8 个汉字或 2 至 16 个字母、数字。"));
+    }
+    let Some(mut book) = existing else {
+        return Ok(Err(CROSS_ACCOUNT));
+    };
+    let Some(directory) = by_name(&book, name, roster, now)? else {
+        return Ok(Err(CROSS_ACCOUNT));
+    };
+    let id = directory.id()?;
+    if directory.leader.id == row.id
+        || directory.leader.account_id != row.account_id
+        || !snapshot
+            .characters
+            .iter()
+            .any(|leader| leader == &directory.leader)
+        || !book["People"]
+            .get(directory.leader.id.to_string())
+            .is_some_and(|leader| n(leader, "Guild") == Ok(id))
+    {
+        return Ok(Err(CROSS_ACCOUNT));
+    }
+    if map(&book["People"])?
+        .values()
+        .filter(|member| n(member, "Guild") == Ok(id))
+        .count()
+        >= 300
+    {
+        return Ok(Err("公会人数已满。"));
+    }
+    // Never remove another account's malformed application even if a stale
+    // record happens to carry this role ID. Normal current records all agree.
+    if apps_mut(&mut book)?.values().any(|application| {
+        n(application, "Character") == Ok(i64::from(row.id))
+            && s(application, "Account") != Ok(row.account_id.as_str())
+    }) {
+        return Ok(Err("申请归属异常。"));
+    }
+    let name = s(&directory.group, "Name")?.to_owned();
+    join(&mut book, row, member, id)?;
+    let Some(saved) = save(store, snapshot, row, roster, book, now)? else {
+        return Ok(Err("存档写入失败，未扣费或发放奖励，请稍后重试。"));
+    };
+    Ok(Ok(AccountJoinOutcome {
+        saved,
+        guild: id,
+        name,
+    }))
+}
+
 pub(crate) fn submit(
     store: &NativeMysqlStore,
     snapshot: &NativeAccountSnapshot,
@@ -1842,6 +1944,44 @@ mod readonly_chat_tests {
                 .unwrap()
                 .unwrap()
                 .reserved_command
+        );
+    }
+}
+
+#[cfg(test)]
+mod account_join_chat_tests {
+    use super::*;
+
+    fn request(mode: u8, text: &str) -> Vec<u8> {
+        let data = codec().unwrap().encode_text(text).unwrap();
+        let mut body = vec![mode, 0, 0, 0, 0, 0, 0];
+        body.extend((data.len() as u32).to_le_bytes());
+        body.extend(data);
+        body
+    }
+
+    #[test]
+    fn guild_account_join_chat_source_shape() {
+        assert_eq!(
+            account_join_chat(&request(2, "公会加入 青云Guild1")).unwrap(),
+            Some("青云Guild1".to_owned())
+        );
+        assert_eq!(
+            account_join_chat(&request(3, "公会加入")).unwrap(),
+            Some(String::new())
+        );
+        assert!(
+            account_join_chat(&request(0, "公会加入 青云Guild1"))
+                .unwrap()
+                .is_none()
+        );
+        let mut padded = request(2, "公会加入 青云Guild1");
+        padded.push(0);
+        assert!(account_join_chat(&padded).unwrap().is_none());
+        assert!(
+            account_join_chat(&request(2, "公会成员"))
+                .unwrap()
+                .is_none()
         );
     }
 }

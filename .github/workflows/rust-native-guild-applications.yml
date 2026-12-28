@@ -1,10 +1,13 @@
-name: Native guild invitations focused parity
+name: Native guild applications and own-account join focused parity
 
 on:
   push:
-    branches: ['feat/prd-guild-applications-guard']
+    branches: ['feat/prd-guild-account-join']
     paths:
       - 'apps/native-host/src/game_guild_application.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/guild_applications.rs'
+      - 'apps/native-host/src/guild_packets.rs'
       - 'apps/native-host/tests/guild_app.rs'
       - 'tools/csharp-guild-applications-oracle/**'
       - '.github/workflows/rust-native-guild-applications.yml'
@@ -39,7 +42,7 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
-      - name: Verify revisions and run only ordinary guild circle lifecycle private access and replay in isolated databases
+      - name: Verify revisions and run only guild applications and same-account membership in isolated databases
         shell: bash
         run: |
           set -euo pipefail
@@ -52,7 +55,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           fmt_status=0
-          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/game_guild_application.rs apps/native-host/tests/guild_app.rs > "$evidence/format.log" || fmt_status=$?
+          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/game.rs apps/native-host/src/guild_applications.rs apps/native-host/src/guild_packets.rs apps/native-host/src/game_guild_application.rs apps/native-host/tests/guild_app.rs > "$evidence/format.log" || fmt_status=$?
           cat "$evidence/format.log"
 
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
@@ -137,8 +140,8 @@ jobs:
             --test guild_app -- --include-ignored --nocapture \
             > "$private_dir/test.log" 2>&1
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test guild_app --locked --offline -- -D warnings > "$private_dir/clippy.log" 2>&1
-          grep -q 'GUILD_APP_SOURCE_PASS cases=15' "$private_dir/source.log"
-          grep -q 'GUILD_APP_NATIVE_PASS cases=15.*sender_town=true' "$private_dir/test.log"
+          grep -q 'GUILD_APP_SOURCE_PASS cases=15 direct_cases=10 full=300' "$private_dir/source.log"
+          grep -q 'GUILD_APP_NATIVE_PASS cases=15.*sender_town=true direct_cases=10 full=300' "$private_dir/test.log"
           sha256sum "$private_dir/source.json" | cut -d' ' -f1 > "$evidence/source-fixture.sha256"
           seal_evidence
           sha256sum "$evidence/source.log" "$evidence/test.log" "$evidence/clippy.log" > "$evidence/sha256.txt"
