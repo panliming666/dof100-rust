@@ -9,6 +9,19 @@ use dof100_wire::{InventoryRow153, ROW_LENGTH};
 const CONTROLLED_QUEST: u16 = 3147;
 
 fn controlled_reply(frames: &[Vec<u8>], code: u16, accepted: bool) {
+    let expected = frames
+        .iter()
+        .filter(|frame| {
+            frame[0] == 1 && op(frame) == code && frame.get(16) == Some(&u8::from(accepted))
+        })
+        .count();
+    let responses = frames
+        .iter()
+        .filter(|frame| frame[0] == 1 && op(frame) == code)
+        .count();
+    println!(
+        "NATIVE_CONTROLLED_3147_CASE response-code-{code} expected={expected} responses={responses}"
+    );
     assert!(
         frames.iter().any(|frame| frame[0] == 1
             && op(frame) == code
@@ -352,6 +365,7 @@ fn actual_source_controlled_3147_story() {
     for (index, room) in rooms.iter().enumerate() {
         let map = room["Id"].as_u64().unwrap() as u32;
         println!("NATIVE_CONTROLLED_3147_CASE room-{index}");
+        println!("NATIVE_CONTROLLED_3147_CASE room-{index}-load");
         let load = client.exchange(37, &[]);
         controlled_reply(&load, 37, true);
         assert!(controlled_notice(&load, 30));
@@ -386,6 +400,7 @@ fn actual_source_controlled_3147_story() {
             );
             let mut action = vec![0; 38];
             action[..4].copy_from_slice(&u32::from(actor).to_le_bytes());
+            println!("NATIVE_CONTROLLED_3147_CASE room-{index}-kill-{index_in_room}");
             let response = client.exchange(39, &action);
             assert!(controlled_notice(&response, 37));
             let ground = controlled_ground(&response, actor);
@@ -433,6 +448,7 @@ fn actual_source_controlled_3147_story() {
                 }
                 let before = snapshot(&mut sql);
                 let prior = story_role(&before);
+                println!("NATIVE_CONTROLLED_3147_CASE room-{index}-pickup");
                 let reply = client.exchange(43, &key.to_le_bytes());
                 controlled_reply(&reply, 43, true);
                 let after = snapshot(&mut sql);
@@ -468,6 +484,7 @@ fn actual_source_controlled_3147_story() {
             let mut move_body = vec![0; 64];
             move_body[0] = u8::try_from(next["X"].as_u64().unwrap()).unwrap();
             move_body[1] = u8::try_from(next["Y"].as_u64().unwrap()).unwrap();
+            println!("NATIVE_CONTROLLED_3147_CASE room-{index}-move");
             let moved = client.exchange(45, &move_body);
             controlled_reply(&moved, 45, true);
             controlled_map(&moved, room_data(&next["Id"]));
