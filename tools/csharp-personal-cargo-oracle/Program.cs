@@ -11,15 +11,21 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var output=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
-if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Missing isolated environment");
+bool RandomSuffix(string value,string prefix,int n)=>value.StartsWith(prefix)&&value.Length==prefix.Length+n&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+var sqlUser=Required("RUST_PERSONAL_CARGO_SQL_USER");
+var owner=Required("RUST_PERSONAL_CARGO_TEST_ACCOUNT");
+var loginPassword=Required("RUST_PERSONAL_CARGO_LOGIN_PASSWORD");
+if(!RandomSuffix(sqlUser,"cn100_audit_",12)||!RandomSuffix(owner,"personal_",8)||!RandomSuffix(loginPassword,"",48)||!RandomSuffix(options.Password,"",48))
+    throw new InvalidOperationException("Invalid isolated credentials");
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=sqlUser||
     !options.Database.StartsWith("dnf100_personal_source_")||options.Database.Length<="dnf100_personal_source_".Length||
     !options.Database["dnf100_personal_source_".Length..].All(char.IsAsciiDigit))
     throw new InvalidOperationException("Isolated personal-cargo source schema required");
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"source-log"));
 var store=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"source-world"));
-const string owner="personal_test";
-if(store.Counts()!=(0,0)||!store.CreateAccount(owner,"test-cargo-only"))throw new InvalidOperationException("Fresh source schema required");
+if(store.Counts()!=(0,0)||!store.CreateAccount(owner,loginPassword))throw new InvalidOperationException("Fresh source schema required");
 var role=store.CreateCharacter(owner,"个人仓库",0,0,0)!;
 var sibling=store.CreateCharacter(owner,"其他角色",0,1,0)!;
 var capacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
@@ -35,7 +41,7 @@ var seed=JsonNode.Parse(role.StateJson)!.AsObject();
 var bag=seed["inventory"]!.AsArray();
 for(int i=bag.Count-1;i>=0;i--){
     int slot=bag[i]![0]!.GetValue<int>();
-    if(slot is 12 or 13 or 14 or 15 or 16 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or >=121 and <=134 or >=235 and <=236)bag.RemoveAt(i);
+    if(slot is 12 or 13 or 14 or 15 or 16 or 25 or 26 or 27 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or >=121 and <=134 or >=235 and <=236)bag.RemoveAt(i);
 }
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));
 bag.Add(new JsonArray(125,10002610,1000));bag.Add(new JsonArray(126,10002610,10));bag.Add(new JsonArray(128,10002617,30));
@@ -43,12 +49,20 @@ bag.Add(new JsonArray(130,2680313,1000));bag.Add(new JsonArray(131,2680313,5));b
 seed["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,5),new JsonArray(2,3142,7));
 bag.Add(new JsonArray(12,10401,1));bag.Add(new JsonArray(13,10401,1));
 bag.Add(new JsonArray(14,10401,1));bag.Add(new JsonArray(15,10401,1));
+var gearFixtures=new (ushort Slot,uint Item,int Wear,int Durability)[]{(25,14000,12,21),(26,20000,21,0),(27,27000,11,45)};
+foreach(var g in gearFixtures){
+    if(!CharStore.IsKnownEquipment(g.Item)||!CharStore.SeparateCopies(g.Item)||CharStore.CategoryRange(g.Item).Start!=9||
+       EquipmentMetadata.WornSlot(g.Item)!=g.Wear||EquipmentMetadata.Rarity(g.Item) is <0 or >1||
+       AccountCargoPolicy.Binding(g.Item)!="[free]"||CharStore.VoucherDays(g.Item)!=0||RepairCatalog.MaxDurability((int)g.Item)!=g.Durability)
+        throw new InvalidOperationException("Source ordinary gear fixture changed");
+    bag.Add(new JsonArray(g.Slot,g.Item,1));
+}
 var equipment=seed["equipment"]!.AsArray();
 for(int i=equipment.Count-1;i>=0;i--)if(equipment[i]![0]!.GetValue<int>()==16)equipment.RemoveAt(i);
 equipment.Add(new JsonArray(16,10401));
 JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)};
 seed["unsealed"]=new JsonObject{["12"]=Seal(1),["16"]=Seal(2),["131076"]=Seal(3)};
-seed["durability"]=new JsonObject{["12"]=10,["16"]=8,["131076"]=9};
+seed["durability"]=new JsonObject{["12"]=10,["16"]=8,["131076"]=9,["25"]=11,["27"]=17};
 seed["equipment_craft"]=new JsonObject{["12"]=new JsonObject{["Item"]=10401,["Upgrade"]=3},
     ["14"]=new JsonObject{["Item"]=10401,["GrowthUntil"]=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000},
     ["131076"]=new JsonObject{["Item"]=10401,["Upgrade"]=1}};
@@ -72,7 +86,11 @@ JsonNode Read(string command){using var q=new MySqlCommand(command,sql);return J
 JsonNode Physical(int id)=>Read("SELECT snapshot_json FROM cn100_characters WHERE character_id="+id);
 long Rev(){using var cmd=new MySqlCommand("SELECT revision FROM cn100_world WHERE singleton=1",sql);return Convert.ToInt64(cmd.ExecuteScalar());}
 JsonNode World()=>Read("SELECT globals_json FROM cn100_world WHERE singleton=1");
-JsonNode initialAccount=Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='personal_test'");
+JsonNode initialAccount;
+using(var accountQuery=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){
+    accountQuery.Parameters.AddWithValue("@owner",owner);
+    initialAccount=JsonNode.Parse((string)accountQuery.ExecuteScalar()!)!;
+}
 var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
 void Exec(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
 var game=new GameServer(config,store,log,new AuthPending());
@@ -92,6 +110,7 @@ byte[] Move(byte from,ushort source,uint item,uint count,byte to,ushort target){
 }
 await Call(4,[0,0]);if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("Source C4 failed");
 async Task Check(string name,byte[] body,bool fault=false,bool reselect=false,bool? success=null){
+    Console.WriteLine("PERSONAL_CARGO_CASE "+name);
     if(reselect){await Call(7,[]);await Call(4,[0,0]);if(!(bool)current.Invoke(game,[session])!)throw new InvalidOperationException("Source reselect failed");}
     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var before=new{Revision=Rev(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
@@ -138,6 +157,17 @@ await Check("gear-deposit-auto",Move(0,13,10401,1,2,ushort.MaxValue));
 await Check("gear-withdraw-wrong-tab",Move(2,4,10401,1,0,65));
 await Check("gear-withdraw-legacy-worn",Move(2,4,10401,1,0,16),reselect:true);
 await Check("gear-withdraw-auto",Move(2,3,10401,1,0,ushort.MaxValue));
+foreach(var g in gearFixtures){
+    await Check($"ordinary-gear-{g.Wear}-rollback",Move(0,g.Slot,g.Item,1,2,4),fault:true,success:false);
+    await Check($"ordinary-gear-{g.Wear}-deposit",Move(0,g.Slot,g.Item,1,2,4),success:true);
+    await Check($"ordinary-gear-{g.Wear}-withdraw",Move(2,4,g.Item,1,0,g.Slot),reselect:true,success:true);
+    var currentState=JsonNode.Parse(Physical(role.Id)["StateJson"]!.GetValue<string>())!;
+    var bagRow=currentState["inventory"]!.AsArray().Single(r=>r![0]!.GetValue<int>()==g.Slot)!;
+    if(bagRow[1]!.GetValue<long>()!=g.Item||bagRow[2]!.GetValue<long>()!=1||
+        (g.Durability==0?currentState["durability"]![g.Slot.ToString()]!=null:
+            currentState["durability"]![g.Slot.ToString()]!.GetValue<int>()!=(g.Slot==25?11:17)))
+        throw new InvalidOperationException("Source ordinary instance round trip mismatch");
+}
 void Dates(string name,params (int Slot,long? Deadline)[] checks){
     var physical=JsonNode.Parse(Physical(role.Id)["StateJson"]!.GetValue<string>())!.AsObject();
     foreach(var (slot,deadline) in checks){

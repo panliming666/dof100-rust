@@ -1,0 +1,36 @@
+name: Native visual beast focused regression
+on:
+  push:
+    branches: ['feat/prd-native-beast']
+    paths:
+      - 'apps/native-host/src/town_beast.rs'
+      - 'apps/native-host/src/entry_actor.rs'
+      - 'apps/native-host/src/online_delivery.rs'
+      - 'apps/native-host/src/town_presence.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/lib.rs'
+      - '.github/workflows/rust-native-beast.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-visual-beast-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Native visual eligibility and action tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{town_beast,entry_actor,online_delivery,town_presence,game,lib}.rs
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib town_beast::tests -- --nocapture | tee visual-beast.log
+          grep -F 'test result: ok. 4 passed; 0 failed' visual-beast.log

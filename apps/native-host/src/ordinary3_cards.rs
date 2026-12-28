@@ -1274,3 +1274,103 @@ mod synthetic_mail_boundary_test {
         assert_eq!(document, previous);
     }
 }
+
+#[cfg(test)]
+mod synthetic_card_timing_test {
+    use super::next_automatic_wait_millis;
+    use crate::{
+        ordinary3_settlement::{OrdinaryCardRound, OrdinaryCardState},
+        room_loading::RoomRuntime,
+    };
+
+    fn ready() -> (RoomRuntime, OrdinaryCardState) {
+        (
+            RoomRuntime {
+                phase: "Dungeon".into(),
+                settlement_published: true,
+                ..RoomRuntime::default()
+            },
+            OrdinaryCardState {
+                card_layout_ready: true,
+                auto_card_due_ticks: 100_000,
+                ..OrdinaryCardState::default()
+            },
+        )
+    }
+
+    #[test]
+    fn scheduler_only_arms_for_current_ready_unclaimed_state() {
+        let (runtime, cards) = ready();
+        assert_eq!(next_automatic_wait_millis(&runtime, &cards, 0), Some(10));
+
+        let mut wrong_phase = runtime.clone();
+        wrong_phase.phase = "Town".into();
+        assert_eq!(next_automatic_wait_millis(&wrong_phase, &cards, 0), None);
+        let mut unpublished = runtime.clone();
+        unpublished.settlement_published = false;
+        assert_eq!(next_automatic_wait_millis(&unpublished, &cards, 0), None);
+
+        for invalid in [
+            OrdinaryCardState {
+                card_layout_ready: false,
+                ..cards.clone()
+            },
+            OrdinaryCardState {
+                free_card_index: 0,
+                ..cards.clone()
+            },
+            OrdinaryCardState {
+                auto_card_due_ticks: 0,
+                ..cards.clone()
+            },
+            OrdinaryCardState {
+                round: Some(OrdinaryCardRound::default()),
+                ..cards.clone()
+            },
+        ] {
+            assert_eq!(next_automatic_wait_millis(&runtime, &invalid, 0), None);
+        }
+    }
+
+    #[test]
+    fn independent_deadlines_use_later_time_and_round_up() {
+        let (runtime, mut cards) = ready();
+        cards.round = Some(OrdinaryCardRound {
+            deadline_ticks: 120_001,
+            ..OrdinaryCardRound::default()
+        });
+        assert_eq!(
+            next_automatic_wait_millis(&runtime, &cards, 100_000),
+            Some(3)
+        );
+        assert_eq!(
+            next_automatic_wait_millis(&runtime, &cards, 120_000),
+            Some(1)
+        );
+        assert_eq!(
+            next_automatic_wait_millis(&runtime, &cards, 120_001),
+            Some(0)
+        );
+        assert_eq!(
+            next_automatic_wait_millis(&runtime, &cards, 120_002),
+            Some(0)
+        );
+
+        cards.round.as_mut().unwrap().deadline_ticks = 90_000;
+        assert_eq!(
+            next_automatic_wait_millis(&runtime, &cards, 99_999),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn extreme_elapsed_time_saturates_without_wrapping() {
+        let (runtime, mut cards) = ready();
+        cards.auto_card_due_ticks = i64::MAX;
+        let expected = (i64::MAX as u64).saturating_add(9_999) / 10_000;
+        assert_eq!(
+            next_automatic_wait_millis(&runtime, &cards, i64::MIN),
+            Some(expected)
+        );
+    }
+}

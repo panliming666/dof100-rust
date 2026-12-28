@@ -132,15 +132,15 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
                         && door["Active"] == json!([])
                         && door["Finished"] == json!([])
                         && door["LockQuest"] == 0
-                        && if matches!(dungeon, 101..=104) {
-                            door["Gate"] == 19
+                        && if let Some(district) = crate::ordinary_catalog::district(dungeon) {
+                            door["Gate"] == district.gate
                                 && door["FixedDifficulty"] == -1
-                                && value.origin_town == Some(14)
+                                && value.origin_town == Some(district.town)
                                 && value.origin_area == Some(2)
                                 && value.gate.as_ref().is_some_and(|gate| {
-                                    gate["Id"] == 19
-                                        && gate["Level"] == 81
-                                        && gate["Finished"] == 3697
+                                    gate["Id"] == district.gate
+                                        && gate["Level"] == district.minimum
+                                        && gate["Finished"] == district.finished
                                         && gate["Alternative"] == 0
                                 })
                                 && value.difficulty_bodies.len() == 5
@@ -371,7 +371,7 @@ fn selected_difficulty(dungeon: u32, requested: u8) -> Result<u8, StoreError> {
     if requested > 4 {
         return Err(invalid());
     }
-    if matches!(dungeon, 101..=104) {
+    if crate::ordinary_catalog::district(dungeon).is_some() {
         let mask = entry(dungeon)?
             .door
             .as_ref()
@@ -410,12 +410,15 @@ fn admission_feedback(
     if selected_difficulty(dungeon, requested).is_err() {
         return Ok(Some("入场 · 请按当前剧情可选的难度重新选图。".to_owned()));
     }
-    if matches!(dungeon, 101..=104)
+    if let Some(district) = crate::ordinary_catalog::district(dungeon)
         && !crate::quests::NativeQuestCatalog::pinned()?
             .effective_completed(row)?
-            .contains(&3697)
+            .contains(&district.finished)
     {
-        return Ok(Some("入场 · 请先完成「再次前往天界」。".to_owned()));
+        return Ok(Some(format!(
+            "入场 · 请先完成「{}」。",
+            district.finished_name
+        )));
     }
     Ok(None)
 }
@@ -500,7 +503,7 @@ pub fn plan(
     }
     if !base_quest_scope(dungeon, row, &runtime)? {
         packets.push(packet(1, 16, vec![0, 20, 0]));
-        if matches!(dungeon, 101..=104) {
+        if crate::ordinary_catalog::district(dungeon).is_some() {
             feedback(&mut packets, "入场 · 当前任务路线尚未支持。")?;
         }
         return Ok(finish(row.clone(), runtime, packets, false));
@@ -538,10 +541,14 @@ pub fn plan(
     state["fatigue"] = json!(remaining);
     let mut candidate = row.clone();
     candidate.state_json = state.to_string();
-    if matches!(dungeon, 101..=104) {
-        if let Some(accepted) =
-            crate::quests::NativeQuestCatalog::pinned()?.auto_entry_13050(&candidate, dungeon)?
-        {
+    if let Some(district) = crate::ordinary_catalog::district(dungeon) {
+        let quests = crate::quests::NativeQuestCatalog::pinned()?;
+        let accepted = match district.auto_quest {
+            13050 => quests.auto_entry_13050(&candidate, dungeon)?,
+            13053 => quests.auto_entry_13053(&candidate, dungeon)?,
+            _ => return Err(invalid()),
+        };
+        if let Some(accepted) = accepted {
             candidate = accepted;
             state = candidate.state()?;
         }
@@ -672,7 +679,7 @@ pub fn plan(
         dungeon,
         permission,
     )?);
-    let raw_info = if matches!(dungeon, 101..=104) {
+    let raw_info = if crate::ordinary_catalog::district(dungeon).is_some() {
         &entry
             .difficulty_bodies
             .get(usize::from(runtime.dungeon_difficulty))
@@ -808,5 +815,66 @@ mod gate19_admission {
             runtime.phase = "Dungeon".to_owned();
             assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
         }
+    }
+    #[test]
+    fn gate32_original_admission_rules() {
+        for (dungeon, minimum) in [(190, 85), (191, 85), (192, 85), (193, 86), (194, 86)] {
+            let mut row = CharacterRecord {
+                id: 1,
+                account_id: "gate32".to_owned(),
+                slot: 0,
+                name: "gate32".to_owned(),
+                level: minimum - 1,
+                job: 9,
+                state_json: json!({"completed_quests":[3779],"accepted_quests":[]}).to_string(),
+                favorite_slot: 0,
+                other: BTreeMap::new(),
+            };
+            let mut runtime = RoomRuntime {
+                phase: "Town".to_owned(),
+                town: 22,
+                area: 2,
+                ..Default::default()
+            };
+            assert_eq!(
+                admission_feedback(dungeon, &row, &runtime, 0).unwrap(),
+                Some(format!(
+                    "入场 · 需要 {minimum} 级，当前 {} 级。",
+                    minimum - 1
+                ))
+            );
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.level = minimum;
+            runtime.area = 1;
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            runtime.area = 2;
+            row.state_json = json!({"completed_quests":[3697],"accepted_quests":[]}).to_string();
+            assert_eq!(
+                admission_feedback(dungeon, &row, &runtime, 0).unwrap(),
+                Some("入场 · 请先完成「胜利之后」。".to_owned())
+            );
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.state_json =
+                json!({"completed_quests":[3779],"accepted_quests":[13050]}).to_string();
+            runtime.accepted_quests = vec![13050];
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.state_json =
+                json!({"completed_quests":[3779],"accepted_quests":[13053]}).to_string();
+            runtime.accepted_quests = vec![13053];
+            for difficulty in 0..=4 {
+                assert!(remember_admitted(&row, &runtime, dungeon, difficulty).unwrap());
+                assert_eq!(
+                    selected_difficulty(dungeon, difficulty).unwrap(),
+                    difficulty
+                );
+                let failed = save_failed_for_request(&row, &runtime, dungeon, difficulty).unwrap();
+                assert_eq!(failed.runtime.dungeon_difficulty, difficulty);
+                assert_eq!(failed.character, row);
+                assert!(!failed.admitted);
+            }
+            runtime.phase = "Dungeon".to_owned();
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+        }
+        assert!(!crate::ordinary_catalog::native_ordinary(195));
     }
 }

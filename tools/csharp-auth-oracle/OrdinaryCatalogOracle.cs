@@ -89,7 +89,7 @@ internal static class NativeOrdinaryCatalogOracle
         }
     }
 
-    private static object[] Gate19StoneRows(uint dungeon)
+    private static object[] DistrictStoneRows(uint dungeon,string region="GATE19")
     {
         var sources=new List<object>();
         foreach(uint map in Packets.DungeonRooms(dungeon))
@@ -123,7 +123,7 @@ internal static class NativeOrdinaryCatalogOracle
             }).ToArray();
             sources.Add(new{Map=map,Actor=actor.Item1,Monster=actor.Item2,Difficulty=difficulty,Rows=rows});
         }
-        Console.WriteLine($"CSHARP_GATE19_STONES_PASS dungeon={dungeon} sources={sources.Count} exact-original-boundaries=true");
+        Console.WriteLine($"CSHARP_{region}_STONES_PASS dungeon={dungeon} sources={sources.Count} exact-original-boundaries=true");
         return sources.ToArray();
     }
 
@@ -151,7 +151,7 @@ internal static class NativeOrdinaryCatalogOracle
             Packets.DungeonRooms(dungeon).SelectMany(map => codes.Select(code => new {
                 Map = map, Code = code, Count = (int)count.Invoke(null,[dungeon,map,code])!
             })).Where(row => row.Count>0).ToArray());
-        result["StoryStones"]=JsonSerializer.SerializeToNode(Gate19StoneRows(dungeon));
+        result["StoryStones"]=JsonSerializer.SerializeToNode(DistrictStoneRows(dungeon));
         var capacity=typeof(CharStore).GetMethod("StackCapacity",StaticPrivate)!;
         var voucher=typeof(CharStore).GetMethod("VoucherDays",StaticPrivate)!;
         var shared=typeof(CharStore).GetMethod("SharedStone",StaticPrivate)!;
@@ -167,6 +167,44 @@ internal static class NativeOrdinaryCatalogOracle
                     VoucherDays=(int)voucher.Invoke(null,[item])!, SharedStone=(bool)shared.Invoke(null,[item])! }));
         }
         result["PowerReward"] = JsonSerializer.SerializeToNode(new { Item=3341L, Weight=1500 });
+        return result;
+    }
+
+    internal static object MapGate32(uint dungeon)
+    {
+        uint[] codes = dungeon switch {
+            190 => [68001u], 191 => [68002u], 192 => [68003u],
+            193 => [68004u], 194 => [68005u],
+            _ => throw new ArgumentOutOfRangeException(nameof(dungeon))
+        };
+        int level=dungeon switch { 190 or 191 or 192 => 88, 193 or 194 => 89, _ => throw new ArgumentOutOfRangeException(nameof(dungeon)) };
+        var result = JsonSerializer.SerializeToNode(Map(dungeon,level,22,2))!.AsObject();
+        result["OriginTown"] = 22;
+        result["OriginArea"] = 2;
+        result["DifficultyBodies"] = JsonSerializer.SerializeToNode(Enumerable.Range(0,5)
+            .Select(i => new { Difficulty = i, Body28 = Packets.DungeonInfo(dungeon,(byte)i) }).ToArray());
+        var count = typeof(GameServer).GetMethod("PowerObjectCount",StaticPrivate)
+            ?? throw new InvalidDataException("Source power object count missing.");
+        result["PowerObjects"] = JsonSerializer.SerializeToNode(
+            Packets.DungeonRooms(dungeon).SelectMany(map => codes.Select(code => new {
+                Map = map, Code = code, Count = (int)count.Invoke(null,[dungeon,map,code])!
+            })).Where(row => row.Count>0).ToArray());
+        result["StoryStones"]=JsonSerializer.SerializeToNode(DistrictStoneRows(dungeon,"GATE32"));
+        var capacity=typeof(CharStore).GetMethod("StackCapacity",StaticPrivate)!;
+        var voucher=typeof(CharStore).GetMethod("VoucherDays",StaticPrivate)!;
+        var shared=typeof(CharStore).GetMethod("SharedStone",StaticPrivate)!;
+        var items=result["Items"]!.AsArray();
+        foreach(long item in new long[]{3330,3331,10099829})
+        {
+            var category=CharStore.CategoryRange(item);
+            if(!items.Any(row => row!["Item"]!.GetValue<long>()==item))
+                items.Add(JsonSerializer.SerializeToNode(new { Item=item, Equipment=DungeonRewards.IsEquipment(item),
+                    Start=category.Start, End=category.End, Rarity=EquipmentMetadata.Rarity(item),
+                    WornSlot=EquipmentMetadata.WornSlot(item), Durability=RepairCatalog.MaxDurability((int)item),
+                    StackCapacity=(long)capacity.Invoke(null,[item])!, SeparateCopies=CharStore.SeparateCopies(item),
+                    VoucherDays=(int)voucher.Invoke(null,[item])!, SharedStone=(bool)shared.Invoke(null,[item])! }));
+        }
+        result["PowerReward"] = JsonSerializer.SerializeToNode(new { Item=10099829L, Weight=2600 });
         return result;
     }
 

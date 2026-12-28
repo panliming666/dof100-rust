@@ -767,7 +767,24 @@ fn finish_town_appearance(
     session.room_runtime = runtime;
     session.selected = Some(prepared.character);
     session.owner_snapshot = Some(prepared.snapshot.clone());
-    for packet in prepared.packets {
+    let beast = if let Some((row, binding)) = session
+        .selected
+        .as_ref()
+        .zip(session.endpoint.binding().map_err(db)?)
+    {
+        session
+            .endpoint
+            .beast_appearance(&binding, row, (now / 1000) as i64)
+            .map_err(db)?
+    } else {
+        (0, u8::MAX)
+    };
+    for mut packet in prepared.packets {
+        if packet.class == 0 && packet.opcode == 2 && packet.body.len() > 137 && packet.body[0] == 0
+        {
+            packet.body[136] = beast.0;
+            packet.body[137] = beast.1;
+        }
         observe_full_rest_profile(session, services, &packet)?;
         writer.write_packet(
             MessageKey {
@@ -2494,6 +2511,18 @@ fn run_ordinary_card_dispatch(
     // The full ordinary card dispatcher owns the real C43 route. It must
     // receive the same active Journey authority as the narrow core route.
     command.journey_visible = services.journey_schedule.current().enabled;
+    if opcode == 39
+        && crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body)
+            .map_err(db)?
+    {
+        command.scene_power_authority =
+            session
+                .roster_authority
+                .get(&state.character.id)
+                .map(|view| crate::ordinary3_session::ScenePowerAuthority {
+                    fixed_revision: view.fixed_revision,
+                });
+    }
     let context = crate::ordinary3_card_dispatch::CardDispatchContext {
         command,
         free_fatigue: false,
@@ -5320,7 +5349,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             session.owner_snapshot = Some(saved.snapshot.clone());
                             session.adopt_roster_snapshot(&saved.snapshot);
                         }
-                        for reply in outcome.packets {
+                        let beast = if let Some((row, binding)) = session
+                            .selected
+                            .as_ref()
+                            .zip(session.endpoint.binding().map_err(db)?)
+                        {
+                            session
+                                .endpoint
+                                .beast_appearance(&binding, row, (now / 1000) as i64)
+                                .map_err(db)?
+                        } else {
+                            (0, u8::MAX)
+                        };
+                        for mut reply in outcome.packets {
+                            // The mode-zero summary has a fixed leading appearance
+                            // segment, before the variable encoded role name.
+                            if reply.class == 0
+                                && reply.opcode == 2
+                                && reply.body.len() > 137
+                                && reply.body[0] == 0
+                            {
+                                reply.body[136] = beast.0;
+                                reply.body[137] = beast.1;
+                            }
                             writer.write_packet(
                                 MessageKey {
                                     class: reply.class,
@@ -8820,6 +8871,92 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }
+                1786 => {
+                    use crate::town_beast::Transition;
+                    let action = (packet.body.len() == 20)
+                        .then(|| {
+                            i32::from_le_bytes(
+                                packet.body[16..20].try_into().expect("checked action"),
+                            )
+                        })
+                        .filter(|action| (1..=3).contains(action))
+                        .map(|action| action as u8);
+                    let valid = session.room_runtime.phase == "Town"
+                        && !session.room_runtime.player_dead
+                        && current_town_owner(&session, services)?;
+                    let Some((action, selected, binding)) = action
+                        .zip(session.selected.as_ref())
+                        .zip(session.endpoint.binding().map_err(db)?)
+                        .map(|((action, selected), binding)| (action, selected, binding))
+                        .filter(|_| valid)
+                    else {
+                        send(&mut writer, 1, 1786, &[0, 19, 0])?;
+                        continue;
+                    };
+                    let snapshot = match services.store.account_snapshot(&selected.account_id) {
+                        Ok(snapshot) => snapshot,
+                        Err(_) => {
+                            send(&mut writer, 1, 1786, &[0, 19, 0])?;
+                            continue;
+                        }
+                    };
+                    let Some(row) = snapshot.characters.iter().find(|row| {
+                        row.id == selected.id
+                            && row.account_id == selected.account_id
+                            && (*row == selected
+                                || crate::selection_switch::source_selected_runtime(&snapshot, row)
+                                    .is_ok_and(|runtime| runtime == *selected))
+                    }) else {
+                        send(&mut writer, 1, 1786, &[0, 19, 0])?;
+                        continue;
+                    };
+                    let seconds = (now / 1000) as i64;
+                    let tick = services.clock.monotonic_millis()?;
+                    let transition = session
+                        .endpoint
+                        .beast_action(&binding, row, action, seconds, tick)
+                        .unwrap_or(Transition::Rejected);
+                    match transition {
+                        Transition::Rejected => {
+                            send(&mut writer, 1, 1786, &[0, 19, 0])?;
+                            continue;
+                        }
+                        Transition::Missing { .. } => send(&mut writer, 1, 1786, &[0, 19, 0])?,
+                        Transition::Unchanged | Transition::Changed => {
+                            send(&mut writer, 1, 1786, &[1])?
+                        }
+                    }
+                    let appearance = session
+                        .endpoint
+                        .beast_appearance(&binding, row, seconds)
+                        .map_err(db)?;
+                    let (summary, detail) = crate::town_beast::actor_views(
+                        &snapshot,
+                        row,
+                        appearance,
+                        seconds,
+                        (session.scene_guild, session.scene_circle),
+                        transition == Transition::Changed,
+                    )
+                    .map_err(db)?;
+                    send(&mut writer, 0, 2, &summary)?;
+                    if let Some(detail) = detail {
+                        send(&mut writer, 0, 2, &detail)?;
+                    }
+                    if matches!(
+                        transition,
+                        Transition::Changed | Transition::Missing { changed: true }
+                    ) {
+                        let failures = services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town presence lock"))?
+                            .refresh_actor(&services.store, peer, (seconds, tick))?;
+                        services
+                            .peer_delivery_failures
+                            .fetch_add(failures, Ordering::AcqRel);
+                    }
+                }
                 254 => {
                     let current = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
@@ -8848,13 +8985,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         let mut ack = vec![1];
                         ack.extend(outcome.id.to_le_bytes());
                         send(&mut writer, 1, 254, &ack)?;
-                        for body in crate::mood::actor_views(
+                        for mut body in crate::mood::actor_views(
                             &outcome,
                             (now / 1000) as i64,
                             (session.scene_guild, session.scene_circle),
                         )
                         .map_err(db)?
                         {
+                            if body.len() > 137
+                                && body[0] == 0
+                                && let Some(binding) = session.endpoint.binding().map_err(db)?
+                            {
+                                let (action, kind) = session
+                                    .endpoint
+                                    .beast_appearance(&binding, &outcome.row, (now / 1000) as i64)
+                                    .map_err(db)?;
+                                body[136] = action;
+                                body[137] = kind;
+                            }
                             send(&mut writer, 0, 2, &body)?;
                         }
                         let failures = services

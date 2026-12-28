@@ -611,8 +611,10 @@ fn source_power_rule(
     runtime: &RoomRuntime,
     body: &[u8],
 ) -> Result<Option<(&'static PowerObjectRule, &'static PowerRewardRule)>, StoreError> {
-    if !matches!(runtime.dungeon_id, 101..=104) || !crate::ordinary3_object::is_object_report(body)
-    {
+    let Some(district) = crate::ordinary_catalog::district(runtime.dungeon_id) else {
+        return Ok(None);
+    };
+    if !crate::ordinary3_object::is_object_report(body) {
         return Ok(None);
     }
     let code = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
@@ -625,7 +627,10 @@ fn source_power_rule(
         return Ok(None);
     };
     let reward = catalog.power_reward.as_ref().ok_or_else(invalid)?;
-    if rule.count <= 0 || reward.item != 3341 || reward.weight != 1500 {
+    if rule.count <= 0
+        || reward.item != district.power_item
+        || reward.weight != district.power_weight
+    {
         return Err(invalid());
     }
     Ok(Some((rule, reward)))

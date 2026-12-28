@@ -1109,22 +1109,33 @@ impl GradeReceipts {
     pub(super) fn new() -> io::Result<Self> {
         use std::fmt::Write as _;
         let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|_| io::Error::other("guild receipt entropy unavailable"))?;
+        getrandom::fill(&mut random)
+            .map_err(|_| io::Error::other("guild receipt entropy unavailable"))?;
         let mut prefix = String::with_capacity(32);
         for byte in random {
             write!(&mut prefix, "{byte:02x}").expect("writing to string cannot fail");
         }
-        Ok(Self { prefix, previous: 0, epoch: 0 })
+        Ok(Self {
+            prefix,
+            previous: 0,
+            epoch: 0,
+        })
     }
     pub(super) fn observe(&mut self, sequence: u16) -> io::Result<()> {
         if self.previous > 60000 && sequence < 1000 {
-            self.epoch = self.epoch.checked_add(1).ok_or_else(|| io::Error::other("guild sequence epoch exhausted"))?;
+            self.epoch = self
+                .epoch
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("guild sequence epoch exhausted"))?;
         }
         self.previous = sequence;
         Ok(())
     }
     fn key(&self, actor: u16, opcode: u16) -> String {
-        format!("{actor}:{}:{}:{}:{opcode}", self.prefix, self.epoch, self.previous)
+        format!(
+            "{actor}:{}:{}:{}:{opcode}",
+            self.prefix, self.epoch, self.previous
+        )
     }
     fn input(body: &[u8]) -> String {
         use std::fmt::Write as _;
@@ -1161,13 +1172,23 @@ fn refresh_grade_views(
         let own = same_session(peer, session);
         let runtime = online_runtime(
             &all,
-            if own { session.guild_circles.clone() } else { result.previous_circles.clone() },
+            if own {
+                session.guild_circles.clone()
+            } else {
+                result.previous_circles.clone()
+            },
         );
         let Some(summary) = services
             .town_presence
             .lock()
             .map_err(|_| io::Error::other("town membership lock"))?
-            .guild_actor_summary(&services.store, &peer.binding, identity, now, services.clock.monotonic_millis()?)
+            .guild_actor_summary(
+                &services.store,
+                &peer.binding,
+                identity,
+                now,
+                services.clock.monotonic_millis()?,
+            )
             .map_err(db)?
         else {
             continue;
@@ -1176,7 +1197,9 @@ fn refresh_grade_views(
             packet(0, 127, vec![app::grade_display(&view).map_err(db)?]),
             packet(0, 2, summary),
         ];
-        packets.extend(crate::guild_packets::application_show(&row, &view, now, &runtime).map_err(db)?);
+        packets.extend(
+            crate::guild_packets::application_show(&row, &view, now, &runtime).map_err(db)?,
+        );
         if let Some(body) = app::list(&snapshot, &row, &roster).map_err(db)? {
             packets.push(packet(1, 352, body));
         }
@@ -1211,8 +1234,15 @@ pub(super) fn grade(
     let Some(action) = app::parse_grade(opcode, body).map_err(db)? else {
         return fail(writer);
     };
-    let row = session.selected.as_ref().expect("current guild actor").clone();
-    let (snapshot, roster) = services.store.account_snapshot_with_all_characters(&row.account_id).map_err(db)?;
+    let row = session
+        .selected
+        .as_ref()
+        .expect("current guild actor")
+        .clone();
+    let (snapshot, roster) = services
+        .store
+        .account_snapshot_with_all_characters(&row.account_id)
+        .map_err(db)?;
     let now = (now / 1000) as i64;
     let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else {
         return fail(writer);
@@ -1224,14 +1254,20 @@ pub(super) fn grade(
     }
     let receipt = session.guild_grade_receipts.key(row.id, opcode);
     let input = GradeReceipts::input(body);
-    let request = app::GradeRequest { action, receipt: &receipt, input: &input, now };
-    let mut result = match app::grade_change(&services.store, &snapshot, &row, &roster, request).map_err(db)? {
-        Ok(result) => result,
-        Err(message) => {
-            fail(writer)?;
-            return publish(writer, &feedback(&message, true).map_err(db)?);
-        }
+    let request = app::GradeRequest {
+        action,
+        receipt: &receipt,
+        input: &input,
+        now,
     };
+    let mut result =
+        match app::grade_change(&services.store, &snapshot, &row, &roster, request).map_err(db)? {
+            Ok(result) => result,
+            Err(message) => {
+                fail(writer)?;
+                return publish(writer, &feedback(&message, true).map_err(db)?);
+            }
+        };
     if let Some(saved) = result.saved.take() {
         adopt(session, saved);
     }

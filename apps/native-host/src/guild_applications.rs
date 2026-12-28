@@ -1075,7 +1075,10 @@ pub(crate) fn parse_grade(opcode: u16, body: &[u8]) -> Result<Option<GradeAction
             let mut at = 1;
             read_text(body, &mut at, 30)?
                 .filter(|_| at == body.len() - 1)
-                .map(|name| GradeAction::Assign { name, grade: body[at] })
+                .map(|name| GradeAction::Assign {
+                    name,
+                    grade: body[at],
+                })
         }
         740 if body.len() == 5 => Some(GradeAction::Permissions {
             grade: body[0],
@@ -1085,7 +1088,10 @@ pub(crate) fn parse_grade(opcode: u16, body: &[u8]) -> Result<Option<GradeAction
             let mut at = 1;
             read_text(body, &mut at, 23)?
                 .filter(|_| at == body.len())
-                .map(|label| GradeAction::Name { grade: body[0], label })
+                .map(|label| GradeAction::Name {
+                    grade: body[0],
+                    label,
+                })
         }
         _ => None,
     })
@@ -1114,7 +1120,14 @@ fn grade_mask(group: &Value, grade: u8) -> Result<u64, StoreError> {
         .ok_or_else(invalid)
 }
 fn grade_label(group: &Value, grade: u8) -> Result<&str, StoreError> {
-    let defaults = ["会长", "副会长", "优秀会员", "普通会员", "新进会员", "临时会员"];
+    let defaults = [
+        "会长",
+        "副会长",
+        "优秀会员",
+        "普通会员",
+        "新进会员",
+        "临时会员",
+    ];
     group["Extension"]["GradeNames"]
         .get(grade.to_string())
         .map_or(Some(defaults[usize::from(grade - 1)]), Value::as_str)
@@ -1133,7 +1146,12 @@ pub(crate) fn grade_change(
     roster: &[CharacterRecord],
     request: GradeRequest<'_>,
 ) -> Result<Result<GradeOutcome, String>, StoreError> {
-    let GradeRequest { action, receipt, input, now } = request;
+    let GradeRequest {
+        action,
+        receipt,
+        input,
+        now,
+    } = request;
     let reject = |message: &str| Ok(Err(message.to_owned()));
     if !current(snapshot, row) {
         return reject("公会或角色资料已变化。");
@@ -1154,14 +1172,20 @@ pub(crate) fn grade_change(
     let previous_circles = group["Extension"]["Circles"].clone();
     if let Some(replay) = group["Extension"]["Receipts"].get(receipt) {
         return if s(replay, "Input")? == input {
-            Ok(Ok(GradeOutcome { saved: None, guild: id, previous_circles }))
+            Ok(Ok(GradeOutcome {
+                saved: None,
+                guild: id,
+                previous_circles,
+            }))
         } else {
             reject("请求编号已用于其他操作。")
         };
     }
     super::advance(&mut group, now)?;
     let grade = match &action {
-        GradeAction::Assign { grade, .. } | GradeAction::Permissions { grade, .. } | GradeAction::Name { grade, .. } => *grade,
+        GradeAction::Assign { grade, .. }
+        | GradeAction::Permissions { grade, .. }
+        | GradeAction::Name { grade, .. } => *grade,
     };
     if !(2..=5).contains(&grade) {
         return reject("职位编号无效。");
@@ -1171,7 +1195,9 @@ pub(crate) fn grade_change(
             let people = map(&book["People"])?;
             let Some(target) = roster.iter().find(|r| {
                 r.name == name
-                    && people.get(&r.id.to_string()).is_some_and(|m| n(m, "Guild") == Ok(id))
+                    && people
+                        .get(&r.id.to_string())
+                        .is_some_and(|m| n(m, "Guild") == Ok(id))
             }) else {
                 return reject("当前职位没有任命权限。");
             };
@@ -1219,12 +1245,17 @@ pub(crate) fn grade_change(
         return reject("本次操作未保存，请刷新后重试。");
     };
     group["Extension"]["Revision"] = json!(revision);
-    group["Extension"]["Receipts"][receipt] = json!({"Input":input,"Message":"职位设置已保存。","Value":0});
+    group["Extension"]["Receipts"][receipt] =
+        json!({"Input":input,"Message":"职位设置已保存。","Value":0});
     book["Groups"][id.to_string()] = group;
     let Some(saved) = save(store, snapshot, row, roster, book, now)? else {
         return reject("本次操作未保存，请刷新后重试。");
     };
-    Ok(Ok(GradeOutcome { saved: Some(saved), guild: id, previous_circles }))
+    Ok(Ok(GradeOutcome {
+        saved: Some(saved),
+        guild: id,
+        previous_circles,
+    }))
 }
 
 pub(crate) fn grade_display(view: &GuildView) -> Result<u8, StoreError> {
@@ -1235,7 +1266,8 @@ pub(crate) fn scene_identity(view: &GuildView) -> Result<(u32, u32), StoreError>
         .values()
         .find(|c| {
             c["Members"].as_array().is_some_and(|ids| {
-                ids.iter().any(|id| id.as_u64() == Some(u64::from(view.character)))
+                ids.iter()
+                    .any(|id| id.as_u64() == Some(u64::from(view.character)))
             })
         })
         .map(|c| n(c, "Id"))
