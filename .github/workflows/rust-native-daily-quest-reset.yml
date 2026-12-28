@@ -101,6 +101,7 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test daily_session \
             daily_quest_reset::actual_csharp_daily_quest_reset -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/daily-quest-reset/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/daily-quest-reset/rust.log
+          grep -F 'NATIVE_DAILY_QUEST_ROLLOVER_POST_PASS daily=1 adventure=2 repeat=zero role=unchanged' artifacts/daily-quest-reset/rust.log
           grep -F 'NATIVE_DAILY_QUEST_RESET_PASS daily=103 normalization=20 cases=16 writes=12 faults=5 real-writer=true SQL=true relogin=3 live-rollover=true' artifacts/daily-quest-reset/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

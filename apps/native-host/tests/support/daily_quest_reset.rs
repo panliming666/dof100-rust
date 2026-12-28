@@ -408,6 +408,14 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
             .unwrap()
             .contains(&json!(6051))
     );
+    let same_old_day = fence(&mut stream, &mut seq);
+    assert!(
+        !same_old_day
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 36 | 342 | 21))
+    );
+    let initial_revision = store.world_revision().unwrap();
+    let initial_globals = store.world_globals().unwrap();
     clock.0.store(now, Ordering::Release);
     let frames = fence(&mut stream, &mut seq);
     assert_eq!(
@@ -426,8 +434,37 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
     assert_eq!(actual["quest_daily_day"], case["Today"]);
     assert_eq!(actual["completed_quests"], expected["completed_quests"]);
     assert_eq!(actual["accepted_quests"], old["accepted_quests"]);
-    // Same ordinary command on the same civil day must not repeat the quest reset.
+    // C637 ACK precedes the existing AdventureDay post-dispatch. The next
+    // serialized command observes that original cross-day suffix and cannot
+    // emit a second daily task publication. The two other saves are confined
+    // to the current role's pre-existing account adventure document.
+    let settle = fence(&mut stream, &mut seq);
+    assert!(
+        !settle
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 36 | 342 | 21))
+    );
+    assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 733));
+    assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 1331));
+    equal(
+        &persisted(&store, &account),
+        &after_row,
+        "post-day suffix leaves quest row intact",
+    );
     let revision = store.world_revision().unwrap();
+    assert_eq!(revision, initial_revision + 3);
+    let settled_globals = store.world_globals().unwrap();
+    assert_ne!(
+        settled_globals["AdventureAccounts"],
+        initial_globals["AdventureAccounts"]
+    );
+    let mut expected_globals = initial_globals;
+    expected_globals["AdventureAccounts"] = settled_globals["AdventureAccounts"].clone();
+    assert_eq!(
+        settled_globals, expected_globals,
+        "separate ordinary adventure day writes only"
+    );
+    // Same ordinary command on the same civil day must not repeat the quest reset.
     let repeat = fence(&mut stream, &mut seq);
     assert!(
         !repeat
@@ -436,6 +473,9 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
     );
     assert_eq!(store.world_revision().unwrap(), revision);
     equal(&persisted(&store, &account), &after_row, "same-day TCP row");
+    println!(
+        "NATIVE_DAILY_QUEST_ROLLOVER_POST_PASS daily=1 adventure=2 repeat=zero role=unchanged"
+    );
     drop(stream);
     game.stop();
     rejoin(store, case);
