@@ -263,7 +263,7 @@ fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct Story3145LootCatalog {
+struct StoryLootCatalog {
     schema: u8,
     source_commit: String,
     dungeon: u32,
@@ -271,93 +271,148 @@ struct Story3145LootCatalog {
     story_drops_allowed: bool,
     levels: Vec<Catalog>,
 }
+/// Expected cardinalities of a route's independently verified source export.
+/// Different stories must supply their own verified facts, never borrow a
+/// neighboring route's artifact or a default empty provider.
+struct StoryLootLevelExpectation {
+    level: u8,
+    gear: usize,
+    stacks: usize,
+    items: usize,
+    world_materials: usize,
+    independent: usize,
+    book_sources: usize,
+    book_pools: usize,
+}
+fn verified_story_loot_catalog(
+    bytes: &[u8],
+    quest: u32,
+    expected_levels: &[StoryLootLevelExpectation],
+    expected_monsters: impl Fn(u8) -> Result<std::collections::BTreeSet<u32>, StoreError>,
+) -> Result<StoryLootCatalog, StoreError> {
+    let data: StoryLootCatalog = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if data.schema != 1
+        || data.source_commit != crate::ordinary_catalog::SOURCE_COMMIT
+        || data.dungeon != 3
+        || data.quest != quest
+        || !data.story_drops_allowed
+        || data.levels.len() != expected_levels.len()
+    {
+        return Err(invalid());
+    }
+    for expected in expected_levels {
+        let level = expected.level;
+        let mut matches = data
+            .levels
+            .iter()
+            .filter(|entry| entry.level == i32::from(level));
+        let entry = matches.next().ok_or_else(invalid)?;
+        let monster_set = entry
+            .monsters
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        if matches.next().is_some()
+            || entry.schema != 1
+            || entry.source_commit != data.source_commit
+            || entry.dungeon != data.dungeon
+            || entry.story_drop_without_accepted
+            || monster_set.len() != entry.monsters.len()
+            || monster_set != expected_monsters(level)?
+            || entry.rules.rates.len() != 7
+            || entry.rules.rarity.len() != 8
+            || entry.rules.r#type.len() != 20
+            || entry.rules.difficulty.len() != 25
+            || entry.rules.party.len() != 20
+            || entry.rules.range[0] != i32::from(level)
+            || entry.rules.gold[0] != i32::from(level)
+            || entry.rules.gear.len() != expected.gear
+            || entry.rules.stacks.len() != expected.stacks
+            || entry.stack_weights.len() != expected.stacks
+            || entry.items.len() != expected.items
+            || entry.world_materials.len() != expected.world_materials
+            || entry.independent.len() != expected.independent
+            || !entry.story_stones.is_empty()
+            || entry.books.sources.len() != expected.book_sources
+            || entry.books.pools.len() != expected.book_pools
+        {
+            return Err(invalid());
+        }
+        let ids = entry
+            .items
+            .iter()
+            .map(|item| item.item)
+            .collect::<std::collections::BTreeSet<_>>();
+        if ids.len() != entry.items.len()
+            || ids.contains(&0)
+            || entry
+                .rules
+                .gear
+                .iter()
+                .any(|row| !ids.contains(&i64::from(row[0])))
+            || entry
+                .rules
+                .stacks
+                .iter()
+                .any(|row| !ids.contains(&i64::from(row[0])))
+            || entry
+                .world_materials
+                .iter()
+                .any(|row| !ids.contains(&row.item))
+            || entry
+                .independent
+                .iter()
+                .map(|provider| provider.monster)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != entry.independent.len()
+            || entry.independent.iter().any(|source| {
+                !monster_set.contains(&source.monster)
+                    || source.rows.is_empty()
+                    || source.rows.iter().any(|row| !ids.contains(&row.id))
+            })
+            || entry.books.pools.iter().any(|pool| {
+                pool.choices
+                    .iter()
+                    .any(|choice| !ids.contains(&choice.item))
+            })
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(data)
+}
 fn story3145_loot_catalog(level: u8) -> Result<&'static Catalog, StoreError> {
-    static DATA: OnceLock<Result<Story3145LootCatalog, StoreError>> = OnceLock::new();
+    static DATA: OnceLock<Result<StoryLootCatalog, StoreError>> = OnceLock::new();
     let data = DATA
         .get_or_init(|| {
-            let data: Story3145LootCatalog = serde_json::from_slice(include_bytes!(
-                "../resources/native-entry/story3145-combat-catalog.json"
-            ))
-            .map_err(|_| invalid())?;
-            if data.schema != 1
-                || data.source_commit != crate::ordinary_catalog::SOURCE_COMMIT
-                || data.dungeon != 3
-                || data.quest != 3145
-                || !data.story_drops_allowed
-                || data.levels.len() != 2
-            {
-                return Err(invalid());
-            }
-            for (level, gear, stacks, items, books) in
-                [(3u8, 217, 986, 1217, 1), (5u8, 192, 2, 200, 0)]
-            {
-                let mut matches = data
-                    .levels
-                    .iter()
-                    .filter(|entry| entry.level == i32::from(level));
-                let entry = matches.next().ok_or_else(invalid)?;
-                let monster_set = entry
-                    .monsters
-                    .iter()
-                    .copied()
-                    .collect::<std::collections::BTreeSet<_>>();
-                if matches.next().is_some()
-                    || entry.schema != 1
-                    || entry.source_commit != data.source_commit
-                    || entry.dungeon != data.dungeon
-                    || entry.story_drop_without_accepted
-                    || monster_set.len() != entry.monsters.len()
-                    || monster_set != crate::story3145_combat::loot_monsters(level)?
-                    || entry.rules.rates.len() != 7
-                    || entry.rules.rarity.len() != 8
-                    || entry.rules.r#type.len() != 20
-                    || entry.rules.difficulty.len() != 25
-                    || entry.rules.party.len() != 20
-                    || entry.rules.range[0] != i32::from(level)
-                    || entry.rules.gold[0] != i32::from(level)
-                    || entry.rules.gear.len() != gear
-                    || entry.rules.stacks.len() != stacks
-                    || entry.stack_weights.len() != stacks
-                    || entry.items.len() != items
-                    || entry.world_materials.len() != 6
-                    || !entry.independent.is_empty()
-                    || !entry.story_stones.is_empty()
-                    || entry.books.sources.len() != books
-                    || entry.books.pools.len() != books
-                {
-                    return Err(invalid());
-                }
-                let ids = entry
-                    .items
-                    .iter()
-                    .map(|item| item.item)
-                    .collect::<std::collections::BTreeSet<_>>();
-                if ids.len() != entry.items.len()
-                    || ids.contains(&0)
-                    || entry
-                        .rules
-                        .gear
-                        .iter()
-                        .any(|row| !ids.contains(&i64::from(row[0])))
-                    || entry
-                        .rules
-                        .stacks
-                        .iter()
-                        .any(|row| !ids.contains(&i64::from(row[0])))
-                    || entry
-                        .world_materials
-                        .iter()
-                        .any(|row| !ids.contains(&row.item))
-                    || entry.books.pools.iter().any(|pool| {
-                        pool.choices
-                            .iter()
-                            .any(|choice| !ids.contains(&choice.item))
-                    })
-                {
-                    return Err(invalid());
-                }
-            }
-            Ok(data)
+            verified_story_loot_catalog(
+                include_bytes!("../resources/native-entry/story3145-combat-catalog.json"),
+                3145,
+                &[
+                    StoryLootLevelExpectation {
+                        level: 3,
+                        gear: 217,
+                        stacks: 986,
+                        items: 1217,
+                        world_materials: 6,
+                        independent: 0,
+                        book_sources: 1,
+                        book_pools: 1,
+                    },
+                    StoryLootLevelExpectation {
+                        level: 5,
+                        gear: 192,
+                        stacks: 2,
+                        items: 200,
+                        world_materials: 6,
+                        independent: 0,
+                        book_sources: 0,
+                        book_pools: 0,
+                    },
+                ],
+                crate::story3145_combat::loot_monsters,
+            )
         })
         .as_ref()
         .map_err(|error| *error)?;
@@ -365,6 +420,115 @@ fn story3145_loot_catalog(level: u8) -> Result<&'static Catalog, StoreError> {
         .iter()
         .find(|entry| entry.level == i32::from(level))
         .ok_or_else(invalid)
+}
+/// The 3146 export is tied to the current original room placement catalogue,
+/// not just dungeon 3's generic map table or the adjacent 3145 story.
+fn story3146_loot_monsters(level: u8) -> Result<std::collections::BTreeSet<u32>, StoreError> {
+    use std::collections::BTreeSet;
+    if level != 5 {
+        return Err(invalid());
+    }
+    let source = crate::ordinary3_room::metadata()?;
+    if source["Schema"] != 1
+        || source["SourceCommit"] != crate::ordinary_catalog::SOURCE_COMMIT
+        || source["Dungeon"] != 3
+    {
+        return Err(invalid());
+    }
+    let mut routes = source["Layouts"]
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
+        .filter(|route| route["Layout"]["Quest"] == 3146);
+    let route = routes.next().ok_or_else(invalid)?;
+    let layout: crate::ordinary3_entry::Ordinary3Layout =
+        serde_json::from_value(route["Layout"].clone()).map_err(|_| invalid())?;
+    if routes.next().is_some()
+        || layout.dungeon != 3
+        || layout.maze != 2
+        || layout.secondary
+        || layout.target != 0
+        || layout.rooms.len() != 6
+        || layout.rooms.iter().any(|cell| cell.layer)
+        || layout.rooms.first().map(|cell| cell.id) != Some(layout.first)
+        || layout.rooms.last().map(|cell| cell.id) != Some(layout.boss)
+        || !route["Scene"].is_null()
+        || route["FullClearRequired"] != false
+    {
+        return Err(invalid());
+    }
+    let maps = maps(3)?;
+    let mut seen_maps = BTreeSet::new();
+    let mut codes = BTreeSet::new();
+    let mut total = 0usize;
+    for (index, cell) in layout.rooms.iter().enumerate() {
+        if !seen_maps.insert(cell.id) {
+            return Err(invalid());
+        }
+        let mut matching = maps.maps.iter().filter(|map| map.map == cell.id);
+        let map = matching.next().ok_or_else(invalid)?;
+        if matching.next().is_some() {
+            return Err(invalid());
+        }
+        let mut actors = BTreeSet::new();
+        let mut eligible = 0usize;
+        for actor in &map.actors {
+            if !actors.insert(actor.id) {
+                return Err(invalid());
+            }
+            if !actor.friend && actor.special == 0 && matches!(actor.kind, 0 | 3) {
+                if actor.level != level {
+                    return Err(invalid());
+                }
+                codes.insert(actor.code);
+                eligible += 1;
+            }
+        }
+        if usize::try_from(map.room_monster_count).map_err(|_| invalid())? != eligible
+            || (index == 0) != (eligible == 0)
+        {
+            return Err(invalid());
+        }
+        total += eligible;
+    }
+    if total != 34 || codes.len() != 8 {
+        return Err(invalid());
+    }
+    Ok(codes)
+}
+fn story3146_loot_catalog(level: u8) -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<StoryLootCatalog, StoreError>> = OnceLock::new();
+    let data = DATA
+        .get_or_init(|| {
+            verified_story_loot_catalog(
+                include_bytes!("../resources/native-entry/story3146-combat-catalog.json"),
+                3146,
+                &[StoryLootLevelExpectation {
+                    level: 5,
+                    gear: 192,
+                    stacks: 2,
+                    items: 202,
+                    world_materials: 6,
+                    independent: 2,
+                    book_sources: 0,
+                    book_pools: 0,
+                }],
+                story3146_loot_monsters,
+            )
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
+    data.levels
+        .iter()
+        .find(|entry| entry.level == i32::from(level))
+        .ok_or_else(invalid)
+}
+
+/// Read-only verification of the independently generated source artifact.
+/// This never admits a route, selects a real actor, rolls or grants loot,
+/// or starts a combat/settlement action.
+pub fn validate_story3146_combat_catalog() -> Result<(), StoreError> {
+    story3146_loot_catalog(5).map(|_| ())
 }
 pub fn combat_metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!(
@@ -1079,5 +1243,22 @@ mod story3145_catalog_tests {
         );
         assert!(!three.story_drop_without_accepted && !five.story_drop_without_accepted);
         assert!(story3145_loot_catalog(4).is_err());
+    }
+}
+
+#[cfg(test)]
+mod story3146_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn actual_fixed_source_catalog_matches_original_story_placement_scope() {
+        assert!(validate_story3146_combat_catalog().is_ok());
+        assert_eq!(
+            story3146_loot_monsters(5).map(|monsters| monsters.len()),
+            Ok(8)
+        );
+        assert!(story3146_loot_catalog(3).is_err());
+        assert!(story3146_loot_catalog(4).is_err());
+        assert!(story3146_loot_monsters(4).is_err());
     }
 }
