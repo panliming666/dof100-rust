@@ -434,11 +434,7 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
     assert_rental_assets(&before_row, &after_row);
     assert_rental_assets(&expected, &after_row);
     let settle = fence(&mut stream, &mut seq);
-    assert!(
-        !settle
-            .iter()
-            .any(|f| f[0] == 0 && matches!(op(f), 36 | 13))
-    );
+    assert!(!settle.iter().any(|f| f[0] == 0 && matches!(op(f), 36 | 13)));
     assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 733));
     assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 1331));
     equal(
@@ -449,20 +445,14 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
     let revision = store.world_revision().unwrap();
     assert_eq!(revision, initial_revision + 3);
     let repeat = fence(&mut stream, &mut seq);
-    assert!(
-        !repeat
-            .iter()
-            .any(|f| f[0] == 0 && matches!(op(f), 36 | 13))
-    );
+    assert!(!repeat.iter().any(|f| f[0] == 0 && matches!(op(f), 36 | 13)));
     assert_eq!(store.world_revision().unwrap(), revision);
     equal(
         &persisted(&store, &account),
         &after_row,
         "same-day TCP rental row",
     );
-    println!(
-        "NATIVE_DAILY_RENTAL_ROLLOVER_POST_PASS worn=1 bag=1 repeat=zero physical=unchanged"
-    );
+    println!("NATIVE_DAILY_RENTAL_ROLLOVER_POST_PASS worn=1 bag=1 repeat=zero physical=unchanged");
     drop(stream);
     game.stop();
     rejoin(store, case);
