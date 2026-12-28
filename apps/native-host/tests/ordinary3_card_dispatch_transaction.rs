@@ -5064,6 +5064,7 @@ mod host_tcp {
         let mut power_attempts = 0;
         let mut power_hits = 0;
         let mut power_exhausted = 0;
+        let mut power_guards = 0;
         let mut power_counts = std::collections::BTreeMap::new();
         for step in steps.iter().skip(if district { 2 } else { 3 }) {
             let op = step["Opcode"].as_u64().unwrap() as u16;
@@ -5156,6 +5157,15 @@ mod host_tcp {
                         assert_eq!(before, after);
                     }
                     power_attempts += 1;
+                }
+                (39, "power-before-ready" | "power-wrong-room") => {
+                    assert!(district && frames.is_empty() && source_frames.is_empty());
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                    power_guards += 1;
                 }
                 (39, "power-exhausted") => {
                     assert!(frames.is_empty());
@@ -5499,6 +5509,7 @@ mod host_tcp {
         if district {
             assert_eq!(power_attempts, family["PowerAttempts"].as_i64().unwrap());
             assert_eq!(power_exhausted, family["PowerExhausted"].as_i64().unwrap());
+            assert_eq!(power_guards, 2);
             assert_eq!(
                 power_attempts,
                 match dungeon {

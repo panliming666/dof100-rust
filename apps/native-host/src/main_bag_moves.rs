@@ -1,6 +1,6 @@
 //! Native C19 main-bag movement for verified ordinary stack templates and
-//! the original two-day prototype. Equipment, worn slots, shared/fixed pools
-//! and other dated families retain separate routes rather than generic stack rules.
+//! the original two-day prototype, plus a verified ordinary equipment group.
+//! Worn slots, other complex gear and shared/fixed pools retain separate routes.
 use crate::{
     personal_cargo::PersonalMoveResult,
     store::{
@@ -20,6 +20,14 @@ fn plain_range(item: i64) -> Option<i32> {
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
     }
 }
+// Independently source-confirmed [free], low-rarity ordinary equipment
+// group. Sealed, specialized or unidentified equipment remains unsupported.
+pub(crate) fn ordinary_gear(item: i64) -> bool {
+    matches!(item,10400..=10415|10417..=10419|10421..=10425)
+        && crate::skill_switch_projection::SkillSwitchCatalog::pinned()
+            .is_ok_and(|c| c.known_equipment_range(item) == Some((9, 64)))
+        && crate::period_inventory::classify(item) == 0
+}
 fn merge_material(item: i64) -> bool {
     // Source account-cargo policy has [free] for these six material templates.
     // 3610/3619 have no free/account binding and must not redirect.
@@ -28,11 +36,16 @@ fn merge_material(item: i64) -> bool {
 }
 type ItemStack = (i32, i64, i64);
 fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
-    let Some(start) = plain_range(item) else {
+    let range = if ordinary_gear(item) {
+        Some(9)
+    } else {
+        plain_range(item)
+    };
+    let Some(start) = range else {
         return false;
     };
     ((start..=start + 31 + crate::tutorial_flags::expansion(state)).contains(&slot)
-        || (start == 65 && (3..=8).contains(&slot)))
+        || (matches!(start, 9 | 65) && (3..=8).contains(&slot)))
         && !crate::tutorial_flags::locked(state, slot)
 }
 fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
@@ -153,7 +166,7 @@ fn code(v: u32) -> i64 {
     if v == u32::MAX { 0 } else { i64::from(v) }
 }
 fn supported(item: i64) -> bool {
-    item == 0 || plain_range(item).is_some()
+    item == 0 || plain_range(item).is_some() || ordinary_gear(item)
 }
 fn stack_cap(item: i64) -> i64 {
     match item {
@@ -250,6 +263,200 @@ enum Plan {
         merged: bool,
     },
 }
+pub(crate) fn gear_positions_known(state: &Value, slots: &[i32]) -> bool {
+    // Other position-indexed records are deliberately not interpreted.
+    let mut opaque = state.clone();
+    let Some(root) = opaque.as_object_mut() else {
+        return false;
+    };
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+        "skill_switch_cn",
+        "inventory_locks",
+        "equipment_lock",
+        "sort_lock",
+    ] {
+        root.shift_remove(name);
+    }
+    !unmapped(state, false) && slots.iter().all(|&slot| !slot_evidence(&opaque, slot))
+}
+fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64) -> bool {
+    if !gear_positions_known(state, &[a.0, b.0]) {
+        return false;
+    }
+    for (slot, item, count) in [a, b] {
+        if item > 0
+            && (count != 1
+                || !ordinary_gear(item)
+                || !exact_triple(state, false, (slot, item, count)))
+        {
+            return false;
+        }
+        if item == 0
+            && state["inventory"].as_array().is_none_or(|rows| {
+                rows.iter()
+                    .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(slot)))
+            })
+        {
+            return false;
+        }
+        for name in [
+            "unsealed",
+            "durability",
+            "equipment_craft",
+            "change_ability",
+            "adventure_item_expiry",
+        ] {
+            if let Some(v) = state.get(name).filter(|v| !v.is_null())
+                && !v.is_object()
+            {
+                return false;
+            }
+        }
+        let key = slot.to_string();
+        if let Some(craft) = state["equipment_craft"].get(&key).filter(|v| !v.is_null())
+            && item > 0
+        {
+            if craft["Item"].as_i64() != Some(item)
+                || !craft["Fusion"].is_null()
+                || !craft["Myth"].is_null()
+            {
+                return false;
+            }
+            if let Some(end) = craft.get("GrowthUntil").filter(|v| !v.is_null())
+                && end.as_i64().is_none_or(|n| n > 0 && n <= now)
+            {
+                return false;
+            }
+        }
+        if let Some(date) = state["adventure_item_expiry"]
+            .get(&key)
+            .filter(|v| !v.is_null())
+            && (item == 0
+                || !date.as_array().is_some_and(|r| {
+                    r.len() == 2
+                        && r[0].as_i64() == Some(item)
+                        && r[1].as_i64().is_some_and(|end| end > now)
+                }))
+        {
+            return false;
+        }
+    }
+    true
+}
+fn live_worn_at(state: &Value, slot: i32, now: i64) -> bool {
+    state["equipment"].as_array().is_some_and(|rows| {
+        rows.iter().any(|r| {
+            let Some(r) = r.as_array().filter(|r| r.len() == 2) else {
+                return false;
+            };
+            let Some(item) = r[1].as_i64().filter(|n| *n > 0) else {
+                return false;
+            };
+            r[0].as_i64() == Some(i64::from(slot))
+                && !crate::craft::growth_expired(state, 65536 + slot, item, now)
+        })
+    })
+}
+fn exchange_gear_records(
+    state: &Value,
+    next: &mut Value,
+    a: ItemStack,
+    b: ItemStack,
+    now: i64,
+) -> bool {
+    let keys = [a.0.to_string(), b.0.to_string()];
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+    ] {
+        let Some(value) = next.get_mut(name).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let Some(map) = value.as_object_mut() else {
+            return false;
+        };
+        if matches!(name, "unsealed" | "durability") {
+            for (slot, item, _) in [a, b] {
+                if item == 0 && live_worn_at(state, slot, now) {
+                    let legacy = slot.to_string();
+                    let canonical = (65536 + slot).to_string();
+                    if map.get(&canonical).is_none_or(Value::is_null)
+                        && let Some(original) = map.get(&legacy).filter(|v| !v.is_null()).cloned()
+                    {
+                        map.shift_remove(&legacy);
+                        map.insert(canonical, original);
+                    }
+                }
+            }
+        }
+        let from = map
+            .shift_remove(&keys[0])
+            .filter(|v| a.1 > 0 && !v.is_null());
+        let to = map
+            .shift_remove(&keys[1])
+            .filter(|v| b.1 > 0 && !v.is_null());
+        if let Some(v) = from {
+            map.insert(keys[1].clone(), v);
+        }
+        if let Some(v) = to {
+            map.insert(keys[0].clone(), v);
+        }
+    }
+    true
+}
+fn plan_gear(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    state: &Value,
+    mut bag: Vec<ItemStack>,
+    positions: [ItemStack; 2],
+    quantity: u32,
+    now: i64,
+) -> Result<Plan, StoreError> {
+    let [a, b] = positions;
+    if quantity > 1 || a.2 > 1 || b.2 > 1 {
+        return Ok(Plan::Reject(false));
+    }
+    if !gear_slot_metadata_known(state, a, b, now) {
+        return Ok(Plan::Unsupported);
+    }
+    bag.retain(|r| r.0 != a.0 && r.0 != b.0);
+    if a.1 > 0 {
+        bag.push((b.0, a.1, a.2));
+    }
+    if b.1 > 0 {
+        bag.push((a.0, b.1, b.2));
+    }
+    if bag.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != bag.len() {
+        return Ok(Plan::Reject(false));
+    }
+    let mut next = crate::period_inventory::write_effective_inventory(state, &bag, now)?;
+    if !move_dates(state, &mut next, a.0, b.0, false)
+        || !exchange_gear_records(state, &mut next, a, b, now)
+    {
+        return Ok(Plan::Reject(false));
+    }
+    crate::skill_switch_projection::relocate_bag_refs(&mut next, row, a.0 as u16, b.0 as u16)?;
+    let mut actual = crate::tutorial_flags::inventory(&next, now);
+    actual.sort_unstable();
+    bag.sort_unstable();
+    if actual != bag {
+        return Ok(Plan::Reject(false));
+    }
+    let character = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
+    Ok(Plan::Changed {
+        character,
+        move_value: if b.1 > 0 { 0 } else { quantity },
+        merged: false,
+    })
+}
 fn plan(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -327,6 +534,14 @@ fn plan(
         || (b.1 > 0 && !allowed_bag(&state, b.1, first))
     {
         return Ok(Plan::Reject(false));
+    }
+    if ordinary_gear(a.1) || ordinary_gear(b.1) {
+        // A gear instance never joins a plain-material stack. Mixed special
+        // routes are not guessed by this narrowly supported group.
+        if (a.1 > 0 && !ordinary_gear(a.1)) || (b.1 > 0 && !ordinary_gear(b.1)) {
+            return Ok(Plan::Unsupported);
+        }
+        return plan_gear(snapshot, row, &state, bag, [a, b], request.count, now);
     }
     let quantity = i64::from(request.count);
     let amount = if phase == "Town"
@@ -474,6 +689,20 @@ pub fn execute(
             move_value,
             merged,
         } => {
+            let switch_delta = if phase == "Town"
+                && row.state_json.contains("\"skill_switch_cn\"")
+                && row.state_json != character.state_json
+            {
+                let growth =
+                    crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?
+                        .active(22, now);
+                let prior = crate::skill_switch_projection::active_switch(row, now, growth)?;
+                let current =
+                    crate::skill_switch_projection::active_switch(&character, now, growth)?;
+                crate::skill_switch_projection::change_packet(&prior, &current)?
+            } else {
+                None
+            };
             let Ok(saved) =
                 store.save_native_world_stage(&snapshot, &character, &snapshot.globals, true)
             else {
@@ -505,6 +734,9 @@ pub fn execute(
                 if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
                     packets.push(packet(0, 561, view));
                 }
+            }
+            if let Some((opcode, body)) = switch_delta {
+                packets.push(packet(0, opcode, body));
             }
             Ok(Some(PersonalMoveResult {
                 prepared: Some(saved),

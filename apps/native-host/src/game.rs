@@ -28,6 +28,8 @@ use std::{
     time::Duration,
 };
 
+#[path = "game_guild_application.rs"]
+mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
 mod guild_creation_delivery;
 #[path = "game_live_activity.rs"]
@@ -2487,6 +2489,16 @@ fn run_ordinary_card_dispatch(
     // The full ordinary card dispatcher owns the real C43 route. It must
     // receive the same active Journey authority as the narrow core route.
     command.journey_visible = services.journey_schedule.current().enabled;
+    if opcode == 39
+        && crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body).map_err(db)?
+    {
+        command.scene_power_authority = session
+            .roster_authority
+            .get(&state.character.id)
+            .map(|view| crate::ordinary3_session::ScenePowerAuthority {
+                fixed_revision: view.fixed_revision,
+            });
+    }
     let context = crate::ordinary3_card_dispatch::CardDispatchContext {
         command,
         free_fatigue: false,
@@ -3846,6 +3858,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
                 session.guild_creation.clear();
@@ -4929,6 +4942,37 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 19 => {
+                    if let Some(request) = crate::rune_moves::parse_move(&packet.body) {
+                        let context = crate::rune_moves::Context {
+                            current: session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            }),
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        let outcome = crate::rune_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            19,
+                            Some(request),
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::avatar_moves::parse(&packet.body) {
                         let context = crate::avatar_moves::Context {
                             current: session.selected.as_ref().is_some_and(|row| {
@@ -4978,6 +5022,44 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             services
                                 .peer_delivery_failures
                                 .fetch_add(failures, Ordering::AcqRel);
+                        }
+                        continue;
+                    }
+                    if let Some(request) = crate::ordinary_gear_wear::parse(&packet.body) {
+                        let context = crate::ordinary_gear_wear::Context {
+                            current: session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            }),
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            guild: (session.scene_guild, session.scene_circle),
+                        };
+                        let outcome = crate::ordinary_gear_wear::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: reply.class,
+                                    opcode: reply.opcode,
+                                },
+                                &reply.body,
+                                reply.compressed,
+                            )?;
                         }
                         continue;
                     }
@@ -5305,12 +5387,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         // following N2 must describe the same real roster.
                         // Never read a newer list after constructing the ACK.
                         let snapshot = services.store.account_snapshot(account).map_err(db)?;
-                        let index = snapshot
-                            .characters
-                            .iter()
-                            .position(|r| {
-                                r.id == row.id && r.account_id == account && r.name == row.name
-                            });
+                        let index = snapshot.characters.iter().position(|r| {
+                            r.id == row.id && r.account_id == account && r.name == row.name
+                        });
                         if let Some(index) = index {
                             let ack = NativeCreation5Reply::Accepted(
                                 NativeCreation5Accepted::new(
@@ -6108,11 +6187,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
                             let hero_saved = services
                                 .store
-                                .save_ordinary3_adventure(
-                                    &saved.snapshot,
-                                    physical,
-                                    &hero_globals,
-                                )
+                                .save_ordinary3_adventure(&saved.snapshot, physical, &hero_globals)
                                 .map_err(db)?;
                             session.owner_snapshot = Some(hero_saved.snapshot.clone());
                             session.adopt_roster_snapshot(&hero_saved.snapshot);
@@ -7331,6 +7406,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
+                    guild_application_delivery::dispatch(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 156 | 158 | 733 | 735 | 68 => {
                     guild_creation_delivery::native(
                         &mut writer,
@@ -8029,6 +8114,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, class, opcode, body).map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                op @ (1651 | 1652) => {
+                    let context = crate::rune_moves::Context {
+                        current: session.selected.as_ref().is_some_and(|row| {
+                            session.account.as_deref() == Some(row.account_id.as_str())
+                        }),
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::rune_moves::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        op,
+                        crate::rune_moves::parse_socket(op, &packet.body),
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
                 }
                 593 => {
                     let context = crate::expert_enchant::Context {
@@ -8930,6 +9045,9 @@ mod game_expert_recipe_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
+#[cfg(test)]
+#[path = "game_rune_moves_proof.rs"]
+mod game_rune_moves_proof;
 #[cfg(test)]
 #[path = "game_town_mood_proof.rs"]
 mod game_town_mood_proof;

@@ -31,10 +31,17 @@ pub struct OrdinarySessionState {
     pub auction: Option<JourneyDocument>,
     pub journey_shown: Option<JourneyView>,
 }
+/// A retained server-side selected roster token, not a client argument.
+#[derive(Clone, Copy, Debug)]
+pub struct ScenePowerAuthority {
+    pub fixed_revision: Option<i64>,
+}
+
 pub struct OrdinaryCommandContext<'a> {
     pub opcode: u16,
     pub body: &'a [u8],
     pub current_owner: bool,
+    pub scene_power_authority: Option<ScenePowerAuthority>,
     pub battle_pass_open: bool,
     pub journey_visible: bool,
     pub pickup_rules: &'a Value,
@@ -59,6 +66,7 @@ impl<'a> OrdinaryCommandContext<'a> {
             opcode,
             body,
             current_owner,
+            scene_power_authority: None,
             battle_pass_open: false,
             journey_visible: false,
             pickup_rules,
@@ -141,6 +149,8 @@ pub enum OrdinaryStage {
     Guard,
     HuntSave,
     Hunt561,
+    PowerSave,
+    Power14,
     Ground38,
     ExperienceSave,
     Experience37,
@@ -625,14 +635,21 @@ where
     let completed = if !valid {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
     } else if context.opcode == 39 {
-        combat(
-            store,
-            &mut result,
-            context,
-            observed,
-            &mut clock,
-            &mut publisher,
-        )
+        match crate::ordinary3_pickup::is_gate19_power_report(
+            &result.state.runtime,
+            context.body,
+        ) {
+            Ok(true) => scene_power(store, &mut result, context, &mut clock, &mut publisher),
+            Ok(false) => combat(
+                store,
+                &mut result,
+                context,
+                observed,
+                &mut clock,
+                &mut publisher,
+            ),
+            Err(error) => Err(failure(OrdinaryStage::Guard, error)),
+        }
     } else if context.opcode == 43 {
         pickup(store, &mut result, context, &mut clock, &mut publisher)
     } else {
@@ -654,6 +671,86 @@ where
         result.failure = Some(error);
     }
     result
+}
+
+fn verify_scene_power_authority(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    authority: Option<ScenePowerAuthority>,
+) -> Result<bool, StoreError> {
+    let fixed_revision =
+        crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?;
+    Ok(authority.is_some_and(|token| token.fixed_revision == fixed_revision)
+        && crate::ordinary3_card_session::selected_matches_current(snapshot, selected)?)
+}
+
+/// A source scene material attempt belongs inside the authenticated ordinary
+/// dispatcher, so its pre/post hooks and retained selected authority survive.
+/// It is never routed through the monster experience or ground-drop stages.
+fn scene_power<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut OrdinarySessionResult,
+    context: &OrdinaryCommandContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    let selected = result.state.character.clone();
+    let physical = selected_authority(&result.state.snapshot, &selected, false)
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    let store_ok = verify_scene_power_authority(
+        &result.state.snapshot,
+        &selected,
+        context.scene_power_authority,
+    )
+    .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    let original_runtime = result.state.runtime.clone();
+    let now = clock();
+    let Some(mut plan) = crate::ordinary3_pickup::plan_gate19_power(
+        &result.state.snapshot,
+        &physical,
+        context.body,
+        &crate::ordinary3_pickup::Gate19PowerContext {
+            runtime: &original_runtime,
+            current_owner: context.current_owner,
+            store_ok,
+            now,
+        },
+        &mut TrustedLootRandom,
+    )
+    .map_err(|error| failure(OrdinaryStage::Guard, error))?
+    else {
+        return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
+    };
+    // A confirmed placement consumes its source budget before a draw or save.
+    // The source does not restore the count if its independent asset save fails.
+    result.state.runtime = plan.runtime;
+    if let Some(candidate) = plan.candidate.as_ref() {
+        match store.save_native_world_stage(
+            &result.state.snapshot,
+            candidate,
+            &result.state.snapshot.globals,
+            true,
+        ) {
+            Ok(saved) => {
+                adopt(&mut result.state, saved);
+                result.state.character = crate::selection_switch::source_selected_runtime(
+                    &result.state.snapshot,
+                    &result.state.character,
+                )
+                .map_err(|error| failure(OrdinaryStage::Power14, error))?;
+            }
+            Err(error @ (StoreError::RevisionConflict | StoreError::Unavailable)) => {
+                result.caught.push(failure(OrdinaryStage::PowerSave, error));
+                plan.packets = plan.failed_packets;
+            }
+            Err(error) => return Err(failure(OrdinaryStage::PowerSave, error)),
+        }
+    }
+    publish(result, OrdinaryStage::Power14, plan.packets, publisher)
 }
 
 fn combat<P, C>(
@@ -1447,4 +1544,64 @@ where
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod scene_power_authority_tests {
+    use super::*;
+    use crate::store::AccountRecord;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn source_scene_power_requires_current_server_roster_authority() {
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "isolated-power".to_owned(),
+            slot: 0,
+            name: "isolated".to_owned(),
+            level: 86,
+            job: 9,
+            state_json: json!({"level":86,"gold":100,"inventory":[]}).to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({
+                "AccountFixedMaterials": {
+                    "isolated-power":{"Version":1,"Revision":7,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+                }
+            }),
+            account: AccountRecord {
+                id: row.account_id.clone(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![row.clone()],
+        };
+        let roster = crate::selection_session::RequestedRoster::from_physical(&snapshot, &row)
+            .unwrap();
+        let token = ScenePowerAuthority {
+            fixed_revision: roster.fixed_revision,
+        };
+        assert!(verify_scene_power_authority(&snapshot, &roster.row, Some(token)).unwrap());
+        assert!(!verify_scene_power_authority(&snapshot, &roster.row, None).unwrap());
+        assert!(!verify_scene_power_authority(
+            &snapshot,
+            &roster.row,
+            Some(ScenePowerAuthority {
+                fixed_revision: Some(8),
+            }),
+        ).unwrap());
+        let mut stale = roster.row.clone();
+        let mut state = stale.state().unwrap();
+        state["gold"] = json!(101);
+        stale.state_json = state.to_string();
+        assert!(!verify_scene_power_authority(&snapshot, &stale, Some(token)).unwrap());
+        let mut other = roster.row;
+        other.account_id = "unselected".to_owned();
+        assert!(!verify_scene_power_authority(&snapshot, &other, Some(token)).unwrap());
+    }
 }

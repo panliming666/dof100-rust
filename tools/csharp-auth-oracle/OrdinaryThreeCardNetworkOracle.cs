@@ -147,6 +147,21 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         };
     }
 
+    internal static async Task<object> ReadDistrictPowerBases(string connection,FileLog log,string output,CharRow prototype)
+    {
+        return new{
+            DungeonGate19One=await ReadDungeonBase(connection,log,output,prototype,101,[0,1,2,3,6,5,4,7,4,5,8,9,10],88),
+            DungeonGate19Two=await ReadDungeonBase(connection,log,output,prototype,102,[0,1,2,5,4,3,6,3,4,7,8,9,10],80),
+            DungeonGate19Three=await ReadDungeonBase(connection,log,output,prototype,103,[0,1,2,3,6,5,4,7,8],62),
+            DungeonGate19Four=await ReadDungeonBase(connection,log,output,prototype,104,[0,1,2,4,3,5,6,7,8],86),
+            DungeonGate32One=await ReadDungeonBase(connection,log,output,prototype,190,[0,1,2,3,4,5,6,7,9,8,11,10,13,12,14,12,15],106),
+            DungeonGate32Two=await ReadDungeonBase(connection,log,output,prototype,191,[0,1,2,3,11,4,5,6,8,7,9,10,9,12,13],110),
+            DungeonGate32Three=await ReadDungeonBase(connection,log,output,prototype,192,[0,1,2,5,4,3,6,7,8,7,11,10,6,7,8,9],88),
+            DungeonGate32Four=await ReadDungeonBase(connection,log,output,prototype,193,[0,1,2,3,5,4,7,6,11,10,9,8,7,10,12],105),
+            DungeonGate32Five=await ReadDungeonBase(connection,log,output,prototype,194,[0,1,2,3,4,10,7,6,5,6,9,8,11,12,11,13,14],130)
+        };
+    }
+
     // Test-only observation: a nontransactional counter retains proof that the
     // real InnoDB update reached its trigger even though the update rolls back.
     // Nothing in production or the source dispatcher reads this table.
@@ -856,6 +871,11 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         var steps=new List<JsonElement>();var pickups=new List<object>();int killed=0;bool picked=false;var rooms=Packets.DungeonRooms(dungeon);
         var powerObjects=district?JsonSerializer.SerializeToElement((gate32?NativeOrdinaryCatalogOracle.MapGate32(dungeon):NativeOrdinaryCatalogOracle.MapGate19(dungeon))).GetProperty("PowerObjects").EnumerateArray().ToArray():Array.Empty<JsonElement>();
         var seenPower=new HashSet<(uint Map,uint Code)>();
+        bool wrongPowerRoomChecked=false;
+        byte[] PowerReport(uint code){
+            byte[] report=new byte[70];BitConverter.GetBytes(code).CopyTo(report,0);
+            report[4]=255;report[5]=255;report[37]=1;return report;
+        }
         int powerAttempts=0,powerExhausted=0,powerHits=0,questBosses=0;
         var objectives=JsonSerializer.SerializeToElement(typeof(EpicQuests).GetProperty("Objectives",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!);var clears=objectives.GetProperty("DungeonClears").Deserialize<EpicQuests.ClearDef[]>()!;
         var entryCandidates=clears.Where(clear=>Enumerable.Range(0,5).Any(difficulty=>clear.AppliesTo(dungeon,difficulty))&&QuestCatalog.IsAutoMission(clear.Quest)).Select(clear=>clear.Quest).Concat(objectives.GetProperty("AutoAccept").EnumerateArray().Where(auto=>auto.GetProperty("Dungeons").EnumerateArray().Any(d=>d.GetUInt32()==dungeon)).Select(auto=>auto.GetProperty("Quest").GetUInt32())).Distinct().ToArray();
@@ -910,6 +930,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 var knownEnemy=rooms.SelectMany(map=>Packets.BaseRoomMonsters(map)).First();
                 await SilentStep(39,BitConverter.GetBytes((uint)knownEnemy.Item1),"kill-before-ready");
             }
+            if(district)await SilentStep(39,PowerReport(powerObjects.First().GetProperty("Code").GetUInt32()),"power-before-ready");
             steps.Add(await Step(37,[],"load"));
             if(dungeon is 9 or 1000 || district)await SilentStep(16,DungeonRequest(dungeon,0),"repeat-entry-dungeon");
             if(session.DungeonId!=dungeon||session.ActiveDungeonRoute!=null||(district?!session.AcceptedQuests.SequenceEqual(new uint[]{autoQuest}):session.AcceptedQuests.Count!=0)||session.Phase!="Dungeon"||session.DungeonDifficulty!=(district?4:0))throw new InvalidDataException("Original ordinary base admission rejected");
@@ -940,11 +961,17 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                     if(session.MapId!=map)throw new InvalidDataException("Original ordinary admitted uncleared exit");
                     earlyDoorChecked=true;
                 }
+                if(district&&!wrongPowerRoomChecked){
+                    var stalePower=seenPower.FirstOrDefault(old=>old.Map!=map&&!powerObjects.Any(row=>row.GetProperty("Map").GetUInt32()==map&&row.GetProperty("Code").GetUInt32()==old.Code));
+                    if(stalePower.Code!=0){
+                        await SilentStep(39,PowerReport(stalePower.Code),"power-wrong-room");
+                        wrongPowerRoomChecked=true;
+                    }
+                }
                 if(district)foreach(var power in powerObjects.Where(row=>row.GetProperty("Map").GetUInt32()==map)){
                     uint code=power.GetProperty("Code").GetUInt32();
                     int total=power.GetProperty("Count").GetInt32();
-                    byte[] report=new byte[70];BitConverter.GetBytes(code).CopyTo(report,0);
-                    report[4]=255;report[5]=255;report[37]=1;
+                    byte[] report=PowerReport(code);
                     if(seenPower.Add((map,code)))for(int attempt=1;attempt<=total;attempt++){
                         var step=await Step(39,report,"power-attempt");steps.Add(step);powerAttempts++;
                         if(session.DestroyedQuestObjects.GetValueOrDefault((map,code))!=attempt)
@@ -1021,7 +1048,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 Console.WriteLine("CSHARP_ORDINARY_DUNGEON1000_RELOG_SOURCE_PASS assets-preserved=true");
             }
             if(district){
-                if(powerAttempts!=(dungeon switch{101=>5,102 or 103=>23,104=>44,190=>15,191=>14,192=>12,193 or 194=>11,_=>0})||powerExhausted<=0||questBosses!=1)throw new InvalidDataException("Original Gate19 power coverage missing");
+                if(powerAttempts!=(dungeon switch{101=>5,102 or 103=>23,104=>44,190=>15,191=>14,192=>12,193 or 194=>11,_=>0})||powerExhausted<=0||questBosses!=1||!wrongPowerRoomChecked)throw new InvalidDataException("Original Gate19 power coverage missing");
                 Console.WriteLine($"CSHARP_{districtName}_HUNT_SOURCE_PASS dungeon={dungeon} kills={killed} boss=1 auto-quest={autoQuest}");
                 Console.WriteLine($"CSHARP_{districtName}_POWER_SOURCE_PASS dungeon={dungeon} attempts={powerAttempts} exhausted={powerExhausted} observed-hits={powerHits}");
             }

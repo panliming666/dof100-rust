@@ -528,3 +528,16 @@ pub(crate) fn created(
     );
     Ok(out)
 }
+
+/// Source GuildShow, without the separate login/entry/rank receipts.
+pub(crate) fn application_show(
+    row: &CharacterRecord,
+    view: &GuildView,
+    now: i64,
+    runtime: &GuildRuntime,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    Ok(login(row, row, view, Vec::new(), "", now, runtime)?
+        .into_iter()
+        .filter(|packet| !matches!(packet.opcode, 308 | 58 | 127 | 488))
+        .collect())
+}

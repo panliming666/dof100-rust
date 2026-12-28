@@ -61,17 +61,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p artifacts/gate32-190-194
+          mkdir -p "$RUNNER_TEMP/gate32-local"
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          printf 'RUST_COMMIT=%s SOURCE_COMMIT=%s\n' "$RUST_COMMIT" "$SOURCE_COMMIT"
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- --gate32-catalog "$GITHUB_WORKSPACE/artifacts/gate32-190-194/catalog.json" 2>&1 | tee artifacts/gate32-190-194/source.log
-          grep -F 'CSHARP_GATE32_CATALOG_PASS maps=5 admission-checks=45 auto-entry-checks=25 original-source=true read-only=true' artifacts/gate32-190-194/source.log
+            -- --gate32-catalog "$RUNNER_TEMP/gate32-local/catalog.json" >"$RUNNER_TEMP/gate32-local/source.log" 2>&1 || { echo "Original source catalog verification failed."; exit 1; }
+          grep -F 'CSHARP_GATE32_CATALOG_PASS maps=5 admission-checks=45 auto-entry-checks=25 original-source=true read-only=true' $RUNNER_TEMP/gate32-local/source.log
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          data = json.loads(Path('artifacts/gate32-190-194/catalog.json').read_bytes())
+          data = json.loads((Path(os.environ['RUNNER_TEMP'])/'gate32-local'/'catalog.json').read_bytes())
           assert data['SourceCommit'] == os.environ['SOURCE_COMMIT']
           assert data['Schema'] == 1
           assert (data['Town'], data['Area']) == (22, 2)
@@ -84,7 +85,7 @@ jobs:
               assert m['Rooms'] and len(m['Checks']) == 9
           assert len(data['AutoEntry'])==25
           for dungeon, power, level, actors, rooms in ((190,15,88,106,16),(191,14,88,110,14),(192,12,88,88,12),(193,11,89,105,13),(194,11,89,130,15)):
-              d=json.loads(Path(f'artifacts/gate32-190-194/ordinary{dungeon}-source-catalog.json').read_bytes())
+              d=json.loads((Path(os.environ['RUNNER_TEMP'])/'gate32-local'/f'ordinary{dungeon}-source-catalog.json').read_bytes())
               assert d['SourceCommit'] == os.environ['SOURCE_COMMIT']
               assert (d['Dungeon'],d['Level'],d['OriginTown'],d['OriginArea']) == (dungeon,level,22,2)
               assert d['Door']['Gate']==32 and d['Door']['FixedDifficulty']==-1
@@ -103,15 +104,15 @@ jobs:
                   assert row['Rows']==[
                       {'Item':3330,'Count':[1,2,3,4,4][diff],'Rate':[300000,300000,300000,600000,600000][diff]},
                       {'Item':3331,'Count':[1,2,3,4,2][diff],'Rate':[50000,150000,200000,250000,250000][diff]}]
-              tapes=json.loads(Path(f'artifacts/gate32-190-194/ordinary{dungeon}-loot-tapes.json').read_bytes())
+              tapes=json.loads((Path(os.environ['RUNNER_TEMP'])/'gate32-local'/f'ordinary{dungeon}-loot-tapes.json').read_bytes())
               assert len(tapes['Cases'])==actors*15
           PY
           for dungeon in 190 191 192 193 194; do
-            cmp "artifacts/gate32-190-194/ordinary${dungeon}-source-catalog.json" "apps/native-host/resources/native-entry/ordinary${dungeon}-source-catalog.json"
+            cmp "$RUNNER_TEMP/gate32-local/ordinary${dungeon}-source-catalog.json" "apps/native-host/resources/native-entry/ordinary${dungeon}-source-catalog.json"
           done
-          sha256sum artifacts/gate32-190-194/catalog.json artifacts/gate32-190-194/ordinary*-source-catalog.json > artifacts/gate32-190-194/catalog.sha256
-          printf '%s\n' "$SOURCE_COMMIT" > artifacts/gate32-190-194/source-commit.txt
-          printf '%s\n' "$RUST_COMMIT" > artifacts/gate32-190-194/rust-commit.txt
+          sha256sum $RUNNER_TEMP/gate32-local/catalog.json $RUNNER_TEMP/gate32-local/ordinary*-source-catalog.json > $RUNNER_TEMP/gate32-local/catalog.sha256
+          printf '%s\n' "$SOURCE_COMMIT" > $RUNNER_TEMP/gate32-local/source-commit.txt
+          printf '%s\n' "$RUST_COMMIT" > $RUNNER_TEMP/gate32-local/rust-commit.txt
       - name: Gate32 admission, loot provider and scene material regression only
         id: module-check
         shell: bash
@@ -119,25 +120,27 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
-          export GATE19_SOURCE_DIR="$GITHUB_WORKSPACE/artifacts/gate32-190-194"
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_combat gate32_registered_provider_resources -- --exact --nocapture 2>&1 | tee artifacts/gate32-190-194/registered-loot.log
-          grep -F 'RUST_ORDINARY_CATALOG_PROVIDER_PASS placements=539' artifacts/gate32-190-194/registered-loot.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_combat gate32_actual_source_loot_tapes -- --ignored --exact --nocapture 2>&1 | tee artifacts/gate32-190-194/loot-tapes.log
-          grep -F 'RUST_GATE32_LOOT_TAPES_PASS cases=8085' artifacts/gate32-190-194/loot-tapes.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib gate32_original_admission_rules -- --nocapture 2>&1 | tee artifacts/gate32-190-194/admission.log
-          grep -F 'test result: ok. 1 passed; 0 failed' artifacts/gate32-190-194/admission.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib auto_13050_tests -- --nocapture 2>&1 | tee artifacts/gate32-190-194/auto-quest.log
-          grep -F 'test result: ok. 6 passed; 0 failed' artifacts/gate32-190-194/auto-quest.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gate19_power gate32_source_object_budgets_and_receipts -- --exact --nocapture 2>&1 | tee artifacts/gate32-190-194/power.log
-          grep -F 'test result: ok. 1 passed; 0 failed' artifacts/gate32-190-194/power.log
-          cargo +1.88.0 check --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_card_dispatch_transaction 2>&1 | tee artifacts/gate32-190-194/companion-check.log
+          export GATE19_SOURCE_DIR="$RUNNER_TEMP/gate32-local"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_combat gate32_registered_provider_resources -- --exact --nocapture >"$RUNNER_TEMP/gate32-local/registered-loot.log" 2>&1 || { echo "Focused registered-loot failed."; grep -Eo 'panicked at (tests|src)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/registered-loot.log" | head -1 || true; exit 1; }
+          grep -F 'RUST_ORDINARY_CATALOG_PROVIDER_PASS placements=539' $RUNNER_TEMP/gate32-local/registered-loot.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_combat gate32_actual_source_loot_tapes -- --ignored --exact --nocapture >"$RUNNER_TEMP/gate32-local/loot-tapes.log" 2>&1 || { echo "Focused loot-tapes failed."; grep -Eo 'panicked at (tests|src)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/loot-tapes.log" | head -1 || true; exit 1; }
+          grep -F 'RUST_GATE32_LOOT_TAPES_PASS cases=8085' $RUNNER_TEMP/gate32-local/loot-tapes.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib gate32_original_admission_rules -- --nocapture >"$RUNNER_TEMP/gate32-local/admission.log" 2>&1 || { echo "Focused admission failed."; grep -Eo 'panicked at (tests|src)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/admission.log" | head -1 || true; exit 1; }
+          grep -F 'test result: ok. 1 passed; 0 failed' $RUNNER_TEMP/gate32-local/admission.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib source_scene_power_requires_current_server_roster_authority -- --nocapture >"$RUNNER_TEMP/gate32-local/scene-authority.log" 2>&1 || { echo "Focused scene-authority failed."; grep -Eo 'panicked at (tests|src)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/scene-authority.log" | head -1 || true; exit 1; }
+          grep -F 'test result: ok. 1 passed; 0 failed' $RUNNER_TEMP/gate32-local/scene-authority.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib auto_13050_tests -- --nocapture >"$RUNNER_TEMP/gate32-local/auto-quest.log" 2>&1 || { echo "Focused auto-quest failed."; grep -Eo 'panicked at (tests|src)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/auto-quest.log" | head -1 || true; exit 1; }
+          grep -F 'test result: ok. 6 passed; 0 failed' $RUNNER_TEMP/gate32-local/auto-quest.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gate19_power gate32_source_object_budgets_and_receipts -- --exact --nocapture >"$RUNNER_TEMP/gate32-local/power.log" 2>&1 || { echo "Focused power failed."; grep -Eo 'panicked at (tests|src)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/power.log" | head -1 || true; exit 1; }
+          grep -F 'test result: ok. 1 passed; 0 failed' $RUNNER_TEMP/gate32-local/power.log
+          cargo +1.88.0 check --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_card_dispatch_transaction --test ordinary3_guards --test ordinary3_session_transaction >"$RUNNER_TEMP/gate32-local/companion-check.log" 2>&1 || { echo "Focused companion-check failed."; grep -Eo 'panicked at (tests|src)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/companion-check.log" | head -1 || true; exit 1; }
       - name: Verify affected ordinary combat through isolated native host
         shell: bash
         run: |
           set -euo pipefail
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
-          PROFILE=gate32
-          evidence="$GITHUB_WORKSPACE/artifacts/gate32-190-194"
+          PROFILE=district-power
+          evidence="$RUNNER_TEMP/gate32-local"
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="native-focus-$PROFILE-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_password="$(openssl rand -hex 24)"
@@ -178,9 +181,13 @@ jobs:
           export FOCUSED_RUST_COMMIT="$RUST_COMMIT"
           dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- --focused "$PROFILE" "$evidence/source.json" 2>&1 | tee "$evidence/host-source.log"
+            -- --focused "$PROFILE" "$evidence/source.json" >"$evidence/host-source.log" 2>&1 || { echo "Original isolated source regression failed."; grep -Eo 'Unhandled exception\. [A-Za-z0-9_.]+' "$evidence/host-source.log" | head -1 || true; exit 1; }
           grep -F "CSHARP_FOCUSED_${PROFILE^^}_SOURCE_PASS" "$evidence/host-source.log"
           grep -F 'CSHARP_FOCUSED_SOURCE_COMPLETE' "$evidence/host-source.log"
+          grep -F 'CSHARP_GATE19_HUNT_SOURCE_PASS dungeon=101' "$evidence/host-source.log"
+          grep -F 'CSHARP_GATE19_HUNT_SOURCE_PASS dungeon=102' "$evidence/host-source.log"
+          grep -F 'CSHARP_GATE19_HUNT_SOURCE_PASS dungeon=103' "$evidence/host-source.log"
+          grep -F 'CSHARP_GATE19_HUNT_SOURCE_PASS dungeon=104' "$evidence/host-source.log"
           grep -F 'CSHARP_GATE32_AUTO_ENTRY_CHECK_PASS dungeon=190' "$evidence/host-source.log"
           grep -F 'CSHARP_GATE32_HUNT_SOURCE_PASS dungeon=190' "$evidence/host-source.log"
           grep -F 'CSHARP_GATE32_AUTO_ENTRY_CHECK_PASS dungeon=191' "$evidence/host-source.log"
@@ -195,7 +202,6 @@ jobs:
           export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export RUST_CARD_TEST_DATABASE="$card_db"
-          export DOF100_ISOLATED_POWER_TRACE=1
           python3 - <<'PY'
           import hashlib, json, os
           from pathlib import Path
@@ -203,14 +209,14 @@ jobs:
           sidecar = Path(os.environ['CSHARP_ENTRY_METADATA_JSON'])
           data = json.loads(src.read_bytes())
           focus = data['Focused']
-          assert focus['Profile'] == 'gate32'
+          assert focus['Profile'] == 'district-power'
           assert focus['Complete'] is True
           assert focus['SourceCommit'] == os.environ['SOURCE_COMMIT']
           assert focus['RustCommit'] == os.environ['RUST_COMMIT']
           assert focus['Components'] == ['OrdinaryThreeCardNetwork']
           assert focus['MetadataSha256'] == hashlib.sha256(sidecar.read_bytes()).hexdigest()
           assert data['Game']['InitialAccount']
-          for key in ('DungeonGate32One','DungeonGate32Two','DungeonGate32Three','DungeonGate32Four','DungeonGate32Five'):
+          for key in ('DungeonGate19One','DungeonGate19Two','DungeonGate19Three','DungeonGate19Four','DungeonGate32One','DungeonGate32Two','DungeonGate32Three','DungeonGate32Four','DungeonGate32Five'):
               family = data['Game']['OrdinaryThreeCardNetwork'][key]
               assert family['Metadata'] and family['Directory']
           src.with_name('source-hashes.json').write_text(json.dumps({p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [src, sidecar]}, indent=2) + '\n')
@@ -219,10 +225,14 @@ jobs:
             local target="$1" case_name="$2" marker="$3"
             local log="$evidence/${case_name##*::}.log"
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" \
-              "$case_name" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"
+              "$case_name" -- --ignored --exact --nocapture --test-threads=1 >"$log" 2>&1 || { echo "Isolated host target failed: $case_name"; grep -Eo 'panicked at tests/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$log" | head -1 || true; exit 1; }
             grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
             grep -F "$marker" "$log"
           }
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate19_101_complete_tcp 'NATIVE_GATE19_HOST_PASS dungeon=101'
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate19_102_complete_tcp 'NATIVE_GATE19_HOST_PASS dungeon=102'
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate19_103_complete_tcp 'NATIVE_GATE19_HOST_PASS dungeon=103'
+          parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate19_104_complete_tcp 'NATIVE_GATE19_HOST_PASS dungeon=104'
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate32_190_complete_tcp 'NATIVE_GATE32_HOST_PASS dungeon=190'
           grep -F 'NATIVE_GATE32_HUNT_TCP_PASS dungeon=190' "$evidence/actual_source_gate32_190_complete_tcp.log"
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate32_191_complete_tcp 'NATIVE_GATE32_HOST_PASS dungeon=191'
@@ -237,25 +247,22 @@ jobs:
           import re,sys
           from pathlib import Path
           root=Path(sys.argv[1])
-          hits=0
-          for dungeon in range(190,195):
-              log=(root/f'actual_source_gate32_{dungeon}_complete_tcp.log').read_text()
-              values=re.findall(r'NATIVE_GATE32_HOST_PASS dungeon=\d+ attempts=\d+ exhausted=\d+ observed-hits=(\d+)',log)
-              assert values and len(set(values))==1
-              hits+=int(values[0])
-          print(f'GATE32_REAL_POWER_HITS={hits}')
-          assert hits>0, 'No actual material hit observed; preserve server diagnostics.'
+          for region,dungeons in (('gate19',range(101,105)),('gate32',range(190,195))):
+              hits=0
+              for dungeon in dungeons:
+                  log=(root/f'actual_source_{region}_{dungeon}_complete_tcp.log').read_text()
+                  values=re.findall(r'NATIVE_'+region.upper()+r'_HOST_PASS dungeon=\d+ attempts=\d+ exhausted=\d+ observed-hits=(\d+)',log)
+                  assert values and len(set(values))==1
+                  hits+=int(values[0])
+              print(f'{region.upper()}_REAL_POWER_HITS={hits}')
+              assert hits>0, 'No real legitimate material hit observed.'
           PY
       - name: Check affected Rust source formatting only
         if: ${{ !cancelled() && steps.module-check.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup,ordinary3_session}.rs apps/native-host/src/quests/auto_13050.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction}.rs 2>&1 | tee artifacts/gate32-190-194/format.log
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --test gate19_power --test ordinary3_combat --test ordinary3_card_dispatch_transaction -- -D warnings 2>&1 | tee artifacts/gate32-190-194/clippy.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: gate32-190-194-source-${{ github.sha }}
-          path: artifacts/gate32-190-194/
-          if-no-files-found: error
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{game,ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup,ordinary3_session}.rs apps/native-host/src/quests/auto_13050.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction,ordinary3_guards,ordinary3_session_transaction}.rs >"$RUNNER_TEMP/gate32-local/format.log" 2>&1 || { echo "Focused format failed."; grep -E '^Diff in ' "$RUNNER_TEMP/gate32-local/format.log" | head -1 || true; exit 1; }
+          echo "Affected Rust formatting passed."
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --test gate19_power --test ordinary3_combat --test ordinary3_card_dispatch_transaction --test ordinary3_guards --test ordinary3_session_transaction -- -D warnings >"$RUNNER_TEMP/gate32-local/clippy.log" 2>&1 || { echo "Focused clippy failed."; grep -E '^ *--> (src|tests)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/clippy.log" | head -1 || true; exit 1; }
+          echo "Affected Rust Clippy passed."

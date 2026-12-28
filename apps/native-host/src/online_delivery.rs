@@ -3,7 +3,8 @@
 use crate::{
     adventure::NativeAdventureProfile,
     adventure_session::AdventureSession,
-    store::{NativeAccountSnapshot, StoreError},
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    town_entry::EntryPacket,
 };
 use dof100_wire::{MessageKey, NativeServerWriter};
 use std::{
@@ -97,6 +98,15 @@ pub(crate) struct OwnerBinding {
     pub character: u16,
     generation: u64,
 }
+/// A legitimate server-side guild membership change may update a different
+/// local player's durable row. Adopt it only in that same transport generation.
+pub(crate) struct GuildPeerUpdate {
+    pub row: CharacterRecord,
+    pub snapshot: NativeAccountSnapshot,
+    pub guild: u32,
+    pub circle: u32,
+    pub circles: serde_json::Value,
+}
 #[derive(Default)]
 struct PeerState {
     generation: u64,
@@ -104,6 +114,7 @@ struct PeerState {
     adventure: Option<AdventureSession>,
     rest_profile_tick: Option<i64>,
     chat_ready: bool,
+    guild_update: Option<GuildPeerUpdate>,
 }
 pub(crate) struct PeerEndpoint {
     pub writer: SharedWriter,
@@ -192,6 +203,7 @@ impl PeerEndpoint {
         let generation = state.generation;
         state.rest_profile_tick = None;
         state.chat_ready = false;
+        state.guild_update = None;
         state.binding = offered.map(|(account, character)| OwnerBinding {
             account: account.to_owned(),
             character,
@@ -206,6 +218,7 @@ impl PeerEndpoint {
             state.adventure = None;
             state.rest_profile_tick = None;
             state.chat_ready = false;
+            state.guild_update = None;
         }
     }
     /// Updated under the source command gate after authoritative selection
@@ -246,6 +259,55 @@ impl PeerEndpoint {
             false,
         )?;
         Ok(true)
+    }
+    pub(crate) fn publish_guild(
+        &self,
+        binding: &OwnerBinding,
+        packets: &[EntryPacket],
+        update: Option<GuildPeerUpdate>,
+    ) -> io::Result<bool> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online guild state"))?;
+        if state.binding.as_ref() != Some(binding) || self.writer.retired() {
+            return Ok(false);
+        }
+        if let Some(update) = update {
+            if update.row.id != binding.character
+                || update.row.account_id != binding.account
+                || update.snapshot.account.id != binding.account
+                || !update
+                    .snapshot
+                    .characters
+                    .iter()
+                    .any(|row| row == &update.row)
+            {
+                return Err(io::Error::other("guild update owner mismatch"));
+            }
+            state.guild_update = Some(update);
+        }
+        for packet in packets {
+            self.writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )?;
+        }
+        Ok(true)
+    }
+    pub(crate) fn take_guild_update(
+        &self,
+        binding: &OwnerBinding,
+    ) -> Result<Option<GuildPeerUpdate>, StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        if state.binding.as_ref() != Some(binding) || self.writer.retired() {
+            return Ok(None);
+        }
+        Ok(state.guild_update.take())
     }
     /// Friend lists belong to the watcher, not the character being watched.
     /// Bind delivery to the watcher's same owner generation.

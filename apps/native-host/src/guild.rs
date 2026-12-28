@@ -720,3 +720,6 @@ impl NativeGuildEntry {
 
 #[path = "guild_create.rs"]
 pub(crate) mod create;
+
+#[path = "guild_applications.rs"]
+pub(crate) mod application;
