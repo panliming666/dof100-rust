@@ -17,7 +17,8 @@ try
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
     bool storyHandInCompare=args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
-    bool storyHandIn=storyHandInCompare||args.Length==2&&args[1]=="--story-hand-in";
+    bool nextEntrySource=args.Length==2&&args[1]=="--story-next-entry-source";
+    bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
     if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
@@ -299,6 +300,9 @@ try
             BitConverter.GetBytes((ushort)1677).CopyTo(body,5);BitConverter.GetBytes((ushort)222).CopyTo(body,7);body[9]=5;return body;
         }
         var wrong=await Step("wrong-gate-position",36,Area(0));Need(Has(wrong,23));
+        byte[] OrdinaryRoomMove(int x,int y){
+            byte[] move=new byte[64];move[0]=checked((byte)x);move[1]=checked((byte)y);return move;
+        }
         byte[] selection=new byte[25];BitConverter.GetBytes(storyDungeon).CopyTo(selection,0);
         Need(Reply(await Step("wrong-gate-reject",16,selection,true),16,false));
         Need(Has(await Step("original-gate",36,Area(2)),23));
@@ -395,7 +399,7 @@ try
                 }
                 if(index+1<normalRooms.Length){
                     var target=normalRooms[index+1];
-                    byte[] move=new byte[64];move[0]=checked((byte)target.X);move[1]=checked((byte)target.Y);
+                    byte[] move=OrdinaryRoomMove(target.X,target.Y);
                     var moved=await Step("story-next-"+index,45,move);
                     Need(Reply(moved,45)&&Has(moved,29)&&current.MapId==target.Id&&current.Phase=="DungeonSelect"&&
                         CharStore.GetFatigue(Role(Capture())!)==paidFatigue);
@@ -472,6 +476,27 @@ try
                     store,game,Capture,Role,Current,Step,Quest,Area,label=>phase=label);
                 phase="handin-private-summary";
                 Need(cases.Count-handInStart==14&&handIn.NextReadyOnly&&handIn.NextReselect==1);
+                if(nextEntrySource){
+                    int meetingStart=cases.Count;
+                    var meeting=await Natural4873HandIn.ContinueAsync(
+                        store,game,Capture,Role,Current,Step,Quest,label=>phase=label);
+                    Need(cases.Count-meetingStart==4&&meeting.NextAvailable&&meeting.Reselect==1);
+                    int sceneStart=cases.Count;
+                    var scene=await Natural3146SceneEntry.ContinueAsync(
+                        store,game,Capture,Role,Current,Step,Quest,Area,selection,
+                        OrdinaryRoomMove,label=>phase=label);
+                    phase="next-scene-private-summary";
+                    Need(cases.Count-sceneStart==6&&scene.Accepted==1&&scene.Entered==1&&scene.Loaded==1&&scene.FirstStepPending&&scene.ParentPending&&scene.DoorRejected==1);
+                    // Source-only aggregate; no recorded body, receipt or
+                    // physical record is exported for this deferred route.
+                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                        SourceCommit=Pin,HandIn=handIn,HandInCaseCount=14,
+                        MeetingHandIn=meeting,MeetingCaseCount=4,SceneEntry=scene,SceneCaseCount=6,
+                        ArchivePreserved=true}));
+                    Console.WriteLine("CSHARP_NATURAL_4873_HAND_IN_PASS cases=4 handin=1 duplicate=1 reselect=1 archive=1 next-available=1 next-accepted-at-reselect=0");
+                    Console.WriteLine("CSHARP_NATURAL_3146_SCENE_ENTRY_PASS cases=6 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1");
+                    return;
+                }
                 if(storyHandInCompare){
                     Need(handInStart==92&&storyReadiness.Count==46&&handInFacts.Count==14);
                     // Same-run private evidence only, consumed by the exact
