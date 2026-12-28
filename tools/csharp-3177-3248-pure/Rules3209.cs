@@ -103,7 +103,15 @@ internal static class Rules3209
                     // destroyed object; this pure test never generates a report.
                 }else Require(!EpicQuests.IsHunt(q.Id)&&layout.Target==expected.Item5
                     &&SirocoQuestChain.IsEndRoom(layout,layout.Target),"ordinary base terminal");
-                Require(!NpcQuests.Handles(q.Id)&&StoryScene.For(q.Id)==null
+                if(q.Id==3214){
+                    Require(StoryScene.For(q.Id) is {Quest:3214,Dungeon:26,Map:53536,Object:80459,
+                        Cinematic:0,Fight:0,ExitLayer:0,Terminal:0,Trigger:0},
+                        "original 3214 scene requires its own final object");
+                    // Original StoryScene.EndConfirmed requires the genuine current
+                    // route and the destroyed object in that same run. A static
+                    // target or optional layer cannot prove the scene ended.
+                }else Require(StoryScene.For(q.Id)==null,"no separate scene for this quest");
+                Require(!NpcQuests.Handles(q.Id)
                     &&!StoryFullClear.Required(q.Id)&&!EpicQuests.IsMapStep(q.Id)
                     &&!EpicQuests.IsQuestClear(q.Id)&&!CharStore.WisdomReady(row,q.Id)
                     &&SirocoQuestChain.ForDungeon(layout.Dungeon,Array.Empty<uint>(),row)==null,
@@ -126,6 +134,6 @@ internal static class Rules3209
         var final=activity.Read();
         Require(!final.MasterEnabled&&final.Revision==original.Revision&&final.Events.SequenceEqual(original.Events)
             &&!Directory.Exists(directory)&&!File.Exists(directory),"unchanged source directory");
-        Console.WriteLine($"CSHARP_3209_3218_PURE_PASS cases={verified} npc=2 seek=1 range=1 static-routes=6 object-hunt=1 layer=1 fixed-item-rows=5 gate4=true floor30=true no-state=true no-db=true");
+        Console.WriteLine($"CSHARP_3209_3218_PURE_PASS cases={verified} npc=2 seek=1 range=1 static-routes=6 object-hunt=1 scene-object=1 layer=1 fixed-item-rows=5 gate4=true floor30=true no-state=true no-db=true");
     }
 }
