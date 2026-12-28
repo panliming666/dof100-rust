@@ -34,6 +34,7 @@ impl JourneySchedule {
     /// that case Journey is off and the original coupon path is untouched.
     /// If Journey is requested, require its strictly supported profile.
     pub fn from_shared_json(json: &str) -> std::io::Result<Self> {
+        crate::activity_control::ActivitySnapshot::parse(json)?;
         let snapshot: Snapshot = serde_json::from_str(json).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid activity file")
         })?;
@@ -132,7 +133,7 @@ impl JourneySchedule {
 // Parse the canonical .NET DateTimeOffset JSON representation, including its
 // UTC offset and optional fractional seconds. The stored dates are rotation
 // anchors, not additional activity switches in the pinned source.
-fn parse_offset(value: &str) -> Option<(i64, u32)> {
+pub(crate) fn parse_offset(value: &str) -> Option<(i64, u32)> {
     let bytes = value.as_bytes();
     let n = |a: usize, b: usize| {
         let digits = value.get(a..b)?;
