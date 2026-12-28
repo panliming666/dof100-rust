@@ -32,6 +32,16 @@ fn actual_csharp_ordinary_three_loot_draws_weights_cards_and_books() {
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let data = &source["Game"]["OrdinaryThreeCombat"];
     assert_eq!(combat_metadata().unwrap(), *data);
+    assert_ordinary3_tapes(data);
+}
+
+#[test]
+fn ordinary_catalog_base_three_pinned_loot_tapes() {
+    let data = combat_metadata().unwrap();
+    assert_ordinary3_tapes(&data);
+}
+
+fn assert_ordinary3_tapes(data: &Value) {
     let components = data["Components"].as_array().unwrap();
     assert_eq!(components.len(), 172);
     let mut draws = 0;
@@ -44,6 +54,7 @@ fn actual_csharp_ordinary_three_loot_draws_weights_cards_and_books() {
     let mut book = 0;
     for case in components {
         let context = LootContext {
+            dungeon: 3,
             level: case["Level"].as_i64().unwrap() as i32,
             kind: case["Kind"].as_i64().unwrap() as i32,
             difficulty: case["Difficulty"].as_i64().unwrap() as i32,
@@ -243,4 +254,109 @@ fn actual_csharp_ordinary_three_combat_ground_experience_wear_and_clear() {
         "RUST_ORDINARY3_COMBAT_CORE_SOURCE_PASS families={} commands={count} ground={ground} xp={xp} capped={capped} wear={worn} clear={clear} structured-random=source core=all-bytes",
         cases.len()
     );
+}
+
+// Catalog ownership is a game-domain invariant. An unknown dungeon or an
+// inconsistent level must fail before any random draw or item allocation.
+#[test]
+fn ordinary_catalog_required_for_requested_dungeon() {
+    struct NoDraw;
+    impl LootRandom for NoDraw {
+        fn draw(&mut self, _: DrawKind, _: i64, _: i64) -> Result<i64, StoreError> {
+            panic!("invalid catalog consumed randomness")
+        }
+    }
+    let mut context = LootContext {
+        dungeon: 3,
+        level: 6,
+        kind: 0,
+        difficulty: 0,
+        members: 1,
+        monster: 1,
+        allow_items: true,
+        equipment_percent: 100,
+        world_percent: 100,
+    };
+    assert_eq!(
+        roll_loot(&context, &mut NoDraw),
+        Err(StoreError::InvalidRecord)
+    );
+    context.dungeon = 5;
+    context.level = 5;
+    assert_eq!(
+        roll_loot(&context, &mut NoDraw),
+        Err(StoreError::InvalidRecord)
+    );
+    context.dungeon = u32::MAX;
+    assert_eq!(
+        roll_loot(&context, &mut NoDraw),
+        Err(StoreError::InvalidRecord)
+    );
+}
+
+#[test]
+fn ordinary_catalog_all_registered_provider_resources() {
+    use dof100_native_host::ordinary_catalog;
+
+    // Exclude the ordinary random categories and exercise the independent
+    // source provider at its first legal draw. The source catalog contains
+    // precisely these independent provider checks for every placement.
+    #[derive(Default)]
+    struct ProviderDraw {
+        additional: Vec<(i64, i64)>,
+    }
+    impl LootRandom for ProviderDraw {
+        fn draw(&mut self, kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+            assert_eq!(kind, DrawKind::NextMax);
+            if max == 10_000 {
+                Ok(max - 1)
+            } else {
+                self.additional.push((min, max));
+                Ok(min)
+            }
+        }
+    }
+    let mut placements = 0;
+    for dungeon in [5, 6, 7, 8, 9, 1000] {
+        let (_, route) = ordinary_catalog::additional(dungeon).unwrap();
+        let source: Value = serde_json::from_slice(route.metadata).unwrap();
+        for row in source["AdditionalProviderChecks"].as_array().unwrap() {
+            let actor = source["Maps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["Map"] == row["Map"])
+                .unwrap()["Actors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|actor| actor["Id"] == row["Actor"])
+                .unwrap();
+            let mut provider = ProviderDraw::default();
+            let context = LootContext {
+                dungeon,
+                level: actor["Level"].as_i64().unwrap() as i32,
+                kind: actor["Kind"].as_i64().unwrap() as i32,
+                difficulty: 0,
+                members: 1,
+                monster: row["Monster"].as_u64().unwrap() as u32,
+                allow_items: true,
+                equipment_percent: 100,
+                world_percent: 100,
+            };
+            assert_eq!(context.level, i32::from(route.monster_level));
+            let result = roll_loot(&context, &mut provider).unwrap();
+            assert_eq!(serde_json::to_value(result).unwrap(), row["Items"]);
+            let source_draws = row["RandomCalls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|call| (call["Min"].as_i64().unwrap(), call["Max"].as_i64().unwrap()))
+                .collect::<Vec<_>>();
+            assert_eq!(provider.additional, source_draws);
+            placements += 1;
+        }
+    }
+    assert!(placements > 300);
+    println!("RUST_ORDINARY_CATALOG_PROVIDER_PASS placements={placements}");
 }
