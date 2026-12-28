@@ -167,8 +167,10 @@ fn scene_from_template(
     body[95..99].fill(0);
     body[103] = 0;
     body[125..129].copy_from_slice(&crate::skins::weapon_choice(row, &state)?.to_le_bytes());
-    body[136] = 0;
-    body[137] = 255;
+    let (action, kind) =
+        crate::town_beast::appearance(row, None, false, now).unwrap_or((0, u8::MAX));
+    body[136] = action;
+    body[137] = kind;
     body[536..540].copy_from_slice(&context.guild_id.to_le_bytes());
     body[540..544].copy_from_slice(&context.guild_group.to_le_bytes());
     body[554] = u8::from(context.has_room);

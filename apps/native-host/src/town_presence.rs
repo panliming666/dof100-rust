@@ -120,6 +120,11 @@ fn actors(
         guild_group: member.guild.1,
     };
     let mut summary = scene_actor(&row, &facts, now)?;
+    let (action, kind) = member
+        .endpoint
+        .beast_appearance(&member.binding, &row, now)?;
+    summary[136] = action;
+    summary[137] = kind;
     let mut details = detailed_actor(&row, &facts, true, now)?;
     let craft = crate::craft::NativeCraftView::read(&row.state()?)?;
     craft.project_packet(0, 2, &mut summary)?;

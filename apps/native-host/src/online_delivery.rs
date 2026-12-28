@@ -115,6 +115,7 @@ struct PeerState {
     rest_profile_tick: Option<i64>,
     chat_ready: bool,
     guild_update: Option<GuildPeerUpdate>,
+    beast: Option<crate::town_beast::Active>,
 }
 pub(crate) struct PeerEndpoint {
     pub writer: SharedWriter,
@@ -204,6 +205,7 @@ impl PeerEndpoint {
         state.rest_profile_tick = None;
         state.chat_ready = false;
         state.guild_update = None;
+        state.beast = None;
         state.binding = offered.map(|(account, character)| OwnerBinding {
             account: account.to_owned(),
             character,
@@ -219,7 +221,44 @@ impl PeerEndpoint {
             state.rest_profile_tick = None;
             state.chat_ready = false;
             state.guild_update = None;
+            state.beast = None;
         }
+    }
+    /// Visual actions are bound to the currently selected owner generation.
+    pub(crate) fn beast_action(
+        &self,
+        binding: &OwnerBinding,
+        row: &CharacterRecord,
+        action: u8,
+        now: i64,
+        tick: i64,
+    ) -> Result<crate::town_beast::Transition, StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        let eligible = !self.writer.retired()
+            && state.binding.as_ref() == Some(binding)
+            && binding.account == row.account_id
+            && binding.character == row.id;
+        crate::town_beast::apply(&mut state.beast, row, eligible, action, now, tick)
+    }
+
+    pub(crate) fn beast_appearance(
+        &self,
+        binding: &OwnerBinding,
+        row: &CharacterRecord,
+        now: i64,
+    ) -> Result<(u8, u8), StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        if self.writer.retired()
+            || state.binding.as_ref() != Some(binding)
+            || binding.account != row.account_id
+            || binding.character != row.id
+        {
+            return Ok((0, u8::MAX));
+        }
+        if crate::town_beast::discard_changed(&mut state.beast, row, now).is_err() {
+            state.beast = None;
+        }
+        Ok(crate::town_beast::appearance(row, state.beast, true, now).unwrap_or((0, u8::MAX)))
     }
     /// Updated under the source command gate after authoritative selection
     /// and phase changes. A bound roster socket is not eligible for chat.
