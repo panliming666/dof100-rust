@@ -305,8 +305,9 @@ fn source_adventure_party_public() {
     .unwrap();
     seed(&mut sql, &source);
     let first_time = source["Entries"][0]["Now"].as_u64().unwrap();
-    let path = std::path::PathBuf::from(std::env::var("RUST_ADVENTURE_PARTY_PUBLIC_EVIDENCE").unwrap())
-        .with_file_name("party-public-activity-source.json");
+    let path =
+        std::path::PathBuf::from(std::env::var("RUST_ADVENTURE_PARTY_PUBLIC_EVIDENCE").unwrap())
+            .with_file_name("party-public-activity-source.json");
     std::fs::write(&path, source["Settings"].to_string()).unwrap();
     let clock = Arc::new(Clock(AtomicU64::new(first_time), AtomicU64::new(1_000_000)));
     let pending = Arc::new(PendingLogins::default());
@@ -383,8 +384,15 @@ fn source_adventure_party_public() {
         if step["NativeOnly"] == true {
             assert_eq!(actual.len(), 1, "private-area policy {name}");
             assert!(actual[0][0] == 1 && op(actual[0]) == 1395);
-            assert_eq!(&actual[0][16..], &[0, 1, 0], "private-area rejection {name}");
-            assert!(before == snapshot(&mut sql), "private-area query wrote {name}");
+            assert_eq!(
+                &actual[0][16..],
+                &[0, 1, 0],
+                "private-area rejection {name}"
+            );
+            assert!(
+                before == snapshot(&mut sql),
+                "private-area query wrote {name}"
+            );
             defenses += 1;
             continue;
         }
