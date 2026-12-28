@@ -1,0 +1,41 @@
+name: Scoped interface-versus-visual acceptance ledger
+on:
+  push:
+    branches: ['feat/prd-ui-acceptance-ledger']
+    paths:
+      - 'docs/evidence/O031_QUEST_ADVENTURE_LEDGER.json'
+      - 'docs/O031_UI_ACCEPTANCE_LEDGER.md'
+      - 'tools/check-ui-acceptance-ledger.py'
+      - 'tools/test_check_ui_acceptance_ledger.py'
+      - '.github/workflows/ops-ui-acceptance-ledger.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Synthetic ledger defense validation
+        run: python3 -m unittest discover -s tools -p test_check_ui_acceptance_ledger.py -v
+      - name: Verify checked-in scoped ledger structure (not a graphical acceptance test)
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+          result = subprocess.run(["python3", "tools/check-ui-acceptance-ledger.py",
+                                   "docs/evidence/O031_QUEST_ADVENTURE_LEDGER.json"],
+                                  capture_output=True, text=True)
+          assert result.returncode == 0 and not result.stderr
+          verdict = json.loads(result.stdout)
+          assert verdict["structureValid"] is True
+          assert verdict["scopedCards"] == verdict["interfaceNarrowCards"] == verdict["visualNotRunCards"] == 13
+          assert verdict["uniqueInterfaceReceipts"] == 22
+          assert verdict["visualPassedCards"] == 0
+          assert verdict["completeO031"] is False
+          assert verdict["githubMetadataReverifiedByThisTool"] is False
+          print("O031_LEDGER_STRUCTURE_PASS scoped_cards=13 interface_receipts=22 visual_not_run=13 visual_pass=0 complete_O031=false")
+          PY
