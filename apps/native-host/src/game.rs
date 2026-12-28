@@ -9511,6 +9511,35 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .fetch_add(failures, Ordering::AcqRel);
                     }
                 }
+                1924 => {
+                    let context = crate::purgatory_transfer::Context {
+                        current: current_town_owner(&session, services)?
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::purgatory_transfer::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 1721 => {
                     let context = crate::carve_ordinary::Context {
                         current: current_town_owner(&session, services)?
@@ -10251,6 +10280,9 @@ mod game_pet_hatch_proof;
 #[cfg(test)]
 #[path = "game_pet_moves_proof.rs"]
 mod game_pet_moves_proof;
+#[cfg(test)]
+#[path = "game_purgatory_transfer_proof.rs"]
+mod game_purgatory_transfer_proof;
 #[cfg(test)]
 #[path = "game_purify_ordinary_proof.rs"]
 mod game_purify_ordinary_proof;
