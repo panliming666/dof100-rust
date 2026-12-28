@@ -7,6 +7,12 @@ pub(crate) struct ArmorRule {
     pub(crate) internal: i32,
     pub(crate) actor: u16,
 }
+#[derive(Clone, Copy)]
+struct CatalogEntry {
+    rule: ArmorRule,
+    level: i32,
+    rarity: i32,
+}
 const SOURCE: &str = "source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 const ARMOR_COUNT: usize = 1487;
 const ACCESSORY_COUNT: usize = 195;
@@ -30,7 +36,7 @@ fn actor(internal: i32) -> Option<u16> {
         .into_iter()
         .find(|&slot| by_actor(slot) == Some(internal))
 }
-fn load_group(accessories: bool) -> Option<BTreeMap<i64, ArmorRule>> {
+fn load_group(accessories: bool) -> Option<BTreeMap<i64, CatalogEntry>> {
     let data: &[u8] = if accessories {
         include_bytes!("../resources/native-entry/ordinary-accessory-move-catalog.tsv.gz")
     } else {
@@ -82,9 +88,13 @@ fn load_group(accessories: bool) -> Option<BTreeMap<i64, ArmorRule>> {
         }
         rows.insert(
             item,
-            ArmorRule {
-                internal,
-                actor: actor(internal)?,
+            CatalogEntry {
+                rule: ArmorRule {
+                    internal,
+                    actor: actor(internal)?,
+                },
+                level,
+                rarity,
             },
         );
         last = item;
@@ -97,7 +107,7 @@ fn load_group(accessories: bool) -> Option<BTreeMap<i64, ArmorRule>> {
         })
     .then_some(rows)
 }
-fn load_weapons() -> Option<BTreeMap<i64, ArmorRule>> {
+fn load_weapons() -> Option<BTreeMap<i64, CatalogEntry>> {
     let data = include_bytes!("../resources/native-entry/ordinary-weapon-move-catalog.tsv.gz");
     let mut text = String::new();
     flate2::read::GzDecoder::new(data.as_slice())
@@ -145,19 +155,23 @@ fn load_weapons() -> Option<BTreeMap<i64, ArmorRule>> {
         }
         rows.insert(
             item,
-            ArmorRule {
-                internal: 11,
-                actor: 12,
+            CatalogEntry {
+                rule: ArmorRule {
+                    internal: 11,
+                    actor: 12,
+                },
+                level,
+                rarity,
             },
         );
         last = item;
     }
     (rows.len() == WEAPON_COUNT).then_some(rows)
 }
-pub(crate) fn lookup(item: i64) -> Option<ArmorRule> {
-    static ARMOR: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
-    static ACCESSORIES: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
-    static WEAPONS: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
+fn lookup_entry(item: i64) -> Option<CatalogEntry> {
+    static ARMOR: OnceLock<Option<BTreeMap<i64, CatalogEntry>>> = OnceLock::new();
+    static ACCESSORIES: OnceLock<Option<BTreeMap<i64, CatalogEntry>>> = OnceLock::new();
+    static WEAPONS: OnceLock<Option<BTreeMap<i64, CatalogEntry>>> = OnceLock::new();
     ARMOR
         .get_or_init(|| load_group(false))
         .as_ref()
@@ -174,6 +188,17 @@ pub(crate) fn lookup(item: i64) -> Option<ArmorRule> {
                 .as_ref()
                 .and_then(|rows| rows.get(&item).copied())
         })
+}
+pub(crate) fn lookup(item: i64) -> Option<ArmorRule> {
+    lookup_entry(item).map(|entry| entry.rule)
+}
+pub(crate) fn sort_key(item: i64) -> Option<(i32, std::cmp::Reverse<i32>, std::cmp::Reverse<i32>)> {
+    let entry = lookup_entry(item)?;
+    Some((
+        entry.rule.internal,
+        std::cmp::Reverse(entry.level),
+        std::cmp::Reverse(entry.rarity),
+    ))
 }
 #[cfg(test)]
 mod tests {
@@ -195,7 +220,7 @@ mod tests {
             assert!(lookup(item).is_none());
         }
         let counts = (12..=16)
-            .map(|slot| catalog.values().filter(|r| r.internal == slot).count())
+            .map(|slot| catalog.values().filter(|r| r.rule.internal == slot).count())
             .collect::<Vec<_>>();
         assert_eq!(counts, [294, 299, 295, 299, 300]);
     }
@@ -211,7 +236,7 @@ mod tests {
             );
         }
         let counts = (21..=23)
-            .map(|slot| catalog.values().filter(|r| r.internal == slot).count())
+            .map(|slot| catalog.values().filter(|r| r.rule.internal == slot).count())
             .collect::<Vec<_>>();
         assert_eq!(counts, [66, 63, 66]);
         for slot in [22, 23, 25, 13, 26, 33] {

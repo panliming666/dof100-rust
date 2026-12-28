@@ -1,7 +1,7 @@
 name: Native main sort source parity
 on:
   push:
-    branches: ['feat/prd-inventory-material-sort', 'ci/m4-main-sort-20261227', 'ci/m4-main-sort-order-20261227', 'ci/m4-main-sort-authority-20261227', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-main-gear-sort', 'feat/prd-inventory-material-sort', 'ci/m4-main-sort-20261227', 'ci/m4-main-sort-order-20261227', 'ci/m4-main-sort-authority-20261227', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-main-sort-oracle/**'
@@ -35,24 +35,33 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/main_bag_sort.rs apps/native-host/src/personal_cargo_sort.rs apps/native-host/tests/main_bag_sort.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/main_bag_sort.rs apps/native-host/src/ordinary_armor_catalog.rs apps/native-host/src/skill_switch_projection.rs apps/native-host/tests/main_bag_sort.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test main_bag_sort --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib main_bag_sort::ordinary_gear_sort_tests
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib ordinary_armor_catalog::tests
       - name: Actual CSharp and native TCP main sort against separate schemas
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p artifacts/main-sort
           test "$(git -C .csharp-reference rev-parse HEAD)" = 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
-          git rev-parse HEAD > artifacts/main-sort/rust-sha.txt
-          git -C .csharp-reference rev-parse HEAD > artifacts/main-sort/source-sha.txt
           export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
           password="$(openssl rand -hex 24)"
+          export RUST_MAIN_SORT_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export RUST_MAIN_SORT_TEST_ACCOUNT="sort_$(openssl rand -hex 4)"
+          export RUST_MAIN_SORT_LOGIN_PASSWORD="$(openssl rand -hex 24)"
           echo "::add-mask::$MYSQL_ROOT_PASSWORD"
           echo "::add-mask::$password"
+          echo "::add-mask::$RUST_MAIN_SORT_SQL_USER"
+          echo "::add-mask::$RUST_MAIN_SORT_TEST_ACCOUNT"
+          echo "::add-mask::$RUST_MAIN_SORT_LOGIN_PASSWORD"
+          # The GitHub console mask does not redact tee artifacts. Scrub
+          # these temporary credentials before writing any diagnostic log.
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_MAIN_SORT_SQL_USER/[redacted]/g" -e "s/$RUST_MAIN_SORT_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_MAIN_SORT_LOGIN_PASSWORD/[redacted]/g"; }
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-main-sort-XXXXXX")"
           label="native-main-sort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
-          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi' EXIT
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$fixture_dir"' EXIT
           sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
           ready=0
           for _ in $(seq 1 90); do
@@ -63,18 +72,17 @@ jobs:
           suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
           source_db="dnf100_sort_source_$suffix"
           rust_db="dnf100_sort_rust_$suffix"
-          { printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"; done; } | sql
-          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_MAIN_SORT_SQL_USER" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_MAIN_SORT_SQL_USER"; done; } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_MAIN_SORT_SQL_USER;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           export RUST_MAIN_SORT_TEST_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
-          export CSHARP_MAIN_SORT_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/main-sort/source.json"
-          dotnet run --project tools/csharp-main-sort-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAIN_SORT_SOURCE_JSON" 2>&1 | tee artifacts/main-sort/source.log
-          grep -q 'CSHARP_MAIN_SORT_SOURCE_PASS cases=24' artifacts/main-sort/source.log
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_sort actual_csharp_main_sort_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/main-sort/rust.log
-          grep -q 'NATIVE_MAIN_SORT_TCP_CSHARP_PASS' artifacts/main-sort/rust.log
-          grep -q 'test result: ok. 1 passed' artifacts/main-sort/rust.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: native-main-sort-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/main-sort
+          export CSHARP_MAIN_SORT_SOURCE_JSON="$fixture_dir/source.json"
+          dotnet run --project tools/csharp-main-sort-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAIN_SORT_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^MAIN_SORT_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          grep -q '^CSHARP_MAIN_SORT_SOURCE_PASS cases=27$' "$fixture_dir/source.log"
+          echo 'CSHARP_MAIN_SORT_SOURCE_PASS cases=27'
+          grep -q '^MAIN_SORT_CATALOG_COUNT 842$' "$fixture_dir/source.log"
+          echo 'MAIN_SORT_CATALOG_COUNT 842'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_sort actual_csharp_main_sort_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^MAIN_SORT_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
+          grep -E '^NATIVE_MAIN_SORT_TCP_CSHARP_PASS frames=[0-9]+$' "$fixture_dir/rust.log"
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
+          echo 'test result: ok. 1 passed'

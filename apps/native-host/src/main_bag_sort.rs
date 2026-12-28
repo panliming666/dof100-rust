@@ -1,4 +1,4 @@
-//! C20 main bag, non-equipment categories. No account-cargo or talisman routing.
+//! C20 main bag ordinary equipment and established non-equipment categories. No account-cargo or talisman routing.
 use crate::{
     personal_cargo_sort::{
         SortResult, exact_triple, material_stack_capacity, redirect_material, slot_evidence,
@@ -164,8 +164,95 @@ enum Plan {
     NoChange,
     Save(Value, bool),
 }
-fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreError> {
+fn ordinary_gear_sort_safe(
+    state: &Value,
+    rows: &[Row],
+    selected: &[Row],
+    positions: &[i32],
+    now: i64,
+) -> bool {
+    // The whole ordinary equipment tab must be recognized. Closed legacy
+    // cells are preserved unless there is room for every selected instance.
+    let keys = selected
+        .iter()
+        .map(|r| r.0)
+        .chain(positions.iter().copied().take(selected.len()))
+        .collect::<Vec<_>>();
+    if selected.len() > positions.len()
+        || !crate::main_bag_moves::gear_positions_known(state, &keys)
+        || rows.iter().filter(|r| (9..=64).contains(&r.0)).any(|&r| {
+            r.2 != 1
+                || crate::ordinary_armor_catalog::sort_key(r.1).is_none()
+                || !exact_triple(state, false, r)
+        })
+    {
+        return false;
+    }
+    for &(slot, item, _) in selected {
+        let key = slot.to_string();
+        if let Some(craft) = state["equipment_craft"].get(&key).filter(|v| !v.is_null())
+            && (craft["Item"].as_i64() != Some(item)
+                || !craft["Fusion"].is_null()
+                || !craft["Myth"].is_null()
+                || craft
+                    .get("GrowthUntil")
+                    .is_some_and(|v| !v.is_null() && v.as_i64().is_none_or(|n| n > 0 && n <= now)))
+        {
+            return false;
+        }
+        if let Some(date) = state["adventure_item_expiry"]
+            .get(&key)
+            .filter(|v| !v.is_null())
+            && !date.as_array().is_some_and(|a| {
+                a.len() == 2
+                    && a[0].as_i64() == Some(item)
+                    && a[1].as_i64().is_some_and(|end| end > now)
+            })
+        {
+            return false;
+        }
+    }
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+    ] {
+        if state
+            .get(name)
+            .is_some_and(|v| !v.is_null() && !v.is_object())
+        {
+            return false;
+        }
+    }
+    for &target in positions.iter().take(selected.len()) {
+        if !selected.iter().any(|r| r.0 == target)
+            && (state["inventory"].as_array().is_none_or(|rows| {
+                rows.iter()
+                    .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(target)))
+            }) || ["equipment_craft", "change_ability", "adventure_item_expiry"]
+                .iter()
+                .any(|name| {
+                    state[*name]
+                        .get(target.to_string())
+                        .is_some_and(|v| !v.is_null())
+                }))
+        {
+            return false;
+        }
+    }
+    true
+}
+fn plan(
+    row: &CharacterRecord,
+    state: &Value,
+    cat: u32,
+    order: u32,
+    now: i64,
+) -> Result<Plan, StoreError> {
     let first = match cat {
+        1 => 9,
         2 => 65,
         3 => 121,
         4 => 177,
@@ -199,8 +286,21 @@ fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreErro
         .filter(|r| (first..=end).contains(&r.0) && !crate::tutorial_flags::locked(state, r.0))
         .collect::<Vec<_>>();
     selected.sort_by_key(|r| r.0);
-    selected.truncate(positions.len());
-    selected.sort_by_key(|r| (r.1, r.0));
+    if cat == 1 {
+        if !ordinary_gear_sort_safe(state, &rows, &selected, &positions, now) {
+            return Ok(Plan::Reject);
+        }
+        selected.sort_by_key(|r| {
+            (
+                crate::ordinary_armor_catalog::sort_key(r.1).expect("validated catalog"),
+                r.1,
+                r.0,
+            )
+        });
+    } else {
+        selected.truncate(positions.len());
+        selected.sort_by_key(|r| (r.1, r.0));
+    }
     let old_map = mapping(&selected, &positions);
     let mut compact = selected.clone();
     let mut merged = false;
@@ -288,6 +388,18 @@ fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreErro
     if move_expiry(state, &mut next, &map).is_err() {
         return Ok(Plan::Reject);
     }
+    if cat == 1 {
+        if crate::skill_switch_projection::relocate_sorted_bag_refs(&mut next, row, &map).is_err() {
+            return Ok(Plan::Reject);
+        }
+        let mut actual = crate::tutorial_flags::inventory(&next, now);
+        let mut expected = next_rows;
+        actual.sort_unstable();
+        expected.sort_unstable();
+        if actual != expected {
+            return Ok(Plan::Reject);
+        }
+    }
     Ok(Plan::Save(next, merged))
 }
 pub fn execute(
@@ -326,7 +438,7 @@ pub fn execute(
     let state = runtime.state()?;
     let mut merged = false;
     let mut unchanged = current.clone();
-    let prepared = match plan(&state, cat, order, now)? {
+    let prepared = match plan(&runtime, &state, cat, order, now)? {
         Plan::Reject => return Ok(reject()),
         // The source returns the old Selected immediately for a normal
         // identity mapping and never reaches the character CAS.
@@ -386,4 +498,41 @@ pub fn execute(
         }
     }
     Ok(Some(SortResult { prepared, packets }))
+}
+
+#[cfg(test)]
+mod ordinary_gear_sort_tests {
+    use super::*;
+    #[test]
+    fn ordinary_gear_sort_requires_exact_known_instances() {
+        let rows = [(20, 20001, 1), (21, 20002, 1)];
+        let positions = [9, 10];
+        let original = json!({"inventory":[[20,20001,1],[21,20002,1]]});
+        assert!(ordinary_gear_sort_safe(
+            &original, &rows, &rows, &positions, 1800000000
+        ));
+        assert!(
+            crate::ordinary_armor_catalog::sort_key(20002)
+                < crate::ordinary_armor_catalog::sort_key(20001)
+        );
+        assert!(!ordinary_gear_sort_safe(
+            &original,
+            &rows,
+            &rows,
+            &positions[..1],
+            1800000000
+        ));
+        for (key, value) in [
+            ("unknown_slot_metadata", json!({"20":1})),
+            ("equipment_craft", json!({"20":{"Item":20001,"Myth":1}})),
+            ("adventure_item_expiry", json!({"9":[20001,1900000000]})),
+        ] {
+            let mut bad = original.clone();
+            bad[key] = value;
+            assert!(
+                !ordinary_gear_sort_safe(&bad, &rows, &rows, &positions, 1800000000),
+                "{key}"
+            );
+        }
+    }
 }

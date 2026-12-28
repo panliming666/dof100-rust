@@ -75,17 +75,30 @@ fn actual_csharp_main_sort_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_MAIN_SORT_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 24);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 27);
     let name = std::env::var("RUST_MAIN_SORT_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_sort_rust_")
             .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let sql_user = std::env::var("RUST_MAIN_SORT_SQL_USER").unwrap();
+    let test_account = std::env::var("RUST_MAIN_SORT_TEST_ACCOUNT").unwrap();
+    let login_password = std::env::var("RUST_MAIN_SORT_LOGIN_PASSWORD").unwrap();
+    fn random_suffix(value: &str, prefix: &str, n: usize) -> bool {
+        value.strip_prefix(prefix).is_some_and(|v| {
+            v.len() == n
+                && v.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }
+    assert!(random_suffix(&sql_user, "cn100_audit_", 12));
+    assert!(random_suffix(&test_account, "sort_", 8));
+    assert!(random_suffix(&password, "", 48) && random_suffix(&login_password, "", 48));
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &name,
-        "cn100_audit",
+        &sql_user,
         password.clone(),
     )
     .unwrap();
@@ -96,12 +109,12 @@ fn actual_csharp_main_sort_through_tcp() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(name))
-            .user(Some("cn100_audit"))
+            .user(Some(sql_user.clone()))
             .pass(Some(password)),
     )
     .unwrap();
     let mut compared = 0;
-    for variant in 0..15 {
+    for variant in 0..16 {
         let cases = fixture["Cases"]
             .as_array()
             .unwrap()
@@ -114,6 +127,7 @@ fn actual_csharp_main_sort_through_tcp() {
         }
         let initial = &cases[0]["Initial"];
         let account = &fixture["InitialAccount"];
+        assert!(account["Id"].as_str() == Some(test_account.as_str()));
         sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,0,:json)",params!{"id"=>account["Id"].as_str().unwrap(),"json"=>account.to_string()}).unwrap();
         for (ordinal, row) in [&initial["Role"], &initial["Sibling"]]
             .into_iter()
@@ -129,7 +143,7 @@ fn actual_csharp_main_sort_through_tcp() {
         let auth = AuthService::new(store.clone(), pending.clone());
         assert_eq!(
             auth.login(
-                br#"{"account":"sort_test","password":"test-sort-only","mac":"aabbccddee10"}"#,
+                &serde_json::to_vec(&serde_json::json!({"account":test_account,"password":login_password,"mac":"aabbccddee10"})).unwrap(),
                 now
             )
             .unwrap()
@@ -165,6 +179,7 @@ fn actual_csharp_main_sort_through_tcp() {
         client(&mut stream, 4, &[0, 0]);
         drain(&mut stream);
         for case in cases {
+            println!("MAIN_SORT_CASE {}", case["Name"].as_str().unwrap());
             clock
                 .0
                 .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
@@ -176,15 +191,16 @@ fn actual_csharp_main_sort_through_tcp() {
             }
             if case["StaleFixed"].as_bool().unwrap() {
                 let mut world = store.world_globals().unwrap();
-                let old = world["AccountFixedMaterials"]["sort_test"]["Revision"]
+                let old = world["AccountFixedMaterials"][test_account.as_str()]["Revision"]
                     .as_i64()
                     .unwrap();
-                let actual =
-                    case["Before"]["Globals"]["AccountFixedMaterials"]["sort_test"]["Revision"]
-                        .as_i64()
-                        .unwrap();
+                let actual = case["Before"]["Globals"]["AccountFixedMaterials"]
+                    [test_account.as_str()]["Revision"]
+                    .as_i64()
+                    .unwrap();
                 assert_eq!(actual, old + 2);
-                world["AccountFixedMaterials"]["sort_test"]["Revision"] = serde_json::json!(actual);
+                world["AccountFixedMaterials"][test_account.as_str()]["Revision"] =
+                    serde_json::json!(actual);
                 sql.exec_drop("UPDATE cn100_world SET revision=revision+2,globals_json=:world WHERE singleton=1",params!{"world"=>world.to_string()}).unwrap();
             }
             let world_before = store.world_revision().unwrap();
@@ -214,7 +230,7 @@ fn actual_csharp_main_sort_through_tcp() {
                 "world delta {}",
                 case["Name"]
             );
-            let rows = store.characters("sort_test").unwrap();
+            let rows = store.characters(&test_account).unwrap();
             for (slot, key) in [(0, "Role"), (1, "Sibling")] {
                 let expected: CharacterRecord =
                     serde_json::from_value(case["After"][key].clone()).unwrap();

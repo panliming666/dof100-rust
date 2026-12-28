@@ -266,6 +266,29 @@ pub(crate) fn relocate_bag_refs(
     state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
     Ok(())
 }
+/// A sort mapping is applied once to the original instance reference;
+/// overlapping moves and equal templates must never be replayed as swaps.
+pub(crate) fn relocate_sorted_bag_refs(
+    state: &mut Value,
+    before: &CharacterRecord,
+    mapping: &[(i32, i32)],
+) -> Result<(), StoreError> {
+    if state.get("skill_switch_cn").is_none() {
+        return Ok(());
+    }
+    let mut loadout = stored(before, state).ok_or_else(invalid)?;
+    for part in &mut loadout.parts {
+        if part.list == 0
+            && let Some((_, target)) = mapping
+                .iter()
+                .find(|(from, _)| *from == i32::from(part.slot))
+        {
+            part.slot = u16::try_from(*target).map_err(|_| invalid())?;
+        }
+    }
+    state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    Ok(())
+}
 /// Original SkillSwitchCN.Move for one existing bag/worn equipment exchange.
 pub(crate) fn relocate_worn_refs(
     state: &mut Value,
