@@ -788,7 +788,10 @@ fn guild_packets(
         skill19_body(row, NativeTpCatalog::pinned()?, premium.skill_contract(now))?,
     ));
     out.push(packet(120, TownLiteral::N120.body()));
-    out.push(packet(1140, vec![0; 5]));
+    out.push(packet(
+        1140,
+        crate::epic_catalog::view(&snapshot.globals, &row.account_id)?,
+    ));
     out.push(packet(1361, vec![0; 3]));
     for literal in [TownLiteral::N172, TownLiteral::N174, TownLiteral::N528] {
         out.push(packet(literal.opcode(), literal.body()));

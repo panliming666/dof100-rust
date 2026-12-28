@@ -1,5 +1,4 @@
-#[path = "synthetic_fixture.rs"]
-mod synthetic_fixture;
+use super::synthetic_fixture;
 use super::{database, equal, final_state, packets, seed, selected_equal};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
@@ -502,3 +501,6 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
     game.stop();
     rejoin(store, case);
 }
+
+#[path = "epic_catalog_tcp.rs"]
+mod epic_catalog_tcp;
