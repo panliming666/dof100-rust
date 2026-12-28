@@ -1,0 +1,57 @@
+name: Native local database validation
+on:
+  push:
+    branches: [feat/prd-native-validate-db]
+    paths:
+      - apps/native-host/src/main.rs
+      - apps/native-host/src/store.rs
+      - apps/native-host/src/store/validation.rs
+      - apps/native-host/tests/native_database_validation.rs
+      - .github/workflows/prd-native-validate-db.yml
+permissions:
+  contents: read
+jobs:
+  isolated-native-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/main.rs apps/native-host/src/store.rs apps/native-host/src/store/validation.rs apps/native-host/tests/native_database_validation.rs
+      - name: Run only explicit local database validation tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="synthetic-validate-$(openssl rand -hex 8)"
+          export MYSQL_DATABASE="d_$(openssl rand -hex 10)"
+          export MYSQL_USER="u_$(openssl rand -hex 10)"
+          export MYSQL_PASSWORD="$(openssl rand -hex 32)"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 32)"
+          export MYSQL_PWD="$MYSQL_PASSWORD"
+          echo "::add-mask::$MYSQL_USER"
+          echo "::add-mask::$MYSQL_PASSWORD"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker run --detach --rm --name "$container" --publish 127.0.0.1::3306 \
+            --env MYSQL_DATABASE --env MYSQL_USER --env MYSQL_PASSWORD \
+            --env MYSQL_ROOT_PASSWORD mysql:8.4 >/dev/null
+          ready=false
+          for attempt in {1..60}; do
+            if docker exec --env MYSQL_PWD "$container" mysql --user="$MYSQL_USER" \
+              --database="$MYSQL_DATABASE" -N -e 'SELECT 1' >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          export SYNTHETIC_STORE_PORT="$(docker port "$container" 3306/tcp | sed -n 's/^127\.0\.0\.1://p')"
+          export SYNTHETIC_STORE_DATABASE="$MYSQL_DATABASE"
+          export SYNTHETIC_STORE_USERNAME="$MYSQL_USER"
+          export SYNTHETIC_STORE_PASSWORD="$MYSQL_PASSWORD"
+          cargo test --manifest-path apps/native-host/Cargo.toml --locked --test native_database_validation -- native_database_validation_is_read_only_and_categorizes_failures --ignored --exact

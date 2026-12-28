@@ -57,15 +57,35 @@ fn local_activity_update(revision: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn local_database_config() -> Result<NativeMysqlConfig, Box<dyn Error>> {
+    let db_address: SocketAddr = env::var("DNF100_DB_ADDRESS")
+        .unwrap_or_else(|_| "127.0.0.1:3306".into())
+        .parse()?;
+    Ok(NativeMysqlConfig::local(
+        db_address,
+        &setting("DNF100_DATABASE")?,
+        &setting("DNF100_DB_USER")?,
+        setting("DNF100_DB_PASSWORD")?,
+    )?)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] {
         println!(
-            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
+            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
         return Ok(());
     }
     match args.as_slice() {
+        [command] if command == "--validate-db" || command == "validate-db" => {
+            let report = NativeMysqlStore::validate_database(local_database_config()?)?;
+            println!(
+                "Native database validation: ok (accounts={}, characters={}, documents={})",
+                report.accounts, report.characters, report.documents
+            );
+            return Ok(());
+        }
         [command] if command == "--activities-read" => {
             let snapshot = local_activity_control()?.read()?;
             println!("{}", serde_json::to_string_pretty(&snapshot)?);
@@ -79,15 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !args.is_empty() {
         return Err("use --help for native host configuration".into());
     }
-    let db_address: SocketAddr = env::var("DNF100_DB_ADDRESS")
-        .unwrap_or_else(|_| "127.0.0.1:3306".into())
-        .parse()?;
-    let config = NativeMysqlConfig::local(
-        db_address,
-        &setting("DNF100_DATABASE")?,
-        &setting("DNF100_DB_USER")?,
-        setting("DNF100_DB_PASSWORD")?,
-    )?;
+    let config = local_database_config()?;
     let store = Arc::new(NativeMysqlStore::open(config)?);
     let auth_address: SocketAddr = env::var("DNF100_AUTH_BIND")
         .unwrap_or_else(|_| "127.0.0.1:5052".into())
