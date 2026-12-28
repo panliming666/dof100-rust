@@ -6,8 +6,6 @@ use super::*;
 impl NativeQuestCatalog {
     /// A pure plan for an already admitted dungeon after native day migration.
     /// Manual acceptance is still closed for automatic daily missions.
-    // The combat host is integrated by its own focused candidate.
-    #[allow(dead_code)]
     pub(crate) fn auto_entry_13050(
         &self,
         row: &CharacterRecord,
@@ -58,8 +56,6 @@ impl NativeQuestCatalog {
 
     /// Plan a hunt increment for a new verified room enemy death. The caller
     /// owns the combat receipt, replay prevention, atomic save and N561 order.
-    // Removed when the ordinary combat host consumes this candidate.
-    #[allow(dead_code)]
     pub(crate) fn hunt_kill_13050(
         &self,
         row: &CharacterRecord,

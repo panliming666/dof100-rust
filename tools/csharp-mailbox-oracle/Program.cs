@@ -44,6 +44,16 @@ if((string)stoneName.Invoke(null,[rawStoneId])! != $"物品 {rawStoneId}" ||
 var stones=new JsonArray();
 for(int slot=0;slot<78;slot++)stones.Add(JsonSerializer.SerializeToNode(new {Slot=slot,Item=(uint)rawStoneId,Sockets=new byte[]{1,2,3}}));
 seed["talisman_inventory"]=stones;
+const long petFood=24;
+if(!GiftCatalog.IsCreatureConsumable(petFood)||PetProgress.Known(petFood)||GiftCatalog.IsCreatureArtifact(petFood) ||
+   (string)stoneFailureName.Invoke(null,[petFood])! != $"物品 {petFood}")
+    throw new InvalidOperationException("Original plain pet food classification/name changed");
+var foodInventory=new JsonArray();
+for(int slot=216;slot<271;slot++){
+    if(!PetInventory.IsFoodSlot(slot))throw new InvalidOperationException("Source food slot changed");
+    foodInventory.Add(JsonSerializer.SerializeToNode(new PetItem(slot,(uint)(25+slot%2),7)));
+}
+seed["pet_inventory"]=foodInventory;
 role=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(store,[role,seed.ToJsonString()])??throw new InvalidOperationException("Full bag setup rejected");
 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 JsonObject Letter(ulong id, int to, long created, long expiry, long gold=0, long cera=0, long item=0, bool claimed=false)
@@ -98,6 +108,11 @@ foreach(var (id,camps) in new (ulong Id,byte[] Camps)[]{(79,[5,3,1]),(80,[2,2,1]
     BitConverter.GetBytes(999999998u).CopyTo(raw,6);camps.CopyTo(raw,114);
     message["Items"]![0]!["Count"]=1L;
     message["Items"]![0]!["RawItem"]=JsonSerializer.SerializeToNode(raw);
+    mails.Add(message);
+}
+foreach(var (id,count) in new (ulong Id,long Count)[]{(85,1),(86,int.MaxValue-1L),(87,1),(88,1),(89,1),(90,2147483648L)}){
+    var message=Letter(id,id==89?sibling.Id:role.Id,now-(long)id,id==88?now-1:now+100000,item:petFood);
+    message["Items"]![0]!["Count"]=count;
     mails.Add(message);
 }
 var state = new JsonObject {["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
@@ -202,7 +217,18 @@ await Check("raw-stone-world-fault",95,Extract(81001),worldFault:true);
 await Check("raw-stone-world-retry",95,Extract(81001));
 await Check("raw-stone-full-remains",95,Extract(82001));
 await Check("raw-stone-reselect-stale",95,Extract(79001,81001,83001,84001),reselect:true);
+await Check("pet-food-world-fault",95,Extract(85001),worldFault:true);
+await Check("pet-food-new-last-cell",95,Extract(85001));
+await Check("pet-food-exact-cap",95,Extract(86001));
+await Check("pet-food-overflow-retained",95,Extract(87001));
+await Check("pet-food-invalid-count",95,Extract(90001));
+await Check("pet-food-stale-expired-foreign",95,Extract(85001,86001,88001,89001),reselect:true);
 var finalRole=store.FindCharacter(role.Id)!;
+var finalPets=PetInventory.Read(finalRole);
+if(finalPets.Count!=56||finalPets.Single(p=>p.Slot==271).Item!=petFood||
+    finalPets.Single(p=>p.Slot==271).Serial!=int.MaxValue||
+    finalPets.Where(p=>p.Slot<271).Any(p=>p.Item!=(uint)(25+p.Slot%2)||p.Serial!=7))
+    throw new InvalidOperationException("Source pet food inventory conservation changed");
 var finalStones=JsonNode.Parse(finalRole.StateJson)!["talisman_inventory"]!.AsArray();
 if(finalStones.Count!=80 ||
    finalStones.Single(st=>st!["Slot"]!.GetValue<int>()==78)!["Sockets"]!.GetValue<string>()!=Convert.ToBase64String(new byte[]{5,3,1}) ||
@@ -215,7 +241,7 @@ if(CharStore.GetInventory(finalRole).Where(r=>r.ItemId==10002610).Sum(r=>r.Count
    CharStore.GetInventory(finalRole).Where(r=>r.ItemId==3227).Sum(r=>r.Count)!=8)
     throw new InvalidOperationException("Source finite attachment conservation changed");
 var finalMails=JsonNode.Parse(Document().GetRawText())!["Mails"]!.AsArray();
-foreach(ulong id in new ulong[]{70,72,74,75,80,82,84})
+foreach(ulong id in new ulong[]{70,72,74,75,80,82,84,87,89,90})
     if(finalMails.Single(m=>m!["Id"]!.GetValue<ulong>()==id)!["Items"]![0]!["Claimed"]!.GetValue<bool>())
         throw new InvalidOperationException("Source failed finite attachment became claimed");
 

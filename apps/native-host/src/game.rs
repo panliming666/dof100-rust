@@ -32,6 +32,8 @@ use std::{
 mod live_activity_delivery;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
+#[path = "game_role_friends.rs"]
+mod role_friend_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -343,6 +345,7 @@ struct Session {
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
     last_chat_tick: Option<i64>,
+    friend_presence: Option<u16>,
     rename_replay: Option<crate::character_rename::Replay>,
     order_replay: Option<crate::character_order::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
@@ -1355,6 +1358,9 @@ fn try_staged_selection(
                     )
                     .map_err(|_| StoreError::Unavailable)?;
                 }
+                if packet.class == 0 && packet.opcode == 273 {
+                    packet.body = role_friend_delivery::selected_body(session, services, now)?;
+                }
                 if crate::town_rest_session::selection_full_profile(publication.stage, &packet) {
                     session.rest_cache = crate::town_rest_session::profile(
                         session.selected.as_ref(),
@@ -1759,6 +1765,90 @@ fn run_ordinary_toby_object(
     }
     session.room_runtime = result.runtime;
     for packet in result.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(true)
+}
+
+/// The dedicated object path consumes the valid source placement before
+/// attempting a material save, including a miss or a failed asset save.
+fn run_gate19_power_object(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: i64,
+) -> io::Result<bool> {
+    if !crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body).map_err(db)? {
+        return Ok(false);
+    }
+    let Some(selected) = session.selected.clone() else {
+        return Ok(true);
+    };
+    let snapshot = services
+        .store
+        .account_snapshot(&selected.account_id)
+        .map_err(db)?;
+    let previous = session
+        .owner_snapshot
+        .as_ref()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let logical =
+        crate::selection_switch::source_selected_runtime(previous, &selected).map_err(db)?;
+    let row = crate::selection_switch::source_selected_physical(previous, &logical).map_err(db)?;
+    let owner = ordinary_card_owner(session, services)?;
+    let fixed_revision =
+        crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)
+            .map_err(db)?;
+    let current = session
+        .roster_authority
+        .get(&selected.id)
+        .is_some_and(|view| view.fixed_revision == fixed_revision)
+        && crate::ordinary3_card_session::selected_matches_current(&snapshot, &logical)
+            .map_err(db)?;
+    let context = crate::ordinary3_pickup::Gate19PowerContext {
+        runtime: &session.room_runtime,
+        current_owner: owner,
+        store_ok: current,
+        now,
+    };
+    let Some(mut plan) = crate::ordinary3_pickup::plan_gate19_power(
+        &snapshot,
+        &row,
+        body,
+        &context,
+        &mut crate::ordinary3_combat::TrustedLootRandom,
+    )
+    .map_err(db)?
+    else {
+        return Ok(false);
+    };
+    if let Some(candidate) = plan.candidate.as_ref() {
+        match services
+            .store
+            .save_native_world_stage(&snapshot, candidate, &snapshot.globals, true)
+        {
+            Ok(saved) => {
+                session.selected = Some(saved.character);
+                session.adopt_roster_snapshot(&saved.snapshot);
+                session.owner_snapshot = Some(saved.snapshot);
+            }
+            Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                // Do not reroll or restore the consumed source object count.
+                plan.packets = plan.failed_packets;
+            }
+            Err(error) => return Err(db(error)),
+        }
+    }
+    session.room_runtime = plan.runtime;
+    for packet in plan.packets {
         writer.write_packet(
             MessageKey {
                 class: packet.class,
@@ -3044,7 +3134,8 @@ fn bind_channel_handoff(
     Ok(true)
 }
 
-fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
+fn sync_peer_binding(session: &mut Session, services: &Services) -> io::Result<()> {
+    let previous = session.friend_presence;
     let owned = session
         .selected
         .as_ref()
@@ -3057,13 +3148,29 @@ fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
         .filter(|r| online.get(&r.id) == Some(&session.peer))
         .map(|r| (r.account_id.as_str(), r.id));
     session.endpoint.bind(binding).map_err(db)?;
+    drop(online);
     session
         .endpoint
         .set_chat_ready(matches!(
             session.room_runtime.phase.as_str(),
             "Town" | "Dungeon"
         ))
-        .map_err(db)
+        .map_err(db)?;
+    let current = session
+        .endpoint
+        .chat_binding()
+        .map_err(db)?
+        .map(|binding| binding.character);
+    session.friend_presence = current;
+    if previous != current {
+        role_friend_delivery::refresh_changed(
+            services,
+            previous,
+            current,
+            services.clock.unix_millis()?,
+        )?;
+    }
+    Ok(())
 }
 
 fn sync_town_presence(
@@ -3367,6 +3474,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         previous_event_skill: None,
         recent_emotes: Vec::new(),
         last_chat_tick: None,
+        friend_presence: None,
         rename_replay: None,
         order_replay: None,
         terranium_window: None,
@@ -3412,7 +3520,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &post.body,
                     post.now,
                 )?;
-                sync_peer_binding(&session, services)?;
+                sync_peer_binding(&mut session, services)?;
                 sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
             }
@@ -3428,7 +3536,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(|_| io::Error::other("native command gate"))?;
                 live_activity_delivery::refresh(&mut session, services)?;
                 poll_town_door(&mut writer, &mut session, services, now)?;
-                sync_peer_binding(&session, services)?;
+                sync_peer_binding(&mut session, services)?;
                 sync_town_presence(&session, services, 0, &[], now, false)?;
             }
             let wait = crate::town_movement::held_wait_millis(
@@ -3501,7 +3609,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &packet.body,
                     now,
                 )?;
-                sync_peer_binding(&session, services)?;
+                sync_peer_binding(&mut session, services)?;
                 sync_town_presence(
                     &session,
                     services,
@@ -3557,6 +3665,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 let denial = if packet.key.opcode == 251 {
                     vec![0, 22, 0]
+                } else if matches!(packet.key.opcode, 290 | 291) {
+                    vec![0, 21, 0]
                 } else if packet.key.opcode == 485 && packet.body.first() == Some(&1) {
                     vec![0, 1, 0]
                 } else if packet.key.opcode == 44 {
@@ -4703,22 +4813,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     // Only an admitted, supported ordinary route reaches the
                     // Source remember boundary before pre-dungeon state and fatigue.
-                    let minimum = crate::ordinary3_entry::minimum_level(dungeon).map_err(db)?;
                     let remember_admitted = if let Some(row) = session.selected.as_ref() {
-                        row.level >= minimum
-                            && (dungeon == 3
-                                || session.room_runtime.accepted_quests.is_empty()
-                                    && crate::quests::accepted_ids(&row.state().map_err(db)?)
-                                        .map_err(db)?
-                                        .is_empty())
+                        crate::ordinary3_entry::remember_admitted(
+                            row,
+                            &session.room_runtime,
+                            dungeon,
+                            packet.body[4],
+                        )
+                        .map_err(db)?
                     } else {
                         false
                     };
-                    if session.room_runtime.phase == "Town"
-                        && session.room_runtime.town == 38
-                        && session.room_runtime.area == 2
-                        && remember_admitted
-                    {
+                    if remember_admitted {
                         remember_public_town(&mut session, services, now)?;
                     }
                     let row = session
@@ -4742,10 +4848,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             prepared.packets
                         }
                         Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
-                            let failed = crate::ordinary3_entry::save_failed_for(
+                            let failed = crate::ordinary3_entry::save_failed_for_request(
                                 row,
                                 &session.room_runtime,
                                 dungeon,
+                                packet.body[4],
                             )
                             .map_err(db)?;
                             session.room_runtime = failed.runtime;
@@ -5110,6 +5217,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &services.journey_schedule.current(),
                             )?;
                         }
+                        if packet.class == 0 && packet.opcode == 273 {
+                            packet.body =
+                                role_friend_delivery::selected_body(&session, services, now)
+                                    .map_err(db)?;
+                        }
                         writer.write_packet(
                             MessageKey {
                                 class: packet.class,
@@ -5137,6 +5249,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if packet.key.opcode == 39
+                        && run_gate19_power_object(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )?
+                    {
+                        continue;
+                    }
                     if packet.key.opcode == 39
                         && run_ordinary_toby_object(
                             &mut writer,
@@ -6562,6 +6685,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                290 | 291 => {
+                    role_friend_delivery::change(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 118 | 119 | 1530 if current_town_owner(&session, services)? => {
                     let owner = session.selected.as_ref().expect("current owner");
                     let outcome = crate::social_state::execute_block_edit(
@@ -7186,6 +7319,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                236 | 240 | 603 => {
+                    let context = crate::expert_machine::Context {
+                        current: session.selected.as_ref().is_some_and(|row| {
+                            session.account.as_deref() == Some(row.account_id.as_str())
+                        }),
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::expert_machine::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        packet.key.opcode,
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 490 => {
                     let current = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
@@ -7548,12 +7711,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .and_then(|now| remember_public_town(&mut session, services, now));
     let cleanup = registered_rest_ids(&session, services)
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
+    let previous_friend_presence = session.friend_presence;
     ownership.retire();
+    let friend_refresh = services.clock.unix_millis().and_then(|now| {
+        role_friend_delivery::refresh_changed(services, previous_friend_presence, None, now)
+    });
     let presence = services
         .clock
         .unix_millis()
         .and_then(|now| sync_town_presence(&session, services, 0, &[], now, true));
-    result.and(remembered).and(cleanup).and(presence)
+    result
+        .and(remembered)
+        .and(cleanup)
+        .and(friend_refresh)
+        .and(presence)
 }
 
 /// Native settings are account-local preferences. Only the authenticated
@@ -7903,6 +8074,9 @@ mod game_collect_box_proof;
 #[cfg(test)]
 #[path = "game_equipment_repair_proof.rs"]
 mod game_equipment_repair_proof;
+#[cfg(test)]
+#[path = "game_expert_machine_proof.rs"]
+mod game_expert_machine_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
