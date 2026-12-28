@@ -1,5 +1,5 @@
-//! R187: ordinary native costume option adjustment with two verified
-//! non-event legacy tickets. No new costume, entitlement or reward is granted.
+//! R187: native costume option adjustment with the nine verified
+//! non-event source tickets and the complete primary native option table. No new costume, entitlement or reward is granted.
 use crate::{
     avatar_inventory,
     skill_switch_projection::{self, SkillSwitchCatalog},
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Read, sync::OnceLock};
 
 const SOURCE: &str = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
-const TABLE_HASH: &str = "dfd64bc307900390e9c6b849a0a102b1636ae64e5b82c5c6da438180b68250b6";
+const TABLE_HASH: &str = "7c04843867a9b22e8fbd3ed5158d303d5d7a677cba3ad3464505b55c7b5e1d37";
 const ORDINARY: i64 = 2660834;
 const RARE: i64 = 2660452;
 const INVALID: &str = "请在普通城镇使用当前可用的装扮属性调整箱。";
@@ -57,20 +57,20 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
         let zipped = STANDARD.decode(encoded).map_err(|_| invalid())?;
         let mut bytes = Vec::new();
         flate2::read::GzDecoder::new(zipped.as_slice())
-            .take(245248)
+            .take(260438)
             .read_to_end(&mut bytes)
             .map_err(|_| invalid())?;
-        if bytes.len() != 245247 || format!("{:x}", Sha256::digest(&bytes)) != TABLE_HASH {
+        if bytes.len() != 260437 || format!("{:x}", Sha256::digest(&bytes)) != TABLE_HASH {
             return Err(invalid());
         }
         let data: Resource = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        if data.schema != 1 || data.source_commit != SOURCE || data.groups.len() != 362 {
+        if data.schema != 1 || data.source_commit != SOURCE || data.groups.len() != 474 {
             return Err(invalid());
         }
         let rules = SkillSwitchCatalog::pinned()?;
         let mut index = BTreeMap::new();
         for (i, group) in data.groups.iter().enumerate() {
-            if !(1..=3).contains(&group.grade)
+            if !(1..=4).contains(&group.grade)
                 || group.part > 8
                 || group.jobs == 0
                 || group.options.is_empty()
@@ -89,7 +89,7 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
                 }
             }
         }
-        if index.len() != 24141 {
+        if index.len() != 24477 {
             return Err(invalid());
         }
         Ok(Catalog {
@@ -119,7 +119,7 @@ fn parse(body: &[u8]) -> Option<Request> {
         item: i64::from(u32::from_le_bytes(body[8..12].try_into().ok()?)),
         option: i32::from(body[12]),
     };
-    matches!(request.ticket, ORDINARY | RARE).then_some(request)
+    ticket_grade(request.ticket).is_some().then_some(request)
 }
 fn remaining_valid(avatar: &avatar_inventory::Avatar, now: i64) -> bool {
     if avatar.period == 3 {
@@ -165,7 +165,7 @@ fn plan(row: &CharacterRecord, request: Request, now: i64) -> PlanResult {
         || !((3..=8).contains(&source)
             || (65..=96 + crate::tutorial_flags::expansion(&state)).contains(&source))
         || request.slot > 119 + avatar_inventory::extra_slots(&state)
-        || !matches!(request.ticket, ORDINARY | RARE)
+        || ticket_grade(request.ticket).is_none()
     {
         return Ok(Err(POSITION));
     }
@@ -192,11 +192,16 @@ fn plan(row: &CharacterRecord, request: Request, now: i64) -> PlanResult {
     else {
         return Ok(Err(UNKNOWN));
     };
-    if request.ticket == ORDINARY && group.grade > 2 {
-        return Ok(Err("高级调整箱仅适用于普通和高级装扮。"));
-    }
-    if request.ticket == RARE && group.grade != 3 {
-        return Ok(Err("稀有调整箱仅适用于稀有装扮。"));
+    let Some(grade) = ticket_grade(request.ticket) else {
+        return Ok(Err(POSITION));
+    };
+    if grade != group.grade && !(grade == 2 && group.grade == 1) {
+        return Ok(Err(match grade {
+            2 => "高级调整箱仅适用于普通和高级装扮。",
+            3 => "稀有调整箱仅适用于稀有装扮。",
+            4 => "神器调整箱仅适用于神器装扮。",
+            _ => POSITION,
+        }));
     }
     if row.job >= 16
         || group.jobs & (1u16 << row.job) == 0
@@ -294,22 +299,21 @@ fn feedback(replies: &mut Vec<EntryPacket>, text: &str) -> Result<(), StoreError
     }
     Ok(())
 }
+/// Native AvatarChangeCN.Tool, verified against FestivalSupplies.EventOf
+/// and the ordinary native material category. No event/Mod ticket fallback.
+fn ticket_grade(item: i64) -> Option<u8> {
+    match item {
+        ORDINARY | 490019056 | 490707646 => Some(2),
+        RARE | 490016131 | 490019055 | 490707647 => Some(3),
+        490706391 | 490707648 => Some(4),
+        _ => None,
+    }
+}
 fn source_ticket(item: i64) -> bool {
-    matches!(
-        item,
-        2660834
-            | 490019056
-            | 490707646
-            | 2660452
-            | 490016131
-            | 490019055
-            | 490707647
-            | 490706391
-            | 490707648
-    )
+    ticket_grade(item).is_some()
 }
 /// Original C44 selection-window entry; the ticket remains in the bag until
-/// a later checked adjustment. Unsupported source ticket types are denied.
+/// a later checked adjustment. Unlisted items are not interpreted as tickets.
 pub(crate) fn open_dialog(
     selected: Option<&CharacterRecord>,
     body: &[u8],
@@ -350,7 +354,7 @@ pub(crate) fn open_dialog(
         return Ok(None);
     }
     let Some(entry) = entry.filter(|item| {
-        matches!(item.1, ORDINARY | RARE) && (1..=i64::from(u32::MAX)).contains(&item.2)
+        ticket_grade(item.1).is_some() && (1..=i64::from(u32::MAX)).contains(&item.2)
     }) else {
         return deny();
     };
@@ -534,29 +538,51 @@ mod tests {
         }
     }
     #[test]
-    fn source_native_grade_catalog_and_legacy_ticket_scope() {
+    fn source_native_grade_catalog_and_all_nine_ticket_scope() {
         let catalog = catalog().unwrap();
-        assert_eq!(catalog.index.len(), 24141);
-        for (item, ticket) in [(39000, ORDINARY), (39032, ORDINARY), (39085, RARE)] {
-            let row = role(item, ticket);
-            let plan = plan(&row, request(item, ticket, 1), NOW).unwrap().unwrap();
+        assert_eq!(catalog.index.len(), 24477);
+        let table_items = [
+            (39000, ORDINARY),
+            (39032, 490019056),
+            (39032, 490707646),
+            (39085, RARE),
+            (39085, 490016131),
+            (39085, 490019055),
+            (39085, 490707647),
+            (401500166, 490706391),
+            (401500166, 490707648),
+        ];
+        for (item, ticket) in table_items {
+            let mut row = role(item, ticket);
+            if item == 401500166 {
+                row = edit(&row, |state| {
+                    state["avatar_inventory"][0][5] = json!(1);
+                });
+            }
+            let plan = plan(&row, request(item, ticket, 2), NOW).unwrap().unwrap();
             assert_eq!(plan.remaining, 1);
             let state = plan.next.state().unwrap();
-            assert_eq!(state["avatar_inventory"][0][5], 1);
+            assert_eq!(state["avatar_inventory"][0][5], 2);
             assert_eq!(state["inventory"][0], json!([65, ticket, 1]));
+            let mut body = vec![0; 13];
+            body[2..6].copy_from_slice(&(ticket as u32).to_le_bytes());
+            assert!(parse(&body).is_some());
         }
-        assert!(
-            plan(&role(39085, ORDINARY), request(39085, ORDINARY, 1), NOW)
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            plan(&role(39000, RARE), request(39000, RARE, 1), NOW)
-                .unwrap()
-                .is_err()
-        );
+        for (item, ticket) in [
+            (39085, ORDINARY),
+            (39000, RARE),
+            (39000, 490706391),
+            (401500166, ORDINARY),
+            (401500166, RARE),
+        ] {
+            assert!(
+                plan(&role(item, ticket), request(item, ticket, 2), NOW)
+                    .unwrap()
+                    .is_err()
+            );
+        }
         let mut body = vec![0; 13];
-        body[2..6].copy_from_slice(&490706391u32.to_le_bytes());
+        body[2..6].copy_from_slice(&490026240u32.to_le_bytes());
         assert!(parse(&body).is_none());
     }
     #[test]
@@ -666,11 +692,12 @@ mod tests {
         assert_eq!(row.state_json, old);
         let reply = open_dialog(Some(&row), &body, false, NOW).unwrap().unwrap();
         assert_eq!(reply[0].body, [0, 20, 0]);
-        let unknown = role(39000, 490706391);
-        body[6..10].copy_from_slice(&490706391u32.to_le_bytes());
-        let reply = open_dialog(Some(&unknown), &body, true, NOW)
-            .unwrap()
-            .unwrap();
-        assert_eq!(reply[0].body, [0, 20, 0]);
+        let unknown = role(39000, 490026240);
+        body[6..10].copy_from_slice(&490026240u32.to_le_bytes());
+        assert!(
+            open_dialog(Some(&unknown), &body, true, NOW)
+                .unwrap()
+                .is_none()
+        );
     }
 }
