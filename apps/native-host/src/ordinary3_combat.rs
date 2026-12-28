@@ -152,6 +152,24 @@ struct ItemRule {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct StoryStoneDrop {
+    item: i64,
+    count: i64,
+    rate: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct StoryStoneSource {
+    map: u32,
+    actor: u32,
+    monster: u32,
+    difficulty: i32,
+    rows: Vec<StoryStoneDrop>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct Catalog {
     schema: u8,
     source_commit: String,
@@ -162,6 +180,8 @@ struct Catalog {
     stack_weights: Vec<StackWeight>,
     world_materials: Vec<WorldMaterial>,
     independent: Vec<Independent>,
+    #[serde(default)]
+    story_stones: Vec<StoryStoneSource>,
     books: Books,
     items: Vec<ItemRule>,
 }
@@ -219,6 +239,18 @@ fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError
                 || data.rules.r#type.len() != 20
                 || data.rules.difficulty.len() != 25
                 || data.rules.party.len() != 20
+                || if matches!(dungeon, 101 | 102) {
+                    data.story_stones.len() != 5
+                        || data.story_stones.iter().enumerate().any(|(index, source)| {
+                            source.difficulty != index as i32
+                                || source.rows.len() != 2
+                                || source.rows.iter().any(|row| {
+                                    row.count <= 0 || !(1..=1_000_000).contains(&row.rate)
+                                })
+                        })
+                } else {
+                    !data.story_stones.is_empty()
+                }
             {
                 return Err(invalid());
             }
@@ -236,6 +268,8 @@ pub fn combat_metadata() -> Result<Value, StoreError> {
 #[derive(Clone, Copy)]
 pub struct LootContext {
     pub dungeon: u32,
+    pub map: u32,
+    pub actor: u32,
     pub level: i32,
     pub kind: i32,
     pub difficulty: i32,
@@ -402,6 +436,28 @@ pub fn roll_loot(
                 loot.push(LootItem {
                     item: row.id,
                     count: 1,
+                });
+            }
+        }
+    }
+    // Story stone drops belong to the exact verified source boss placement
+    // and difficulty, not every monster with the same code or level.
+    if let Some(source) = data.story_stones.iter().find(|source| {
+        source.map == context.map
+            && source.actor == context.actor
+            && source.monster == context.monster
+            && source.difficulty == context.difficulty
+    }) {
+        for rule in &source.rows {
+            if loot.len() >= usize::from(u8::MAX)
+                || loot.iter().any(|item| item.item == rule.item)
+            {
+                continue;
+            }
+            if draw(random, DrawKind::NextMax, 0, 1_000_000)? < rule.rate {
+                loot.push(LootItem {
+                    item: rule.item,
+                    count: rule.count,
                 });
             }
         }
@@ -747,6 +803,8 @@ pub fn plan39(
         roll_loot(
             &LootContext {
                 dungeon: context.runtime.dungeon_id,
+                map: context.runtime.map_id,
+                actor: monster.id,
                 level: i32::from(monster.level),
                 kind: i32::from(monster.kind),
                 difficulty: i32::from(context.runtime.dungeon_difficulty),

@@ -81,8 +81,12 @@ internal static class NativeGate19CatalogOracle
         File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(data));
         string directory = Path.GetDirectoryName(Path.GetFullPath(output))!;
         foreach(uint dungeon in new uint[]{101,102})
+        {
             File.WriteAllBytes(Path.Combine(directory,$"ordinary{dungeon}-source-catalog.json"),
                 JsonSerializer.SerializeToUtf8Bytes(NativeOrdinaryCatalogOracle.MapGate19(dungeon)));
+            File.WriteAllBytes(Path.Combine(directory,$"ordinary{dungeon}-loot-tapes.json"),
+                JsonSerializer.SerializeToUtf8Bytes(NativeOrdinaryThreeCombatOracle.Gate19LootTapes(dungeon)));
+        }
         Console.WriteLine("CSHARP_GATE19_CATALOG_PASS maps=2 admission-checks=18 original-source=true read-only=true");
     }
 }

@@ -46,6 +46,13 @@ struct Map {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct DifficultyBody {
+    difficulty: u8,
+    body28: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct Entry {
     dungeon: u32,
     #[serde(default)]
@@ -55,6 +62,14 @@ struct Entry {
     on_entry_candidates: Vec<u32>,
     #[serde(default)]
     door: Option<Value>,
+    #[serde(default)]
+    gate: Option<Value>,
+    #[serde(default)]
+    origin_town: Option<u32>,
+    #[serde(default)]
+    origin_area: Option<u32>,
+    #[serde(default)]
+    difficulty_bodies: Vec<DifficultyBody>,
     first_map: u32,
     rooms: Vec<u32>,
     layouts: Vec<Ordinary3Layout>,
@@ -110,13 +125,32 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
                 || value.rooms.is_empty()
                 || value.first_map != value.rooms[0]
                 || !value.door.as_ref().is_some_and(|door| {
-                    door["Gate"] == 2
-                        && door["StartCost"] == 1
-                        && door["FixedDifficulty"] == 0
+                    door["StartCost"] == 1
+                        && door["Party"] == 0
                         && door["Fatigue"] == 0
+                        && door["DifficultyMask"] == 31
                         && door["Active"] == json!([])
                         && door["Finished"] == json!([])
                         && door["LockQuest"] == 0
+                        && if matches!(dungeon, 101 | 102) {
+                            door["Gate"] == 19
+                                && door["FixedDifficulty"] == -1
+                                && value.origin_town == Some(14)
+                                && value.origin_area == Some(2)
+                                && value.gate.as_ref().is_some_and(|gate| {
+                                    gate["Id"] == 19
+                                        && gate["Level"] == 81
+                                        && gate["Finished"] == 3697
+                                        && gate["Alternative"] == 0
+                                })
+                                && value.difficulty_bodies.len() == 5
+                                && value.difficulty_bodies.iter().enumerate().all(
+                                    |(index, body)| usize::from(body.difficulty) == index,
+                                )
+                                && value.difficulty_bodies[0].body28 == value.body28
+                        } else {
+                            door["Gate"] == 2 && door["FixedDifficulty"] == 0
+                        }
                 })
             {
                 return Err(invalid());
@@ -149,7 +183,7 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn feedback(packets: &mut Vec<EntryPacket>, text: &str) -> Result<(), StoreError> {
+pub(crate) fn feedback(packets: &mut Vec<EntryPacket>, text: &str) -> Result<(), StoreError> {
     let bytes = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
         .map_err(|_| invalid())?
         .encode_text(text)
@@ -288,9 +322,18 @@ pub fn save_failed_for(
     before: &RoomRuntime,
     dungeon: u32,
 ) -> Result<Ordinary3Plan, StoreError> {
+    save_failed_for_request(row, before, dungeon, 0)
+}
+
+pub(crate) fn save_failed_for_request(
+    row: &CharacterRecord,
+    before: &RoomRuntime,
+    dungeon: u32,
+    requested_difficulty: u8,
+) -> Result<Ordinary3Plan, StoreError> {
     let mut runtime = before.clone();
     runtime.dungeon_id = dungeon;
-    runtime.dungeon_difficulty = 0;
+    runtime.dungeon_difficulty = selected_difficulty(dungeon, requested_difficulty)?;
     runtime.in_login_room = false;
     runtime.pre_dungeon_town = runtime.town;
     runtime.pre_dungeon_area = runtime.area;
@@ -308,11 +351,95 @@ pub(crate) fn minimum_level(dungeon: u32) -> Result<u8, StoreError> {
     if dungeon == 3 {
         return Ok(1);
     }
-    Ok(entry(dungeon)?
+    let info = entry(dungeon)?;
+    let door_level = info
         .door
         .as_ref()
         .and_then(|door| door["Level"].as_u64())
-        .ok_or_else(invalid)? as u8)
+        .ok_or_else(invalid)?;
+    let gate_level = info
+        .gate
+        .as_ref()
+        .and_then(|gate| gate["Level"].as_u64())
+        .unwrap_or(0);
+    u8::try_from(door_level.max(gate_level)).map_err(|_| invalid())
+}
+
+fn selected_difficulty(dungeon: u32, requested: u8) -> Result<u8, StoreError> {
+    if requested > 4 {
+        return Err(invalid());
+    }
+    if matches!(dungeon, 101 | 102) {
+        let mask = entry(dungeon)?
+            .door
+            .as_ref()
+            .and_then(|door| door["DifficultyMask"].as_u64())
+            .ok_or_else(invalid)?;
+        if mask & (1u64 << requested) == 0 {
+            return Err(invalid());
+        }
+        Ok(requested)
+    } else {
+        Ok(0)
+    }
+}
+
+fn admission_feedback(
+    dungeon: u32,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    requested: u8,
+) -> Result<Option<String>, StoreError> {
+    let data = entry(dungeon)?;
+    let town = data.origin_town.unwrap_or(38);
+    let area = data.origin_area.unwrap_or(2);
+    if runtime.town != town || runtime.area != area {
+        return Ok(Some(
+            "入场 · 请从任务指引所示的区域入口重新选择地下城。".to_owned(),
+        ));
+    }
+    let minimum = minimum_level(dungeon)?;
+    if row.level < minimum {
+        return Ok(Some(format!(
+            "入场 · 需要 {minimum} 级，当前 {} 级。",
+            row.level
+        )));
+    }
+    if selected_difficulty(dungeon, requested).is_err() {
+        return Ok(Some("入场 · 请按当前剧情可选的难度重新选图。".to_owned()));
+    }
+    if matches!(dungeon, 101 | 102)
+        && !crate::quests::NativeQuestCatalog::pinned()?
+            .effective_completed(row)?
+            .contains(&3697)
+    {
+        return Ok(Some("入场 · 请先完成「再次前往天界」。".to_owned()));
+    }
+    Ok(None)
+}
+
+fn base_quest_scope(
+    dungeon: u32,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+) -> Result<bool, StoreError> {
+    Ok(dungeon == 3
+        || runtime.accepted_quests.is_empty()
+            && crate::quests::accepted_ids(&row.state()?)?.is_empty())
+}
+
+/// The source remembers the valid gate before the independent fatigue debit.
+/// Unsupported story/party variants must not be treated as an ordinary base
+/// admission or update the retained public location.
+pub(crate) fn remember_admitted(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    dungeon: u32,
+    requested: u8,
+) -> Result<bool, StoreError> {
+    Ok(runtime.phase == "Town"
+        && admission_feedback(dungeon, row, runtime, requested)?.is_none()
+        && base_quest_scope(dungeon, row, runtime)?)
 }
 
 pub fn plan(
@@ -357,29 +484,18 @@ pub fn plan(
         return Err(invalid());
     }
     let entry = entry(dungeon)?;
-    let minimum = minimum_level(dungeon)?;
-    let reason = if runtime.town != 38 || runtime.area != 2 {
-        Some("入场 · 请从任务指引所示的区域入口重新选择地下城。".to_owned())
-    } else if row.level < minimum {
-        Some(format!("入场 · 需要 {minimum} 级，当前 {} 级。", row.level))
-    } else {
-        None
-    };
-    if let Some(reason) = reason {
+    if let Some(reason) = admission_feedback(dungeon, row, &runtime, body[4])? {
         packets.push(packet(1, 16, vec![0, 20, 0]));
         feedback(&mut packets, &reason)?;
         return Ok(finish(row.clone(), runtime, packets, false));
     }
-    if dungeon != 3
-        && (!runtime.accepted_quests.is_empty()
-            || !crate::quests::accepted_ids(&row.state()?)?.is_empty())
-    {
+    if !base_quest_scope(dungeon, row, &runtime)? {
         packets.push(packet(1, 16, vec![0, 20, 0]));
         return Ok(finish(row.clone(), runtime, packets, false));
     }
     let data = catalog()?;
     runtime.dungeon_id = dungeon;
-    runtime.dungeon_difficulty = 0;
+    runtime.dungeon_difficulty = selected_difficulty(dungeon, body[4])?;
     runtime.in_login_room = false;
     runtime.pre_dungeon_town = runtime.town;
     runtime.pre_dungeon_area = runtime.area;
@@ -536,7 +652,16 @@ pub fn plan(
         dungeon,
         permission,
     )?);
-    let mut info = STANDARD.decode(&entry.body28).map_err(|_| invalid())?;
+    let raw_info = if matches!(dungeon, 101 | 102) {
+        &entry
+            .difficulty_bodies
+            .get(usize::from(runtime.dungeon_difficulty))
+            .ok_or_else(invalid)?
+            .body28
+    } else {
+        &entry.body28
+    };
+    let mut info = STANDARD.decode(raw_info).map_err(|_| invalid())?;
     if info.len() < 10 {
         return Err(invalid());
     }
@@ -588,4 +713,67 @@ pub fn plan(
         crate::entry_static::TownLiteral::N120.body().to_vec(),
     ));
     Ok(finish(character, runtime, packets, true))
+}
+
+
+#[cfg(test)]
+mod gate19_admission {
+    use super::*;
+
+    #[test]
+    fn gate19_original_admission_rules() {
+        for dungeon in [101, 102] {
+            let mut row = CharacterRecord {
+                id: 1,
+                account_id: "gate19".to_owned(),
+                slot: 0,
+                name: "gate19".to_owned(),
+                level: 80,
+                job: 9,
+                state_json: json!({"completed_quests":[3697],"accepted_quests":[]}).to_string(),
+                favorite_slot: 0,
+                other: BTreeMap::new(),
+            };
+            let mut runtime = RoomRuntime {
+                phase: "Town".to_owned(),
+                town: 14,
+                area: 2,
+                ..Default::default()
+            };
+            assert_eq!(
+                admission_feedback(dungeon, &row, &runtime, 0).unwrap(),
+                Some("入场 · 需要 81 级，当前 80 级。".to_owned())
+            );
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.level = 81;
+            runtime.area = 0;
+            assert_eq!(
+                admission_feedback(dungeon, &row, &runtime, 0).unwrap(),
+                Some("入场 · 请从任务指引所示的区域入口重新选择地下城。".to_owned())
+            );
+            runtime.area = 2;
+            row.state_json = json!({"completed_quests":[],"accepted_quests":[]}).to_string();
+            assert_eq!(
+                admission_feedback(dungeon, &row, &runtime, 0).unwrap(),
+                Some("入场 · 请先完成「再次前往天界」。".to_owned())
+            );
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.state_json = json!({"completed_quests":[3697],"accepted_quests":[]}).to_string();
+            for difficulty in 0..5 {
+                assert_eq!(
+                    admission_feedback(dungeon, &row, &runtime, difficulty).unwrap(),
+                    None
+                );
+                assert!(remember_admitted(&row, &runtime, dungeon, difficulty).unwrap());
+                assert_eq!(selected_difficulty(dungeon, difficulty).unwrap(), difficulty);
+                let rejected =
+                    save_failed_for_request(&row, &runtime, dungeon, difficulty).unwrap();
+                assert_eq!(rejected.runtime.dungeon_difficulty, difficulty);
+                assert_eq!(rejected.character, row);
+                assert!(!rejected.admitted);
+            }
+            runtime.phase = "Dungeon".to_owned();
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+        }
+    }
 }

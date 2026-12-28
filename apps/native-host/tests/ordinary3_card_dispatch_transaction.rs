@@ -4837,6 +4837,8 @@ mod host_tcp {
             let result = roll_loot(
                 &LootContext {
                     dungeon,
+                    map: map as u32,
+                    actor: actor as u32,
                     level: case["Level"].as_i64().unwrap() as i32,
                     kind: case["Kind"].as_i64().unwrap() as i32,
                     difficulty: 0,
@@ -4915,7 +4917,9 @@ mod host_tcp {
                     && row["Dungeon"] != 7
                     && row["Dungeon"] != 8
                     && row["Dungeon"] != 9
-                    && row["Dungeon"] != 1000)
+                    && row["Dungeon"] != 1000
+                    && row["Dungeon"] != 101
+                    && row["Dungeon"] != 102)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32

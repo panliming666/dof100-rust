@@ -793,8 +793,10 @@ fn plan_inner(
             runtime.location.phase = "TutorialPreview".to_owned();
         }
         if runtime.location.phase == "Town"
-            && runtime.location.town == 38
-            && runtime.location.area == 2
+            && crate::ordinary_catalog::native_gate_location(
+                runtime.location.town,
+                runtime.location.area,
+            )
         {
             runtime.location.accepted_quests = crate::quests::accepted_ids(&row.state()?)?;
             let source =
