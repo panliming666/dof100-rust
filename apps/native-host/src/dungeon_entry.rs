@@ -108,9 +108,15 @@ mod tests {
             favorite_slot: 0,
             other: Default::default(),
         };
+        // Ordinary account inventory projection requires its already initialized
+        // fixed-material ledger. Reuse the existing normal zero-count fixture
+        // shape; no item or qualification is granted.
+        let globals = json!({"AccountFixedMaterials":{
+            "profile_fixture":{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+        }});
         let snapshot = NativeAccountSnapshot {
             revision: 2,
-            globals: json!({}),
+            globals: globals.clone(),
             account: AccountRecord {
                 id: row.account_id.clone(),
                 created: 1,
@@ -135,7 +141,7 @@ mod tests {
         let out = profile(&snapshot, &row, &facts, 1_700_000_000, 3, vec![0; 6]);
         assert_eq!(row, original);
         assert_eq!(snapshot.characters, vec![original]);
-        assert_eq!(snapshot.globals, json!({}));
+        assert_eq!(snapshot.globals, globals);
         assert_eq!(snapshot.revision, 2);
         out
     }
