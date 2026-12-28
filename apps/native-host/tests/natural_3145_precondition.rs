@@ -584,7 +584,7 @@ fn open_actual_isolated_session(fault: bool) -> ActualIsolatedSession {
         clock.clone(),
     )
     .unwrap();
-    let mut client = connect(
+    let client = connect(
         address,
         &auth,
         &account,

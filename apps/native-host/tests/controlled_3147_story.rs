@@ -94,7 +94,7 @@ fn controlled_ground(frames: &[Vec<u8>], actor: u16) -> Vec<(u32, u32, u32)> {
     let count = usize::from(u16::from_le_bytes(body[2..4].try_into().unwrap()));
     let row_len = 4 + ROW_LENGTH + 4;
     assert!(body.len() == 4 + count * row_len + 5);
-    assert!(&body[body.len() - 5..] == [0, 0, 255, 0, 0]);
+    assert!(body[body.len() - 5..] == [0, 0, 255, 0, 0]);
     body[4..body.len() - 5]
         .chunks_exact(row_len)
         .map(|bytes| {
@@ -102,7 +102,7 @@ fn controlled_ground(frames: &[Vec<u8>], actor: u16) -> Vec<(u32, u32, u32)> {
             let row =
                 InventoryRow153::decode(&bytes[4..4 + ROW_LENGTH]).expect("actual own ground row");
             assert!(key > 0 && row.quantity > 0 && row.slot > 0);
-            assert!(&bytes[4 + ROW_LENGTH..] == [255, 255, 0, 0]);
+            assert!(bytes[4 + ROW_LENGTH..] == [255, 255, 0, 0]);
             (key, row.template, row.quantity)
         })
         .collect()
@@ -487,7 +487,7 @@ fn actual_source_controlled_3147_story() {
             item[2].as_i64().unwrap(),
             item[3].as_i64().unwrap(),
         );
-        if item_id > 0 && quantity > 0 && (job < 0 || job == 9) && (grow < 0 || grow == 0) {
+        if item_id > 0 && quantity > 0 && (job < 0 || job == 9) && grow <= 0 {
             controlled_bag_add(&mut expected_bag, item_id as u32, quantity as u32);
             count += quantity;
             stacks += 1;
