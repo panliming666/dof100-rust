@@ -37,6 +37,7 @@ pub mod entry_actor;
 pub mod entry_dungeons;
 pub mod entry_selection;
 pub mod entry_static;
+mod equipment_repair;
 pub mod event_skill;
 pub mod festival;
 pub mod game;

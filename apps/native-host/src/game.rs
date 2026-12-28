@@ -5449,7 +5449,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(db)?;
                         let ack = crate::quest_arrival::ack(
                             &packet.body,
-                            session.owner_snapshot.as_ref().expect("C33 committed snapshot"),
+                            session
+                                .owner_snapshot
+                                .as_ref()
+                                .expect("C33 committed snapshot"),
                             session.selected.as_ref().expect("C33 committed role"),
                             (now / 1000) as i64,
                         )
@@ -6659,6 +6662,47 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                23 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let context = crate::equipment_repair::Context {
+                        current,
+                        phase: &session.room_runtime.phase,
+                        dungeon: session.room_runtime.dungeon_id,
+                        map: session.room_runtime.map_id,
+                        alive: !session.room_runtime.player_dead,
+                        settled: session.room_runtime.settlement_published,
+                        battle_pass_open: current
+                            && crate::skin_slot_unlock::visible_configured_events(
+                                services.activity_file.as_deref(),
+                            )
+                            .map_err(db)?
+                            .contains(&2520),
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::equipment_repair::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = &outcome.prepared {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    crate::equipment_repair::publish(outcome, |class, opcode, body| {
+                        send(&mut writer, class, opcode, body).map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
                 272 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
@@ -7253,6 +7297,9 @@ mod game_event_skill_proof;
 #[cfg(test)]
 #[path = "game_collect_box_proof.rs"]
 mod game_collect_box_proof;
+#[cfg(test)]
+#[path = "game_equipment_repair_proof.rs"]
+mod game_equipment_repair_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;

@@ -33,3 +33,52 @@ pub(crate) fn max_durability(item: u32) -> Result<u16, StoreError> {
         .binary_search_by_key(&item, |&(id, _)| id)
         .map_or(0, |i| rules[i].1))
 }
+
+/// Prices and grades aligned byte-for-byte with the pinned durability IDs.
+/// The companion source projection checks the complete original ID/max tuple.
+pub(crate) fn repair_price(
+    item: u32,
+    current: u16,
+    reinforcement: u8,
+    quick: bool,
+) -> Result<Option<u64>, StoreError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    type CostRows = Result<Vec<u8>, StoreError>;
+    static COSTS: OnceLock<CostRows> = OnceLock::new();
+    let durability = RULES.get_or_init(load).as_ref().map_err(|e| *e)?;
+    let Ok(index) = durability.binary_search_by_key(&item, |&(id, _)| id) else {
+        return Ok(None);
+    };
+    let costs = COSTS
+        .get_or_init(|| {
+            let encoded = include_str!("../resources/native-entry/RepairCostCatalog.b64");
+            let bytes = STANDARD
+                .decode(encoded.trim())
+                .map_err(|_| StoreError::InvalidRecord)?;
+            if bytes.len() != durability.len() * 5 {
+                return Err(StoreError::InvalidRecord);
+            }
+            Ok(bytes)
+        })
+        .as_ref()
+        .map_err(|e| *e)?;
+    let at = index * 5;
+    let price = u32::from_le_bytes(
+        costs[at..at + 4]
+            .try_into()
+            .map_err(|_| StoreError::InvalidRecord)?,
+    );
+    let grade = u32::from(costs[at + 4]);
+    let maximum = durability[index].1;
+    // Original 108 reinforcement entries and out-of-range fallback are all 1.
+    Ok(
+        dof100_domain::native_starter_repair::repair_quote_from_observed_rule(
+            price,
+            grade,
+            maximum,
+            current.min(maximum),
+            reinforcement.min(107),
+            quick,
+        ),
+    )
+}
