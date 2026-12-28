@@ -1244,6 +1244,21 @@ fn aura_travel(
     let Some(row) = session.selected.clone() else {
         return aura_denial(writer, crate::aura_travel::INVALID, false);
     };
+    let Some(binding) = session.endpoint.binding().map_err(db)? else {
+        return aura_denial(writer, crate::aura_travel::INVALID, true);
+    };
+    // Party occupancy is true server-owned, online-generation authority.
+    // Even a one-member created party has different source TownBurst
+    // party notifications; defer that whole path until independently proven.
+    if services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town-view lock"))?
+        .current_party(&binding)
+        .is_some()
+    {
+        return aura_denial(writer, crate::aura_travel::INVALID, true);
+    }
     let Some(expected) = session.owner_snapshot.as_ref() else {
         return aura_denial(writer, crate::aura_travel::INVALID, true);
     };
@@ -4169,10 +4184,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
-                10 | 11
-                    if packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
-                        && (packet.key.opcode == 10
-                            || packet.body.get(2).is_none_or(|kind| *kind == 0)) =>
+                10 | 11 | 12 | 13 | 105
+                    if !matches!(packet.key.opcode, 10 | 11)
+                        || (packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
+                            && (packet.key.opcode == 10
+                                || packet.body.get(2).is_none_or(|kind| *kind == 0))) =>
                 {
                     let online = services
                         .online
@@ -4184,18 +4200,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(|_| io::Error::other("town-view lock"))?;
                     presence.retain_online(&online);
                     drop(online);
-                    let failed = presence.party_invitation(
-                        &services.store,
-                        crate::town_presence::PartyInvitationCommand {
-                            peer: session.peer,
-                            selected: session.selected.as_ref(),
-                            endpoint: &session.endpoint,
-                            opcode: packet.key.opcode,
-                            body: &packet.body,
-                            now: now as i64,
-                            tick: services.clock.monotonic_millis()?,
-                        },
-                    )?;
+                    let pruned = presence.prune_parties(&services.store, (now / 1000) as i64)?;
+                    let command = crate::town_presence::PartyInvitationCommand {
+                        peer: session.peer,
+                        selected: session.selected.as_ref(),
+                        endpoint: &session.endpoint,
+                        opcode: packet.key.opcode,
+                        body: &packet.body,
+                        now: now as i64,
+                        tick: services.clock.monotonic_millis()?,
+                    };
+                    let failed = if matches!(packet.key.opcode, 10 | 11) {
+                        presence.party_invitation(&services.store, command)?
+                    } else {
+                        presence.party_command(&services.store, command)?
+                    } + pruned;
                     services
                         .peer_delivery_failures
                         .fetch_add(failed, Ordering::AcqRel);
@@ -5045,6 +5064,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let dungeon =
                         u32::from_le_bytes(packet.body[..4].try_into().expect("checked C16"));
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
+                        send(&mut writer, 1, 16, &[0, 20, 0])?;
+                        continue;
+                    }
+                    // Ordinary groups have a real local roster, but multiplayer
+                    // dungeon execution is still unsupported. Leave solitary
+                    // admission and its existing validation unchanged.
+                    if let Some(binding) = session.endpoint.binding().map_err(db)?
+                        && services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town-view lock"))?
+                            .has_multiple_current(&binding)
+                    {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
                     }

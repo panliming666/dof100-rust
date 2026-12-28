@@ -38,11 +38,29 @@ fn seed(sql: &mut Conn, snapshot: &Value) {
         sql.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,:revision,:payload)",params!{"key"=>document["Key"].as_str().unwrap(),"revision"=>document["Revision"].as_i64().unwrap(),"payload"=>document["Payload"].to_string()}).unwrap();
     }
 }
+fn completed_quests(frame: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    assert_eq!(frame[15], 1);
+    let mut decoded = Vec::new();
+    flate2::read::ZlibDecoder::new(&frame[16..])
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded.len(), 30004);
+    decoded
+}
 fn tag(frame: &[u8]) -> (u8, u16, usize) {
+    let opcode = u16::from_le_bytes([frame[1], frame[2]]);
+    // Source .NET zlib and Rust flate2 encode N342 differently in some
+    // fixtures. Require equal decompressed payload and compression flag,
+    // not a particular compressed byte count unrelated to this refactor.
     (
         frame[0],
-        u16::from_le_bytes([frame[1], frame[2]]),
-        frame.len(),
+        opcode,
+        if frame[0] == 0 && opcode == 342 {
+            completed_quests(frame).len()
+        } else {
+            frame.len()
+        },
     )
 }
 fn stable(frame: &[u8]) -> bool {
@@ -134,6 +152,13 @@ fn native_aura_travel_tcp() {
             "{label}: complete source packet shape/order"
         );
         for (got, want) in actual.iter().zip(&expected) {
+            if tag(want).0 == 0 && tag(want).1 == 342 {
+                assert_eq!(
+                    completed_quests(got),
+                    completed_quests(want),
+                    "{label}: exact decompressed completed-quests frame"
+                );
+            }
             if stable(want) {
                 assert_eq!(
                     &got[13..],
@@ -180,9 +205,68 @@ fn native_aura_travel_tcp() {
     }
     assert_eq!(travels, 4);
     assert_eq!(c4, 2);
+    // Actual ordinary party creation, not a test override or request-supplied
+    // party flag. Unverified party travel leaves inventory and scene unchanged.
+    request(&mut stream, &mut seq, 7, &[]);
+    let _ = barrier(&mut stream, &mut seq);
+    request(&mut stream, &mut seq, 4, &[0, 0]);
+    assert!(
+        barrier(&mut stream, &mut seq)
+            .iter()
+            .any(|p| p[..3] == [1, 4, 0] && p[16] == 1)
+    );
+    request(&mut stream, &mut seq, 1715, &[0; 16]);
+    let _ = barrier(&mut stream, &mut seq);
+    let mut area = [0; 20];
+    area[..4].copy_from_slice(&38u32.to_le_bytes());
+    area[5..7].copy_from_slice(&622u16.to_le_bytes());
+    area[7..9].copy_from_slice(&196u16.to_le_bytes());
+    area[9] = 5;
+    request(&mut stream, &mut seq, 36, &area);
+    let _ = barrier(&mut stream, &mut seq);
+    let mut create = [0; 15];
+    create[1] = 1;
+    create[2] = 4;
+    request(&mut stream, &mut seq, 12, &create);
+    assert!(
+        barrier(&mut stream, &mut seq)
+            .iter()
+            .any(|p| p[..3] == [1, 12, 0] && p[16] == 1)
+    );
+    let before = store.account_snapshot("weekly_roster_owner").unwrap();
+    let travel = STANDARD
+        .decode(
+            cases
+                .iter()
+                .find(|c| c["Label"] == "public-area-two")
+                .unwrap()["Body"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+    request(&mut stream, &mut seq, 462, &travel);
+    let rejected = barrier(&mut stream, &mut seq);
+    assert!(
+        rejected
+            .iter()
+            .any(|p| p[..3] == [1, 206, 1] && p[16..] == crate::aura_travel::denial())
+    );
+    assert!(
+        !rejected
+            .iter()
+            .any(|p| matches!(p[..3], [0, 23, 0] | [0, 24, 0] | [1, 4, 0]))
+    );
+    assert_eq!(
+        store
+            .account_snapshot("weekly_roster_owner")
+            .unwrap()
+            .characters,
+        before.characters
+    );
+
     drop(stream);
     game.stop();
     println!(
-        "NATIVE_AURA_TRAVEL_TCP_PASS cases=13 c4=2 destinations=4 authenticated=true shared-town-burst=true no-reselect=true"
+        "NATIVE_AURA_TRAVEL_TCP_PASS cases=13 c4=2 destinations=4 authenticated=true shared-town-burst=true no-reselect=true party-guard=true"
     );
 }

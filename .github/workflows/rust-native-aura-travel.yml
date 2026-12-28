@@ -108,7 +108,7 @@ jobs:
           grep -F 'CSHARP_AURA_TRAVEL_PASS cases=13 authenticated=true full-town-burst=true' artifacts/aura-travel/source.log
           sha256sum "$CSHARP_AURA_TRAVEL_JSON" > artifacts/aura-travel/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline game::game_aura_travel_proof::native_aura_travel_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/aura-travel/tcp.log
-          grep -F 'NATIVE_AURA_TRAVEL_TCP_PASS cases=13 c4=2 destinations=4 authenticated=true shared-town-burst=true no-reselect=true' artifacts/aura-travel/tcp.log
+          grep -F 'NATIVE_AURA_TRAVEL_TCP_PASS cases=13 c4=2 destinations=4 authenticated=true shared-town-burst=true no-reselect=true party-guard=true' artifacts/aura-travel/tcp.log
           sha256sum artifacts/aura-travel/*.log > artifacts/aura-travel/logs.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
