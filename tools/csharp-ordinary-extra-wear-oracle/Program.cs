@@ -149,14 +149,25 @@ byte[] Wear(byte firstList,ushort first,uint item,byte secondList,ushort second,
 }
 (string Item,long Count)[] Totals(CharRow row)=>CharStore.GetInventory(row).Select(i=>(Item:i.ItemId.ToString(),Count:i.Count)).
     Concat(CharStore.GetEquipment(row).Select(i=>(Item:i.ItemId.ToString(),Count:1L))).GroupBy(x=>x.Item).Select(g=>(g.Key,g.Sum(x=>x.Count))).OrderBy(x=>x.Key).ToArray();
+string activeCase="setup";bool diagnosed=false;
+void WearDiagnostic(string name,string phase,Exception ex){
+    string category=ex switch{InvalidDataException=>"InvalidData",MySqlException=>"MySql",SocketException=>"Socket",IOException=>"IO",OperationCanceledException=>"Cancelled",_=>"Other"};
+    int line=new System.Diagnostics.StackTrace(ex,true).GetFrames()?.FirstOrDefault(f=>Path.GetFileName(f.GetFileName())=="Program.cs")?.GetFileLineNumber()??0;
+    Console.WriteLine($"EXTRA_WEAR_DIAG case={name} phase={phase} category={category} line={line}");
+}
 async Task Step(string label,string name,ushort op,byte[] body,bool? success=null,int roleId=0,bool setup=false,bool sqlFault=false){
+    activeCase=name;string phase="capture-before";
+    try{
     Console.WriteLine("EXTRA_WEAR_CASE "+name);
     var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
     void Sql(string command){using var sql=new MySqlConnection(connection);sql.Open();using var cmd=new MySqlCommand(command,sql);cmd.ExecuteNonQuery();}
+    phase="sql-fault-inject";
     if(sqlFault)Sql("CREATE TRIGGER ordinary_extra_wear_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated ordinary wear failure'");
+    phase="source-exchange";
     byte[][] own;
     try{own=WearFrames(await clients[label].Exchange(op,body),setup);}
-    finally{if(sqlFault)Sql("DROP TRIGGER ordinary_extra_wear_fault");}
+    finally{if(sqlFault){var prior=phase;phase="sql-fault-cleanup";Sql("DROP TRIGGER ordinary_extra_wear_fault");phase=prior;}}
+    phase="peer-probe";
     var notifications=new Dictionary<string,byte[][]>();
     foreach(var (key,c) in clients){
         if(key==label)continue;
@@ -164,19 +175,24 @@ async Task Step(string label,string name,ushort op,byte[] body,bool? success=nul
         notifications.Add(key,received);
         if(received.Length!=0)throw new InvalidDataException("Source private equipment viewer boundary "+name);
     }
+    phase="capture-after";
     var after=Capture();
     if(success.HasValue){
+        phase="ack";
         if(own.Length==0||own[0][0]!=1||Opcode(own[0])!=19||own[0][16]!=(success.Value?1:0))
-            throw new InvalidDataException("Source ordinary wear ACK "+name);
+            {phase=own.Length==0?"ack-empty":own[0][0]!=1||Opcode(own[0])!=19?"ack-order":"ack-result";throw new InvalidDataException("Source ordinary wear ACK "+name);}
+        phase="rejected-physical";
         if(!success.Value&&JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))
             throw new InvalidDataException("Source rejected wear changed durable state "+name);
+        phase="source-original-assets";
         if(success.Value){
             var previous=before.Characters.Select(raw=>JsonSerializer.Deserialize<CharRow>(raw)!).Single(r=>r.Id==roleId);
             var current=store.FindCharacter(roleId)!;
             if(!Totals(previous).SequenceEqual(Totals(current))||CharStore.GetEquipSlotStat(previous)!=CharStore.GetEquipSlotStat(current)||
                !before.Accounts.SequenceEqual(after.Accounts)||
                !before.Characters.Where(raw=>JsonSerializer.Deserialize<CharRow>(raw)!.Id!=roleId).SequenceEqual(after.Characters.Where(raw=>JsonSerializer.Deserialize<CharRow>(raw)!.Id!=roleId)))
-                throw new InvalidDataException("Source original instances or ownership changed "+name);
+                {phase=!Totals(previous).SequenceEqual(Totals(current))?"asset-totals":CharStore.GetEquipSlotStat(previous)!=CharStore.GetEquipSlotStat(current)?"slot-flags":!before.Accounts.SequenceEqual(after.Accounts)?"account-rows":"other-role-rows";throw new InvalidDataException("Source original instances or ownership changed "+name);}
+            phase="source-unrelated-physical";
             var oldState=JsonNode.Parse(previous.StateJson)!.AsObject();
             var newState=JsonNode.Parse(current.StateJson)!.AsObject();
             foreach(string key in new[]{"inventory","equipment","equipment_craft","unsealed","durability","change_ability","skill_switch_cn"}){
@@ -184,11 +200,13 @@ async Task Step(string label,string name,ushort op,byte[] body,bool? success=nul
             }
             if(!JsonNode.DeepEquals(oldState,newState)||after.Revision!=before.Revision+1||after.Globals!=before.Globals
                ||!before.Documents.SequenceEqual(after.Documents))
-                throw new InvalidDataException("Source unrelated physical state changed "+name);
+                {phase=!JsonNode.DeepEquals(oldState,newState)?"non-wear-state":after.Revision!=before.Revision+1?"revision":after.Globals!=before.Globals?"globals":"documents";throw new InvalidDataException("Source unrelated physical state changed "+name);}
 
         }
     }
+    phase="capture-receipt";
     cases.Add(new{Name=name,Label=label,Opcode=op,Body=body,Now=now,Setup=setup,Own=own,Peers=notifications,Before=before,After=after,Success=success,SqlFault=sqlFault});
+    }catch(Exception ex){diagnosed=true;WearDiagnostic(name,phase,ex);throw;}
 }
 try{
     await Open("owner",0,account,password);await Open("sibling",1,account,password);await Open("peer",2,otherAccount,otherPassword);
@@ -216,7 +234,8 @@ try{
     await Step("sibling","higher-level-own-magic",19,Wear(0,10,450126,3,23,0),true,sibling.Id);
     await Step("peer","other-account-own-aux",19,Wear(0,9,440001,3,22,0),true,peer.Id);
     await Step("owner","stale-original-location-reject",19,Wear(3,23,450001,0,11,0),false);
-}finally{
+}catch(Exception ex){if(!diagnosed)WearDiagnostic(activeCase,"post-case-or-session",ex);throw;}
+finally{
     foreach(var c in clients.Values)c.Dispose();
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
 }

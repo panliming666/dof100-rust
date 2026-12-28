@@ -359,10 +359,12 @@ fn actual_source_ordinary_extra_wear_tcp_sql() {
         let label = case["Label"].as_str().unwrap();
         let opcode = case["Opcode"].as_u64().unwrap() as u16;
         let setup = case["Setup"].as_bool().unwrap();
+        println!("EXTRA_WEAR_NATIVE_PHASE case={name} phase=capture-before");
         let before = snapshot(&mut sql);
         if case["SqlFault"] == true {
             sql.query_drop("CREATE TRIGGER ordinary_extra_wear_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated ordinary wear failure'").unwrap();
         }
+        println!("EXTRA_WEAR_NATIVE_PHASE case={name} phase=native-exchange");
         let own = scoped(
             clients
                 .get_mut(label)
@@ -374,12 +376,16 @@ fn actual_source_ordinary_extra_wear_tcp_sql() {
             sql.query_drop("DROP TRIGGER ordinary_extra_wear_fault")
                 .unwrap();
         }
+        println!("EXTRA_WEAR_NATIVE_PHASE case={name} phase=own-frame-parity");
         compared += compare_frames(&own, &case["Own"]);
+        println!("EXTRA_WEAR_NATIVE_PHASE case={name} phase=peer-frame-parity");
         for (key, want) in case["Peers"].as_object().unwrap() {
             let got = scoped(clients.get_mut(key.as_str()).unwrap().probe(), true);
             compared += compare_frames(&got, want);
         }
+        println!("EXTRA_WEAR_NATIVE_PHASE case={name} phase=capture-after");
         let after = snapshot(&mut sql);
+        println!("EXTRA_WEAR_NATIVE_PHASE case={name} phase=physical-guard");
         if opcode == 19 && case["Success"] == true {
             assert_eq!(
                 after["Revision"].as_i64().unwrap(),
@@ -449,6 +455,7 @@ fn actual_source_ordinary_extra_wear_tcp_sql() {
                 "source rejected wear writes no physical state"
             );
         }
+        println!("EXTRA_WEAR_NATIVE_PHASE case={name} phase=original-assets");
         assert_eq!(
             original_assets(&after),
             original_assets(&case["After"]),
