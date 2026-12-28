@@ -30,6 +30,8 @@ use std::{
 
 #[path = "game_account_cargo_delivery.rs"]
 mod account_cargo_delivery;
+#[path = "game_adventure_warm_peer.rs"]
+mod adventure_warm_peer;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -3728,6 +3730,18 @@ fn sync_town_presence(
         .lock()
         .map_err(|_| io::Error::other("town-view lock"))?;
     presence.retain_online(&online);
+    let warm_adventure = session.selected.as_ref().filter(|row| {
+        !disconnected
+            && !session.rejected
+            && session.verified_mac.is_some()
+            && runtime.phase == "Town"
+            && runtime.backpack_init_sent
+            && !session.entry_quest_pending
+            && session.arad_refresh_at == 0
+            && session.arad_region == 0
+            && session.account.as_deref() == Some(row.account_id.as_str())
+            && online.get(&row.id) == Some(&session.peer)
+    });
     drop(online);
     let failed = presence.sync(
         &services.store,
@@ -3737,6 +3751,11 @@ fn sync_town_presence(
         body,
         ((now / 1000) as i64, services.clock.monotonic_millis()?),
     )?;
+    drop(presence);
+    session
+        .endpoint
+        .publish_warm_adventure_selection(warm_adventure)
+        .map_err(db)?;
     services
         .peer_delivery_failures
         .fetch_add(failed, Ordering::AcqRel);
@@ -4916,27 +4935,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             || matches!(u16::from_le_bytes(target), 0 | u16::MAX))
                         && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
                     {
-                        // The source also shares the challenge page with live
-                        // account peers. That part is outside this solo UI.
-                        let solitary = {
-                            let online = services
-                                .online
-                                .lock()
-                                .map_err(|_| io::Error::other("online session lock"))?;
-                            snapshot
-                                .characters
-                                .iter()
-                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
-                        };
-                        if solitary
-                            && let Ok(Some(packets)) = crate::adventure_day::warm_region_overview(
-                                &snapshot,
-                                row,
-                                &cache,
-                                (now / 1000) as i64,
-                                session.arad_region,
-                            )
-                        {
+                        if let Some(packets) = adventure_warm_peer::overview(
+                            &session,
+                            services,
+                            &snapshot,
+                            row,
+                            &cache,
+                            (now / 1000) as i64,
+                        )? {
                             for p in packets {
                                 writer.write_packet(
                                     MessageKey {
