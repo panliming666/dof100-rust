@@ -34,7 +34,15 @@ pub(crate) fn source_state(state: &Value) -> Result<String, StoreError> {
 }
 fn rule(item: u32) -> Option<OriginalPetArtifactMetadata> {
     let meta = original_pet_artifact_metadata(item)?;
-    (item < 100_000
+    // Six original ordinary low-owner-level templates, independently checked
+    // against the source zero-rate / unrestricted-species / non-event catalog.
+    let legacy_low = matches!(
+        item,
+        2_747_155 | 2_747_156 | 2_747_170 | 2_747_171 | 2_747_185 | 2_747_186
+    ) && meta.raw_owner_level == 10
+        && meta.raw_pet_level == 0
+        && matches!(meta.raw_fame, 21 | 30);
+    ((item < 100_000 || legacy_low)
         && meta.raw_experience_rate == 0
         && meta.raw_first_species == 0
         && meta.raw_second_species == 0
@@ -611,7 +619,7 @@ mod tests {
     }
     #[test]
     fn independently_owned_rows_and_explicit_color_slots_preserve_pet_attributes() {
-        assert_eq!(metadata().len(), 50);
+        assert_eq!(metadata().len(), 56);
         let row = fixture();
         let changed = plan(&row, request(7, 160, 63501, 7, 161, 63501))
             .unwrap()
@@ -694,5 +702,56 @@ mod tests {
                 .is_none()
         );
         assert_eq!(row, fixture());
+    }
+    #[test]
+    fn six_legacy_owner_level_ten_templates_preserve_original_instances() {
+        let ids = [2747155, 2747156, 2747170, 2747171, 2747185, 2747186];
+        let mut row = fixture();
+        row.level = 10;
+        let mut state = row.state().unwrap();
+        state["pet_inventory"] = json!([
+            {"Slot":1000,"Item":63000,"Serial":4003,"Name":"旧宠","Level":1,"Exp":0,"Satiety":64},
+            {"Slot":160,"Item":2747155,"Serial":711},
+            {"Slot":161,"Item":2747156,"Serial":712},
+            {"Slot":162,"Item":2747170,"Serial":713},
+            {"Slot":163,"Item":2747171,"Serial":714},
+            {"Slot":164,"Item":2747185,"Serial":715},
+            {"Slot":165,"Item":2747186,"Serial":716}
+        ]);
+        row.state_json = state.to_string();
+        let original = copies(state["pet_inventory"].as_array().unwrap()).unwrap();
+        for (anchor, idx) in [29_u16, 27, 28].into_iter().zip([0_usize, 2, 4]) {
+            let item = ids[idx];
+            let second = ids[idx + 1];
+            let src = 160 + idx as u16;
+            let r = request(7, src, item, 3, anchor, 0);
+            let mut under = row.clone();
+            under.level = 9;
+            assert!(plan(&under, r).unwrap().is_none());
+            let mut locked_row = row.clone();
+            let mut state = locked_row.state().unwrap();
+            state["pet_inventory_locks"] = json!({(src.to_string()): true});
+            locked_row.state_json = state.to_string();
+            assert!(plan(&locked_row, r).unwrap().is_none());
+            row = plan(&row, r).unwrap().unwrap().row;
+            row = plan(&row, request(7, src + 1, second, 3, u16::MAX, 0))
+                .unwrap()
+                .unwrap()
+                .row;
+            row = plan(&row, request(3, anchor, second, 7, src, 0))
+                .unwrap()
+                .unwrap()
+                .row;
+        }
+        let after = row.state().unwrap();
+        assert_eq!(
+            copies(after["pet_inventory"].as_array().unwrap()).unwrap(),
+            original
+        );
+        for id in [2747157, 2747172, 2747187, 2680000, 63500, 10006750] {
+            assert!(rule(id).is_none());
+        }
+        assert_eq!(after["gold"], 12345);
+        assert_eq!(after["inventory"], state["inventory"]);
     }
 }

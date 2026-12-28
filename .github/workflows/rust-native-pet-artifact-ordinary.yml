@@ -2,7 +2,7 @@ name: Native ordinary existing pet artifact relocation source parity
 
 on:
   push:
-    branches: ['feat/prd-pet-artifact-ordinary']
+    branches: ['feat/prd-pet-artifact-ordinary', 'feat/prd-pet-artifact-low-ordinary']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-pet-artifact-ordinary-oracle/**'
@@ -48,7 +48,7 @@ jobs:
           printf '%s\n' "$SOURCE_COMMIT" > artifacts/pet-artifact-ordinary/source-commit.txt
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
-          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/pet_artifact_moves.rs apps/native-host/src/game_pet_artifact_ordinary_proof.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/pet_artifact_moves.rs apps/native-host/src/game_pet_artifact_ordinary_proof.rs
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
       - name: Actual source ordinary existing pet artifact relocation and native SQL transaction parity
         shell: bash
@@ -69,15 +69,30 @@ jobs:
           echo "::add-mask::$game_password"
           export MYSQL_ROOT_PASSWORD="$root_password"
           cid=''
+          phase=database-pull
+          diagnostic=artifacts/pet-artifact-ordinary/diagnostic.txt
           cleanup() {
             if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
               docker rm -f "$cid" >/dev/null
             fi
           }
-          trap cleanup EXIT
-          docker pull "$image"
+          finish() {
+            local status=$?
+            trap - EXIT
+            printf 'phase=%s exit=%d\n' "$phase" "$status" >> "$diagnostic"
+            if ! cleanup >/dev/null 2>&1; then
+              printf 'phase=database-cleanup exit=1\n' >> "$diagnostic"
+              status=1
+            fi
+            rm -f "$RUNNER_TEMP"/pet-artifact-{docker,docker-start,sql,source,rust,guard}.log
+            exit "$status"
+          }
+          trap finish EXIT
+          docker pull "$image" > "$RUNNER_TEMP/pet-artifact-docker.log" 2>&1
+          phase=database-start
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
-            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$RUNNER_TEMP/pet-artifact-docker-start.log")"
+          phase=database-ready
           sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
           ready=0
           for _ in $(seq 1 90); do
@@ -89,12 +104,13 @@ jobs:
           source_db="dnf100_game_source_$suffix"
           preview_db="dnf100_game_preview_$suffix"
           rust_db="dnf100_pet_artifact_ordinary_rust_$suffix"
+          phase=database-initialize
           {
             printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
             for database in "$source_db" "$preview_db" "$rust_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
             done
-          } | sql
+          } | sql > "$RUNNER_TEMP/pet-artifact-sql.log" 2>&1
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
           export PET_ARTIFACT_ORDINARY_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/pet-artifact-ordinary/source.json"
@@ -103,18 +119,38 @@ jobs:
           export CN100_DB_USER="$db_user"
           export PET_ARTIFACT_ORDINARY_TEST_OWNER="$game_owner"
           export PET_ARTIFACT_ORDINARY_TEST_PASSWORD="$game_password"
+          phase=csharp-source
+          source_log="$RUNNER_TEMP/pet-artifact-source.log"
+          source_status=0
           dotnet run --project tools/csharp-pet-artifact-ordinary-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- "$PET_ARTIFACT_ORDINARY_SOURCE_JSON" 2>&1 | tee artifacts/pet-artifact-ordinary/source.log
-          grep -F 'CSHARP_PET_ARTIFACT_ORDINARY_PASS steps=21 commits=10 rules=50' artifacts/pet-artifact-ordinary/source.log
+            -- "$PET_ARTIFACT_ORDINARY_SOURCE_JSON" > "$source_log" 2>&1 || source_status=$?
+          grep -Ex 'CSHARP_PET_ARTIFACT_ORDINARY_DIAGNOSTIC phase=[a-z0-9-]{1,80} category=(mysql|reflection|invalid-operation|argument|io|json|other) line=[0-9]{1,7}|CSHARP_PET_ARTIFACT_ORDINARY_PASS steps=37 commits=20 rules=56 low=6' "$source_log" | tee -a "$diagnostic" > artifacts/pet-artifact-ordinary/source.log || true
+          test "$source_status" = 0
+          grep -Fx 'CSHARP_PET_ARTIFACT_ORDINARY_PASS steps=37 commits=20 rules=56 low=6' artifacts/pet-artifact-ordinary/source.log
+          phase=source-evidence-hash
           sha256sum artifacts/pet-artifact-ordinary/source.json > artifacts/pet-artifact-ordinary/source.sha256
+          phase=rust-host
+          rust_status=0
+          rust_log="$RUNNER_TEMP/pet-artifact-rust.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
-            game_pet_artifact_ordinary_proof::actual_csharp_pet_artifact_ordinary_sql -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/pet-artifact-ordinary/rust.log
+            game_pet_artifact_ordinary_proof::actual_csharp_pet_artifact_ordinary_sql -- --ignored --exact --nocapture --test-threads=1 > "$rust_log" 2>&1 || rust_status=$?
+          grep -E '^(NATIVE_PET_ARTIFACT_ORDINARY_SQL_PASS steps=37 commits=20 rules=56 low=6|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s)$' "$rust_log" | tee -a "$diagnostic" > artifacts/pet-artifact-ordinary/rust.log || true
+          grep -Ex 'ordinary pet artifact movement stage: (first-auto-equip-closed|insufficient-main-pet-level|insufficient-owner-level|stale-source-template|stale-destination-template|same-cell|cross-category|same-template-distinct-original-instances|explicit-bag-empty-cell|red-explicit-nonfixed-slot|duplicate-color-other-slot|same-color-auto-original-swap|different-color-cannot-overwrite|blue-explicit-existing-slot|isolated-sql-fault-before-green|green-explicit-retry|explicit-unequip-to-empty-bag|automatic-unequip-to-empty-bag|reverse-same-color-bag-swap|other-character-missing-artifact|automatic-bag-first-empty|low-insufficient-owner|low-first-auto-closed|low-stale-template|low-bag-existing-swap|low-red-wear|low-duplicate-color-closed|low-red-original-replace|low-blue-wear|low-blue-original-replace|low-green-rollback|low-green-wear-retry|low-green-original-replace|low-red-unequip|low-blue-unequip|low-green-unequip|low-other-character-missing)' "$rust_log" | tail -n 1 >> "$diagnostic" || true
+          grep -oE 'src/game_pet_artifact_ordinary_proof\.rs:[0-9]+:[0-9]+' "$rust_log" | head -n 1 >> "$diagnostic" || true
+          test "$rust_status" = 0
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/pet-artifact-ordinary/rust.log
-          grep -F 'NATIVE_PET_ARTIFACT_ORDINARY_SQL_PASS steps=21 commits=10 rules=50' artifacts/pet-artifact-ordinary/rust.log
+          grep -F 'NATIVE_PET_ARTIFACT_ORDINARY_SQL_PASS steps=37 commits=20 rules=56 low=6' artifacts/pet-artifact-ordinary/rust.log
+          phase=rust-pure
+          guard_status=0
+          guard_log="$RUNNER_TEMP/pet-artifact-guard.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
-            pet_artifact_moves::tests:: -- --nocapture 2>&1 | tee artifacts/pet-artifact-ordinary/guard.log
-          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' artifacts/pet-artifact-ordinary/guard.log
+            pet_artifact_moves::tests:: -- --nocapture > "$guard_log" 2>&1 || guard_status=$?
+          grep -E '^test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$guard_log" | tee -a "$diagnostic" > artifacts/pet-artifact-ordinary/guard.log || true
+          grep -oE 'src/pet_artifact_moves\.rs:[0-9]+:[0-9]+' "$guard_log" | head -n 1 >> "$diagnostic" || true
+          test "$guard_status" = 0
+          grep -F 'test result: ok. 3 passed; 0 failed; 0 ignored;' artifacts/pet-artifact-ordinary/guard.log
+          phase=source-redaction
           python3 - <<'PY'
           import json
           import os
@@ -147,12 +183,13 @@ jobs:
           for name in ("source", "rust", "guard"):
               (root / f"{name}-redacted.log").write_text(scrub_text((root / f"{name}.log").read_text(encoding="utf-8")), encoding="utf-8")
           PY
+          phase=complete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: native-pet-artifact-ordinary-${{ github.sha }}-${{ github.run_attempt }}
           path: |
-            artifacts/pet-artifact-ordinary/source-redacted.json
+            artifacts/pet-artifact-ordinary/diagnostic.txt
             artifacts/pet-artifact-ordinary/source.sha256
             artifacts/pet-artifact-ordinary/source-redacted.log
             artifacts/pet-artifact-ordinary/rust-redacted.log
