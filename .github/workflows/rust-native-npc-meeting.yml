@@ -78,9 +78,9 @@ jobs:
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           dotnet run --project tools/csharp-npc-meeting-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_NPC_MEETING_JSON" > "$evidence/source.log" 2>&1 || { tail -200 "$evidence/source.log"; exit 1; }
-          grep -F "CSHARP_NPC_MEETING_PASS cases=170 sessions=34" "$evidence/source.log"
+          grep -F "CSHARP_NPC_MEETING_PASS cases=175 sessions=34" "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test npc_meeting_tcp --locked -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F "NATIVE_NPC_MEETING_TCP_PASS cases=170 sessions=34" "$evidence/rust.log"
+          grep -F "NATIVE_NPC_MEETING_TCP_PASS cases=175 sessions=34" "$evidence/rust.log"
           (cd "$evidence" && sha256sum source.json rust.json > sums.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

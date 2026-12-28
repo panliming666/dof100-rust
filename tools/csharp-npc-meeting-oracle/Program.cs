@@ -123,6 +123,7 @@ bool Ready(Physical p,int id,uint quest)=>State(p,id)["npc_quest_ready"]?[quest.
 bool Accepted(Physical p,int id,uint quest)=>State(p,id)["accepted_quests"]!.AsArray().Any(x=>x!.GetValue<uint>()==quest);
 bool Equal(Physical a,Physical b)=>JsonSerializer.Serialize(a)==JsonSerializer.Serialize(b);
 byte[] exit=Convert.FromBase64String("JgAAAABuAsQABQAAAAAAAAAAAAA=");
+byte[] Area(Fixture f){var b=new byte[20];BitConverter.GetBytes(f.Town).CopyTo(b,0);b[4]=f.Area;BitConverter.GetBytes(f.X).CopyTo(b,5);BitConverter.GetBytes(f.Y).CopyTo(b,7);b[9]=5;return b;}
 byte[][] Scope(ushort op,byte[][] frames)=>op switch {
     4=>frames.Where(f=>Opcode(f) is 4 or 561).ToArray(),
     36=>frames.Where(f=>Opcode(f) is 23 or 24).ToArray(),
@@ -141,7 +142,7 @@ async Task Step(NativeClient c,string owner,string label,string name,ushort opco
     finally{if(fault)Sql("DROP TRIGGER npc_meet_fault");}
     var after=Capture();
     if(opcode==4&&!frames.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Original select "+name);
-    if(opcode==36&&(!frames.Where(f=>Opcode(f) is 23 or 24).Select(Opcode).SequenceEqual(new ushort[]{23,24})||online[id].Town!=fixture.Town||online[id].Area!=fixture.Area))throw new InvalidDataException("Original normal town exit "+name);
+    if(opcode==36&&(!frames.Where(f=>Opcode(f) is 23 or 24).Select(Opcode).SequenceEqual(new ushort[]{23,24})||online[id].Town!=fixture.Town||online[id].Area!=(name=="area"?fixture.Area:0)))throw new InvalidDataException("Original normal town exit "+name);
     if(opcode==33){
         bool rejected=fault||name=="before-exit"||name=="wrong-flag";
         if(rejected){
@@ -167,6 +168,7 @@ try{
             await Step(c,owner,owner,"select",4,[0,0]);
             await Step(c,owner,owner,"before-exit",33,arrive);
             await Step(c,owner,owner,"exit",36,exit);
+            if(fixture.Area!=0)await Step(c,owner,owner,"area",36,Area(fixture));
             await Step(c,owner,owner,"wrong-flag",33,invalid);
             await Step(c,owner,owner,"save-fault",33,arrive,true);
             await Step(c,owner,owner,"meet",33,arrive);
@@ -179,9 +181,9 @@ try{
     }
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=170||sessions.Count!=34)throw new InvalidDataException("Incomplete NPC cases "+cases.Count);
+if(cases.Count!=175||sessions.Count!=34)throw new InvalidDataException("Incomplete NPC cases "+cases.Count);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Complete=true}));
-Console.WriteLine("CSHARP_NPC_MEETING_PASS cases=170 sessions=34");
+Console.WriteLine("CSHARP_NPC_MEETING_PASS cases=175 sessions=34");
 record Fixture(string Owner,uint Quest,int Level,uint Town,byte Area,ushort X,ushort Y,uint[] History);
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);

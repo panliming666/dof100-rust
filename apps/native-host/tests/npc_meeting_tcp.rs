@@ -414,7 +414,7 @@ fn source_npc_meeting() {
     }
     drop(game);
     drop(auth);
-    assert_eq!(cases.len(), 170);
+    assert_eq!(cases.len(), 175);
     let evidence = json!({
         "SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],
         "Complete":true,"Cases":cases
@@ -423,5 +423,5 @@ fn source_npc_meeting() {
         std::env::var("RUST_NPC_MEETING_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     ).unwrap();
-    println!("NATIVE_NPC_MEETING_TCP_PASS cases=170 sessions=34");
+    println!("NATIVE_NPC_MEETING_TCP_PASS cases=175 sessions=34");
 }
