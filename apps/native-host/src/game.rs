@@ -5322,6 +5322,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .and_then(|view| view.fixed_revision),
                         )
                         .map_err(db)?
+                    } else if let Some(order) = crate::rune_moves::sort_request(&packet.body) {
+                        let context = crate::rune_moves::Context {
+                            current: current_town_owner(&session, services)?,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        crate::rune_moves::execute_sort(
+                            &services.store,
+                            session.selected.as_ref(),
+                            order,
+                            context,
+                        )
+                        .map_err(db)?
                     } else if let Some(order) = crate::personal_cargo_sort::request(&packet.body) {
                         crate::personal_cargo_sort::execute(
                             &services.store,
