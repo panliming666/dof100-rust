@@ -20,7 +20,7 @@ fn ordinary_recovery(item: i64) -> bool {
 // Fixed-source permanent Remy and four ordinary alchemy products are
 // already-held consumables for positional C19 only. Other routes are unchanged.
 fn ordinary_recovery_move(item: i64) -> bool {
-    ordinary_recovery(item) || matches!(item, 2660671 | 1110 | 1111 | 1116 | 1117)
+    ordinary_recovery(item) || matches!(item, 8 | 2660671 | 1110 | 1111 | 1116 | 1117)
 }
 fn plain_range(item: i64) -> Option<i32> {
     match item {
@@ -859,7 +859,7 @@ mod remy_move_tests {
     fn ordinary_move_case(item: u32) {
         let now = 1_800_000_000;
         assert!(ordinary_recovery_move(i64::from(item)));
-        assert!(!ordinary_recovery_move(8));
+        assert!(!ordinary_recovery_move(490008899));
         assert!(!merge_material(i64::from(item)));
         // The original count-zero drag exchanges these two actual stacks.
         // It is not a material auto-merge, purchase or recovery effect.
@@ -1008,5 +1008,10 @@ mod remy_move_tests {
         for item in [1110, 1111, 1116, 1117] {
             ordinary_move_case(item);
         }
+    }
+
+    #[test]
+    fn held_group2_item_ordinary_move_preserves_quantity_and_scope() {
+        ordinary_move_case(8);
     }
 }

@@ -118,7 +118,10 @@ fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
 }
 
 fn ordinary_recovery(item: i64) -> bool {
-    matches!(item, 8474 | 1107 | 1113 | 2660671)
+    matches!(
+        item,
+        8 | 8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117
+    )
 }
 fn supported(item: i64) -> bool {
     redirect_material(item)
@@ -617,8 +620,7 @@ mod ordinary_gear_sort_tests {
         let invalid_mapping = vec![(131077, 131072), (131078, 131073), (131075, 131074)];
         assert!(!recovery_sort_safe(&original, &rows, &invalid_mapping));
     }
-    #[test]
-    fn existing_remy_personal_sort_preserves_distinct_stacks_and_locked_slot() {
+    fn existing_ordinary_personal_sort_case(item: i64) {
         use crate::store::AccountRecord;
         use std::collections::BTreeMap;
 
@@ -627,7 +629,7 @@ mod ordinary_gear_sort_tests {
         let state = json!({
             "inventory": [[65, 1107, 1]],
             "personal_cargo_expansion_stage": 0,
-            "personal_cargo_items": [[5, 2660671, 4], [6, 2660671, 3], [3, 8474, 1], [2, 1107, 2]],
+            "personal_cargo_items": [[5, item, 4], [6, item, 3], [3, 8474, 1], [2, 1107, 2]],
             "inventory_locks": {"131075":true},
             "gold": 7,
             "cera": 0
@@ -664,15 +666,17 @@ mod ordinary_gear_sort_tests {
         let sorted_state = sorted.state().unwrap();
         let mut actual = rows(&sorted_state, now).unwrap();
         actual.sort_unstable();
-        assert_eq!(
-            actual,
-            vec![(0, 1107, 2), (1, 2660671, 4), (2, 2660671, 3), (3, 8474, 1)]
-        );
+        let expected = if item < 1107 {
+            vec![(0, item, 4), (1, item, 3), (2, 1107, 2), (3, 8474, 1)]
+        } else {
+            vec![(0, 1107, 2), (1, item, 4), (2, item, 3), (3, 8474, 1)]
+        };
+        assert_eq!(actual, expected);
         assert_eq!(sorted_state["inventory"], state["inventory"]);
         assert_eq!(sorted_state["inventory_locks"], state["inventory_locks"]);
         assert_eq!(sorted_state["gold"], state["gold"]);
         assert_eq!(sorted_state["cera"], state["cera"]);
-        assert!(!redirect_material(2660671));
+        assert!(!redirect_material(item));
         let mut unchanged = snapshot.clone();
         unchanged.characters[0] = sorted;
         assert!(matches!(
@@ -680,7 +684,7 @@ mod ordinary_gear_sort_tests {
             Plan::NoChange
         ));
         for (key, value) in [
-            ("adventure_item_expiry", json!({"131077":[2660671,now+1]})),
+            ("adventure_item_expiry", json!({"131077":[item,now+1]})),
             ("unknown_slot_metadata", json!({"131077":{"opaque":1}})),
         ] {
             let mut invalid = snapshot.clone();
@@ -695,6 +699,23 @@ mod ordinary_gear_sort_tests {
         assert_eq!(snapshot.characters, original.characters);
         assert_eq!(snapshot.globals, original.globals);
         assert_eq!(snapshot.revision, original.revision);
+    }
+
+    #[test]
+    fn existing_remy_personal_sort_preserves_distinct_stacks_and_locked_slot() {
+        existing_ordinary_personal_sort_case(2660671);
+    }
+
+    #[test]
+    fn existing_alchemy_personal_sort_preserves_distinct_stacks_and_locked_slot() {
+        for item in [1110, 1111, 1116, 1117] {
+            existing_ordinary_personal_sort_case(item);
+        }
+    }
+
+    #[test]
+    fn existing_group2_item_personal_sort_preserves_distinct_stacks_and_locked_slot() {
+        existing_ordinary_personal_sort_case(8);
     }
 
     #[test]
