@@ -249,12 +249,26 @@ impl PeerEndpoint {
     }
     /// Friend lists belong to the watcher, not the character being watched.
     /// Bind delivery to the watcher's same owner generation.
-    pub(crate) fn publish_role_friends(&self,binding:&OwnerBinding,body:&[u8])->io::Result<bool>{
-        let state=self.state.lock().map_err(|_|io::Error::other("online friend state"))?;
-        if state.binding.as_ref()!=Some(binding)||self.writer.retired(){
+    pub(crate) fn publish_role_friends(
+        &self,
+        binding: &OwnerBinding,
+        body: &[u8],
+    ) -> io::Result<bool> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online friend state"))?;
+        if state.binding.as_ref() != Some(binding) || self.writer.retired() {
             return Ok(false);
         }
-        self.writer.write_packet(MessageKey{class:0,opcode:273},body,false)?;
+        self.writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 273,
+            },
+            body,
+            false,
+        )?;
         Ok(true)
     }
     /// Source ShareChallenges sends the complete changed account list to

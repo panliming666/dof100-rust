@@ -3065,14 +3065,26 @@ fn sync_peer_binding(session: &mut Session, services: &Services) -> io::Result<(
         .map(|r| (r.account_id.as_str(), r.id));
     session.endpoint.bind(binding).map_err(db)?;
     drop(online);
-    session.endpoint.set_chat_ready(matches!(
-        session.room_runtime.phase.as_str(),
-        "Town" | "Dungeon"
-    )).map_err(db)?;
-    let current = session.endpoint.chat_binding().map_err(db)?.map(|binding| binding.character);
+    session
+        .endpoint
+        .set_chat_ready(matches!(
+            session.room_runtime.phase.as_str(),
+            "Town" | "Dungeon"
+        ))
+        .map_err(db)?;
+    let current = session
+        .endpoint
+        .chat_binding()
+        .map_err(db)?
+        .map(|binding| binding.character);
     session.friend_presence = current;
     if previous != current {
-        role_friend_delivery::refresh_changed(services, previous, current, services.clock.unix_millis()?)?;
+        role_friend_delivery::refresh_changed(
+            services,
+            previous,
+            current,
+            services.clock.unix_millis()?,
+        )?;
     }
     Ok(())
 }
@@ -4975,7 +4987,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             )?;
                         }
                         if packet.class == 0 && packet.opcode == 273 {
-                            packet.body = role_friend_delivery::selected_body(&session, services, now).map_err(db)?;
+                            packet.body =
+                                role_friend_delivery::selected_body(&session, services, now)
+                                    .map_err(db)?;
                         }
                         writer.write_packet(
                             MessageKey {
@@ -6257,7 +6271,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 290 | 291 => {
-                    role_friend_delivery::change(&mut writer, &mut session, services, packet.key.opcode, &packet.body, now)?;
+                    role_friend_delivery::change(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
                 }
                 118 | 119 | 1530 if current_town_owner(&session, services)? => {
                     let owner = session.selected.as_ref().expect("current owner");
@@ -7202,14 +7223,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
     let previous_friend_presence = session.friend_presence;
     ownership.retire();
-    let friend_refresh = services.clock.unix_millis().and_then(|now|
+    let friend_refresh = services.clock.unix_millis().and_then(|now| {
         role_friend_delivery::refresh_changed(services, previous_friend_presence, None, now)
-    );
+    });
     let presence = services
         .clock
         .unix_millis()
         .and_then(|now| sync_town_presence(&session, services, 0, &[], now, true));
-    result.and(remembered).and(cleanup).and(friend_refresh).and(presence)
+    result
+        .and(remembered)
+        .and(cleanup)
+        .and(friend_refresh)
+        .and(presence)
 }
 
 /// Native settings are account-local preferences. Only the authenticated
@@ -7605,8 +7630,8 @@ mod game_character_settings_proof;
 mod game_role_order_proof;
 
 #[cfg(test)]
-#[path = "game_roster_image_proof.rs"]
-mod game_roster_image_proof;
-#[cfg(test)]
 #[path = "game_rename_activation_proof.rs"]
 mod game_rename_activation_proof;
+#[cfg(test)]
+#[path = "game_roster_image_proof.rs"]
+mod game_roster_image_proof;
