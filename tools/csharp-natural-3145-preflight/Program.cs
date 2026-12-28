@@ -16,7 +16,8 @@ try
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
     bool storyCompare=args.Length==2&&args[1]=="--story-compare";
-    bool storyOnly=storyCompare||args.Length==2&&args[1]=="--story-only";
+    bool storyHandIn=args.Length==2&&args[1]=="--story-hand-in";
+    bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
     if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
@@ -89,8 +90,12 @@ try
     // The fixture observes only the original production handler's ordinary
     // responses and state in a fresh isolated role; never assign a phase,
     // experience, quest, entry, completed actor, or wallet to the session.
-    ushort[] observedNotifications=[21,23,24,27,28,29,30,31,34,35,37,38,561];
-    ushort[] observedReplies=[4,5,15,16,31,34,37,39,42,45,46,120,475];
+    ushort[] observedNotifications=storyHandIn
+        ? [21,23,24,27,28,29,30,31,34,35,37,38,342,561]
+        : [21,23,24,27,28,29,30,31,34,35,37,38,561];
+    ushort[] observedReplies=storyHandIn
+        ? [4,5,7,15,16,31,33,34,37,39,42,45,46,120,475]
+        : [4,5,15,16,31,34,37,39,42,45,46,120,475];
     object[] Signals(byte[][] frames)=>frames.Where(f=>f.Length>16&&
         (f[0]==0&&observedNotifications.Contains(Opcode(f))||f[0]==1&&observedReplies.Contains(Opcode(f))))
         .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
@@ -425,6 +430,21 @@ try
                 CharStore.GetExp(selected)==CharStore.GetExp(returnedRow)&&CharStore.GetFatigue(selected)==paidFatigue&&
                 CharStore.GetGold(selected)==CharStore.GetGold(returnedRow)&&CharStore.GetCera(selected)==CharStore.GetCera(returnedRow)&&Assets(selected)==Assets(returnedRow)&&
                 JsonNode.Parse(selected.StateJson)?["dungeon_reward_receipts"]?[cardKey]!=null);
+            if(storyHandIn){
+                int handInStart=cases.Count;
+                var handIn=await Natural3145HandIn.ContinueAsync(
+                    store,game,Capture,Role,Current,Step,Quest,Area,label=>phase=label);
+                phase="handin-private-summary";
+                Need(cases.Count-handInStart==14&&handIn.NextReadyOnly&&handIn.NextReselect==1);
+                // This source-only operation reports counts, never the
+                // original recorded request bodies or physical snapshots.
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Pin,Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,
+                    Ready=storyReady,Settled=1,Card=1,StoryReselect=1,
+                    HandIn=handIn,HandInCaseCount=cases.Count-handInStart,ArchivePreserved=true}));
+                Console.WriteLine("CSHARP_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0");
+                return;
+            }
             phase="story-private-summary";
             if(storyCompare){
                 Need(storyReadiness.Count==cases.Count-46);
