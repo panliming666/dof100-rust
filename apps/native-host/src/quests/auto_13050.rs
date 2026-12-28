@@ -404,7 +404,9 @@ mod auto_13050_tests {
         let q = NativeQuestCatalog::pinned().unwrap();
         let before = row(86, &[13050, 13053], &[]);
         for dungeon in [101, 195, 7533, 8012, 7154] {
-            let outside = q.hunt_kill_13053(&before, dungeon, 0, 1, true, true).unwrap();
+            let outside = q
+                .hunt_kill_13053(&before, dungeon, 0, 1, true, true)
+                .unwrap();
             assert!(outside.is_none());
         }
         let friend = q.hunt_kill_13053(&before, 190, 0, 1, false, true).unwrap();
