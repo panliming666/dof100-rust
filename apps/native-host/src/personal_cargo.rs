@@ -408,7 +408,7 @@ pub fn parse_personal_request(body: &[u8]) -> Option<PersonalRequest> {
 }
 // The source ClearBagPosition preserves bare legacy worn seal/durability
 // at the canonical worn key when filling a previously empty bag slot.
-fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64) -> bool {
+pub(crate) fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64) -> bool {
     let mut opaque = state.clone();
     let Some(root) = opaque.as_object_mut() else {
         return false;
@@ -482,7 +482,13 @@ fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64) -> bool {
     }
     true
 }
-fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now: i64) -> bool {
+pub(crate) fn move_gear_attributes(
+    state: &Value,
+    next: &mut Value,
+    from: i32,
+    to: i32,
+    now: i64,
+) -> bool {
     let from = from.to_string();
     let target = to.to_string();
     let worn_key = (65536 + to).to_string();
@@ -515,7 +521,7 @@ fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now
             return false;
         };
         if map.get(&target).is_some_and(|v| !v.is_null()) {
-            let old = map.remove(&target).expect("target checked");
+            let old = map.shift_remove(&target).expect("target checked");
             if worn
                 && matches!(name, "unsealed" | "durability")
                 && map.get(&worn_key).is_none_or(Value::is_null)
@@ -523,7 +529,7 @@ fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now
                 map.insert(worn_key.clone(), old);
             }
         }
-        if let Some(value) = map.remove(&from).filter(|v| !v.is_null()) {
+        if let Some(value) = map.shift_remove(&from).filter(|v| !v.is_null()) {
             map.insert(target.clone(), value);
         }
     }
