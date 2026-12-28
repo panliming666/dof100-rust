@@ -1166,7 +1166,13 @@ fn run_roster_status_transport(case: &Value) {
                     let actual: CharacterRecord = serde_json::from_str(json).unwrap();
                     assert_eq!(
                         (*id, owner, *slot, name, *ordinal),
-                        (actual.id, &actual.account_id, actual.slot, &actual.name, i as i64)
+                        (
+                            actual.id,
+                            &actual.account_id,
+                            actual.slot,
+                            &actual.name,
+                            i as i64
+                        )
                     );
                     equal(&actual, expected, mode);
                 }
@@ -1192,7 +1198,10 @@ fn run_roster_status_transport(case: &Value) {
             kind => panic!("unexpected source C637 socket proof operation {kind}"),
         }
     }
-    assert_eq!((https, probes, failures, restarts, checkpoints), (2, 2, 1, 1, 6));
+    assert_eq!(
+        (https, probes, failures, restarts, checkpoints),
+        (2, 2, 1, 1, 6)
+    );
     assert!(connection.is_none() && attempted.is_some() && observed_error.is_some());
     game.stop();
     auth.stop();
