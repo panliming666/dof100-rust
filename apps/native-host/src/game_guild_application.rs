@@ -657,3 +657,74 @@ pub(super) fn answer(
     }
     Ok(())
 }
+
+fn membership_run(writer:&mut SharedWriter,session:&mut Session,services:&Services,opcode:u16,action:app::MembershipAction,now:i64)->io::Result<()>{
+    let row=session.selected.as_ref().expect("current guild member").clone();
+    let (snapshot,roster)=services.store.account_snapshot_with_all_characters(&row.account_id).map_err(db)?;
+    let result=match app::membership(&services.store,&snapshot,&row,&roster,action,now).map_err(db)?{
+        Ok(result)=>result,
+        Err(message)=>{
+            if opcode!=17{send(writer,1,opcode,&[0,106,0])?;}
+            return publish(writer,&feedback(&message,true).map_err(db)?);
+        }
+    };
+    let reply=app::exit_packet(&result.name,&result.target.name).map_err(db)?;
+    adopt(session,result.saved);
+    if opcode!=17{send(writer,1,opcode,&reply)?;}
+    let all=peers(services)?;
+    if result.self_exit{
+        session.guild_creation.clear();session.scene_guild=0;session.scene_circle=0;
+        send(writer,0,127,&[0])?;send(writer,0,151,&[])?;
+    }else{
+        let Some(binding)=session.endpoint.binding().map_err(db)?else{return Ok(());};
+        if let Some((snapshot,row,roster))=snapshot_for(services,&binding)?
+            &&let Some(view)=app::view_for(&snapshot,&row,&roster,now).map_err(db)?{
+            let runtime=online_runtime(&all,session.guild_circles.clone());
+            publish(writer,&crate::guild_packets::application_show(&row,&view,now,&runtime).map_err(db)?)?;
+            session.guild_circles=view.group["Extension"]["Circles"].clone();
+        }
+        if let Some(target)=all.iter().find(|p|p.binding.character==result.target.id&&p.binding.account==result.target.account_id)
+            &&let Some((snapshot,target_row,_))=snapshot_for(services,&target.binding)?{
+            let update=GuildPeerUpdate{row:target_row,snapshot,guild:0,circle:0,circles:Value::Null};
+            to_peer(services,target,&[packet(0,127,vec![0]),packet(0,151,Vec::new())],Some(update))?;
+        }
+    }
+    refresh_views(services,&all,result.guild,now)?;
+    publish(writer,&feedback(&result.message,true).map_err(db)?)
+}
+pub(super) fn membership_native(writer:&mut SharedWriter,session:&mut Session,services:&Services,body:&[u8],now:u64)->io::Result<()>{
+    if !current_town_owner(session,services)?{
+        session.guild_creation.clear();return send(writer,1,153,&[0,106,0]);
+    }
+    let own=&session.selected.as_ref().expect("current guild member").name;
+    let Some(action)=app::parse_membership(body,own).map_err(db)?else{return send(writer,1,153,&[0,106,0]);};
+    membership_run(writer,session,services,153,action,(now/1000) as i64)
+}
+pub(super) fn membership_chat(writer:&mut SharedWriter,session:&mut Session,services:&Services,command:app::MembershipChat,now:u64)->io::Result<()>{
+    if !current_town_owner(session,services)?{return Ok(());}
+    let Some(binding)=session.endpoint.binding().map_err(db)?else{return Ok(());};
+    let tick=services.clock.monotonic_millis()?;
+    let now=(now/1000) as i64;
+    let detail=|writer:&mut SharedWriter,message:&str|publish(writer,&feedback(message,false).map_err(db)?);
+    match command{
+        app::MembershipChat::PrepareLeave=>{
+            session.guild_creation.clear();
+            let Some((snapshot,row,roster))=snapshot_for(services,&binding)?else{return detail(writer,"请核对所在公会的名称。");};
+            let Some(view)=app::view_for(&snapshot,&row,&roster,now).map_err(db)?else{return detail(writer,"请核对所在公会的名称。");};
+            if guild::n(&view.group,"Leader").map_err(db)?==i64::from(row.id){return detail(writer,"会长需先转让或解散公会。普通会员请使用“退出公会”。");}
+            let name=guild::s(&view.group,"Name").map_err(db)?.to_owned();
+            session.guild_creation.prepare(binding,name.clone(),guild::create::Action::LeaveChat,tick);
+            detail(writer,&format!("次日 6 点前无法重新加入。60 秒内输入“确认退会 {name}”继续。"))
+        }
+        app::MembershipChat::ConfirmLeave(name)=>{
+            let intent=session.guild_creation.take(&binding,guild::create::Action::LeaveChat,tick);
+            if intent.as_deref()!=Some(name.as_str()){return detail(writer,"确认已失效，请重新核对公会名。");}
+            let Some((snapshot,row,roster))=snapshot_for(services,&binding)?else{return detail(writer,"确认已失效，请重新核对公会名。");};
+            if !app::view_for(&snapshot,&row,&roster,now).map_err(db)?.is_some_and(|view|guild::s(&view.group,"Name")==Ok(name.as_str())){
+                return detail(writer,"确认已失效，请重新核对公会名。");
+            }
+            membership_run(writer,session,services,17,app::MembershipAction::Leave,now)
+        }
+        app::MembershipChat::Expel(name)=>membership_run(writer,session,services,17,app::MembershipAction::Expel(name),now),
+    }
+}

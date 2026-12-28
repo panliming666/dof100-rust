@@ -1,0 +1,115 @@
+name: Native guild membership exit focused parity
+
+on:
+  push:
+    branches: ['feat/prd-guild-membership']
+    paths:
+      - 'apps/native-host/src/guild_applications.rs'
+      - 'apps/native-host/src/guild_create.rs'
+      - 'apps/native-host/src/game_guild_application.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/tests/guild_exit.rs'
+      - 'tools/csharp-guild-membership-oracle/**'
+      - '.github/workflows/rust-native-guild-membership.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-guild-membership-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+
+jobs:
+  guild-membership:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: ${{ env.SOURCE_COMMIT }}
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify revisions and run only guild membership exit and hierarchy in isolated databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/guild-membership"
+          mkdir -p "$evidence"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > "$evidence/rust-commit.txt"
+          git -C .csharp-reference rev-parse HEAD > "$evidence/source-commit.txt"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          fmt_status=0
+          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/guild_applications.rs apps/native-host/src/guild_create.rs apps/native-host/src/game_guild_application.rs apps/native-host/src/game.rs apps/native-host/tests/guild_exit.rs > "$evidence/format.log" || fmt_status=$?
+          cat "$evidence/format.log"
+
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-guild-membership-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_guild_exit_source_$suffix"
+          rust_db="dnf100_guild_exit_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_GUILD_EXIT_TEST_DATABASE="$rust_db"
+          export CSHARP_GUILD_EXIT_JSON="$evidence/source.json"
+          source_root="$(find "$GITHUB_WORKSPACE/.csharp-reference/100CN" -type f -name FreshRoot.csproj -print -quit)"
+          test -n "$source_root"
+          source_root="$(dirname "$source_root")"
+          dotnet run --project tools/csharp-guild-membership-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_GUILD_EXIT_JSON" \
+            2>&1 | tee "$evidence/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline \
+            --test guild_exit -- --include-ignored --nocapture \
+            2>&1 | tee "$evidence/test.log"
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test guild_exit --locked --offline -- -D warnings 2>&1 | tee "$evidence/clippy.log"
+          grep -q 'GUILD_EXIT_SOURCE_PASS cases=12' "$evidence/source.log"
+          grep -q 'GUILD_EXIT_NATIVE_PASS cases=12' "$evidence/test.log"
+          sha256sum "$evidence/source.json" "$evidence/test.log" > "$evidence/sha256.txt"
+          test "$fmt_status" = 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: guild-membership-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/guild-membership/
+          if-no-files-found: error

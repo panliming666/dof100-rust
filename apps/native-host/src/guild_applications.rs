@@ -121,11 +121,7 @@ fn authorized_group<'a>(
         return Ok(Some(group));
     }
     let ext = &group["Extension"];
-    let grade = ext["Grades"]
-        .get(row.id.to_string())
-        .map_or(Some(4), Value::as_u64)
-        .filter(|g| (1..=6).contains(g))
-        .ok_or_else(invalid)?;
+    let grade = member_grade(group, row.id)?;
     let default = match grade {
         1 => 0x1FFFFE,
         2 => (1 << 4) | (1 << 5) | (1 << 7) | (1 << 10) | (1 << 14) | (1 << 15) | (1 << 18),
@@ -687,4 +683,82 @@ pub(crate) fn invite_result(accepted: bool, target: &str) -> Result<Vec<u8>, Sto
     let mut body = vec![u8::from(accepted)];
     put_text(&mut body, target, 30)?;
     Ok(body)
+}
+
+fn member_grade(group:&Value,actor:u16)->Result<u64,StoreError>{
+    if n(group,"Leader")?==i64::from(actor){return Ok(1);}
+    group["Extension"]["Grades"].get(actor.to_string()).map_or(Some(4),Value::as_u64).filter(|grade|(1..=6).contains(grade)).ok_or_else(invalid)
+}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) enum MembershipAction { Leave, Expel(String) }
+pub(crate) enum MembershipChat { PrepareLeave, ConfirmLeave(String), Expel(String) }
+pub(crate) fn parse_membership(body:&[u8],own:&str)->Result<Option<MembershipAction>,StoreError>{
+    let Some(&group)=body.first()else{return Ok(None);};
+    let mut at=1;let Some(name)=read_text(body,&mut at,30)?.filter(|_|at==body.len())else{return Ok(None);};
+    if matches!(group,0|99)&&(name.is_empty()||name==own){return Ok(Some(MembershipAction::Leave));}
+    if group==99&&!name.is_empty()&&name!=own{return Ok(Some(MembershipAction::Expel(name)));}
+    Ok(None)
+}
+pub(crate) fn membership_chat(body:&[u8])->Result<Option<MembershipChat>,StoreError>{
+    if body.len()<11||!matches!(body[0],2|3){return Ok(None);}
+    let mut at=7;let Some(line)=read_text(body,&mut at,154)?.filter(|_|at==body.len())else{return Ok(None);};
+    let mut parts=line.trim().splitn(2,' ');
+    let command=parts.next().unwrap_or_default().trim();
+    let argument=parts.next().unwrap_or_default().trim().to_owned();
+    Ok(match command {
+        "退出公会"=>Some(MembershipChat::PrepareLeave),
+        "确认退会"=>Some(MembershipChat::ConfirmLeave(argument)),
+        "公会移除"=>Some(MembershipChat::Expel(argument)),
+        _=>None,
+    })
+}
+pub(crate) struct MembershipOutcome{
+    pub saved:PreparedSessionCommand,
+    pub guild:i64,
+    pub name:String,
+    pub target:CharacterRecord,
+    pub self_exit:bool,
+    pub message:String,
+}
+fn exit_member(mut member:Value,today:i64,voluntary:bool)->Value{
+    member["Guild"]=json!(0);
+    if voluntary{member["Left"]=json!(today);}
+    member["SoloGoal"]=json!(false);member["Memo"]=json!("");member
+}
+pub(crate) fn membership(store:&NativeMysqlStore,snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord],action:MembershipAction,now:i64)->Result<Result<MembershipOutcome,String>,StoreError>{
+    let reject=|message:&str|Ok(Err(message.to_owned()));
+    if !current(snapshot,row){return reject("角色资料已更新，请重新操作。");}
+    let Some(mut book)=book(snapshot)?else{return reject("请先加入公会。");};
+    let actor_member=member(&book,row,now)?;
+    let(day,week,month)=period(now)?;
+    if n(&actor_member,"Week")?>week||n(&actor_member,"Month")?>month||n(&actor_member,"Login")?>day||n(&actor_member,"Speech")?>day{return reject("请检查本机日期。");}
+    let id=n(&actor_member,"Guild")?;
+    let Some(mut group)=book["Groups"].get(id.to_string()).cloned()else{return reject("请先加入公会。");};
+    let owner=n(&group,"Leader")?==i64::from(row.id);
+    let name=s(&group,"Name")?.to_owned();
+    let people=map(&book["People"])?.iter().filter(|(_,m)|n(m,"Guild")==Ok(id)).map(|(key,_)|key.clone()).collect::<Vec<_>>();
+    let (target,self_exit,message)=match action{
+        MembershipAction::Leave=>{
+            if owner&&people.len()!=1{return reject("请先转让会长或移除其他角色。");}
+            if owner{return reject("会长请转让职位，或输入“解散公会 公会名”。");}
+            book["People"][row.id.to_string()]=exit_member(actor_member,day,true);
+            (row.clone(),true,"已退出公会，次日早上 6 点后可重新加入。".to_owned())
+        }
+        MembershipAction::Expel(target_name)=>{
+            if authorized_group(&book,row,1<<10)?.is_none(){return reject("当前职位没有该项权限。");}
+            let Some(target)=roster.iter().find(|r|r.id!=row.id&&r.name==target_name&&people.contains(&r.id.to_string())).cloned()else{return reject("请选择本公会的另一名角色。");};
+            if member_grade(&group,row.id)? >= member_grade(&group,target.id)?{return reject("不能移除同级或更高职位成员。");}
+            let target_member=member(&book,&target,now)?;
+            book["People"][target.id.to_string()]=exit_member(target_member,day,false);
+            book["People"][row.id.to_string()]=actor_member;
+            roll_group(&mut group,now)?;book["Groups"][id.to_string()]=group;
+            (target,false,format!("已移除 {target_name}。"))
+        }
+    };
+    let _=apps_mut(&mut book)?;
+    let Some(saved)=save(store,snapshot,row,roster,book,now)?else{return reject(create::SAVE_FAILED);};
+    Ok(Ok(MembershipOutcome{saved,guild:id,name,target,self_exit,message}))
+}
+pub(crate) fn exit_packet(name:&str,target:&str)->Result<Vec<u8>,StoreError>{
+    let mut body=vec![1,99];put_text(&mut body,name,30)?;body.push(0);put_text(&mut body,target,30)?;Ok(body)
 }
