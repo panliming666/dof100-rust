@@ -1,7 +1,7 @@
 name: PRD trade domain focused regression
 on:
   push:
-    branches: ['feat/prd-inventory-economy', 'feat/prd-trade-lint']
+    branches: ['feat/prd-inventory-economy', 'feat/prd-trade-lint', 'feat/prd-local-material-trade']
     paths:
       - crates/domain/src/trade.rs
       - crates/domain/tests/trade.rs
@@ -70,6 +70,7 @@ jobs:
           git rev-parse HEAD > artifacts/local-trade/rust-commit.txt
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test local_gold_trade -- local_gold_trade_mysql_atomicity_and_receipt --ignored --exact --nocapture 2>&1 | tee artifacts/local-trade/test.log
           grep -q 'LOCAL_GOLD_TRADE_MYSQL_PASS' artifacts/local-trade/test.log
+          grep -q 'LOCAL_MATERIAL_TRADE_MYSQL_PASS' artifacts/local-trade/test.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
