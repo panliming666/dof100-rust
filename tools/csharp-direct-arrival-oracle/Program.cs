@@ -31,19 +31,31 @@ int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|Bind
 
 // Coherent pinned predecessor archive only; the target is never pre-accepted or ready.
 uint[] history=[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150,3151,3152,3153,3154,3155,3156,3158,3159,3160,3161,3162,3163,3164,3165,3166,3167,3168,3169,3170,3171,3172,3173,3174,3175,3176,3177,3178,3179,3180,3181,3182,3184,3185,3186,3187,3188,3189,3190,3191,3192,3193,3194,3195,3196,3197,3198,3199,3200,3201,3202,3203,3204,3205,3206,3207,3208,3209,3210,3211,3212,3213,3214,3215,3216,3217];
+// Append only three additional pinned coherent predecessor archives.
+Fixture[] fixtures=[
+ new("arrival",3218,30,39,0,582,177,582,177,1000,250,history),
+ new("savefault",3218,30,39,0,582,177,582,177,1000,250,history),
+ new("route3223",3223,30,39,2,582,177,250,250,500,250,[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150,3151,3152,3153,3154,3155,3156,3158,3159,3160,3161,3162,3163,3164,3165,3166,3167,3168,3169,3170,3171,3172,3173,3174,3175,3176,3177,3178,3179,3180,3181,3182,3184,3185,3186,3187,3188,3189,3190,3191,3192,3193,3194,3195,3196,3197,3198,3199,3200,3201,3202,3203,3204,3205,3206,3207,3208,3209,3210,3211,3212,3213,3214,3215,3216,3217,3218,3219,3220,3221,3222]),
+ new("route3256",3256,36,42,1,143,214,250,280,350,280,[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150,3151,3152,3153,3154,3155,3156,3158,3159,3160,3161,3162,3163,3164,3165,3166,3167,3168,3169,3170,3171,3172,3173,3174,3175,3176,3177,3178,3179,3180,3181,3182,3184,3185,3186,3187,3188,3189,3190,3191,3192,3193,3194,3195,3196,3197,3198,3199,3200,3201,3202,3203,3204,3205,3206,3207,3208,3209,3210,3211,3212,3213,3214,3215,3216,3217,3218,3219,3220,3221,3222,3223,3224,3225,3226,3227,3228,3229,3230,3231,3232,3233,3234,3235,3236,3237,3238,3239,3240,3241,3242,3243,3244,3245,3246,3247,3248,3609,3610,3249,3250,3251,3252,3253,3254,3255]),
+ new("route3278",3278,39,42,1,143,214,250,270,500,270,[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150,3151,3152,3153,3154,3155,3156,3158,3159,3160,3161,3162,3163,3164,3165,3166,3167,3168,3169,3170,3171,3172,3173,3174,3175,3176,3177,3178,3179,3180,3181,3182,3184,3185,3186,3187,3188,3189,3190,3191,3192,3193,3194,3195,3196,3197,3198,3199,3200,3201,3202,3203,3204,3205,3206,3207,3208,3209,3210,3211,3212,3213,3214,3215,3216,3217,3218,3219,3220,3221,3222,3223,3224,3225,3226,3227,3228,3229,3230,3231,3232,3233,3234,3235,3236,3237,3238,3239,3240,3241,3242,3243,3244,3245,3246,3247,3248,3609,3610,3249,3250,3251,3252,3253,3254,3255,3256,3257,3258,3259,3260,3261,3262,3263,3264,3265,3266,3267,3268,3269,3270,3271,3272,5149,5150,3273,3274,3275,3276,3277])
+];
+var byOwner=fixtures.ToDictionary(f=>f.Owner);
+var targets=fixtures.DistinctBy(f=>f.Quest).Select(f=>new{f.Quest,Range=EpicQuests.Range(f.Quest)??throw new InvalidDataException("Original range missing")}).ToArray();
 var roles=new Dictionary<string,CharRow>();
-foreach(string owner in new[]{"arrival","savefault"})
+foreach(var fixture in fixtures)
 {
+    string owner=fixture.Owner;int level=fixture.Level;
+    if(fixture.History.Contains(fixture.Quest)||!fixture.History.Contains(fixture.Quest-1))throw new InvalidDataException("Original predecessor archive");
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source account");
     var row=store.CreateCharacter(owner,$"到达{roles.Count:D2}",0,0,0)??throw new InvalidDataException("Source role");
     var state=JsonNode.Parse(row.StateJson)!.AsObject();
     state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();
-    state["completed_quests"]=JsonSerializer.SerializeToNode(history);
+    state["completed_quests"]=JsonSerializer.SerializeToNode(fixture.History);
     state["gold"]=12345;state["inventory"]=new JsonArray();
-    state["level"]=30;state["exp"]=CharStore.TotalExpForLevel(30);
+    state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);
     state["created"]=DateTimeOffset.UtcNow.AddDays(-40).ToUnixTimeSeconds();
-    state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(39,0,582,177,5));
-    roles[owner]=(CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),30])??throw new InvalidDataException("Source role seed");
+    state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(fixture.Town,0,fixture.HomeX,fixture.HomeY,5));
+    roles[owner]=(CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),level])??throw new InvalidDataException("Source role seed");
 }
 Physical Capture()
 {
@@ -95,17 +107,15 @@ async Task<NativeClient> Open(string account,string label)
 
 
 var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;
-const uint Quest=3218;
 JsonObject State(Physical p,int id)=>JsonNode.Parse(p.Characters.Select(x=>JsonNode.Parse(x)!).Single(r=>r["Id"]!.GetValue<int>()==id)["StateJson"]!.GetValue<string>())!.AsObject();
-bool Ready(Physical p,int id)=>State(p,id)["wisdom_map_ready"]?["3218"]?.GetValue<bool>()==true;
-bool Accepted(Physical p,int id)=>State(p,id)["accepted_quests"]!.AsArray().Any(x=>x!.GetValue<uint>()==Quest);
+bool Ready(Physical p,int id,uint quest)=>State(p,id)["wisdom_map_ready"]?[quest.ToString()]?.GetValue<bool>()==true;
+bool Accepted(Physical p,int id,uint quest)=>State(p,id)["accepted_quests"]!.AsArray().Any(x=>x!.GetValue<uint>()==quest);
 bool Equal(Physical a,Physical b)=>JsonSerializer.Serialize(a)==JsonSerializer.Serialize(b);
-byte[] accept=[31,0,(byte)(Quest&255),(byte)(Quest>>8)];
-byte[] arrive=[33,0,(byte)(Quest&255),(byte)(Quest>>8),0,0];
 byte[] exit=Convert.FromBase64String("JgAAAABuAsQABQAAAAAAAAAAAAA=");
-byte[] walk=new byte[7];BitConverter.GetBytes((ushort)1000).CopyTo(walk,0);BitConverter.GetBytes((ushort)250).CopyTo(walk,2);walk[4]=5;
+byte[] Area(Fixture f){var b=new byte[20];BitConverter.GetBytes(f.Town).CopyTo(b,0);b[4]=f.Area;BitConverter.GetBytes(f.StartX).CopyTo(b,5);BitConverter.GetBytes(f.StartY).CopyTo(b,7);b[9]=5;return b;}
+byte[] Walk(Fixture f){var b=new byte[7];BitConverter.GetBytes(f.WalkX).CopyTo(b,0);BitConverter.GetBytes(f.WalkY).CopyTo(b,2);b[4]=5;return b;}
 object? Runtime(int id)=>online.TryGetValue(id,out var s)?new{s.Phase,s.Town,s.Area,s.X,s.Y,Dir=(int)s.Dir,s.InLoginRoom}:null;
-byte[][] Scope(ushort op,byte[][] frames)=>op switch {
+byte[][] Scope(uint quest,ushort op,byte[][] frames)=>quest!=3218&&(op is 31 or 35 or 36 or 132)?frames:op switch {
     4=>frames.Where(f=>Opcode(f) is 4 or 561).ToArray(),
     31=>frames.Where(f=>Opcode(f) is 31 or 561).ToArray(),
     36 or 132=>frames.Where(f=>Opcode(f) is 23 or 24).ToArray(),
@@ -118,40 +128,44 @@ void Trigger(int id){
     Sql($"CREATE TRIGGER direct_arrival_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND NOT ({Field("NEW")}<=>{Field("OLD")}) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual arrival save failure'; END IF; END");
 }
 async Task Step(NativeClient c,string owner,string label,string name,ushort opcode,byte[] body,bool fault=false){
-    int id=roles[owner].Id;var before=Capture();var prior=Runtime(id);
+    var fixture=byOwner[owner];uint quest=fixture.Quest;int id=roles[owner].Id;var before=Capture();var prior=Runtime(id);
     if(fault)Trigger(id);
     byte[][] frames;
-    try{frames=Scope(opcode,await c.Exchange(opcode,body));}
+    try{frames=Scope(quest,opcode,await c.Exchange(opcode,body));}
     finally{if(fault)Sql("DROP TRIGGER direct_arrival_fault");}
     var after=Capture();var runtime=Runtime(id);
     if(opcode==4&&!frames.Any(f=>f[0]==1&&Opcode(f)==4&&f[16]==1))throw new InvalidDataException("Original select "+name);
-    if(opcode==31&&(!frames.Any(f=>f[0]==1&&Opcode(f)==31&&f[16]==1)||!Accepted(after,id)||Ready(after,id)))throw new InvalidDataException("Original C31 acceptance "+name);
-    if(opcode==36&&(!frames.Select(Opcode).SequenceEqual(new ushort[]{23,24})||online[id].Town!=39||online[id].Area!=0))throw new InvalidDataException("Original normal town exit "+name);
-    if(opcode==35&&(online[id].Town!=39||online[id].Area!=0||online[id].X!=1000||online[id].Y!=250||!Equal(before,after)))throw new InvalidDataException("Original movement "+name);
-    if(opcode==132&&(!frames.Select(Opcode).SequenceEqual(new ushort[]{23,24})||!Equal(before,after)))throw new InvalidDataException("Original current location "+name);
+    if(opcode==31&&(!frames.Any(f=>f[0]==1&&Opcode(f)==31&&f[16]==1)||!Accepted(after,id,quest)||Ready(after,id,quest)))throw new InvalidDataException("Original C31 acceptance "+name);
+    if(opcode==36&&(!frames.Where(f=>Opcode(f) is 23 or 24).Select(Opcode).SequenceEqual(new ushort[]{23,24})||online[id].Town!=fixture.Town||online[id].Area!=(name=="area"?fixture.Area:0)))throw new InvalidDataException("Original normal town exit "+name);
+    if(opcode==35&&(online[id].Town!=fixture.Town||online[id].Area!=fixture.Area||online[id].X!=fixture.WalkX||online[id].Y!=fixture.WalkY||!Equal(before,after)))throw new InvalidDataException("Original movement "+name);
+    if(opcode==132&&(!frames.Where(f=>Opcode(f) is 23 or 24).Select(Opcode).SequenceEqual(new ushort[]{23,24})||!Equal(before,after)))throw new InvalidDataException("Original current location "+name);
     if(opcode==33){
         if(fault){
-            if(!frames.Select(Opcode).SequenceEqual(new ushort[]{33})||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,7,0})||!Equal(before,after)||Ready(after,id))throw new InvalidDataException("Original SQL rollback "+name);
+            if(!frames.Select(Opcode).SequenceEqual(new ushort[]{33})||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,7,0})||!Equal(before,after)||Ready(after,id,quest))throw new InvalidDataException("Original SQL rollback "+name);
         }else{
-            if(!frames.Select(Opcode).SequenceEqual(new ushort[]{33,561})||frames[0][16]!=1||!Ready(after,id)||!Accepted(after,id))throw new InvalidDataException("Original arrival success "+name);
+            if(!frames.Select(Opcode).SequenceEqual(new ushort[]{33,561})||frames[0][16]!=1||!Ready(after,id,quest)||!Accepted(after,id,quest))throw new InvalidDataException("Original arrival success "+name);
             var a=State(before,id);var b=State(after,id);
             if(a["wisdom_map_ready"] is not JsonObject)a["wisdom_map_ready"]=new JsonObject();
-            a["wisdom_map_ready"]!["3218"]=true;
+            a["wisdom_map_ready"]![quest.ToString()]=true;
             if(!JsonNode.DeepEquals(a,b)||before.Globals!=after.Globals||!before.Accounts.SequenceEqual(after.Accounts)||!before.Documents.SequenceEqual(after.Documents))throw new InvalidDataException("Arrival changed unrelated physical state "+name);
         }
     }
-    if(label.EndsWith("-reconnect")&&opcode==4&&(!Ready(before,id)||!Ready(after,id)||!Accepted(after,id)))throw new InvalidDataException("Original ready fact not retained on new login");
-    cases.Add(new{Account=owner,Label=label,Name=name,Role=id,Opcode=opcode,Body=body,Fault=fault,Before=before,After=after,BeforeRuntime=prior,AfterRuntime=runtime,Frames=frames});
+    if(label.EndsWith("-reconnect")&&opcode==4&&(!Ready(before,id,quest)||!Ready(after,id,quest)||!Accepted(after,id,quest)))throw new InvalidDataException("Original ready fact not retained on new login");
+    cases.Add(new{Account=owner,Label=label,Name=name,Quest=quest,Role=id,Opcode=opcode,Body=body,Fault=fault,Before=before,After=after,BeforeRuntime=prior,AfterRuntime=runtime,Frames=frames});
 }
 try{
-    foreach(string owner in new[]{"arrival","savefault"}){
+    foreach(var fixture in fixtures){
+        string owner=fixture.Owner;uint quest=fixture.Quest;
+        byte[] accept=[31,0,(byte)(quest&255),(byte)(quest>>8)];
+        byte[] arrive=[33,0,(byte)(quest&255),(byte)(quest>>8),0,0];
         using(var c=await Open(owner,owner)){
             await Step(c,owner,owner,"select",4,[0,0]);
             await Step(c,owner,owner,"accept",31,accept);
             await Step(c,owner,owner,"exit",36,exit);
-            await Step(c,owner,owner,"walk",35,walk);
+            if(quest!=3218)await Step(c,owner,owner,"area",36,Area(fixture));
+            await Step(c,owner,owner,"walk",35,Walk(fixture));
             await Step(c,owner,owner,"location",132,[]);
-            if(owner=="savefault")await Step(c,owner,owner,"save-fault",33,arrive,true);
+            if(owner=="savefault"||quest!=3218)await Step(c,owner,owner,"save-fault",33,arrive,true);
             await Step(c,owner,owner,"arrive",33,arrive);
             await Step(c,owner,owner,"repeat",33,arrive);
             await Step(c,owner,owner,"leave",7,[]);
@@ -162,9 +176,10 @@ try{
     }
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=21||sessions.Count!=4)throw new InvalidDataException("Incomplete original arrival cases "+cases.Count);
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Complete=true}));
-Console.WriteLine("CSHARP_DIRECT_ARRIVAL_PASS cases=21 sessions=4 direct=4 sql=1");
+if(cases.Count!=57||sessions.Count!=10)throw new InvalidDataException("Incomplete original arrival cases "+cases.Count);
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Targets=targets,Sessions=sessions,Cases=cases,Complete=true}));
+Console.WriteLine("CSHARP_DIRECT_ARRIVAL_PASS cases=57 sessions=10 direct=10 sql=4 original=21");
+record Fixture(string Owner,uint Quest,int Level,uint Town,byte Area,ushort HomeX,ushort HomeY,ushort StartX,ushort StartY,ushort WalkX,ushort WalkY,uint[] History);
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable

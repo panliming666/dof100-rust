@@ -5402,7 +5402,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             },
                         )
                         .map_err(db)?;
-                        send(&mut writer, 1, 33, &crate::quest_arrival::ack())?;
+                        send(&mut writer, 1, 33, &crate::quest_arrival::ack(&packet.body))?;
                         let active = crate::quest_arrival::active(
                             session
                                 .owner_snapshot

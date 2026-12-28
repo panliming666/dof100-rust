@@ -1,4 +1,4 @@
-//! Original direct C33 arrival for one already-open ordinary story objective.
+//! Original direct C33 arrival for a limited set of already-open ordinary story objectives.
 //! No quest completion, reward, movement retry, or scenario admission is added.
 use crate::{
     quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
@@ -12,13 +12,68 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-const QUEST: u32 = 3218;
+// Exact approved ordinary public rectangles from the pinned Source.
+#[derive(Clone, Copy)]
+struct Target {
+    id: u32,
+    prior: u32,
+    region_quest: u32,
+    level: u16,
+    town: u32,
+    area: u32,
+    rect: [i32; 4],
+}
+
+const TARGETS: [Target; 4] = [
+    Target {
+        id: 3218,
+        prior: 3217,
+        region_quest: 3156,
+        level: 30,
+        town: 39,
+        area: 0,
+        rect: [932, 159, 800, 300],
+    },
+    Target {
+        id: 3223,
+        prior: 3222,
+        region_quest: 3156,
+        level: 30,
+        town: 39,
+        area: 2,
+        rect: [388, 165, 300, 300],
+    },
+    Target {
+        id: 3256,
+        prior: 3255,
+        region_quest: 3248,
+        level: 36,
+        town: 42,
+        area: 1,
+        rect: [299, 259, 100, 100],
+    },
+    Target {
+        id: 3278,
+        prior: 3277,
+        region_quest: 3248,
+        level: 39,
+        town: 42,
+        area: 1,
+        rect: [346, 152, 300, 300],
+    },
+];
+
+fn target(body: &[u8]) -> Option<Target> {
+    if !matches!(body.len(), 6 | 7) || body[..2] != [33, 0] {
+        return None;
+    }
+    let quest = u32::from(u16::from_le_bytes([body[2], body[3]]));
+    TARGETS.into_iter().find(|t| t.id == quest)
+}
 
 /// Preserve other C33 requests and the source outer malformed-length silence.
 pub(crate) fn request(body: &[u8]) -> bool {
-    matches!(body.len(), 6 | 7)
-        && body[..2] == [33, 0]
-        && u32::from(u16::from_le_bytes([body[2], body[3]])) == QUEST
+    target(body).is_some()
 }
 
 pub(crate) struct Scope<'a> {
@@ -41,19 +96,22 @@ pub(crate) fn execute(
     else {
         return Ok(None);
     };
+    let Some(target) = target(scope.body) else {
+        return Ok(None);
+    };
     let runtime = scope.runtime;
+    let [x, y, width, height] = target.rect;
     if !scope.current
         || row.account_id != account
-        || !request(scope.body)
         || scope.body.len() != 6
         || scope.body[4..] != [0, 0]
         || runtime.phase != "Town"
-        || runtime.town != 39
-        || runtime.area != 0
+        || runtime.town != target.town
+        || runtime.area != target.area
         || runtime.pending_story_walk.is_some()
-        || !(932..1732).contains(&runtime.x)
-        || !(159..459).contains(&runtime.y)
-        || !runtime.accepted_quests.contains(&QUEST)
+        || !(x..x + width).contains(&runtime.x)
+        || !(y..y + height).contains(&runtime.y)
+        || !runtime.accepted_quests.contains(&target.id)
     {
         return Ok(None);
     }
@@ -61,12 +119,13 @@ pub(crate) fn execute(
     let logical = &authority.row;
     let state = logical.state()?;
     let completed = ids(&state, "completed_quests")?;
-    if !accepted_ids(&state)?.contains(&QUEST)
-        || completed.contains(&QUEST)
-        || !completed.contains(&3156)
-        || !completed.contains(&3217)
-        || !catalog.acceptance_character_eligible(logical, QUEST)?
-        || !catalog.requirements_state(QUEST, &completed.into_iter().collect())
+    if !accepted_ids(&state)?.contains(&target.id)
+        || completed.contains(&target.id)
+        || !completed.contains(&target.region_quest)
+        || !completed.contains(&target.prior)
+        || u16::from(logical.level) < target.level
+        || !catalog.acceptance_character_eligible(logical, target.id)?
+        || !catalog.requirements_state(target.id, &completed.into_iter().collect())
     {
         return Ok(None);
     }
@@ -97,7 +156,7 @@ pub(crate) fn execute(
         let Some(ready) = next["wisdom_map_ready"].as_object_mut() else {
             return Ok(None);
         };
-        ready.insert(QUEST.to_string(), json!(true));
+        ready.insert(target.id.to_string(), json!(true));
         let mut candidate = before.clone();
         candidate.state_json = next.to_string();
         let candidate = commit_projection(&snapshot, before, &candidate, scope.now)?;
@@ -114,10 +173,11 @@ pub(crate) fn execute(
     }
 }
 
-pub(crate) fn ack() -> [u8; 7] {
+pub(crate) fn ack(body: &[u8]) -> [u8; 7] {
+    let quest = target(body).expect("scoped direct arrival").id;
     let mut ack = [0; 7];
     ack[0] = 1;
-    ack[1..3].copy_from_slice(&(QUEST as u16).to_le_bytes());
+    ack[1..3].copy_from_slice(&(quest as u16).to_le_bytes());
     ack
 }
 
