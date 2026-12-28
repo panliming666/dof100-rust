@@ -9,10 +9,28 @@ use dof100_domain::native_pet_artifact_metadata::{
 };
 use dof100_domain::native_pet_form_metadata::original_pet_form_source_metadata;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fmt::Write};
 
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
+}
+// The source PetInventory.Write uses the original JSON encoder. Preserve
+// the existing Unicode data, including the pet's name, as uppercase UTF-16
+// JSON escapes rather than changing the physical stored string.
+fn source_state(state: &Value) -> Result<String, StoreError> {
+    let raw = state.to_string();
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii() {
+            out.push(ch);
+        } else {
+            let mut units = [0u16; 2];
+            for &u in ch.encode_utf16(&mut units).iter() {
+                write!(&mut out, "\\u{u:04X}").map_err(|_| invalid())?;
+            }
+        }
+    }
+    Ok(out)
 }
 fn rule(item: u32) -> Option<OriginalPetArtifactMetadata> {
     let meta = original_pet_artifact_metadata(item)?;
@@ -395,7 +413,7 @@ fn plan(row: &CharacterRecord, r: Request) -> Result<Option<Plan>, StoreError> {
         }
     }
     let mut next = row.clone();
-    next.state_json = state.to_string();
+    next.state_json = source_state(&state)?;
     let pets = crate::pet_inventory::read_pets(&next)?;
     crate::pet_inventory::pet_details_body(&pets)?;
     crate::pet_inventory::pet_bag_body(&pets)?;
@@ -549,8 +567,9 @@ pub(crate) fn execute(
         Err(StoreError::InvalidRecord) => return Ok(reject(r)),
         Err(e) => return Err(e),
     };
-    let next = crate::selection_switch::source_selected_physical(&snapshot, &plan.row)
+    let mut next = crate::selection_switch::source_selected_physical(&snapshot, &plan.row)
         .and_then(|v| crate::selection_switch::commit_projection(&snapshot, physical, &v, c.now))?;
+    next.state_json = source_state(&next.state()?)?;
     match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
         Ok(saved) => Ok(Outcome {
             prepared: Some(saved),
@@ -598,6 +617,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .row;
+        assert!(changed.state_json.contains("\\u5C0F\\u9F99"));
         let st = changed.state().unwrap();
         assert_eq!(pet(&st, 160)["Serial"], 222);
         assert_eq!(pet(&st, 161)["Serial"], 111);
