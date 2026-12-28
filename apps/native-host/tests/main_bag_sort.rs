@@ -50,27 +50,58 @@ fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     stream.read_exact(&mut out[16..])?;
     Ok(out)
 }
+// An idle timeout is only a boundary before any frame bytes have been
+// consumed. Never discard a partially-read setup packet on a busy runner.
 fn drain(stream: &mut TcpStream) {
-    stream
-        .set_read_timeout(Some(Duration::from_millis(1000)))
-        .unwrap();
     loop {
-        match frame(stream) {
-            Ok(_) => {}
-            Err(e)
+        stream
+            .set_read_timeout(Some(Duration::from_millis(1000)))
+            .unwrap();
+        match stream.peek(&mut [0]) {
+            Ok(0) => panic!("setup transport closed"),
+            Ok(_) => {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                frame(stream).expect("complete setup frame");
+            }
+            Err(err)
                 if matches!(
-                    e.kind(),
+                    err.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
                 break;
             }
-            Err(e) => panic!("mailbox login/entry {e}"),
+            Err(_) => panic!("setup transport failed"),
         }
     }
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
+}
+// C4 emits multiple setup publications. An existing source-verified,
+// nonmutating bad-order sort ACK bounds that setup independently of runner
+// scheduling. Once its ACK arrives, every tested business frame is compared
+// strictly without skipping anything.
+fn select_with_barrier(stream: &mut TcpStream, barrier: &Value) {
+    let frames = barrier["Frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 1);
+    let expected = decode(&frames[0]);
+    client(stream, 4, &[0, 0]);
+    client(stream, 20, &decode(&barrier["Body"]));
+    for _ in 0..512 {
+        let got = frame(stream).expect("selection barrier transport");
+        assert!(dof100_wire::checksum(&got[11..]).to_le_bytes() == got[7..11]);
+        if got[0] == 1 && u16::from_le_bytes([got[1], got[2]]) == 20 {
+            assert!(
+                got[..7] == expected[..7] && got[13..] == expected[13..],
+                "source bad-order selection barrier"
+            );
+            return;
+        }
+    }
+    panic!("selection barrier did not complete");
 }
 
 #[test]
@@ -81,6 +112,12 @@ fn actual_csharp_main_sort_through_tcp() {
     )
     .unwrap();
     assert_eq!(fixture["Cases"].as_array().unwrap().len(), 27);
+    let barrier = fixture["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["Name"] == "bad-order")
+        .expect("source nonmutating barrier");
     let name = std::env::var("RUST_MAIN_SORT_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_sort_rust_")
@@ -181,8 +218,7 @@ fn actual_csharp_main_sort_through_tcp() {
         );
         client(&mut stream, 8, &[]);
         drain(&mut stream);
-        client(&mut stream, 4, &[0, 0]);
-        drain(&mut stream);
+        select_with_barrier(&mut stream, barrier);
         for case in cases {
             println!("MAIN_SORT_CASE {}", case["Name"].as_str().unwrap());
             clock
@@ -191,8 +227,7 @@ fn actual_csharp_main_sort_through_tcp() {
             if case["Reselect"].as_bool().unwrap() {
                 client(&mut stream, 7, &[]);
                 drain(&mut stream);
-                client(&mut stream, 4, &[0, 0]);
-                drain(&mut stream);
+                select_with_barrier(&mut stream, barrier);
             }
             if case["StaleFixed"].as_bool().unwrap() {
                 let mut world = store.world_globals().unwrap();
