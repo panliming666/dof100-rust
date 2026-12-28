@@ -761,7 +761,10 @@ mod gate19_admission {
             };
             assert_eq!(
                 admission_feedback(dungeon, &row, &runtime, 0).unwrap(),
-                Some(format!("入场 · 需要 {minimum} 级，当前 {} 级。", minimum - 1))
+                Some(format!(
+                    "入场 · 需要 {minimum} 级，当前 {} 级。",
+                    minimum - 1
+                ))
             );
             assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
             row.level = minimum;

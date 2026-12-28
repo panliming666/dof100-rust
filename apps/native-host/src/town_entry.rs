@@ -161,6 +161,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "level100_highest_mail_sent",
         "mail_receipts",
         "ozma_compound_v1",
+        "expert_job", // N205 and the profession scene are real saved state.
         "equipment_lock",
         "inventory_locks",
         "sort_lock",
@@ -717,7 +718,7 @@ fn guild_packets(
         13,
         crate::account_cargo::account_cargo_body(snapshot, row, now)?,
     ));
-    out.push(packet(205, vec![0, 0]));
+    out.push(packet(205, crate::expert_machine::details(&row.state()?)?));
     for literal in [
         TownLiteral::Dungeon537Part0,
         TownLiteral::Dungeon537Part1,

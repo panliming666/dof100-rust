@@ -856,24 +856,27 @@ fn place_raw_stone(state: &mut Value, raw: &[u8], count: i64) -> Result<(), Clai
 }
 // Only original, already-delivered plain pet food. No raw instance,
 // transfer metadata, online proof reconstruction or new mail creation.
-const PET_FOOD: i64 = 24;
+// Source GiftCatalog.CreatureConsumableIds contains exactly these three.
+fn pet_food_template(item: i64) -> bool {
+    matches!(item, 24..=26)
+}
 fn plain_pet_food(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
     items(mail).len() == 1
-        && number(a, "ItemId") == PET_FOOD
+        && pet_food_template(number(a, "ItemId"))
         && a["RawItem"].is_null()
         && a["Transfer"].is_null()
         && a["GmGear"].is_null()
         && !online_mail(mail)
 }
-fn place_pet_food(state: &mut Value, count: i64) -> Result<(), ClaimIssue> {
+fn place_pet_food(state: &mut Value, item: i64, count: i64) -> Result<(), ClaimIssue> {
     let fail = |reason| ClaimIssue {
-        item: PET_FOOD,
+        item,
         tab: 0,
         reason,
     };
     let capacity = || fail("宠物消耗品栏没有足够空位或超过叠加上限");
-    if !(1..=i64::from(i32::MAX)).contains(&count) {
+    if !pet_food_template(item) || !(1..=i64::from(i32::MAX)).contains(&count) {
         return Err(fail("请核对附件资料或数量"));
     }
     let mut pets = match state.get("pet_inventory").filter(|v| !v.is_null()) {
@@ -905,8 +908,7 @@ fn place_pet_food(state: &mut Value, count: i64) -> Result<(), ClaimIssue> {
         }
     }
     if let Some(existing) = pets.iter_mut().find(|p| {
-        p["Slot"].as_i64().is_some_and(|v| (216..=271).contains(&v))
-            && number(p, "Item") == PET_FOOD
+        p["Slot"].as_i64().is_some_and(|v| (216..=271).contains(&v)) && number(p, "Item") == item
     }) {
         let quantity = number(existing, "Serial")
             .checked_add(count)
@@ -920,7 +922,7 @@ fn place_pet_food(state: &mut Value, count: i64) -> Result<(), ClaimIssue> {
         let slot = (216..=271)
             .find(|s| !slots.contains(s))
             .ok_or_else(capacity)?;
-        pets.push(json!({"Slot":slot,"Item":PET_FOOD,"Serial":count,"Name":"",
+        pets.push(json!({"Slot":slot,"Item":item,"Serial":count,"Name":"",
             "Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}));
     }
     state["pet_inventory"] = json!(pets);
@@ -1068,7 +1070,7 @@ fn mail_candidate(
             continue;
         }
         if plain_pet_food(mail, i) {
-            if let Err(reason) = place_pet_food(&mut state, count) {
+            if let Err(reason) = place_pet_food(&mut state, item, count) {
                 return Ok(Err(reason));
             }
             receipts.insert(key, json!(expiry));

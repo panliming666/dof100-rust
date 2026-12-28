@@ -3663,7 +3663,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // owner. A retired selected socket receives no edit result.
                     continue;
                 }
-                let denial = if matches!(packet.key.opcode, 290 | 291) {
+                let denial = if packet.key.opcode == 251 {
+                    vec![0, 22, 0]
+                } else if matches!(packet.key.opcode, 290 | 291) {
                     vec![0, 21, 0]
                 } else if packet.key.opcode == 485 && packet.body.first() == Some(&1) {
                     vec![0, 1, 0]
@@ -3930,10 +3932,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
-                10 | 11
-                    if packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
-                        && (packet.key.opcode == 10
-                            || packet.body.get(2).is_none_or(|kind| *kind == 0)) =>
+                10 | 11 | 12 | 13 | 105
+                    if !matches!(packet.key.opcode, 10 | 11)
+                        || (packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
+                            && (packet.key.opcode == 10
+                                || packet.body.get(2).is_none_or(|kind| *kind == 0))) =>
                 {
                     let online = services
                         .online
@@ -3945,18 +3948,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(|_| io::Error::other("town-view lock"))?;
                     presence.retain_online(&online);
                     drop(online);
-                    let failed = presence.party_invitation(
-                        &services.store,
-                        crate::town_presence::PartyInvitationCommand {
-                            peer: session.peer,
-                            selected: session.selected.as_ref(),
-                            endpoint: &session.endpoint,
-                            opcode: packet.key.opcode,
-                            body: &packet.body,
-                            now: now as i64,
-                            tick: services.clock.monotonic_millis()?,
-                        },
-                    )?;
+                    let pruned = presence.prune_parties(&services.store, (now / 1000) as i64)?;
+                    let command = crate::town_presence::PartyInvitationCommand {
+                        peer: session.peer,
+                        selected: session.selected.as_ref(),
+                        endpoint: &session.endpoint,
+                        opcode: packet.key.opcode,
+                        body: &packet.body,
+                        now: now as i64,
+                        tick: services.clock.monotonic_millis()?,
+                    };
+                    let failed = if matches!(packet.key.opcode, 10 | 11) {
+                        presence.party_invitation(&services.store, command)?
+                    } else {
+                        presence.party_command(&services.store, command)?
+                    } + pruned;
                     services
                         .peer_delivery_failures
                         .fetch_add(failed, Ordering::AcqRel);
@@ -4806,6 +4812,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let dungeon =
                         u32::from_le_bytes(packet.body[..4].try_into().expect("checked C16"));
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
+                        send(&mut writer, 1, 16, &[0, 20, 0])?;
+                        continue;
+                    }
+                    // Ordinary groups have a real local roster, but multiplayer
+                    // dungeon execution is still unsupported. Leave solitary
+                    // admission and its existing validation unchanged.
+                    if let Some(binding) = session.endpoint.binding().map_err(db)?
+                        && services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town-view lock"))?
+                            .has_multiple_current(&binding)
+                    {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
                     }
@@ -6452,6 +6471,74 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                251 => {
+                    let effect = crate::town_effect::execute(
+                        &services.store,
+                        crate::town_effect::Scope {
+                            selected: session.selected.as_ref(),
+                            expected: session.owner_snapshot.as_ref(),
+                            owner: current_town_owner(&session, services)?,
+                            alive: !session.room_runtime.player_dead,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            tick: services.clock.monotonic_millis()?,
+                            timers: &session.purify_ready_at,
+                        },
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = effect.saved {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        if let Some(row) = session
+                            .roster
+                            .iter_mut()
+                            .find(|r| r.id == saved.character.id)
+                        {
+                            *row = saved.character;
+                            session.roster_authority.insert(
+                                row.id,
+                                crate::selection_session::RequestedRoster::from_physical(
+                                    &saved.snapshot,
+                                    row,
+                                )
+                                .map_err(db)?,
+                            );
+                        }
+                    }
+                    if let Some((key, ready)) = effect.timer {
+                        session.purify_ready_at.insert(key, ready);
+                    }
+                    for packet in effect.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                        if packet.class == 0 && packet.opcode == 219 {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            let mut presence = services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?;
+                            presence.retain_online(&online);
+                            drop(online);
+                            let failures = presence.town_effect(session.peer, &packet.body)?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failures, Ordering::AcqRel);
+                        }
+                    }
+                }
                 1551 => {
                     if let Some(row) = session
                         .selected
@@ -7073,6 +7160,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::expert_recipe::parse(&packet.body) {
+                        let context = crate::expert_recipe::Context {
+                            current: owner,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        if let Some(outcome) = crate::expert_recipe::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?
+                        {
+                            if let Some(saved) = outcome.prepared {
+                                session.selected = Some(saved.character);
+                                session.owner_snapshot = Some(saved.snapshot.clone());
+                                session.adopt_roster_snapshot(&saved.snapshot);
+                            }
+                            for reply in outcome.packets {
+                                send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                            }
+                            continue;
+                        }
+                    }
                     if let Some(replies) = crate::avatar_dye::open_dialog(
                         session.selected.as_ref(),
                         &packet.body,
@@ -7248,6 +7365,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, class, opcode, body).map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                236 | 240 | 603 => {
+                    let context = crate::expert_machine::Context {
+                        current: session.selected.as_ref().is_some_and(|row| {
+                            session.account.as_deref() == Some(row.account_id.as_str())
+                        }),
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::expert_machine::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        packet.key.opcode,
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
                 }
                 490 => {
                     let current = session.selected.as_ref().is_some_and(|row| {
@@ -7975,6 +8122,12 @@ mod game_collect_box_proof;
 #[path = "game_equipment_repair_proof.rs"]
 mod game_equipment_repair_proof;
 #[cfg(test)]
+#[path = "game_expert_machine_proof.rs"]
+mod game_expert_machine_proof;
+#[cfg(test)]
+#[path = "game_expert_recipe_proof.rs"]
+mod game_expert_recipe_proof;
+#[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
 #[cfg(test)]
@@ -8043,3 +8196,7 @@ mod game_name_check_proof;
 #[cfg(test)]
 #[path = "game_pc_weapon_proof.rs"]
 mod game_pc_weapon_proof;
+
+#[cfg(test)]
+#[path = "game_town_effect_proof.rs"]
+mod game_town_effect_proof;

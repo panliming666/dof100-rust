@@ -4947,7 +4947,9 @@ mod host_tcp {
                     && row["Dungeon"] != 9
                     && row["Dungeon"] != 1000
                     && row["Dungeon"] != 101
-                    && row["Dungeon"] != 102)
+                    && row["Dungeon"] != 102
+                    && row["Dungeon"] != 103
+                    && row["Dungeon"] != 104)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
