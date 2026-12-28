@@ -174,6 +174,25 @@ pub fn warm_owner_overview(
     cache: &AdventureSession,
     now: i64,
 ) -> Result<Option<Vec<EntryPacket>>, StoreError> {
+    warm_owner_overview_inner(snapshot, row, cache, now, false)
+}
+
+fn warm_owner_overview_coin_operations(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    cache: &AdventureSession,
+    now: i64,
+) -> Result<Option<Vec<EntryPacket>>, StoreError> {
+    warm_owner_overview_inner(snapshot, row, cache, now, true)
+}
+
+fn warm_owner_overview_inner(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    cache: &AdventureSession,
+    now: i64,
+    allow_coin_milestones: bool,
+) -> Result<Option<Vec<EntryPacket>>, StoreError> {
     let today = crate::journey::service_day(now)?;
     let Some(physical) = snapshot.characters.iter().find(|r| r.id == row.id) else {
         return Ok(None);
@@ -225,7 +244,12 @@ pub fn warm_owner_overview(
     }
     let catalog = ChallengeCatalog::pinned()?;
     let plan = catalog.refresh_roster(snapshot, now, AradCatalog::pinned()?)?;
-    if plan.changed || catalog.has_unclaimed_completed(&plan.account)? {
+    let pending = if allow_coin_milestones {
+        catalog.has_unclaimed_outside_coin_milestones(&plan.account)?
+    } else {
+        catalog.has_unclaimed_completed(&plan.account)?
+    };
+    if plan.changed || pending {
         return Ok(None);
     }
     let challenge = catalog.notification1763(&data, false)?;

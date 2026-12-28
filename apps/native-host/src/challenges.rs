@@ -255,6 +255,37 @@ impl ChallengeCatalog {
             .iter()
             .any(|rule| state.finished.contains_key(&rule.id) && !state.claimed.contains(&rule.id)))
     }
+    /// The five source honor-stone income milestones are display-only:
+    /// their original item and emotion are both zero, and source
+    /// ChallengeLedger.View treats them as already claimed on completion.
+    /// Scope this exception to verified coin operations, not other rewards.
+    pub(crate) fn has_unclaimed_outside_coin_milestones(
+        &self,
+        data: &Value,
+    ) -> Result<bool, StoreError> {
+        let state = ledger(data)?;
+        Ok(self.rules.iter().any(|rule| {
+            let expected = match rule.id {
+                66 => Some((1000, 1000)),
+                67 => Some((2000, 2000)),
+                68 => Some((5000, 5000)),
+                69 => Some((10000, 10000)),
+                70 => Some((20000, 25000)),
+                _ => None,
+            };
+            let known_display_only = expected == Some((rule.goal, rule.main))
+                && rule.category == 3007
+                && rule.kind == "get honor stone"
+                && rule.item == 0
+                && rule.emotion == 0
+                && rule.sub == -1
+                && rule.conditions.is_empty()
+                && rule.requires.is_empty();
+            state.finished.contains_key(&rule.id)
+                && !state.claimed.contains(&rule.id)
+                && !known_display_only
+        }))
+    }
     pub fn has_unclaimed_awards(&self, data: &Value) -> Result<bool, StoreError> {
         let state = ledger(data)?;
         Ok(self.rules.iter().any(|rule| {
@@ -593,5 +624,26 @@ impl ChallengeCatalog {
             account: data,
             changed,
         })
+    }
+}
+
+#[cfg(test)]
+mod coin_display_milestone_tests {
+    use super::*;
+
+    #[test]
+    fn only_source_display_only_income_milestones_are_exempt() {
+        let catalog = ChallengeCatalog::pinned().unwrap();
+        let mut state = json!({"Finished":{"66":1,"67":1,"68":1,"69":1,"70":1}});
+        let data = json!({"ChallengeState":state.to_string()});
+        assert!(catalog.has_unclaimed_completed(&data).unwrap());
+        assert!(!catalog.has_unclaimed_outside_coin_milestones(&data).unwrap());
+        state["Finished"]["1"] = json!(1); // unrelated display-only milestone
+        let data = json!({"ChallengeState":state.to_string()});
+        assert!(catalog.has_unclaimed_outside_coin_milestones(&data).unwrap());
+        state["Finished"].as_object_mut().unwrap().shift_remove("1");
+        state["Finished"]["57"] = json!(1); // source capsule emotion reward
+        let data = json!({"ChallengeState":state.to_string()});
+        assert!(catalog.has_unclaimed_outside_coin_milestones(&data).unwrap());
     }
 }

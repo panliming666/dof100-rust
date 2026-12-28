@@ -95,7 +95,9 @@ pub fn warm_gem_shop(
         runtime,
         guild,
     } = scope;
-    if !ordinary_gem_request(body) || warm_owner_overview(snapshot, row, cache, now)?.is_none() {
+    if !ordinary_gem_request(body)
+        || warm_owner_overview_coin_operations(snapshot, row, cache, now)?.is_none()
+    {
         return Ok(None);
     }
     let quantity = i32::from_le_bytes(body[5..9].try_into().expect("checked shop body"));
@@ -141,7 +143,7 @@ pub fn warm_gem_shop(
         .get("AdventureAccounts")
         .and_then(|v| v.get(&snapshot.account.id))
         .ok_or(StoreError::InvalidRecord)?;
-    if ChallengeCatalog::pinned()?.has_unclaimed_completed(data)? {
+    if ChallengeCatalog::pinned()?.has_unclaimed_outside_coin_milestones(data)? {
         return Ok(None);
     }
     let state = AradAccountState::read_native(data["AradState"].as_str())?;
