@@ -6,7 +6,7 @@ from pathlib import Path
 def project(root):
     src=json.loads((root/"medal-daphne.json").read_text())
     result={"SourceCommit":"68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
-            "Medals":[int(k) for k,v in src["Flags"].items() if not v and 100380017<=int(k)<=100380063],
+            "Medals":sorted(int(k) for k,v in src["Flags"].items() if not v and 100380017<=int(k)<=100380063),
             "Gems":{k:v["Attributes"] for k,v in src["Gems"].items() if not v["Medals"] and 90000<=int(k)<=122766}}
     assert len(result["Medals"])==47 and len(result["Gems"])==52
     return result
