@@ -138,10 +138,13 @@ async Task Step(NativeClient c,string owner,string label,string name,ushort opco
     if(opcode==34){
         if(name=="finish"){
             if(!Ready(before,id)||!Accepted(before,id)||Completed(before,id)||Ready(after,id)||!Completed(after,id)||Accepted(after,id))throw new InvalidDataException("Original ordinary completion state");
-            if(!frames.Select(Opcode).SequenceEqual(new ushort[]{14,37,34,561,342,21})||frames[2][0]!=1||frames[2][16]!=1)throw new InvalidDataException("Original ordinary completion frames");
+            if(!frames.Select(Opcode).SequenceEqual(new ushort[]{14,37,34,561,342,21,1337})||frames[2][0]!=1||frames[2][16]!=1)throw new InvalidDataException("Original ordinary completion frames");
             var a=State(before,id);var b=State(after,id);
-            if(after.Revision!=before.Revision+1||b["gold"]!.GetValue<int>()-a["gold"]!.GetValue<int>()!=1512||b["exp"]!.GetValue<long>()-a["exp"]!.GetValue<long>()!=165032||!JsonNode.DeepEquals(a["inventory"],b["inventory"])||before.Globals!=after.Globals||!before.Accounts.SequenceEqual(after.Accounts)||!before.Documents.SequenceEqual(after.Documents))throw new InvalidDataException("Original existing completion transaction");
+            if(after.Revision!=before.Revision+1||b["gold"]!.GetValue<int>()-a["gold"]!.GetValue<int>()!=1512||b["exp"]!.GetValue<long>()-a["exp"]!.GetValue<long>()!=165032||!JsonNode.DeepEquals(a["inventory"],b["inventory"])||before.Globals!=after.Globals||!before.Accounts.SequenceEqual(after.Accounts)||!before.Documents.SequenceEqual(after.Documents))throw new InvalidDataException($"Original existing completion transaction revision {before.Revision}->{after.Revision}; globals equal={before.Globals==after.Globals}; documents equal={before.Documents.SequenceEqual(after.Documents)}");
             NextQuest(frames,id);
+            // The original common post-command refresh sends the read-only account progress after N21.
+            // Preserve all six completion frames as well as the exact additional N1337 body.
+            if(frames[6][0]!=0||!frames[6].AsSpan(16).SequenceEqual(Packets.AdventureUpdate((ushort)id,store.AdventureFor(owner))))throw new InvalidDataException("Original independent adventure progress N1337");
         }else{
             if(!Equal(before,after)||!frames.Select(Opcode).SequenceEqual(new ushort[]{34})||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,7,0}))throw new InvalidDataException("Original completion rejection/no change "+name);
         }
@@ -175,7 +178,7 @@ try{
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 if(cases.Count!=13||sessions.Count!=2)throw new InvalidDataException("Incomplete original arrival cases "+cases.Count);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Complete=true}));
-Console.WriteLine("CSHARP_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2");
+Console.WriteLine("CSHARP_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2 post1337=1");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable

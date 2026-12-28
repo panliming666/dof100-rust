@@ -97,9 +97,9 @@ jobs:
           export CSHARP_STORY_CHAIN_JSON="$evidence/source.json"
           export RUST_STORY_CHAIN_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-story-chain-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_STORY_CHAIN_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2' "$evidence/source.log"
+          grep -F 'CSHARP_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2 post1337=1' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test story_chain --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2' "$evidence/rust.log"
+          grep -F 'NATIVE_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2 post1337=1' "$evidence/rust.log"
 
 
           python3 - <<'PY'
@@ -171,8 +171,8 @@ jobs:
                       assert y['completed_quests']==x['completed_quests']+[3218]
                       assert y['gold']-x['gold']==1512 and y['exp']-x['exp']==165032
                       assert x['inventory']==y['inventory']
-                      assert [opcode(f) for f in frames]==[14,37,34,561,342,21]
-                      assert 3219 in available(frames[-1]) and 3218 not in available(frames[-1])
+                      assert [opcode(f) for f in frames]==[14,37,34,561,342,21,1337]
+                      assert 3219 in available(frames[-2]) and 3218 not in available(frames[-2])
                   elif op==34:
                       assert a==b and [opcode(f) for f in frames]==[34] and frames[0][1]==bytes([0,7,0])
                   elif e['Name']=='reselect':
@@ -188,7 +188,7 @@ jobs:
           for e in src['Cases']:
               if e['Name']=='walk':
                   r=e['AfterRuntime'];assert (r['Phase'],r['Town'],r['Area'],r['X'],r['Y'])==('Town',39,0,1000,250)
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':13,'sessions':2,'normal_completion':1,'repeats':2,'scope':'ordinary existing 3218 C31, direct arrival C33, existing C34, N21 3219 and normal relogin; no new reward logic or other quest scope','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':13,'sessions':2,'normal_completion':1,'repeats':2,'post1337':1,'scope':'ordinary existing 3218 C31, direct arrival C33, existing C34, N21 3219 and normal relogin; no new reward logic or other quest scope','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_STORY_CHAIN_INDEPENDENT_PASS',proof)
           PY
