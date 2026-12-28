@@ -261,8 +261,21 @@ fn join(
     account: &AccountRecord,
     now: u64,
 ) -> (TcpStream, u16, Vec<Vec<u8>>) {
+    join_slot(addr, store, pending, account, now, 0, "aabbccddee62")
+}
+
+// Reuse the existing ordinary login and terminal fixture; role slot and
+// runtime synthetic device identity are the only test-specific inputs.
+fn join_slot(
+    addr: SocketAddr,
+    store: Arc<NativeMysqlStore>,
+    pending: Arc<PendingLogins>,
+    account: &AccountRecord,
+    now: u64,
+    slot: u16,
+    mac: &str,
+) -> (TcpStream, u16, Vec<Vec<u8>>) {
     let auth = AuthService::new(store, pending);
-    let mac = "aabbccddee62";
     assert_eq!(
         auth.login(
             &serde_json::to_vec(
@@ -311,7 +324,7 @@ fn join(
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    request(&mut stream, &mut seq, 4, &[0, 0]);
+    request(&mut stream, &mut seq, 4, &slot.to_le_bytes());
     let mut selection = Vec::new();
     loop {
         selection.push(frame(&mut stream).expect("actual ordinary C4 terminal"));
@@ -513,3 +526,6 @@ mod compass_display_tcp;
 
 #[path = "second_notice_tcp.rs"]
 mod second_notice_tcp;
+
+#[path = "watcher_balance_tcp.rs"]
+mod watcher_balance_tcp;

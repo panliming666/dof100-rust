@@ -409,13 +409,7 @@ fn plan_view(
     }
     packets.extend(location_packets(&character, &runtime));
     let state = character.state()?;
-    let gauge = state
-        .get("watcher_gauge")
-        .filter(|value| !value.is_null())
-        .map_or(Some(0), Value::as_i64)
-        .and_then(|value| i32::try_from(value).ok())
-        .filter(|value| (0..=300000).contains(value));
-    if let Some(gauge) = gauge {
+    if let Some(gauge) = crate::watcher_balance::read(&state) {
         packets.push(packet(0, 2086, gauge.to_le_bytes().to_vec(), false));
     }
     packets.push(packet(

@@ -176,6 +176,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "jade_inventory",   // existing known raw153 rows, read-only projection
         "miang_compasses",  // existing source-known compass rows, display only
         "inform_notice_2nd", // existing role-owned informational notice markers
+        "watcher_gauge",    // bounded original persisted balance, display only
         "unsealed",
         "durability",
         "equipment_craft",
@@ -220,6 +221,9 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     let _ = crate::pet_moves::existing_jades(&state)?;
     let _ = crate::compass_display::body(&state)?;
     let _ = crate::second_notice::body(&state)?;
+    if crate::watcher_balance::read(&state).is_none() {
+        return Err(invalid());
+    }
     crate::role_friends::ids(row)?;
     if !crate::skins::known_role_choices(&state) || !(1..=100).contains(&row.level) || row.job > 15
     {
@@ -625,7 +629,9 @@ fn guild_packets(
         715,
         crate::tutorial_flags::initial_flags715(&snapshot.globals, &snapshot.account.id)?,
     ));
-    out.push(packet(2086, vec![0; 4]));
+    if let Some(gauge) = crate::watcher_balance::read(&row.state()?) {
+        out.push(packet(2086, gauge.to_le_bytes().to_vec()));
+    }
     let mut service = vec![0; 77];
     service[0] = 1;
     service[1] = 1;

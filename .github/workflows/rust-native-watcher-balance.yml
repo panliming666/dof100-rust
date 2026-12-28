@@ -1,0 +1,100 @@
+name: Native ordinary existing watcher balance focused regression
+on:
+  push:
+    branches: ['feat/prd-watcher-balance-readonly']
+    paths:
+      - apps/native-host/src/watcher_balance.rs
+      - apps/native-host/src/lib.rs
+      - apps/native-host/src/town_entry.rs
+      - apps/native-host/src/town_exit.rs
+      - apps/native-host/src/selection_packets.rs
+      - apps/native-host/tests/support/watcher_balance_tcp.rs
+      - apps/native-host/tests/support/daily_rental_refresh.rs
+      - tools/csharp-watcher-balance-oracle/**
+      - .github/workflows/rust-native-watcher-balance.yml
+permissions:
+  contents: read
+concurrency:
+  group: native-watcher-balance-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  actual-source-and-local-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Initialize random synthetic login fixture
+        run: bash tools/ci/init-synthetic-fixture.sh
+      - name: Fixed original getter then exact ordinary local host proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          private_dir="$(mktemp -d)"
+          private_log="$private_dir/verify.log"
+          cid=""
+          stage=verify-pin
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+            rm -rf "$private_dir"
+            unset MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MYSQL_USER MYSQL_DATABASE CN100_WATCHER_DB_USER CN100_WATCHER_DB_PASSWORD CN100_WATCHER_DB_PORT CN100_WATCHER_RUST_DATABASE CN100_WATCHER_SOURCE_FIXTURE CN100_WATCHER_FIXTURE_ID CN100_SYNTHETIC_LOGIN_SECRET
+            if (( status != 0 )); then printf 'WATCHER_BALANCE_FOCUSED_FAILURE phase=%s exit=%s\n' "$stage" "$status"; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+          stage=rust-toolchain
+          rustup toolchain install 1.88.0 --profile minimal > "$private_log" 2>&1
+          stage=fixed-source-getter
+          export CN100_WATCHER_SOURCE_FIXTURE="$private_dir/source-fixture.json"
+          dotnet run --project tools/csharp-watcher-balance-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- --fixture "$CN100_WATCHER_SOURCE_FIXTURE" > "$private_log" 2>&1
+          grep -Fxq 'CSHARP_WATCHER_BALANCE_PURE_PASS cases=14 valid=6 invalid=8 read_only=true' "$private_log"
+          printf '%s\n' 'CSHARP_WATCHER_BALANCE_PURE_PASS cases=14 valid=6 invalid=8 read_only=true'
+          stage=isolated-db
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          export CN100_WATCHER_RUST_DATABASE="watcher_balance_rs_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          export CN100_WATCHER_FIXTURE_ID="$(openssl rand -hex 6)"
+          export CN100_WATCHER_DB_USER="watcher_$(openssl rand -hex 8)"
+          export CN100_WATCHER_DB_PASSWORD="$(openssl rand -hex 32)"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 32)"
+          [[ "$CN100_WATCHER_RUST_DATABASE" =~ ^watcher_balance_rs_[0-9]+$ && "$CN100_WATCHER_FIXTURE_ID" =~ ^[a-f0-9]{12}$ && "$CN100_WATCHER_DB_USER" =~ ^watcher_[a-f0-9]{16}$ ]]
+          printf '::add-mask::%s\n' "$CN100_WATCHER_FIXTURE_ID" "$CN100_WATCHER_DB_USER" "$CN100_WATCHER_DB_PASSWORD" "$MYSQL_ROOT_PASSWORD" "watcher_$CN100_WATCHER_FIXTURE_ID"
+          export MYSQL_DATABASE="$CN100_WATCHER_RUST_DATABASE"
+          export MYSQL_USER="$CN100_WATCHER_DB_USER" MYSQL_PASSWORD="$CN100_WATCHER_DB_PASSWORD"
+          cid="$(docker run -d -p 127.0.0.1::3306 -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD "$image" --log-bin-trust-function-creators=1 2> "$private_log")"
+          ready=false
+          for _ in $(seq 1 120); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld && MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT 1"' >/dev/null 2>&1; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true
+          export CN100_WATCHER_DB_PORT="$(docker port "$cid" 3306/tcp 2> "$private_log" | awk -F: '{print $NF}')"
+          [[ "$CN100_WATCHER_DB_PORT" =~ ^[0-9]+$ ]]
+          stage=rust-ordinary-selection
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test daily_session daily_rental_refresh::watcher_balance_tcp::native_watcher_balance_readonly -- --ignored --exact --nocapture > "$private_log" 2>&1
+          grep -Fxq 'NATIVE_WATCHER_BALANCE_READONLY_PASS views=11 direct_store_views=2 malformed=8 sibling_selected=true order=exact physical_balance_writes=zero relogin=true' "$private_log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed' "$private_log"
+          printf '%s\n' 'NATIVE_WATCHER_BALANCE_READONLY_PASS views=11 direct_store_views=2 malformed=8 sibling_selected=true order=exact physical_balance_writes=zero relogin=true' 'WATCHER_BALANCE_FOCUSED_PASS source=14 native=1'
+      - name: Clear ephemeral login fixture environment
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '%s\n' 'CN100_SYNTHETIC_LOGIN_SECRET=' >> "$GITHUB_ENV"
