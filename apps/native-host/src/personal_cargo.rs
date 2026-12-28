@@ -225,7 +225,10 @@ const PROTOTYPE_VOUCHER: i64 = 10302653;
 fn move_range(item: i64) -> Option<i32> {
     if item == PROTOTYPE_VOUCHER {
         Some(65)
-    } else if ordinary_gear(item) || crate::main_bag_moves::bare_title(item) {
+    } else if ordinary_gear(item)
+        || crate::main_bag_moves::bare_title(item)
+        || crate::main_bag_moves::durable_charm(item)
+    {
         Some(9)
     } else {
         plain_range(item)
@@ -241,11 +244,17 @@ fn ordinary_recovery(item: i64) -> bool {
     )
 }
 
+// Independent original held-tool custody only; C44 use/eligibility is not part
+// of this normal positional transfer.
+fn ordinary_custody_stack(item: i64) -> bool {
+    ordinary_recovery(item) || matches!(item, 110 | 68)
+}
+
 /// Pinned ordinary non-instance stacks from the source ordinary3 catalog.
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 => Some(65),
-        _ if ordinary_recovery(item) => Some(65),
+        _ if ordinary_custody_stack(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
@@ -634,7 +643,8 @@ pub fn plan_plain_move(
     };
     let gear = start == 9;
     let title = crate::main_bag_moves::bare_title(item);
-    if title && crate::period_inventory::classify(item) != 0 {
+    let charm = crate::main_bag_moves::durable_charm(item);
+    if (title || charm) && crate::period_inventory::classify(item) != 0 {
         return Ok(None);
     }
     let prototype = item == PROTOTYPE_VOUCHER;
@@ -692,7 +702,7 @@ pub fn plan_plain_move(
     } else {
         131072 + source_slot
     };
-    let recovery = ordinary_recovery(item);
+    let recovery = ordinary_custody_stack(item);
     let newly_cataloged = recovery
         || (crate::plain_material_catalog::lookup(item).is_some()
             && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156));
@@ -805,6 +815,14 @@ pub fn plan_plain_move(
     if title && !crate::main_bag_moves::bare_title_positions_clean(&state, &[from_key, to_key]) {
         return Ok(None);
     }
+    if charm
+        && !crate::main_bag_moves::durable_charm_positions_clean(
+            &state,
+            &[(from_key, item), (to_key, 0)],
+        )
+    {
+        return Ok(None);
+    }
     if gear {
         // A visible empty slot can still hold an expired legacy raw row;
         // preserve its historical data instead of overwriting it.
@@ -880,6 +898,31 @@ pub fn plan_plain_move(
             (target_slot, source_slot)
         };
         if !crate::main_bag_moves::bare_title_unchanged(&state, &next, &[bag_slot], &[cargo_slot]) {
+            return Ok(None);
+        }
+    }
+    if charm {
+        let (bag_slot, cargo_slot) = if deposit {
+            (source_slot, target_slot)
+        } else {
+            (target_slot, source_slot)
+        };
+        if !crate::main_bag_moves::durable_charm_unchanged(
+            &state,
+            &next,
+            &[bag_slot],
+            &[cargo_slot],
+            &[(from_key, to_key)],
+        ) {
+            return Ok(None);
+        }
+        let mut actual_bag = crate::tutorial_flags::inventory(&next, now);
+        let mut actual_cargo = rows(&next, now)?;
+        bag.sort_unstable();
+        cargo.sort_unstable();
+        actual_bag.sort_unstable();
+        actual_cargo.sort_unstable();
+        if actual_bag != bag || actual_cargo != cargo {
             return Ok(None);
         }
     }
@@ -1126,13 +1169,185 @@ mod source_auto_withdraw_tests {
     }
 
     #[test]
+    fn held_standalone_cargo_tools_personal_custody_preserves_original_stacks() {
+        for item in [110, 68] {
+            assert!(ordinary_custody_stack(i64::from(item)));
+            assert!(!ordinary_recovery(i64::from(item)));
+            existing_ordinary_personal_move_case(item);
+        }
+    }
+
+    #[test]
+    fn held_durable_charms_personal_custody_preserves_original_durability_fields() {
+        let now = 1_800_000_000;
+        for item in crate::main_bag_moves::DURABLE_CHARM_IDS {
+            assert_eq!(move_range(item), Some(9));
+            assert!(!ordinary_gear(item));
+            let mut snapshot = fixture(9, 11, item, item);
+            let mut original_state = snapshot.characters[0].state().unwrap();
+            original_state["personal_cargo_items"] = json!([[7, item, 1]]);
+            original_state["durability"] = json!({"9":0,"10":37,"131079":65});
+            snapshot.characters[0].state_json = original_state.to_string();
+            let original = snapshot.clone();
+            for (bag_slot, cargo_slot, expected) in [(9u16, 0u16, 0u16), (10, 1, 37), (11, 2, 100)]
+            {
+                let deposit = PersonalRequest {
+                    source: 0,
+                    source_slot: bag_slot,
+                    destination: 2,
+                    target: cargo_slot,
+                    count: 1,
+                    item: item as u32,
+                };
+                let moved = plan_plain_move(&snapshot, &snapshot.characters[0], deposit, now)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(moved.target, i32::from(cargo_slot));
+                let state = moved.character.state().unwrap();
+                assert!(
+                    !state["durability"]
+                        .as_object()
+                        .unwrap()
+                        .contains_key(&bag_slot.to_string())
+                );
+                let cargo_key = (131072 + i32::from(cargo_slot)).to_string();
+                if expected == 100 {
+                    assert!(
+                        !state["durability"]
+                            .as_object()
+                            .unwrap()
+                            .contains_key(&cargo_key)
+                    );
+                } else {
+                    assert_eq!(state["durability"][&cargo_key], json!(expected));
+                }
+                let core =
+                    core_row_with_display(&state, i32::from(cargo_slot), item, 1, true).unwrap();
+                assert_eq!(
+                    u16::from_le_bytes(core[11..13].try_into().unwrap()),
+                    expected
+                );
+                assert_eq!(state["durability"]["131079"], 65);
+                snapshot.characters[0] = moved.character;
+            }
+            for (bag_slot, cargo_slot, expected) in [(9u16, 0u16, 0u16), (10, 1, 37), (11, 2, 100)]
+            {
+                let withdraw = PersonalRequest {
+                    source: 2,
+                    source_slot: cargo_slot,
+                    destination: 0,
+                    target: bag_slot,
+                    count: 1,
+                    item: item as u32,
+                };
+                let moved = plan_plain_move(&snapshot, &snapshot.characters[0], withdraw, now)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(moved.target, i32::from(bag_slot));
+                let state = moved.character.state().unwrap();
+                assert!(
+                    !state["durability"]
+                        .as_object()
+                        .unwrap()
+                        .contains_key(&(131072 + i32::from(cargo_slot)).to_string())
+                );
+                if expected == 100 {
+                    assert!(
+                        !state["durability"]
+                            .as_object()
+                            .unwrap()
+                            .contains_key(&bag_slot.to_string())
+                    );
+                } else {
+                    assert_eq!(state["durability"][bag_slot.to_string()], json!(expected));
+                }
+                assert_eq!(state["durability"]["131079"], 65);
+                snapshot.characters[0] = moved.character;
+            }
+            assert_eq!(snapshot.characters[0].state().unwrap(), original_state);
+            assert_eq!(snapshot.globals, original.globals);
+            assert_eq!(snapshot.revision, original.revision);
+        }
+    }
+
+    #[test]
+    fn durable_charm_personal_custody_rejects_unsupported_physical_state() {
+        let now = 1_800_000_000;
+        let item = crate::main_bag_moves::DURABLE_CHARM_IDS[0];
+        let snapshot = fixture(9, 9, item, item);
+        let deposit = PersonalRequest {
+            source: 0,
+            source_slot: 9,
+            destination: 2,
+            target: 1,
+            count: 1,
+            item: item as u32,
+        };
+        let original = snapshot.clone();
+        assert!(
+            plan_plain_move(
+                &snapshot,
+                &snapshot.characters[0],
+                PersonalRequest {
+                    target: 0,
+                    ..deposit
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            plan_plain_move(
+                &snapshot,
+                &snapshot.characters[0],
+                PersonalRequest {
+                    count: 2,
+                    ..deposit
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        for (key, value) in [
+            ("inventory_locks", json!({"9":true})),
+            ("inventory_locks", json!({"131073":true})),
+            ("durability", json!({"9":101})),
+            ("durability", json!({"9":-1})),
+            ("durability", json!({"9":37,"131073":0})),
+            ("durability", json!({" +9\0":37})),
+            ("equipment_craft", json!({"9":{"Item":item}})),
+            ("adventure_item_expiry", json!({"9":[item,now+60]})),
+            ("skill_switch_cn", json!({})),
+        ] {
+            let mut blocked = snapshot.clone();
+            let mut state = blocked.characters[0].state().unwrap();
+            state[key] = value;
+            blocked.characters[0].state_json = state.to_string();
+            let before = blocked.clone();
+            assert!(
+                plan_plain_move(&blocked, &blocked.characters[0], deposit, now)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(blocked.characters, before.characters);
+            assert_eq!(blocked.globals, before.globals);
+            assert_eq!(blocked.revision, before.revision);
+        }
+        assert_eq!(snapshot.characters, original.characters);
+    }
+
+    #[test]
     fn held_bare_title_personal_custody_preserves_exact_individuals() {
         let now = 1_800_000_000;
         let title = 400330062u32;
         assert_eq!(move_range(i64::from(title)), Some(9));
         assert!(!ordinary_gear(i64::from(title)));
-        assert_eq!(move_range(400360007), None);
-        assert_eq!(move_range(400360027), None);
+        // Durable native charms are not bare titles, even though their
+        // separate checked custody route uses the same physical slot range.
+        assert!(!crate::main_bag_moves::bare_title(400360007));
+        assert!(!crate::main_bag_moves::bare_title(400360027));
         let initial = fixture(9, 9, i64::from(title), i64::from(title));
         let source = initial.clone();
         let deposit = PersonalRequest {

@@ -22,10 +22,15 @@ fn ordinary_recovery(item: i64) -> bool {
 fn ordinary_recovery_move(item: i64) -> bool {
     ordinary_recovery(item) || matches!(item, 8 | 2660671 | 1110 | 1111 | 1116 | 1117)
 }
+// Existing ordinary standalone cargo tools are positional stacks only;
+// their use/eligibility remains in the independent C44 handler.
+fn ordinary_custody_stack(item: i64) -> bool {
+    ordinary_recovery_move(item) || matches!(item, 110 | 68)
+}
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
-        _ if ordinary_recovery_move(item) => Some(65),
+        _ if ordinary_custody_stack(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
@@ -41,8 +46,18 @@ pub(crate) fn ordinary_gear(item: i64) -> bool {
 pub(crate) fn bare_title(item: i64) -> bool {
     item == 400330062
 }
+// The original native charm definitions are individually held durable
+// bag objects, not ordinary worn equipment. Keep the existing wear/shared
+// classifier unchanged; the exact fixed-source set is custody-only.
+pub(crate) const DURABLE_CHARM_IDS: [i64; 13] = [
+    400360007, 400360011, 400360012, 400360018, 400360019, 400360020, 400360021, 400360022,
+    400360023, 400360024, 400360025, 400360026, 400360027,
+];
+pub(crate) fn durable_charm(item: i64) -> bool {
+    DURABLE_CHARM_IDS.contains(&item)
+}
 fn bag_instance(item: i64) -> bool {
-    ordinary_gear(item) || bare_title(item)
+    ordinary_gear(item) || bare_title(item) || durable_charm(item)
 }
 fn merge_material(item: i64) -> bool {
     // Source account-cargo policy has [free] for these six material templates.
@@ -414,6 +429,87 @@ pub(crate) fn bare_title_unchanged(
     }
     before == after
 }
+// The fixed source gives these individual instances a maximum durability
+// of 100. Only an original canonical value in 0..=100 (including zero) or
+// an absent value is admitted. An absent value remains implicit maximum.
+// Never interpret an alias or an unrelated malformed map as a new value.
+pub(crate) fn durable_charm_positions_clean(state: &Value, positions: &[(i32, i64)]) -> bool {
+    let keys = positions.iter().map(|p| p.0).collect::<Vec<_>>();
+    let mut neutral = state.clone();
+    let Some(root) = neutral.as_object_mut() else {
+        return false;
+    };
+    root.shift_remove("durability");
+    if !bare_title_positions_clean(&neutral, &keys)
+        || positions.iter().any(|&(_, item)| {
+            item != 0
+                && (!durable_charm(item)
+                    || crate::repair_catalog::max_durability(item as u32).ok() != Some(100))
+        })
+    {
+        return false;
+    }
+    let Some(value) = state.get("durability").filter(|v| !v.is_null()) else {
+        return true;
+    };
+    let Some(values) = value.as_object() else {
+        return false;
+    };
+    if values.iter().any(|(key, value)| {
+        key.parse::<i32>()
+            .ok()
+            .is_none_or(|slot| slot < 0 || slot.to_string() != *key)
+            || value
+                .as_i64()
+                .is_none_or(|current| !(0..=i64::from(i32::MAX)).contains(&current))
+    }) {
+        return false;
+    }
+    positions
+        .iter()
+        .all(|&(key, item)| match values.get(&key.to_string()) {
+            None => true,
+            Some(value) => item > 0 && value.as_i64().is_some_and(|v| (0..=100).contains(&v)),
+        })
+}
+
+// Verify the source's original position mapping without creating or repairing
+// a value. All other durability records retain their original values, and
+// all other raw rows/noninventory fields must be unchanged.
+pub(crate) fn durable_charm_unchanged(
+    state: &Value,
+    next: &Value,
+    bag_slots: &[i32],
+    cargo_slots: &[i32],
+    mapping: &[(i32, i32)],
+) -> bool {
+    let mut expected = state.clone();
+    if let Some(value) = expected.get_mut("durability").filter(|v| !v.is_null()) {
+        let Some(map) = value.as_object_mut() else {
+            return false;
+        };
+        let moved = mapping
+            .iter()
+            .map(|&(from, to)| (to, map.shift_remove(&from.to_string())))
+            .collect::<Vec<_>>();
+        for (to, value) in moved {
+            if let Some(value) = value {
+                map.insert(to.to_string(), value);
+            }
+        }
+    }
+    if expected.get("durability") != next.get("durability") {
+        return false;
+    }
+    let mut before = state.clone();
+    let mut after = next.clone();
+    let (Some(a), Some(b)) = (before.as_object_mut(), after.as_object_mut()) else {
+        return false;
+    };
+    a.shift_remove("durability");
+    b.shift_remove("durability");
+    bare_title_unchanged(&before, &after, bag_slots, cargo_slots)
+}
 fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64) -> bool {
     if !gear_positions_known(state, &[a.0, b.0]) {
         return false;
@@ -585,6 +681,11 @@ fn plan_gear(
     {
         return Ok(Plan::Reject(false));
     }
+    if [a, b].iter().any(|stack| durable_charm(stack.1))
+        && !durable_charm_unchanged(state, &next, &[a.0, b.0], &[], &[(a.0, b.0), (b.0, a.0)])
+    {
+        return Ok(Plan::Reject(false));
+    }
     let character = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
     Ok(Plan::Changed {
         character,
@@ -634,11 +735,11 @@ fn plan(
     // metadata. Do not infer how an old custom instance or opaque slot map
     // should be transferred. Existing fully verified explicit families retain
     // their previous independent behavior.
-    let recovery = ordinary_recovery_move(a.1) || ordinary_recovery_move(b.1);
+    let recovery = ordinary_custody_stack(a.1) || ordinary_custody_stack(b.1);
     if recovery
         && [a, b].iter().any(|stack| {
             stack.1 > 0
-                && (!ordinary_recovery_move(stack.1)
+                && (!ordinary_custody_stack(stack.1)
                     || crate::period_inventory::classify(stack.1) != 0
                     || stack.2 <= 0
                     || stack.2 > stack_cap(stack.1)
@@ -648,7 +749,7 @@ fn plan(
         return Ok(Plan::Reject(false));
     }
     let newly_cataloged = |item| {
-        ordinary_recovery_move(item)
+        ordinary_custody_stack(item)
             || (crate::plain_material_catalog::lookup(item).is_some()
                 && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156))
     };
@@ -694,6 +795,19 @@ fn plan(
                         || crate::period_inventory::classify(stack.1) != 0)
             })
             || !bare_title_positions_clean(&state, &[first, second]))
+    {
+        return Ok(Plan::Unsupported);
+    }
+    let charm = durable_charm(a.1) || durable_charm(b.1);
+    if charm
+        && (phase != "Town"
+            || [a, b].iter().any(|stack| {
+                stack.1 > 0
+                    && (!durable_charm(stack.1)
+                        || !allowed_bag(&state, stack.1, stack.0)
+                        || crate::period_inventory::classify(stack.1) != 0)
+            })
+            || !durable_charm_positions_clean(&state, &[(first, a.1), (second, b.1)]))
     {
         return Ok(Plan::Unsupported);
     }
@@ -961,7 +1075,7 @@ mod remy_move_tests {
 
     fn ordinary_move_case(item: u32) {
         let now = 1_800_000_000;
-        assert!(ordinary_recovery_move(i64::from(item)));
+        assert!(ordinary_custody_stack(i64::from(item)));
         assert!(!ordinary_recovery_move(490008899));
         assert!(!merge_material(i64::from(item)));
         // The original count-zero drag exchanges these two actual stacks.
@@ -1119,11 +1233,175 @@ mod remy_move_tests {
     }
 
     #[test]
+    fn held_standalone_cargo_tools_only_move_original_ordinary_stacks() {
+        for item in [110, 68] {
+            ordinary_move_case(item);
+            assert!(!ordinary_recovery_move(i64::from(item)));
+            assert!(!ordinary_recovery_consumption_safe(
+                &json!({}),
+                (65, i64::from(item), 1)
+            ));
+        }
+    }
+
+    #[test]
+    fn held_durable_charms_preserve_original_zero_partial_and_implicit_maximum() {
+        let now = 1_800_000_000;
+        assert!(!durable_charm(400360008) && !durable_charm(400360028));
+        for item in DURABLE_CHARM_IDS {
+            assert!(!ordinary_gear(item) && !bare_title(item));
+            assert_eq!(
+                crate::repair_catalog::max_durability(item as u32).unwrap(),
+                100
+            );
+            let mut snapshot = fixture(json!([
+                [9, item, 1],
+                [10, item, 1],
+                [11, item, 1],
+                [65, 1107, 2]
+            ]));
+            let mut state = snapshot.characters[0].state().unwrap();
+            state["personal_cargo_items"] = json!([[7, item, 1]]);
+            state["durability"] = json!({"9":0,"10":37,"131079":65});
+            snapshot.characters[0].state_json = state.to_string();
+            let original = snapshot.clone();
+            let Plan::Changed {
+                character,
+                move_value,
+                merged,
+            } = plan(
+                &snapshot,
+                &snapshot.characters[0],
+                request(9, item as u32, 10, item as u32, 1),
+                "Town",
+                now,
+            )
+            .unwrap()
+            else {
+                panic!("original same-template durable instances exchange")
+            };
+            assert_eq!((move_value, merged), (0, false));
+            assert_eq!(character.state().unwrap()["inventory"], state["inventory"]);
+            assert_eq!(
+                character.state().unwrap()["durability"],
+                json!({"9":37,"10":0,"131079":65})
+            );
+            snapshot.characters[0] = character;
+            let Plan::Changed {
+                character,
+                move_value,
+                merged,
+            } = plan(
+                &snapshot,
+                &snapshot.characters[0],
+                request(9, item as u32, 3, 0, 1),
+                "Town",
+                now,
+            )
+            .unwrap()
+            else {
+                panic!(
+                    "original partial durability follows the same individual into the empty slot"
+                )
+            };
+            assert_eq!((move_value, merged), (1, false));
+            let moved = character.state().unwrap();
+            assert_eq!(
+                moved["inventory"],
+                json!([[3, item, 1], [10, item, 1], [11, item, 1], [65, 1107, 2]])
+            );
+            assert_eq!(moved["durability"], json!({"3":37,"10":0,"131079":65}));
+            snapshot.characters[0] = character;
+            let Plan::Changed {
+                character,
+                move_value,
+                merged,
+            } = plan(
+                &snapshot,
+                &snapshot.characters[0],
+                request(11, item as u32, 12, 0, 0),
+                "Town",
+                now,
+            )
+            .unwrap()
+            else {
+                panic!("implicit original maximum remains absent when moved")
+            };
+            assert_eq!((move_value, merged), (0, false));
+            let final_state = character.state().unwrap();
+            assert_eq!(final_state["durability"], moved["durability"]);
+            assert_eq!(
+                final_state["inventory"],
+                json!([[3, item, 1], [10, item, 1], [12, item, 1], [65, 1107, 2]])
+            );
+            assert_eq!(
+                final_state["personal_cargo_items"],
+                state["personal_cargo_items"]
+            );
+            assert_eq!(final_state["gold"], state["gold"]);
+            assert_eq!(snapshot.globals, original.globals);
+            assert_eq!(snapshot.revision, original.revision);
+        }
+    }
+
+    #[test]
+    fn durable_charm_custody_rejects_unknown_or_out_of_scope_state() {
+        let now = 1_800_000_000;
+        let item = DURABLE_CHARM_IDS[0] as u32;
+        let snapshot = fixture(json!([[9, item, 1], [10, 400330062, 1]]));
+        let row = &snapshot.characters[0];
+        for (req, phase) in [
+            (request(9, item, 10, 400330062, 0), "Town"),
+            (request(9, item, 11, 0, 2), "Town"),
+            (request(9, item, 41, 0, 1), "Town"),
+            (request(9, item, 11, 0, 1), "Dungeon"),
+        ] {
+            assert!(!matches!(
+                plan(&snapshot, row, req, phase, now).unwrap(),
+                Plan::Changed { .. }
+            ));
+        }
+        for (key, value) in [
+            ("inventory_locks", json!({"9":true})),
+            ("inventory_locks", json!({"11":true})),
+            ("durability", json!({"9":101})),
+            ("durability", json!({"9":-1})),
+            ("durability", json!({"9":37,"11":0})),
+            ("durability", json!({" +9\0":37})),
+            ("equipment_craft", json!({"9":{"Item":item}})),
+            ("adventure_item_expiry", json!({"9":[item,now+60]})),
+            ("skill_switch_cn", json!({})),
+        ] {
+            let mut blocked = snapshot.clone();
+            let mut state = blocked.characters[0].state().unwrap();
+            state[key] = value;
+            blocked.characters[0].state_json = state.to_string();
+            let before = blocked.clone();
+            assert!(!matches!(
+                plan(
+                    &blocked,
+                    &blocked.characters[0],
+                    request(9, item, 11, 0, 1),
+                    "Town",
+                    now
+                )
+                .unwrap(),
+                Plan::Changed { .. }
+            ));
+            assert_eq!(blocked.characters, before.characters);
+            assert_eq!(blocked.globals, before.globals);
+            assert_eq!(blocked.revision, before.revision);
+        }
+    }
+
+    #[test]
     fn held_bare_title_only_repositions_individual_existing_rows() {
         let now = 1_800_000_000;
         let title = 400330062u32;
         assert!(bare_title(i64::from(title)) && !ordinary_gear(i64::from(title)));
-        assert!(!supported(400360007) && !supported(400360027));
+        // Durable native charms are a distinct source-proven route, never
+        // handled as the metadata-free title.
+        assert!(!bare_title(400360007) && !bare_title(400360027));
         let mut snapshot = fixture(json!([[9, title, 1], [10, title, 1], [65, 1107, 1]]));
         let original = snapshot.clone();
         let Plan::Changed {
