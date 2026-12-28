@@ -920,22 +920,38 @@ impl TownPresence {
         }
         Ok(failures)
     }
+    /// Disconnect/deselection is tied to the actual endpoint, not the
+    /// transient numeric peer key. A delayed old source must never remove
+    /// a still-current replacement's display cache.
+    fn remove_source_view(&mut self, source: u32, endpoint: &Arc<PeerEndpoint>) -> bool {
+        if self
+            .members
+            .get(&source)
+            .is_some_and(|member| !Arc::ptr_eq(&member.endpoint, endpoint))
+        {
+            return false;
+        }
+        self.members.remove(&source);
+        self.views.remove(&source);
+        true
+    }
     pub(crate) fn sync(
         &mut self,
         store: &NativeMysqlStore,
-        source: u32,
+        source: (u32, &Arc<PeerEndpoint>),
         member: Option<Member>,
         opcode: u16,
         body: &[u8],
         time: (i64, i64),
     ) -> io::Result<u32> {
         let (now, tick) = time;
-        if let Some(member) = member {
+        let (source, endpoint) = source;
+        let source_current = if let Some(member) = member {
             self.members.insert(source, member);
+            true
         } else {
-            self.members.remove(&source);
-            self.views.remove(&source);
-        }
+            self.remove_source_view(source, endpoint)
+        };
         self.members.retain(|_, member| member.current());
         self.views.retain(|id, _| self.members.contains_key(id));
         let mut failures = self.prune_parties(store, now)?;
@@ -954,7 +970,9 @@ impl TownPresence {
                 .get(&target_id)
                 .filter(|v| v.owner == target.binding);
             let known = last.map(|v| v.peers.clone()).unwrap_or_default();
-            let reload = (target_id == source && matches!(opcode, 36 | 42 | 120 | 132 | 143))
+            let reload = (source_current
+                && target_id == source
+                && matches!(opcode, 36 | 42 | 120 | 132 | 143))
                 || last.is_some_and(|v| v.town != target.town || v.area != target.area);
             // Don't advertise an actor whose native codec is not yet supported.
             // This is not a second storage authority; retry on future scene sync.
@@ -1006,7 +1024,8 @@ impl TownPresence {
                 },
             );
         }
-        if (opcode == 35 && body.len() == 7 || opcode == 623 && body.len() == 13)
+        if source_current
+            && (opcode == 35 && body.len() == 7 || opcode == 623 && body.len() == 13)
             && let Some(member) = self.members.get(&source)
             && member.current()
             && (member.door_sent == 0
@@ -1135,5 +1154,36 @@ mod owner_cleanup_tests {
         assert_eq!(presence.views.len(), 1);
         assert_eq!(presence.members[&2].binding, current.binding);
         assert_eq!(presence.views[&2].owner, current.binding);
+    }
+    #[test]
+    fn delayed_disconnect_never_removes_same_number_replacement_view() {
+        // Endpoint generations are local to each object: the replacement
+        // can even hold exactly the same OwnerBinding as the old endpoint.
+        let (old, _old_transport) = member("synthetic-owner", 41);
+        let (current, _current_transport) = member("synthetic-owner", 41);
+        let (other, _other_transport) = member("synthetic-other", 42);
+        assert_eq!(old.binding, current.binding);
+        assert!(!Arc::ptr_eq(&old.endpoint, &current.endpoint));
+        let mut presence = TownPresence::default();
+        presence.members.insert(1, current.clone());
+        presence.views.insert(1, view(&current));
+        presence.members.insert(2, other.clone());
+        presence.views.insert(2, view(&other));
+        old.endpoint.retire();
+        presence.retain_online(&BTreeMap::from([(41, 1), (42, 2)]));
+        assert!(!presence.remove_source_view(1, &old.endpoint));
+        assert!(Arc::ptr_eq(
+            &presence.members[&1].endpoint,
+            &current.endpoint
+        ));
+        assert_eq!(presence.views[&1].owner, current.binding);
+        assert_eq!(presence.views[&1].peers, BTreeSet::from([30]));
+        assert_eq!(presence.views[&2].owner, other.binding);
+        assert!(presence.remove_source_view(1, &current.endpoint));
+        assert!(!presence.members.contains_key(&1));
+        assert!(!presence.views.contains_key(&1));
+        assert_eq!(presence.views[&2].owner, other.binding);
+        assert!(presence.remove_source_view(1, &old.endpoint));
+        assert_eq!(presence.members.len(), 1);
     }
 }

@@ -1,0 +1,25 @@
+name: Native delayed town projection owner cleanup
+on:
+  push:
+    branches: [feat/prd-current-owner-source-cleanup]
+    paths:
+      - apps/native-host/src/town_presence.rs
+      - apps/native-host/src/game.rs
+      - .github/workflows/prd-current-owner-source-cleanup.yml
+permissions:
+  contents: read
+jobs:
+  isolated-owner-projection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/town_presence.rs apps/native-host/src/game.rs
+      - name: Check current owner projection cleanup only
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --locked --lib town_presence::owner_cleanup_tests

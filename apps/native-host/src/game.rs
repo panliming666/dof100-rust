@@ -3731,7 +3731,7 @@ fn sync_town_presence(
     drop(online);
     let failed = presence.sync(
         &services.store,
-        session.peer,
+        (session.peer, &session.endpoint),
         member,
         opcode,
         body,
