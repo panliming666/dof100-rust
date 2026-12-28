@@ -349,7 +349,22 @@ fn stage(
     }
     if !matches!(operation, Operation::Select) && shared(group) {
         if globals.get("SharedCollectBoxes").is_none_or(Value::is_null) {
-            globals["SharedCollectBoxes"] = json!({});
+            // FileDb omits a null SharedCollectBoxes; its first materialized
+            // value belongs after LatestAuctionChange, preserving every
+            // unrelated field's relative order and SQL byte representation.
+            let map = globals.as_object_mut().ok_or_else(invalid)?;
+            let prior = std::mem::take(map);
+            for (key, value) in prior {
+                if key == "SharedCollectBoxes" {
+                    continue;
+                }
+                let anchor = key == "LatestAuctionChange";
+                map.insert(key, value);
+                if anchor {
+                    map.insert("SharedCollectBoxes".into(), json!({}));
+                }
+            }
+            map.entry("SharedCollectBoxes").or_insert_with(|| json!({}));
         }
         let accounts = globals["SharedCollectBoxes"]
             .as_object_mut()
@@ -658,5 +673,46 @@ mod tests {
         );
         assert!(change.view.items.contains(&10007322));
         assert!(change.view.items.contains(&490708048));
+    }
+
+    #[test]
+    fn first_shared_insert_uses_source_field_position() {
+        let role =
+            row(json!({"collect_box":{"Selected":10,"Items":[]},"inventory":[[65,490708048,1]]}));
+        let snapshot = snapshot(
+            &role,
+            json!({"NextCharId":2,"LatestAuctionChange":"fixture","BattlePass":{}}),
+        );
+        let view = BoxView::read(&role, &snapshot.globals).unwrap().unwrap();
+        let Ok(change) = stage(
+            &snapshot,
+            &role,
+            &view,
+            10,
+            Operation::Insert {
+                slot: 65,
+                item: 490708048,
+            },
+            0,
+        )
+        .unwrap() else {
+            panic!("valid shared insert");
+        };
+        let fields = change
+            .globals
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            fields,
+            [
+                "NextCharId",
+                "LatestAuctionChange",
+                "SharedCollectBoxes",
+                "BattlePass"
+            ]
+        );
     }
 }
