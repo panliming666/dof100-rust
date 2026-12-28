@@ -408,7 +408,7 @@ pub fn parse_personal_request(body: &[u8]) -> Option<PersonalRequest> {
 }
 // The source ClearBagPosition preserves bare legacy worn seal/durability
 // at the canonical worn key when filling a previously empty bag slot.
-fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64) -> bool {
+pub(crate) fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64) -> bool {
     let mut opaque = state.clone();
     let Some(root) = opaque.as_object_mut() else {
         return false;
@@ -482,7 +482,13 @@ fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64) -> bool {
     }
     true
 }
-fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now: i64) -> bool {
+pub(crate) fn move_gear_attributes(
+    state: &Value,
+    next: &mut Value,
+    from: i32,
+    to: i32,
+    now: i64,
+) -> bool {
     let from = from.to_string();
     let target = to.to_string();
     let worn_key = (65536 + to).to_string();

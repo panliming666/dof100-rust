@@ -45,29 +45,20 @@ fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     stream.read_exact(&mut out[16..])?;
     Ok(out)
 }
+// Use the same existing read-only C637 boundary as the verified C18
+// host regression. This bounds connection/selection publications without
+// consuming half a frame when the runner is briefly busy.
 fn drain(stream: &mut TcpStream) -> Vec<Vec<u8>> {
+    client(stream, 637, &[]);
     let mut frames = Vec::new();
-    stream
-        .set_read_timeout(Some(Duration::from_millis(1000)))
-        .unwrap();
-    loop {
-        match frame(stream) {
-            Ok(raw) => frames.push(raw),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                break;
-            }
-            Err(e) => panic!("account cargo entry {e}"),
+    for _ in 0..512 {
+        let packet = frame(stream).expect("setup frame");
+        if packet[..3] == [1, 125, 2] {
+            return frames;
         }
+        frames.push(packet);
     }
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    frames
+    panic!("missing read-only setup boundary");
 }
 
 fn world(sql: &mut Conn) -> Value {
@@ -107,17 +98,37 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_ACCOUNT_MOVE_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 59);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 73);
     let name = std::env::var("RUST_ACCOUNT_MOVE_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_acmove_rust_")
             .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let sql_user = std::env::var("RUST_ACCOUNT_MOVE_SQL_USER").unwrap();
+    let test_account = std::env::var("RUST_ACCOUNT_MOVE_TEST_ACCOUNT").unwrap();
+    let other_account = std::env::var("RUST_ACCOUNT_MOVE_OTHER_ACCOUNT").unwrap();
+    let login_password = std::env::var("RUST_ACCOUNT_MOVE_LOGIN_PASSWORD").unwrap();
+    let other_password = std::env::var("RUST_ACCOUNT_MOVE_OTHER_PASSWORD").unwrap();
+    fn random_suffix(value: &str, prefix: &str, n: usize) -> bool {
+        value.strip_prefix(prefix).is_some_and(|v| {
+            v.len() == n
+                && v.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }
+    assert!(random_suffix(&sql_user, "cn100_audit_", 12));
+    assert!(random_suffix(&test_account, "acmove_", 8));
+    assert!(random_suffix(&other_account, "acpeer_", 8));
+    assert!(
+        random_suffix(&password, "", 48)
+            && random_suffix(&login_password, "", 48)
+            && random_suffix(&other_password, "", 48)
+    );
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &name,
-        "cn100_audit",
+        &sql_user,
         password.clone(),
     )
     .unwrap();
@@ -128,12 +139,17 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(name))
-            .user(Some("cn100_audit"))
+            .user(Some(sql_user.clone()))
             .pass(Some(password)),
     )
     .unwrap();
     let initial = &fixture["Initial"];
     let accounts = fixture["Accounts"].as_array().unwrap();
+    assert!(
+        accounts.len() == 2
+            && accounts[0]["Id"].as_str() == Some(test_account.as_str())
+            && accounts[1]["Id"].as_str() == Some(other_account.as_str())
+    );
     for (ordinal, account) in accounts.iter().enumerate() {
         sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:json)",
             params!{"id"=>account["Id"].as_str().unwrap(),"ordinal"=>ordinal as i32,"json"=>account.to_string()}).unwrap();
@@ -165,10 +181,11 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
     )
     .unwrap();
     let connect = |account: &str| {
-        let (pw, mac) = if account == "acmove_test" {
-            ("test-account-move", "aabbccddee10")
+        let (pw, mac) = if account == test_account {
+            (login_password.as_str(), "aabbccddee10")
         } else {
-            ("test-other-move", "aabbccddee11")
+            assert!(account == other_account);
+            (other_password.as_str(), "aabbccddee11")
         };
         let login = serde_json::json!({"account":account,"password":pw,"mac":mac});
         assert_eq!(
@@ -191,12 +208,13 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         let _ = drain(&mut stream);
         stream
     };
-    let mut active_account = "acmove_test";
+    let mut active_account = test_account.as_str();
     let mut stream = connect(active_account);
     let mut selected = false;
     let mut compared = 0;
     let mut selected_frames = 0;
     for case in fixture["Cases"].as_array().unwrap() {
+        println!("ACCOUNT_MOVE_CASE {}", case["Name"].as_str().unwrap());
         clock
             .0
             .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
@@ -240,14 +258,14 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             // Replay only the source's committed independent sibling pool ABA.
             // Native TCP must still reject against its older C4 token.
             let mut globals = world(&mut sql);
-            let prior = &globals["AccountFixedMaterials"]["acmove_test"];
-            let next = &case["Before"]["Globals"]["AccountFixedMaterials"]["acmove_test"];
+            let prior = &globals["AccountFixedMaterials"][test_account.as_str()];
+            let next = &case["Before"]["Globals"]["AccountFixedMaterials"][test_account.as_str()];
             assert_eq!(prior["Counts"], next["Counts"]);
             assert_eq!(
                 next["Revision"].as_i64().unwrap(),
                 prior["Revision"].as_i64().unwrap() + 2
             );
-            globals["AccountFixedMaterials"]["acmove_test"] = next.clone();
+            globals["AccountFixedMaterials"][test_account.as_str()] = next.clone();
             sql.exec_drop(
                 "UPDATE cn100_world SET revision=revision+2,globals_json=:root WHERE singleton=1",
                 params! {"root"=>globals.to_string()},
@@ -259,7 +277,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             before_world["AccountFixedMaterials"],
             case["Before"]["Globals"]["AccountFixedMaterials"]
         );
-        for owner in ["acmove_test", "acmove_other"] {
+        for owner in [test_account.as_str(), other_account.as_str()] {
             assert_eq!(
                 cargo(&before_world, owner),
                 cargo(&case["Before"]["Globals"], owner),
@@ -280,7 +298,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
         stream
             .set_read_timeout(Some(Duration::from_millis(300)))
             .unwrap();
-        let e = frame(&mut stream).unwrap_err();
+        let e = stream.peek(&mut [0]).unwrap_err();
         assert!(
             matches!(
                 e.kind(),
@@ -303,7 +321,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             case["Name"]
         );
         let after_world = world(&mut sql);
-        for owner in ["acmove_test", "acmove_other"] {
+        for owner in [test_account.as_str(), other_account.as_str()] {
             assert_eq!(
                 cargo(&after_world, owner),
                 cargo(&case["After"]["Globals"], owner),

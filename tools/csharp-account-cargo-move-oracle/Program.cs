@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -11,7 +12,17 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var output=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
-if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Missing isolated environment");
+bool RandomSuffix(string value,string prefix,int n)=>value.StartsWith(prefix)&&value.Length==prefix.Length+n&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+var sqlUser=Required("RUST_ACCOUNT_MOVE_SQL_USER");
+var owner=Required("RUST_ACCOUNT_MOVE_TEST_ACCOUNT");
+var otherOwner=Required("RUST_ACCOUNT_MOVE_OTHER_ACCOUNT");
+var loginPassword=Required("RUST_ACCOUNT_MOVE_LOGIN_PASSWORD");
+var otherPassword=Required("RUST_ACCOUNT_MOVE_OTHER_PASSWORD");
+if(!RandomSuffix(sqlUser,"cn100_audit_",12)||!RandomSuffix(owner,"acmove_",8)||!RandomSuffix(otherOwner,"acpeer_",8)||
+    !RandomSuffix(loginPassword,"",48)||!RandomSuffix(otherPassword,"",48)||!RandomSuffix(options.Password,"",48))
+    throw new InvalidOperationException("Invalid isolated credentials");
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=sqlUser||
     !options.Database.StartsWith("dnf100_acmove_source_")||options.Database.Length<="dnf100_acmove_source_".Length||
     !options.Database["dnf100_acmove_source_".Length..].All(char.IsAsciiDigit))
     throw new InvalidOperationException("Isolated account cargo move source schema required");
@@ -19,8 +30,8 @@ var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"source-log"));
 var dir=Path.Combine(Path.GetDirectoryName(output)!,"source-world");
 var seedStore=new CharStore(config,log,dir);
-const string owner="acmove_test",otherOwner="acmove_other";const int prototype=10302653;
-if(seedStore.Counts()!=(0,0)||!seedStore.CreateAccount(owner,"test-account-move")||!seedStore.CreateAccount(otherOwner,"test-other-move"))
+const int prototype=10302653;
+if(seedStore.Counts()!=(0,0)||!seedStore.CreateAccount(owner,loginPassword)||!seedStore.CreateAccount(otherOwner,otherPassword))
     throw new InvalidOperationException("Fresh source schema required");
 var role=seedStore.CreateCharacter(owner,"共享仓库",0,0,0)!;
 var sibling=seedStore.CreateCharacter(owner,"另一角色",0,1,0)!;
@@ -41,6 +52,24 @@ foreach(var (item,start,cap) in new (long Item,int Start,long Capacity)[]{(26803
 }
 if(AccountCargoPolicy.Allows(0,false)||AccountCargoPolicy.Allows(prototype,false)||(long)capacity.Invoke(null,[(long)prototype])! !=1)
     throw new InvalidOperationException("Source prototype boundary changed");
+using(var file=File.OpenRead(Required("RUST_ACCOUNT_MOVE_GEAR_CATALOG")))
+using(var compressed=new GZipStream(file,CompressionMode.Decompress))
+using(var reader=new StreamReader(compressed)){
+    if(reader.ReadLine()!="schema=1"||reader.ReadLine()!="source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||reader.ReadLine()!="item\tinternal\tdurability")
+        throw new InvalidOperationException("Source ordinary shared gear directory header");
+    int rows=0;long last=0;
+    while(reader.ReadLine() is string line){
+        string[] fields=line.Split('\t');long item=long.Parse(fields[0]);int slot=int.Parse(fields[1]),durability=int.Parse(fields[2]);
+        if(fields.Length!=3||item<=last||!CharStore.IsKnownEquipment(item)||!CharStore.SeparateCopies(item)||
+            CharStore.CategoryRange(item).Start!=9||EquipmentMetadata.WornSlot(item)!=slot||EquipmentMetadata.Rarity(item) is <0 or >1||
+            AccountCargoPolicy.Binding(item)!="[free]"||!AccountCargoPolicy.Allows(item,false)||!AccountCargoPolicy.Allows(item,true)||
+            CharStore.VoucherDays(item)!=0||RepairCatalog.MaxDurability((int)item)!=durability)
+            throw new InvalidOperationException("Source ordinary shared gear directory");
+        last=item;rows++;
+    }
+    if(rows!=2834)throw new InvalidOperationException("Source ordinary shared gear count");
+    Console.WriteLine("CSHARP_ACCOUNT_CARGO_ORDINARY_GEAR_CATALOG_PASS templates=2834");
+}
 using var sql=new MySqlConnection(connection);sql.Open();
 JsonNode Read(string command){using var q=new MySqlCommand(command,sql);return JsonNode.Parse((string)q.ExecuteScalar()!)!;}
 JsonNode Physical(int id)=>Read("SELECT snapshot_json FROM cn100_characters WHERE character_id="+id);
@@ -53,22 +82,25 @@ JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new 
 long deadline=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000,old=deadline-72000,personalDeadline=deadline+3600;
 var r=Physical(role.Id);var state=State(r);state["gold"]=123456;
 var bag=state["inventory"]!.AsArray();
-for(int i=bag.Count-1;i>=0;i--)if(bag[i]![0]!.GetValue<int>() is 65 or 67 or >=121 and <=128 or 233)bag.RemoveAt(i);
+for(int i=bag.Count-1;i>=0;i--)if(bag[i]![0]!.GetValue<int>() is 25 or 26 or 27 or 28 or 65 or 67 or >=121 and <=128 or 233)bag.RemoveAt(i);
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(67,prototype,1));
 bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));bag.Add(new JsonArray(124,3610,4));
 bag.Add(new JsonArray(125,3027,1));bag.Add(new JsonArray(128,3028,1));
+bag.Add(new JsonArray(25,14000,1));bag.Add(new JsonArray(26,20000,1));bag.Add(new JsonArray(27,27000,1));bag.Add(new JsonArray(28,14000,1));
 state["personal_cargo_items"]=new JsonArray(new JsonArray(0,3151,9),new JsonArray(3,10401,1),new JsonArray(6,prototype,1));
-state["unsealed"]=new JsonObject{["131075"]=Seal(1)};
-state["durability"]=new JsonObject{["131075"]=11};
+state["unsealed"]=new JsonObject{["131075"]=Seal(1),["25"]=Seal(3)};
+state["durability"]=new JsonObject{["131075"]=11,["25"]=11,["27"]=17};
 state["equipment_craft"]=new JsonObject{["131075"]=new JsonObject{["Item"]=10401,["Upgrade"]=2},
-    ["128"]=new JsonObject{["Item"]=3028,["BoundByWear"]=true}};
-state["change_ability"]=new JsonObject{["131075"]=new JsonArray(10401,65537)};
+    ["128"]=new JsonObject{["Item"]=3028,["BoundByWear"]=true},
+    ["25"]=new JsonObject{["Item"]=14000,["Upgrade"]=2},["27"]=new JsonObject{["Item"]=27000,["Upgrade"]=1},
+    ["28"]=new JsonObject{["Item"]=14000,["BoundByWear"]=true}};
+state["change_ability"]=new JsonObject{["131075"]=new JsonArray(10401,65537),["25"]=new JsonArray(14000,65537)};
 state["adventure_item_expiry"]=new JsonObject{["67"]=new JsonArray(prototype,deadline),["131078"]=new JsonArray(prototype,personalDeadline)};
 state["inventory_locks"]=new JsonObject{["125"]=true,["126"]=true,["131076"]=true,["131077"]=true};
 r["StateJson"]=state.ToJsonString();WriteRole(role.Id,r);
 foreach(var who in new[]{sibling,other}){
     var row=Physical(who.Id);var st=State(row);var inv=st["inventory"]!.AsArray();
-    for(int i=inv.Count-1;i>=0;i--)if((inv[i]![0]!.GetValue<int>() is 67 or 121 or 122 or 123) || (who.Id==other.Id && (inv[i]![0]!.GetValue<int>() is >=125 and <=132 or >=235 and <=236)))inv.RemoveAt(i);
+    for(int i=inv.Count-1;i>=0;i--)if((inv[i]![0]!.GetValue<int>() is 25 or 26 or 27 or 67 or 121 or 122 or 123) || (who.Id==other.Id && (inv[i]![0]!.GetValue<int>() is >=125 and <=132 or >=235 and <=236)))inv.RemoveAt(i);
     inv.Add(new JsonArray(121,3027,who.Id==sibling.Id?1:2));
     if(who.Id==other.Id){inv.Add(new JsonArray(125,10002610,990));inv.Add(new JsonArray(128,2680313,1000));inv.Add(new JsonArray(129,2680313,5));inv.Add(new JsonArray(130,3019,7));inv.Add(new JsonArray(235,3227,12));}
     st["personal_cargo_items"]=new JsonArray(new JsonArray(1,3156,who.Id==sibling.Id?3:4));
@@ -90,7 +122,8 @@ using(var write=new MySqlCommand("UPDATE cn100_world SET globals_json=@root WHER
     write.Parameters.AddWithValue("root",root.ToJsonString());write.ExecuteNonQuery();
 }
 var source=new CharStore(config,log,dir);
-var accounts=new[]{Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='acmove_test'"),Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='acmove_other'")};
+JsonNode Account(string id){using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql);cmd.Parameters.AddWithValue("@owner",id);return JsonNode.Parse((string)cmd.ExecuteScalar()!)!;}
+var accounts=new[]{Account(owner),Account(otherOwner)};
 var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id),Other=Physical(other.Id)};
 var game=new GameServer(config,source,log,new AuthPending());
 using var stream=new MemoryStream();
@@ -116,7 +149,8 @@ JsonObject Canonical(JsonObject root,string key){
         if(int.TryParse(k,out int pos)&&pos>=131072&&pos<196608)result[k]=v?.DeepClone();
     return result;
 }
-async Task Check(string name,byte[] body,ushort? target=null,int select=-1,bool fault=false,bool resync=false,bool silent=false,string account=owner,bool aba=false,bool reconnect=false){
+async Task Check(string name,byte[] body,ushort? target=null,int select=-1,bool fault=false,bool resync=false,bool silent=false,string? account=null,bool aba=false,bool reconnect=false){
+    account??=owner;Console.WriteLine("ACCOUNT_MOVE_CASE "+name);
     byte[][] selectedFrames=[];
     if(session.Account!=account||reconnect){session.Stream=null;unregister.Invoke(game,[session]);session=Session(account);}
     if(select>=0){
@@ -245,6 +279,27 @@ await Check("catalog-material-deposit",Move(0,130,3019,3,12,3),target:3,account:
 await Check("catalog-material-withdraw-opaque-projection",Move(12,3,3019,1,0,131),target:131,account:otherOwner);
 await Check("catalog-expert-deposit",Move(0,235,3227,5,12,4),target:4,account:otherOwner);
 await Check("catalog-expert-withdraw-opaque-projection",Move(12,4,3227,2,0,236),target:236,account:otherOwner);
+await Check("ordinary-gear-locked-target",Move(0,25,14000,1,12,5),select:0,account:owner);
+await Check("ordinary-gear-bound-instance",Move(0,28,14000,1,12,3));
+await Check("ordinary-gear-not-stack",Move(0,25,14000,2,12,3));
+await Check("ordinary-armor-world-fault",Move(0,25,14000,1,12,3),fault:true);
+await Check("ordinary-armor-deposit",Move(0,25,14000,1,12,3),target:3);
+await Check("ordinary-armor-sibling-withdraw",Move(12,3,14000,1,0,25),target:25,select:1);
+await Check("ordinary-armor-sibling-deposit",Move(0,25,14000,1,12,3),target:3);
+await Check("ordinary-foreign-owner-cannot-withdraw",Move(12,3,14000,1,0,25),select:0,account:otherOwner);
+await Check("ordinary-armor-owner-withdraw",Move(12,3,14000,1,0,25),target:25,select:0,account:owner);
+await Check("ordinary-accessory-deposit",Move(0,26,20000,1,12,3),target:3);
+await Check("ordinary-accessory-sibling-withdraw",Move(12,3,20000,1,0,26),target:26,select:1);
+await Check("ordinary-weapon-deposit",Move(0,27,27000,1,12,3),target:3,select:0);
+await Check("ordinary-weapon-sibling-withdraw",Move(12,3,27000,1,0,27),target:27,select:1);
+await Check("ordinary-weapon-repeat-empty",Move(12,3,27000,1,0,27));
+var roleFinal=State(Physical(role.Id));var siblingFinal=State(Physical(sibling.Id));
+if(Quantity(roleFinal["inventory"],25,14000)!=1||Quantity(siblingFinal["inventory"],26,20000)!=1||Quantity(siblingFinal["inventory"],27,27000)!=1||
+    roleFinal["durability"]!["25"]!.GetValue<int>()!=11||siblingFinal["durability"]!["26"]!=null||siblingFinal["durability"]!["27"]!.GetValue<int>()!=17||
+    roleFinal["equipment_craft"]!["25"]!["Upgrade"]!.GetValue<int>()!=2||siblingFinal["equipment_craft"]!["27"]!["Upgrade"]!.GetValue<int>()!=1||
+    !JsonNode.DeepEquals(roleFinal["unsealed"]!["25"],Seal(3))||!JsonNode.DeepEquals(roleFinal["change_ability"]!["25"],new JsonArray(14000,65537))||
+    Cargo(World(),owner)["Items"]!.AsArray().Any(r=>r![0]!.GetValue<int>()==3))
+    throw new InvalidOperationException("Source ordinary account instance state");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Accounts=accounts,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases={cases.Count}");

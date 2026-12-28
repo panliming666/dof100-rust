@@ -1,5 +1,5 @@
 //! Source C19 account warehouse transfer; only the verified ordinary
-//! material/consumable binding families and legacy single prototype
+//! material/consumable and ordinary free-binding single instances, plus legacy single prototype
 //! withdrawal are routed here. The account record and selected role share
 //! one world CAS. Live delivery to another socket is a separate boundary.
 use crate::{
@@ -17,14 +17,22 @@ const PROTOTYPE: i64 = 10302653;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
+fn ordinary_gear(item: i64) -> bool {
+    crate::ordinary_armor_catalog::lookup(item).is_some()
+}
 fn deposit_binding(item: i64) -> bool {
-    matches!(
-        item,
-        1065 | 6002 | 6004 | 3027 | 3028 | 3030 | 3142 | 3151 | 3156
-    ) || crate::plain_material_catalog::lookup(item).is_some()
+    ordinary_gear(item)
+        || matches!(
+            item,
+            1065 | 6002 | 6004 | 3027 | 3028 | 3030 | 3142 | 3151 | 3156
+        )
+        || crate::plain_material_catalog::lookup(item).is_some()
 }
 
 fn plain_range(item: i64) -> Option<i32> {
+    if ordinary_gear(item) {
+        return Some(9);
+    }
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
@@ -44,7 +52,7 @@ fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
         return false;
     };
     ((start..=start + 31 + crate::tutorial_flags::expansion(state)).contains(&slot)
-        || (start == 65 && (3..=8).contains(&slot)))
+        || (matches!(start, 9 | 65) && (3..=8).contains(&slot)))
         && !crate::tutorial_flags::locked(state, slot)
 }
 fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
@@ -286,6 +294,88 @@ fn blocked_craft(state: &Value, slot: i32, item: i64) -> bool {
                         .is_some_and(|end| end > 0))
         })
 }
+// Account-owned ordinary instances cannot carry an opaque record or a
+// protected/bound instance between character ownership domains. The original
+// physical personal warehouse is restored separately from the virtual view.
+fn ordinary_shared_gear_safe(
+    state: &Value,
+    before: &Value,
+    source: ItemStack,
+    deposit: bool,
+    target: i32,
+) -> bool {
+    let item = source.1;
+    let from = if deposit { source.0 } else { 131072 + source.0 };
+    let to = if deposit { 131072 + target } else { target };
+    if !ordinary_gear(item)
+        || source.2 != 1
+        || !plain_projection(before)
+        || !exact_triple(state, !deposit, source)
+        || !crate::personal_cargo::gear_positions_known(state, from, to, item)
+        || blocked_craft(state, from, item)
+        || blocked_craft(state, to, item)
+    {
+        return false;
+    }
+    let from_key = from.to_string();
+    let to_key = to.to_string();
+    // A raw legacy/expired row must not be overwritten by a transfer.
+    let rows = if deposit {
+        "personal_cargo_items"
+    } else {
+        "inventory"
+    };
+    if state.get(rows).filter(|v| !v.is_null()).is_some_and(|v| {
+        v.as_array().is_none_or(|rows| {
+            rows.iter()
+                .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(target)))
+        })
+    }) || account_cargo::attribute_fields()
+        .iter()
+        .any(|name| state[*name].get(&to_key).is_some_and(|v| !v.is_null()))
+    {
+        return false;
+    }
+    if let Some(craft) = state["equipment_craft"]
+        .get(&from_key)
+        .filter(|v| !v.is_null())
+        && (craft.as_object().is_none_or(|m| {
+            m.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "Item"
+                        | "Type"
+                        | "Value"
+                        | "Upgrade"
+                        | "Quality"
+                        | "EnchantCard"
+                        | "EnchantStage"
+                        | "Forge"
+                )
+            })
+        }) || craft["Item"].as_i64() != Some(item))
+    {
+        return false;
+    }
+    if let Some(change) = state["change_ability"]
+        .get(&from_key)
+        .filter(|v| !v.is_null())
+        && !change
+            .as_array()
+            .is_some_and(|v| v.len() == 2 && v[0].as_i64() == Some(item) && v[1].as_u64().is_some())
+    {
+        return false;
+    }
+    if let Some(seal) = state["unsealed"].get(&from_key).filter(|v| !v.is_null())
+        && !seal.as_object().is_some_and(|v| {
+            v.keys()
+                .all(|k| matches!(k.as_str(), "count" | "ids" | "w1" | "w2"))
+        })
+    {
+        return false;
+    }
+    true
+}
 fn voucher_withdrawal(state: &Value, next: &mut Value, from: i32, to: i32) -> bool {
     // The account policy denies new deposits of this trade-bound voucher.
     // Only legacy single-copy withdrawals are implemented; do not apply
@@ -343,8 +433,9 @@ fn plan(
         return Ok(None);
     };
     let voucher = item == PROTOTYPE;
+    let gear = start == 9;
     let count = i64::from(request.count);
-    let cap = if voucher {
+    let cap = if voucher || gear {
         1
     } else if matches!(item, 10002610 | 10002617) {
         // Trade-bound source materials may be withdrawn from a legacy account
@@ -405,7 +496,8 @@ fn plan(
     }
     if from.1 != item
         || from.2 < count
-        || (voucher && from.2 != 1)
+        || ((voucher || gear) && from.2 != 1)
+        || (gear && deposit && !allowed_bag(&state, item, source_slot))
         || crate::tutorial_flags::locked(&state, from_key)
         || (deposit
             && (source_slot < 3
@@ -426,7 +518,7 @@ fn plan(
     if request.target == u16::MAX {
         if let Some(r) = target
             .iter()
-            .find(|r| r.1 == item && r.2 <= cap - count && allowed(r.0))
+            .find(|r| !gear && r.1 == item && r.2 <= cap - count && allowed(r.0))
         {
             target_slot = r.0;
         } else {
@@ -442,6 +534,7 @@ fn plan(
                 .unwrap_or(-1);
         }
     } else if !deposit
+        && !gear
         && plain_projection(&before)
         && allowed(target_slot)
         && !target.iter().any(|r| r.0 == target_slot)
@@ -470,7 +563,10 @@ fn plan(
         return Ok(None);
     }
     let old = target.iter().find(|r| r.0 == target_slot).copied();
-    if old.is_some_and(|r| r.1 != item || r.2 > cap - count) {
+    if old.is_some_and(|r| gear || r.1 != item || r.2 > cap - count) {
+        return Ok(None);
+    }
+    if gear && !ordinary_shared_gear_safe(&state, &before, from, deposit, target_slot) {
         return Ok(None);
     }
     if newly_cataloged {
@@ -507,6 +603,21 @@ fn plan(
     target.push((target_slot, item, final_count));
     let mut next = crate::period_inventory::write_effective_inventory(&state, &bag, now)?;
     cargo_rows_write(&mut next, &cargo, now)?;
+    if gear
+        && !crate::personal_cargo::move_gear_attributes(
+            &state,
+            &mut next,
+            from_key,
+            if deposit {
+                131072 + target_slot
+            } else {
+                target_slot
+            },
+            now,
+        )
+    {
+        return Ok(None);
+    }
     if voucher && !voucher_withdrawal(&state, &mut next, from_key, target_slot) {
         return Ok(None);
     }
@@ -623,6 +734,7 @@ pub fn execute(
         if request.source == 0
             && request.destination == 12
             && deposit_binding(item)
+            && !ordinary_gear(item)
             && (3..=288).contains(&request.source_slot)
             && request.count > 0
         {
@@ -665,6 +777,15 @@ pub fn execute(
         }
         return Ok(Some(rejected));
     };
+    if ordinary_gear(item) {
+        let mut projected = snapshot.clone();
+        projected.globals = planned.globals.clone();
+        if crate::inventory::main_bag_body(&projected, &planned.character, now).is_err()
+            || account_cargo::account_cargo_body(&projected, &planned.character, now).is_err()
+        {
+            return Ok(Some(reject()));
+        }
+    }
     let Ok(saved) =
         store.save_native_world_stage(&snapshot, &planned.character, &planned.globals, true)
     else {
@@ -705,4 +826,52 @@ pub fn execute(
         prepared: Some(saved),
         packets,
     }))
+}
+
+#[cfg(test)]
+mod ordinary_shared_gear_tests {
+    use super::*;
+    #[test]
+    fn exact_source_and_empty_target_are_mandatory() {
+        let original = json!({"inventory":[[25,14000,1]],"personal_cargo_items":[],
+            "durability":{"25":11},"equipment_craft":{"25":{"Item":14000,"Upgrade":2}}});
+        let account = json!({"Capacity":8,"Gold":0,"Items":[]});
+        assert!(ordinary_shared_gear_safe(
+            &original,
+            &account,
+            (25, 14000, 1),
+            true,
+            3
+        ));
+        assert!(!ordinary_shared_gear_safe(
+            &original,
+            &account,
+            (25, 14000, 2),
+            true,
+            3
+        ));
+        assert!(!ordinary_shared_gear_safe(
+            &original,
+            &account,
+            (25, 10416, 1),
+            true,
+            3
+        ));
+        for (key, value) in [
+            (
+                "equipment_craft",
+                json!({"25":{"Item":14000,"BoundByWear":true}}),
+            ),
+            ("adventure_item_expiry", json!({"25":[14000,1900000000]})),
+            ("unknown_slot_metadata", json!({"25":{"opaque":true}})),
+            ("durability", json!({"25":11,"131075":10})),
+        ] {
+            let mut bad = original.clone();
+            bad[key] = value;
+            assert!(
+                !ordinary_shared_gear_safe(&bad, &account, (25, 14000, 1), true, 3),
+                "{key}"
+            );
+        }
+    }
 }
