@@ -84,10 +84,12 @@ fn join(
         .status,
         200
     );
+    eprintln!("fixed reinforcement stage: authenticated test login");
     let mut stream = TcpStream::connect(addr).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(15)))
         .unwrap();
+    eprintln!("fixed reinforcement stage: initial connection frame");
     frame(&mut stream);
     let mut seq = 0;
     request(
@@ -102,6 +104,7 @@ fn join(
             .iter()
             .any(|f| f[..3] == [0, 2, 0])
     );
+    eprintln!("fixed reinforcement stage: normal role selection index={index}");
     request(&mut stream, &mut seq, 4, &[index, 0]);
     let selected = barrier(&mut stream, &mut seq);
     assert!(selected.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
@@ -277,6 +280,7 @@ fn actual_csharp_reinforce_fixed_tcp() {
     selection += 1;
     for step in steps {
         let name = step["Name"].as_str().unwrap();
+        eprintln!("fixed reinforcement stage: {name}");
         let role = step["Role"].as_u64().unwrap() as u8;
         if role != current {
             request(&mut socket, &mut seq, 7, &[]);
