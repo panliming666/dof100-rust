@@ -206,6 +206,19 @@ fn panel(client: &mut Client, store: &NativeMysqlStore, source: &Value) {
         ack(&frames, 1296, &decode(&row["Body"]));
     }
 }
+fn enter_ordinary(client: &mut Client) {
+    for (op, body) in [
+        (1715, &[][..]),
+        (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5][..]),
+        (35, &[194, 1, 74, 1, 2, 0, 0][..]),
+        (36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5][..]),
+    ] {
+        let _ = client.exchange(op, body);
+    }
+    let entered = client.exchange(16, &[3, 0, 0, 0, 0]);
+    assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
+    ack(&client.exchange(37, &[]), 37, &[1]);
+}
 #[test]
 #[ignore = "pinned C# guild read-only circle details and stored envelope views; isolated native TCP/MySQL"]
 fn source_guild_circle_and_envelope_readonly_privacy() {
@@ -329,5 +342,37 @@ fn source_guild_circle_and_envelope_readonly_privacy() {
         expected["Guilds"]["EnvelopeAccounts"] == actual["Guilds"]["EnvelopeAccounts"],
         "stored account aggregate changed"
     );
-    println!("GUILD_READONLY_NATIVE_PASS panels=3 capped=500 read-only=true");
+    // Both legitimate same-guild readers already passed the Town projection.
+    // Reuse the established ordinary-entry path and reject source-known reads
+    // outside Town, with the same source error bodies and no state changes.
+    enter_ordinary(&mut owner);
+    enter_ordinary(&mut member);
+    let _ = other.probe();
+    let _ = guest.probe();
+    for client in [&mut owner, &mut member] {
+        for (opcode, request, fail) in [
+            (1775, indexed(1), vec![0, 34, 0]),
+            (1296, indexed(1), vec![0, 34, 0, 0, 0, 0, 0]),
+            (1294, vec![0; 4], vec![0, 34, 0, 0, 0, 0, 0]),
+        ] {
+            let frames = read(client, &store, opcode, &request);
+            ack(&frames, opcode, &fail);
+            assert!(
+                !frames
+                    .iter()
+                    .any(|f| f[0] == 0 && matches!(op(f), 70 | 127 | 1912 | 1914))
+            );
+        }
+    }
+    for client in [&mut other, &mut guest] {
+        let frames = client.probe();
+        assert!(
+            !frames
+                .iter()
+                .any(|f| f[0] == 0 && matches!(op(f), 70 | 127 | 1912 | 1914))
+        );
+    }
+    println!(
+        "GUILD_READONLY_NATIVE_PASS panels=3 capped=500 read-only=true sender_town=true guard_queries=6"
+    );
 }
