@@ -96,15 +96,15 @@ jobs:
           # Raw source/native evidence, auth material and logs are runner-private;
           # never print or upload them. Diagnostics below are fixed-category only.
           if ! dotnet run --project tools/csharp-adventure-dual-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ADVENTURE_DUAL_JSON" > "$raw/source.log" 2>&1; then
-            grep -Eo 'error CS[0-9]+|Original warm owner overview [a-z-]+|Original invalid owner request [a-z-]+|Original unexpected peer output [a-z-]+|Original own view mutated physical state [a-z-]+|Original dual (reselected |authenticated )owners not online|Original owner did not retire|Original C4 hero display|Original owned member list|Original actual TCP login|Original roster|Original HTTP login rejected' "$raw/source.log" | sort -u || true
+            grep -Eo 'error CS[0-9]+|Original warm owner overview [a-z-]+|Original invalid owner request [a-z-]+|Original unexpected peer output [a-z-]+|Original own view mutated physical state [a-z-]+|Original dual (reselected |authenticated )owners not online|Original owner did not retire|Original warm prep changed role count|Original warm prep changed role assets|Original warm prep has pending reward|Original warm prep changed delivery documents|Original warm prep granted reward|Original warm prep contains unexpected members|Original C4 hero display|Original owned member list|Original actual TCP login|Original roster|Original HTTP login rejected' "$raw/source.log" | sort -u || true
             echo "Isolated source dual owner proof failed"
             exit 1
           fi
-          grep -F "CSHARP_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true" "$raw/source.log"
+          grep -F "CSHARP_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true warm-source=true no-reward=true" "$raw/source.log"
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test adventure_dual_tcp --locked -- --ignored --nocapture > "$raw/rust.log" 2>&1; then
             grep -Eo 'error\[E[0-9]+\]|dual frame mismatch case=[a-z0-9-]+ opcode=[0-9]+ offset=[0-9]+ actual_len=[0-9]+ expected_len=[0-9]+|original dual case [a-z-]+|unexpected second peer output [a-z-]+|dual owner view changed storage [a-z-]+|actual default hero display|actual synthetic HTTP login' "$raw/rust.log" | sort -u || true
             grep -Eo 'panicked at [^[:space:]]*adventure_dual_tcp.rs:[0-9]+:[0-9]+:' "$raw/rust.log" || true
             echo "Isolated native dual owner proof failed"
             exit 1
           fi
-          grep -F "NATIVE_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true" "$raw/rust.log"
+          grep -F "NATIVE_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true warm-source=true no-reward=true" "$raw/rust.log"

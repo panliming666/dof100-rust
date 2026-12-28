@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
@@ -119,8 +120,57 @@ async Task Case(NativeClient c,string label,NativeClient? other,string? peerLabe
     if(JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException("Original own view mutated physical state "+name);
     steps.Add(new{Label=label,PeerLabel=peerLabel,Name=name,Opcode=1395,Body=body,Now=now,Success=success,Frames=frames,Before=before,After=after,PeerSilent=true});
 }
+// The initial account is made warm only by ordinary authenticated selection
+// and clean exit. Verify source inventory/gold and delivery data did not gain
+// any reward, and the account has no actual recruitment or introductory gift.
+void VerifyWarmNoRewards(object previous,object next){
+    var before=JsonSerializer.SerializeToNode(previous)!;
+    var after=JsonSerializer.SerializeToNode(next)!;
+    CharRow[] Rows(JsonNode node)=>node["Characters"]!.AsArray().Select(raw=>JsonSerializer.Deserialize<CharRow>(raw!.GetValue<string>())!).ToArray();
+    var oldRows=Rows(before);var newRows=Rows(after);
+    if(oldRows.Length!=2||newRows.Length!=2)throw new InvalidDataException("Original warm prep changed role count");
+    foreach(var prior in oldRows){
+        var current=newRows.Single(row=>row.Id==prior.Id&&row.AccountId==prior.AccountId);
+        if(CharStore.GetGold(prior)!=CharStore.GetGold(current)||
+           !CharStore.GetInventory(prior).OrderBy(i=>i.Slot).ThenBy(i=>i.ItemId).ThenBy(i=>i.Count).SequenceEqual(CharStore.GetInventory(current).OrderBy(i=>i.Slot).ThenBy(i=>i.ItemId).ThenBy(i=>i.Count)))
+            throw new InvalidDataException("Original warm prep changed role assets");
+        var state=JsonNode.Parse(current.StateJson)!.AsObject();
+        if(new[]{"pending_arad_conquest_mail","pending_adventure_weekly_mail","pending_title_section_mail"}.Any(state.ContainsKey))
+            throw new InvalidDataException("Original warm prep has pending reward");
+    }
+    if(!JsonNode.DeepEquals(before["Documents"],after["Documents"]))
+        throw new InvalidDataException("Original warm prep changed delivery documents");
+    var world=JsonNode.Parse(after["Globals"]!.GetValue<string>())!;
+    var account=world["AdventureAccounts"]![viewer]!;
+    var arad=JsonNode.Parse(account["AradState"]!.GetValue<string>())!;
+    var roster=arad["Roster"]!;
+    bool ZeroMaterials(JsonNode? node)=>node is JsonObject group?group.All(kv=>ZeroMaterials(kv.Value)):
+        node is JsonValue value&&value.TryGetValue<long>(out long number)&&number==0;
+    if(arad["TutorialGift"]!.GetValue<bool>()||arad["Recruited"]!.GetValue<bool>()||
+       account["Coins"]!.GetValue<int>()!=0||account["Capsule"]!.GetValue<ulong>()!=0||
+       !ZeroMaterials(account["Materials"])||
+       roster["Mercenaries"]!.AsArray().Count!=0||roster["Capsules"]!.GetValue<int>()!=0||
+       roster["LoginPaid"]!.GetValue<int>()!=0||ChallengeLedger.Read(store.AdventureChallengeToken(viewer)).Claimed.Count!=0)
+        throw new InvalidDataException("Original warm prep granted reward");
+    var heroes=roster["Heroes"]!.AsArray();
+    if(heroes.Count!=2||heroes.Any(hero=>hero!["Grade"]!.GetValue<int>()!=5)||
+       !heroes.Select(hero=>hero!["Id"]!.GetValue<int>()).Order().SequenceEqual(new[]{(int)first.Id,(int)second.Id}.Order()))
+        throw new InvalidDataException("Original warm prep contains unexpected members");
+}
 try{
+    var beforeWarm=Capture();
+    using(var preparedFirst=await Open(0,"prepare-first")){
+        await Select(preparedFirst,"prepare-first",0);
+        using(var preparedSecond=await Open(1,"prepare-second")){
+            await Select(preparedSecond,"prepare-second",1);
+            if(!game.IsOnline(first.Id)||!game.IsOnline(second.Id))throw new InvalidDataException("Original dual authenticated owners not online");
+            await Exit(preparedSecond,second.Id);
+        }
+        await Exit(preparedFirst,first.Id);
+    }
     var initial=Capture();
+    VerifyWarmNoRewards(beforeWarm,initial);
+    entries.Clear();steps.Clear();
     using var v=await Open(0,"first");
     await Select(v,"first",0);
     await Case(v,"first",null,null,"solo-first",BitConverter.GetBytes((ushort)first.Id));
@@ -143,8 +193,8 @@ try{
     await Case(v,"first",null,null,"other-disconnected",[0,0]);
     int sourceCases=steps.Count(s=>JsonSerializer.SerializeToElement(s).TryGetProperty("Before",out _));
     if(sourceCases!=10)throw new InvalidDataException("Missing real source dual cases");
-    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Entries=entries,Steps=steps,Cases=sourceCases,Complete=true}));
-    Console.WriteLine("CSHARP_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true");
+    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Entries=entries,Steps=steps,Cases=sourceCases,PrewarmNoRewards=true,Complete=true}));
+    Console.WriteLine("CSHARP_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true warm-source=true no-reward=true");
 }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class NativeClient:IDisposable
 {

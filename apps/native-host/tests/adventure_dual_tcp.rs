@@ -307,6 +307,7 @@ fn source_adventure_dual() {
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
     assert_eq!(source["Cases"], 10);
+    assert_eq!(source["PrewarmNoRewards"], true);
     let database = std::env::var("RUST_ADVENTURE_DUAL_DATABASE").unwrap();
     assert!(
         database
@@ -338,6 +339,17 @@ fn source_adventure_dual() {
     )
     .unwrap();
     seed(&mut sql, &source);
+    let owner = std::env::var("CN100_TEST_GAME_OWNER").unwrap();
+    let world: Value =
+        serde_json::from_str(source["Initial"]["Globals"].as_str().unwrap()).unwrap();
+    let data = world["AdventureAccounts"].get(&owner).unwrap();
+    let arad: Value = serde_json::from_str(data["AradState"].as_str().unwrap()).unwrap();
+    assert_eq!(arad["TutorialGift"], false);
+    assert_eq!(arad["Recruited"], false);
+    assert_eq!(arad["Roster"]["Mercenaries"].as_array().unwrap().len(), 0);
+    assert_eq!(arad["Roster"]["Capsules"], 0);
+    assert_eq!(data["Materials"]["Ticket"], 0);
+    assert_eq!(data["Coins"], 0);
     let entries = source["Entries"].as_array().unwrap();
     let first_time = entries[0]["Now"].as_u64().unwrap();
     let path = std::path::PathBuf::from(std::env::var("RUST_ADVENTURE_DUAL_EVIDENCE").unwrap())
@@ -458,6 +470,6 @@ fn source_adventure_dual() {
     )
     .unwrap();
     println!(
-        "NATIVE_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true"
+        "NATIVE_ADVENTURE_DUAL_PASS cases=10 dual-peer-silent=7 no-writes=true actual-auth=true warm-source=true no-reward=true"
     );
 }
