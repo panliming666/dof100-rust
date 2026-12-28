@@ -453,6 +453,58 @@ impl NativeMysqlStore {
         })
     }
 
+    /// Collection box SaveFile changes the selected role and, for shared
+    /// themes, only the account's shared collection ledger. Use the existing
+    /// no-delta wallet reconciliation and an atomic world CAS.
+    pub(crate) fn save_native_collect_box_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        globals: &Value,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if next.account_id != expected.account.id
+            || source_cera(before)? != source_cera(next)?
+            || crate::collect_box::BoxView::read(next, globals)?.is_none()
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let without_owner = |value: &Value| -> Result<Value, StoreError> {
+            let mut rest = value.as_object().ok_or(StoreError::InvalidRecord)?.clone();
+            if let Some(old) = rest
+                .shift_remove("SharedCollectBoxes")
+                .filter(|v| !v.is_null())
+            {
+                let mut boxes = old.as_object().ok_or(StoreError::InvalidRecord)?.clone();
+                boxes.shift_remove(&next.account_id);
+                if !boxes.is_empty() {
+                    rest.insert("SharedCollectBoxes".into(), Value::Object(boxes));
+                }
+            }
+            Ok(Value::Object(rest))
+        };
+        if without_owner(&expected.globals)? != without_owner(globals)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// Original C18 removes only from the selected owner's fresh bag and its
     /// canonical fixed-material pool. This boundary cannot mint a balance.
     pub(crate) fn save_native_bag_delete_stage(

@@ -195,6 +195,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         // an object can restore a public location after ordinary C4 admission.
         "last_public_town",
         "pending_story_card_mail",
+        "collect_box",
         "skin_choices_cn",  // source categories 0–4, checked below
         "character_rename", // ordinary validated, durable C135 state
         "earring_trade_day",
@@ -253,13 +254,7 @@ pub fn validate_ordinary_entry_character_with_switch(
     validate_ordinary_entry_character(&view)
 }
 pub(crate) fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
-    for key in [
-        "DevilServices",
-        "BattlePass",
-        "BladeSong",
-        "RubyChests",
-        "SharedCollectBoxes",
-    ] {
+    for key in ["DevilServices", "BattlePass", "BladeSong", "RubyChests"] {
         if snapshot
             .globals
             .get(key)
