@@ -139,7 +139,9 @@ fn plan(
     let fee = PRICES[(used as usize).min(PRICES.len() - 1)];
     let gold = crate::ordinary3_pickup::wallet(&state, "gold");
     if gold < fee {
-        return reject(&format!("本次转职变更需要 {fee} 金币，当前持有 {gold} 金币。"));
+        return reject(&format!(
+            "本次转职变更需要 {fee} 金币，当前持有 {gold} 金币。"
+        ));
     }
     let Some(skills) = rebuild(row, target)? else {
         return reject("技能栏状态异常，请整理后再试。");
@@ -245,9 +247,11 @@ pub(crate) fn execute(
     if scope.phase != "Town" {
         return fail(20, Some("请在城镇中变更转职。"));
     }
-    if row.state()?.get("blade_song").is_some_and(|v| {
-        v.is_object() && v.get("converted").and_then(Value::as_bool) != Some(true)
-    }) {
+    if row
+        .state()?
+        .get("blade_song")
+        .is_some_and(|v| v.is_object() && v.get("converted").and_then(Value::as_bool) != Some(true))
+    {
         return fail(20, Some("当前活动角色还不能变更转职。"));
     }
     let attempt = (|| {
@@ -364,10 +368,18 @@ pub(crate) fn after_career_command(
             .get("AdventureAccounts")
             .and_then(|v| v.get(&row.account_id));
         next.globals["AdventureAccounts"][&row.account_id] =
-            crate::adventure_account::account_challenges(previous, &refreshed.account, context.now)?;
+            crate::adventure_account::account_challenges(
+                previous,
+                &refreshed.account,
+                context.now,
+            )?;
     }
     let mut post = crate::adventure_session::after_tutorial_command(&next, row, context)?;
-    if !post.packets.iter().any(|p| p.class == 0 && p.opcode == 1331) {
+    if !post
+        .packets
+        .iter()
+        .any(|p| p.class == 0 && p.opcode == 1331)
+    {
         next.globals = post.globals.clone();
         let profile = crate::adventure::NativeAdventureProfile::from_snapshot(&next, context.now)?;
         post.packets

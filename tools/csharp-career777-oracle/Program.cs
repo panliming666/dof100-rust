@@ -33,6 +33,7 @@ CharRow Seed(string name,int slot,int level,byte grow,int gold,int count=0){
     state["level"]=level;state["exp"]=CharStore.TotalExpForLevel(level);state["grow_type"]=grow;state["gold"]=gold;
     state["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(grow,level,0));
     state["equipment"]=new JsonArray();state["sp_spent"]=0;
+    if((grow>>4)==1)state["completed_quests"]=new JsonArray(3145,3427,974,975,976,977);
     if(count!=0)state["low_level_career_changes"]=count;
     return (CharRow?)commit.Invoke(store,[role,state.ToJsonString(),level])??throw new InvalidOperationException("Original saved role fixture");
 }
@@ -107,6 +108,7 @@ object Capture(){
 byte[] Change(byte branch,byte flag=1){var body=new byte[15];body[13]=branch;body[14]=flag;return body;}
 async Task<bool> Probe(TcpClient client,string label,byte[] body,bool success,int fee=0,bool fault=false){
     var id=current.Id;var before=Capture();var beforeRow=Roles().Single(r=>r.Id==id);long beforeRev=Revision();long at=Now();
+    if(label=="first-awakening-preserved"&&(CharStore.GetGrowType(beforeRow)>>4)!=1)throw new InvalidOperationException("Original stage1 fixture must remain awakened");
     var frames=new List<byte[]>();bool closed=false;
     if(fault)Sql("CREATE TRIGGER career777_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='career fixture save failure'");
     try{

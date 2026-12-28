@@ -5441,7 +5441,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 }
                                 summary_sent = true;
                             }
-                            send_packet(&mut writer, p)?;
+                            writer.write_packet(
+                                MessageKey {
+                                    class: p.class,
+                                    opcode: p.opcode,
+                                },
+                                &p.body,
+                                p.compressed,
+                            )?;
                         }
                         let row = session.selected.as_ref().expect("saved career owner");
                         if let Some(cache) = session
@@ -5475,15 +5482,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .map_err(db)?;
                             session.owner_snapshot = Some(synced.snapshot.clone());
                             session.adopt_roster_snapshot(&synced.snapshot);
-                            session.endpoint.set_adventure(Some(post.cache)).map_err(db)?;
+                            session
+                                .endpoint
+                                .set_adventure(Some(post.cache))
+                                .map_err(db)?;
                             for p in post.packets {
-                                send_packet(&mut writer, p)?;
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: p.class,
+                                        opcode: p.opcode,
+                                    },
+                                    &p.body,
+                                    p.compressed,
+                                )?;
                             }
                             share_account_profile(&session, services, &synced.snapshot, at)?;
                         }
                     } else {
                         for p in result.packets {
-                            send_packet(&mut writer, p)?;
+                            writer.write_packet(
+                                MessageKey {
+                                    class: p.class,
+                                    opcode: p.opcode,
+                                },
+                                &p.body,
+                                p.compressed,
+                            )?;
                         }
                     }
                 }
