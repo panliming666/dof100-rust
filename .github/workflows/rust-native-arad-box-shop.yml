@@ -95,7 +95,7 @@ jobs:
           # Raw source/native evidence, auth material and logs are runner-private;
           # never print or upload them. Diagnostics below are fixed-category only.
           if ! dotnet run --project tools/csharp-arad-box-shop-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ARAD_BOX_SHOP_JSON" > "$raw/source.log" 2>&1; then
-            grep -Eo 'error CS[0-9]+|Original (rejected sealed purchase|natural coin receipt|unexpected challenge reward|unrelated income state|sealed receipt order|sealed purchase conservation|unrelated role change|unrelated role record|unrelated purchase state) [a-z-]+|Original natural starting state|Original reselected sealed holding|Actual original introduction gift failed' "$raw/source.log" | sort -u || true
+            grep -Eo 'error CS[0-9]+|Original (rejected sealed purchase|natural coin receipt|unexpected challenge reward|pending challenge before|pending challenge after|unrelated income state|sealed receipt order|sealed purchase conservation|unrelated role change|unrelated role record|unrelated purchase state) [a-z-]+|Original natural starting state|Original reselected sealed holding|Actual original introduction gift failed' "$raw/source.log" | sort -u || true
             echo "Isolated source sealed purchase proof failed"
             exit 1
           fi

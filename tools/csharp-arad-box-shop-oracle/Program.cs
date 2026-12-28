@@ -124,6 +124,8 @@ void Sql(string query){using var sql=new MySqlConnection(connection);sql.Open();
 byte[][] Scoped(byte[][] frames,ushort opcode)=>frames.Where(f=>Key(f,1,opcode)||f[0]==0&&Op(f) is 13 or 14 or 1331 or 1337 or 1763 or 1765 or 488 or 1878 or 1879 or 1880 or 1881 or 1882 or 1883 or 1884 or 1970 or 1969).ToArray();
 async Task Case(NativeClient c,string label,string name,ushort opcode,byte[] body,bool success,int credit=0,bool fault=false){
     var before=Capture();var oldWorld=Globals(before);var oldAccount=Account(oldWorld);var oldRole=Role(before);
+    if(store.AdventureChallenges(viewer,refreshRoster:false).Any(challenge=>challenge.Completed&&!challenge.Claimed))
+        throw new InvalidDataException("Original pending challenge before "+name);
     var oldClaims=ChallengeLedger.Read(store.AdventureChallengeToken(viewer)).Claimed.Order().ToArray();
     long at=Now();byte[][] frames;
     if(fault)Sql("CREATE TRIGGER ordinary_box_shop_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated sealed purchase fault'");
@@ -135,6 +137,8 @@ async Task Case(NativeClient c,string label,string name,ushort opcode,byte[] bod
         if(!JsonNode.DeepEquals(oldPhysical[key],newPhysical[key]))throw new InvalidDataException("Original unrelated physical state "+name);
     if(oldRole.Level!=1||newRole.Level!=1||oldRole.Id!=newRole.Id||oldRole.AccountId!=newRole.AccountId)
         throw new InvalidDataException("Original natural role changed "+name);
+    if(store.AdventureChallenges(viewer,refreshRoster:false).Any(challenge=>challenge.Completed&&!challenge.Claimed))
+        throw new InvalidDataException("Original pending challenge after "+name);
     if(!oldClaims.SequenceEqual(ChallengeLedger.Read(store.AdventureChallengeToken(viewer)).Claimed.Order()))
         throw new InvalidDataException("Original unexpected challenge reward "+name);
     if(!success){
