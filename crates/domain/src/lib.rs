@@ -293,6 +293,7 @@ pub mod native_posttutorial_rewards;
 pub mod native_quest_object;
 pub mod native_quest_steps;
 pub mod native_shared_materials;
+pub mod native_story_elevator_observation;
 
 pub mod native_collection_quests;
 
@@ -486,6 +487,7 @@ pub mod native_weapon_grade_102;
 
 pub mod native_palace_176_route_metadata;
 pub mod native_skill_point_display;
+pub mod native_storm_lane_loaded_view;
 pub mod native_storm_lane_route_metadata;
 pub mod native_weapon_grade_104;
 

@@ -2,8 +2,9 @@ use dof100_domain::{
     AccountId, CharacterId,
     native_destiny_profile_observation::{
         DestinyProfileObservation, DestinyReadContext, DestinyRole, DestinySchoolObservation,
-        ExistingDestinyBook, ExistingDestinySeat, observe_existing_destiny_profile,
-        observe_existing_destiny_school, observe_existing_destiny_traits, observe_f220_context,
+        ExistingDestinyBook, ExistingDestinySeat, ExistingDestinyTripObservation,
+        observe_existing_destiny_profile, observe_existing_destiny_school,
+        observe_existing_destiny_sin_rate, observe_existing_destiny_traits, observe_f220_context,
     },
 };
 
@@ -401,4 +402,175 @@ fn existing_school_is_role_local_and_does_not_create_or_reselect() {
         .is_none()
     );
     assert_eq!(existing.school, 1);
+}
+
+#[test]
+fn original_additional_percent_from_valid_matching_existing_trip() {
+    // Independent pure observations, not constructed production trips.
+    let read = DestinyReadContext {
+        ordinary_town: Some(false),
+        at_chapel: Some(false),
+        ..context()
+    };
+    let role = read.selected.unwrap();
+    let original = book();
+    for (sins, sum, percent) in [
+        ([0, 0, 0, 0, 0, 0, 0], 0, 0),
+        ([0, 0, 0, 0, 0, 1, 1], 9_000, 0),
+        ([0, 0, 0, 0, 0, 2, 0], 10_000, 10),
+        ([0, 0, 0, 0, 0, 2, 1], 14_000, 10),
+        ([0, 0, 0, 0, 0, 3, 0], 15_000, 20),
+        ([0, 0, 0, 1, 1, 3, 1], 29_000, 20),
+        ([0, 0, 1, 0, 0, 3, 3], 30_000, 30),
+        ([0, 0, 4, 0, 1, 3, 3], 44_000, 30),
+        ([0, 0, 4, 1, 1, 3, 2], 45_000, 40),
+        ([0, 4, 5, 0, 1, 3, 3], 59_000, 40),
+        ([0, 4, 5, 1, 1, 3, 2], 60_000, 50),
+        (MAX_SINS, 77_000, 50),
+    ] {
+        let current = ExistingDestinyBook {
+            sins: &sins,
+            ..original
+        };
+        let trip = ExistingDestinyTripObservation {
+            account: role.account,
+            character: role.character,
+            same_current_session_trip: Some(true),
+            source_active_trip: Some(true),
+            alive: Some(true),
+            ended: Some(false),
+            sins: sum,
+            bless: current.bless,
+        };
+        assert_eq!(
+            observe_existing_destiny_sin_rate(read, Some(current), Some(trip)),
+            Some(percent)
+        );
+        assert_eq!(current.sins, sins);
+        assert_eq!(trip.sins, sum);
+        assert_eq!(trip.bless, original.bless);
+    }
+    assert_eq!(original, book());
+}
+
+#[test]
+fn sin_rate_does_not_invent_an_active_trip_or_change_a_snapshot() {
+    let read = DestinyReadContext {
+        ordinary_town: Some(false),
+        at_chapel: Some(false),
+        ..context()
+    };
+    let role = read.selected.unwrap();
+    let current = book();
+    let trip = ExistingDestinyTripObservation {
+        account: role.account,
+        character: role.character,
+        same_current_session_trip: Some(true),
+        source_active_trip: Some(true),
+        alive: Some(true),
+        ended: Some(false),
+        sins: 77_000,
+        bless: current.bless,
+    };
+    for not_current in [
+        ExistingDestinyTripObservation {
+            account: owner(2),
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            character: CharacterId::new(2).unwrap(),
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            same_current_session_trip: Some(false),
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            same_current_session_trip: None,
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            source_active_trip: Some(false),
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            source_active_trip: None,
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            alive: Some(false),
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            alive: None,
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            ended: Some(true),
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            ended: None,
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            sins: 76_000,
+            ..trip
+        },
+        ExistingDestinyTripObservation {
+            bless: &EMPTY,
+            ..trip
+        },
+        ExistingDestinyTripObservation { bless: &[], ..trip },
+    ] {
+        assert_eq!(
+            observe_existing_destiny_sin_rate(read, Some(current), Some(not_current)),
+            None
+        );
+    }
+    for ordinary_town in [Some(true), None] {
+        assert_eq!(
+            observe_existing_destiny_sin_rate(
+                DestinyReadContext {
+                    ordinary_town,
+                    ..read
+                },
+                Some(current),
+                Some(trip)
+            ),
+            None
+        );
+    }
+    assert_eq!(
+        observe_existing_destiny_sin_rate(read, Some(current), None),
+        None
+    );
+    assert_eq!(
+        observe_existing_destiny_sin_rate(read, None, Some(trip)),
+        None
+    );
+    assert_eq!(
+        observe_existing_destiny_sin_rate(
+            DestinyReadContext {
+                activity_visible: Some(false),
+                ..read
+            },
+            Some(current),
+            Some(trip)
+        ),
+        None
+    );
+    assert_eq!(
+        observe_existing_destiny_sin_rate(
+            read,
+            Some(ExistingDestinyBook {
+                final_cleared: false,
+                ..current
+            }),
+            Some(trip)
+        ),
+        None
+    );
+    assert_eq!(trip.sins, 77_000);
+    assert_eq!(current, book());
 }
