@@ -298,8 +298,7 @@ fn ordinary_catalog_required_for_requested_dungeon() {
     );
 }
 
-#[test]
-fn ordinary_catalog_all_registered_provider_resources() {
+fn verify_registered_provider_resources(dungeons: &[u32], expected: usize) {
     use dof100_native_host::ordinary_catalog;
 
     // Exclude the ordinary random categories and exercise the independent
@@ -321,7 +320,7 @@ fn ordinary_catalog_all_registered_provider_resources() {
         }
     }
     let mut placements = 0;
-    for dungeon in [5, 6, 7, 8, 9, 1000, 101, 102] {
+    for &dungeon in dungeons {
         let (_, route) = ordinary_catalog::additional(dungeon).unwrap();
         let source: Value = serde_json::from_slice(route.metadata).unwrap();
         for row in source["AdditionalProviderChecks"].as_array().unwrap() {
@@ -363,18 +362,26 @@ fn ordinary_catalog_all_registered_provider_resources() {
             placements += 1;
         }
     }
-    assert_eq!(placements, 512);
+    assert_eq!(placements, expected);
     println!("RUST_ORDINARY_CATALOG_PROVIDER_PASS placements={placements}");
 }
 
 #[test]
-#[ignore = "actual original Gate19 provider tapes, generated in focused Actions only"]
-fn gate19_actual_source_loot_tapes() {
+fn ordinary_catalog_first_registered_provider_resources() {
+    verify_registered_provider_resources(&[5, 6, 7, 8, 9, 1000, 101, 102], 512);
+}
+
+#[test]
+fn gate19_extended_registered_provider_resources() {
+    verify_registered_provider_resources(&[103, 104], 148);
+}
+
+fn verify_gate19_actual_source_loot_tapes(expected: &[(u32, usize)], total: usize) {
     use dof100_native_host::ordinary_catalog::additional;
     let root = std::path::PathBuf::from(std::env::var("GATE19_SOURCE_DIR").unwrap());
     let mut cases_checked = 0;
     let mut draws_checked = 0;
-    for (dungeon, expected_count) in [(101, 1320), (102, 1200)] {
+    for &(dungeon, expected_count) in expected {
         let data: Value = serde_json::from_slice(
             &std::fs::read(root.join(format!("ordinary{dungeon}-loot-tapes.json"))).unwrap(),
         )
@@ -413,6 +420,18 @@ fn gate19_actual_source_loot_tapes() {
             draws_checked += tape.at;
         }
     }
-    assert_eq!(cases_checked, 2520);
+    assert_eq!(cases_checked, total);
     println!("RUST_GATE19_LOOT_TAPES_PASS cases={cases_checked} draws={draws_checked}");
+}
+
+#[test]
+#[ignore = "actual original Gate19 provider tapes, generated in focused Actions only"]
+fn gate19_actual_source_loot_tapes() {
+    verify_gate19_actual_source_loot_tapes(&[(101, 1320), (102, 1200)], 2520);
+}
+
+#[test]
+#[ignore = "actual original Gate19 extended provider tapes, generated in focused Actions only"]
+fn gate19_extended_actual_source_loot_tapes() {
+    verify_gate19_actual_source_loot_tapes(&[(103, 930), (104, 1290)], 2220);
 }

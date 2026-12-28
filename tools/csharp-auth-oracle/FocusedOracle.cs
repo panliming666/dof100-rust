@@ -14,8 +14,8 @@ internal static class NativeFocusedOracle
     internal static async Task Run(string profile,string outputPath)
     {
         if(profile=="resume"){await NativeTownResumeFocusedOracle.Run(outputPath);return;}
-        if(profile is not("selection" or "combat" or "cards" or "ordinary-loot" or "gate19"))
-            throw new ArgumentException("Focused profile must be selection, combat, cards, ordinary-loot or gate19.");
+        if(profile is not("selection" or "combat" or "cards" or "ordinary-loot" or "gate19" or "gate19-extended"))
+            throw new ArgumentException("Focused profile must be selection, combat, cards, ordinary-loot, gate19 or gate19-extended.");
         string? rustCommit=Environment.GetEnvironmentVariable("FOCUSED_RUST_COMMIT");
         if(rustCommit!=null&&!Regex.IsMatch(rustCommit,"^[0-9a-f]{40}$"))
             throw new InvalidOperationException("Focused Rust commit must be an exact lowercase Git SHA.");
@@ -92,6 +92,9 @@ internal static class NativeFocusedOracle
                 break;
             case "gate19":
                 Add("OrdinaryThreeCardNetwork",await NativeOrdinaryThreeCardNetworkOracle.ReadGate19Bases(connection,log,directory,prototype));
+                break;
+            case "gate19-extended":
+                Add("OrdinaryThreeCardNetwork",await NativeOrdinaryThreeCardNetworkOracle.ReadGate19ExtendedBases(connection,log,directory,prototype));
                 break;
             case "ordinary-loot":
                 // Only the source oracle families needed by the dungeon-owned

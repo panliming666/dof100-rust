@@ -49,14 +49,15 @@ internal static class NativeGate19CatalogOracle
                 ResolvedMap = resolved.Item1, ResolvedIndex = resolved.Item2, MonsterCount = Packets.RoomMonsterCount(map),
                 Boss = Packets.IsBossRoom(map), Actors = actors, Power = power };
         }).ToArray();
+        int minimum = Math.Max(gate.Level, door.Level);
         var checks = new List<object> {
-            Check(dungeon, 81, true, Town, Area, 0, false),
-            Check(dungeon, 81, true, 38, 2, 0, true),
-            Check(dungeon, 80, true, Town, Area, 0, true),
-            Check(dungeon, 81, false, Town, Area, 0, true)
+            Check(dungeon, minimum, true, Town, Area, 0, false),
+            Check(dungeon, minimum, true, 38, 2, 0, true),
+            Check(dungeon, minimum - 1, true, Town, Area, 0, true),
+            Check(dungeon, minimum, false, Town, Area, 0, true)
         };
         for (byte difficulty = 0; difficulty <= 4; difficulty++)
-            checks.Add(Check(dungeon, 81, true, Town, Area, difficulty, true));
+            checks.Add(Check(dungeon, minimum, true, Town, Area, difficulty, true));
 
         var result = new { Dungeon = dungeon, Gate = gate, Door = door, EntryRule = EpicQuests.DungeonEntry(dungeon),
             FirstMap = Packets.DungeonFirstRoom(dungeon), ExperienceLevel = Packets.ExperienceDungeonLevel(dungeon),
@@ -88,5 +89,22 @@ internal static class NativeGate19CatalogOracle
                 JsonSerializer.SerializeToUtf8Bytes(NativeOrdinaryThreeCombatOracle.Gate19LootTapes(dungeon)));
         }
         Console.WriteLine("CSHARP_GATE19_CATALOG_PASS maps=2 admission-checks=18 original-source=true read-only=true");
+    }
+
+    internal static void ExportExtended(string output)
+    {
+        var data = new { Schema = 1, SourceCommit, Town, Area, Maps = new [] {
+            Read(103, [15102u,15103u]), Read(104, [10673u,10674u])
+        }};
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(data));
+        string directory=Path.GetDirectoryName(Path.GetFullPath(output))!;
+        foreach(uint dungeon in new uint[]{103,104})
+        {
+            File.WriteAllBytes(Path.Combine(directory,$"ordinary{dungeon}-source-catalog.json"),
+                JsonSerializer.SerializeToUtf8Bytes(NativeOrdinaryCatalogOracle.MapGate19(dungeon)));
+            File.WriteAllBytes(Path.Combine(directory,$"ordinary{dungeon}-loot-tapes.json"),
+                JsonSerializer.SerializeToUtf8Bytes(NativeOrdinaryThreeCombatOracle.Gate19LootTapes(dungeon)));
+        }
+        Console.WriteLine("CSHARP_GATE19_EXTENDED_CATALOG_PASS maps=2 admission-checks=18 original-source=true read-only=true");
     }
 }

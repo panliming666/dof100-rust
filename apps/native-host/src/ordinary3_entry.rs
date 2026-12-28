@@ -132,7 +132,7 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
                         && door["Active"] == json!([])
                         && door["Finished"] == json!([])
                         && door["LockQuest"] == 0
-                        && if matches!(dungeon, 101 | 102) {
+                        && if matches!(dungeon, 101..=104) {
                             door["Gate"] == 19
                                 && door["FixedDifficulty"] == -1
                                 && value.origin_town == Some(14)
@@ -371,7 +371,7 @@ fn selected_difficulty(dungeon: u32, requested: u8) -> Result<u8, StoreError> {
     if requested > 4 {
         return Err(invalid());
     }
-    if matches!(dungeon, 101 | 102) {
+    if matches!(dungeon, 101..=104) {
         let mask = entry(dungeon)?
             .door
             .as_ref()
@@ -410,7 +410,7 @@ fn admission_feedback(
     if selected_difficulty(dungeon, requested).is_err() {
         return Ok(Some("入场 · 请按当前剧情可选的难度重新选图。".to_owned()));
     }
-    if matches!(dungeon, 101 | 102)
+    if matches!(dungeon, 101..=104)
         && !crate::quests::NativeQuestCatalog::pinned()?
             .effective_completed(row)?
             .contains(&3697)
@@ -500,7 +500,7 @@ pub fn plan(
     }
     if !base_quest_scope(dungeon, row, &runtime)? {
         packets.push(packet(1, 16, vec![0, 20, 0]));
-        if matches!(dungeon, 101 | 102) {
+        if matches!(dungeon, 101..=104) {
             feedback(&mut packets, "入场 · 当前任务路线尚未支持。")?;
         }
         return Ok(finish(row.clone(), runtime, packets, false));
@@ -538,7 +538,7 @@ pub fn plan(
     state["fatigue"] = json!(remaining);
     let mut candidate = row.clone();
     candidate.state_json = state.to_string();
-    if matches!(dungeon, 101 | 102) {
+    if matches!(dungeon, 101..=104) {
         if let Some(accepted) =
             crate::quests::NativeQuestCatalog::pinned()?.auto_entry_13050(&candidate, dungeon)?
         {
@@ -672,7 +672,7 @@ pub fn plan(
         dungeon,
         permission,
     )?);
-    let raw_info = if matches!(dungeon, 101 | 102) {
+    let raw_info = if matches!(dungeon, 101..=104) {
         &entry
             .difficulty_bodies
             .get(usize::from(runtime.dungeon_difficulty))
@@ -741,13 +741,13 @@ mod gate19_admission {
 
     #[test]
     fn gate19_original_admission_rules() {
-        for dungeon in [101, 102] {
+        for (dungeon, minimum) in [(101, 81), (102, 81), (103, 82), (104, 83)] {
             let mut row = CharacterRecord {
                 id: 1,
                 account_id: "gate19".to_owned(),
                 slot: 0,
                 name: "gate19".to_owned(),
-                level: 80,
+                level: minimum - 1,
                 job: 9,
                 state_json: json!({"completed_quests":[3697],"accepted_quests":[]}).to_string(),
                 favorite_slot: 0,
@@ -761,10 +761,13 @@ mod gate19_admission {
             };
             assert_eq!(
                 admission_feedback(dungeon, &row, &runtime, 0).unwrap(),
-                Some("入场 · 需要 81 级，当前 80 级。".to_owned())
+                Some(format!(
+                    "入场 · 需要 {minimum} 级，当前 {} 级。",
+                    minimum - 1
+                ))
             );
             assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
-            row.level = 81;
+            row.level = minimum;
             runtime.area = 0;
             assert_eq!(
                 admission_feedback(dungeon, &row, &runtime, 0).unwrap(),

@@ -128,6 +128,14 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         };
     }
 
+    internal static async Task<object> ReadGate19ExtendedBases(string connection,FileLog log,string output,CharRow prototype)
+    {
+        return new{
+            DungeonGate19Three=await ReadDungeonBase(connection,log,output,prototype,103,[0,1,2,3,6,5,4,7,8],62),
+            DungeonGate19Four=await ReadDungeonBase(connection,log,output,prototype,104,[0,1,2,4,3,5,6,7,8],86)
+        };
+    }
+
     // Test-only observation: a nontransactional counter retains proof that the
     // real InnoDB update reached its trigger even though the update rolls back.
     // Nothing in production or the source dispatcher reads this table.
@@ -812,10 +820,10 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
     }
     private static async Task<object> ReadDungeonBase(string connection,FileLog log,string output,CharRow prototype,uint dungeon,int[] path,int expectedKills){
         var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-dungeon-{dungeon}-native"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);if(dungeon!=5)seed=Level(fixture.Store,seed,StoryEntry.ForSelection(null,dungeon)!.Level);
-        bool gate19=dungeon is 101 or 102;
+        bool gate19=dungeon is 101 or 102 or 103 or 104;
         if(gate19){
             // Source normal Gate19 admission at the chapter level.
-            seed=Level(fixture.Store,seed,82);
+            seed=Level(fixture.Store,seed,dungeon==104?83:82);
             var state=JsonNode.Parse(seed.StateJson)!.AsObject();
             state["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{3697});
             state["accepted_quests"]=new JsonArray();
@@ -969,12 +977,12 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 Console.WriteLine("CSHARP_ORDINARY_DUNGEON1000_RELOG_SOURCE_PASS assets-preserved=true");
             }
             if(gate19){
-                if(powerAttempts!=(dungeon==101?5:23)||powerExhausted<=0||questBosses!=1)throw new InvalidDataException("Original Gate19 power coverage missing");
+                if(powerAttempts!=(dungeon switch{101=>5,102 or 103=>23,104=>44,_=>0})||powerExhausted<=0||questBosses!=1)throw new InvalidDataException("Original Gate19 power coverage missing");
                 Console.WriteLine($"CSHARP_GATE19_HUNT_SOURCE_PASS dungeon={dungeon} kills={killed} boss=1 auto-quest=13050");
                 Console.WriteLine($"CSHARP_GATE19_POWER_SOURCE_PASS dungeon={dungeon} attempts={powerAttempts} exhausted={powerExhausted} observed-hits={powerHits}");
             }
             Console.WriteLine($"CSHARP_ORDINARY_DUNGEON{dungeon}_TCP_SOURCE_PASS kills={killed} rooms={rooms.Length} actual-pickups={pickups.Count} clear=true repeated=true exit-original-position=true entry-sql-fault-attempts={faultAttempts} pickup-sql-fault-attempts={pickupFaultAttempts} card-sql-fault-attempts={cardFaultAttempts} paid-sql-fault-attempts={paidFaultAttempts}");
-            return new{EntrySeed=origin,Commands=steps,Pickups=pickups,Rewards=reward,KillerCommands=killed,EntryFaultAttempts=faultAttempts,PickupFaultAttempts=pickupFaultAttempts,CardFaultAttempts=cardFaultAttempts,PaidFaultAttempts=paidFaultAttempts,PowerAttempts=powerAttempts,PowerExhausted=powerExhausted,PowerHits=powerHits,LootTapes=dungeon>=8?NativeOrdinaryThreeCombatOracle.BaseLootTapes(dungeon):null,OnEntryCandidates=entryCandidates,Directory=NativeOrdinaryCatalogOracle.Directory(),Metadata=dungeon switch{5=>NativeOrdinaryCatalogOracle.MapFive(),6=>NativeOrdinaryCatalogOracle.MapSix(),7=>NativeOrdinaryCatalogOracle.MapSeven(),8=>NativeOrdinaryCatalogOracle.MapEight(),9=>NativeOrdinaryCatalogOracle.MapNine(),1000=>NativeOrdinaryCatalogOracle.MapThousand(),101 or 102=>NativeOrdinaryCatalogOracle.MapGate19(dungeon),_=>throw new InvalidDataException("Unimplemented source fixture")}};
+            return new{EntrySeed=origin,Commands=steps,Pickups=pickups,Rewards=reward,KillerCommands=killed,EntryFaultAttempts=faultAttempts,PickupFaultAttempts=pickupFaultAttempts,CardFaultAttempts=cardFaultAttempts,PaidFaultAttempts=paidFaultAttempts,PowerAttempts=powerAttempts,PowerExhausted=powerExhausted,PowerHits=powerHits,LootTapes=dungeon>=8?NativeOrdinaryThreeCombatOracle.BaseLootTapes(dungeon):null,OnEntryCandidates=entryCandidates,Directory=NativeOrdinaryCatalogOracle.Directory(),Metadata=dungeon switch{5=>NativeOrdinaryCatalogOracle.MapFive(),6=>NativeOrdinaryCatalogOracle.MapSix(),7=>NativeOrdinaryCatalogOracle.MapSeven(),8=>NativeOrdinaryCatalogOracle.MapEight(),9=>NativeOrdinaryCatalogOracle.MapNine(),1000=>NativeOrdinaryCatalogOracle.MapThousand(),101 or 102 or 103 or 104=>NativeOrdinaryCatalogOracle.MapGate19(dungeon),_=>throw new InvalidDataException("Unimplemented source fixture")}};
         }finally{session.Stream=null;typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);}
     }
 }

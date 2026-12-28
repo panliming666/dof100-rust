@@ -4787,6 +4787,16 @@ mod host_tcp {
     fn actual_source_gate19_102_complete_tcp() {
         run_source_dungeon_base(102, 80, 11);
     }
+    #[test]
+    #[ignore = "pinned Gate19 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate19_103_complete_tcp() {
+        run_source_dungeon_base(103, 62, 9);
+    }
+    #[test]
+    #[ignore = "pinned Gate19 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate19_104_complete_tcp() {
+        run_source_dungeon_base(104, 86, 9);
+    }
     fn dungeon_request(dungeon: u32, difficulty: u8) -> [u8; 5] {
         let mut body = [0; 5];
         body[..4].copy_from_slice(&dungeon.to_le_bytes());
@@ -4877,7 +4887,7 @@ mod host_tcp {
     fn run_source_dungeon_base(dungeon: u32, expected_kills: i64, expected_rooms: usize) {
         let source = source();
         let game = &source["Game"];
-        let gate19 = matches!(dungeon, 101 | 102);
+        let gate19 = matches!(dungeon, 101..=104);
         let family = &game["OrdinaryThreeCardNetwork"][match dungeon {
             5 => "DungeonFive",
             6 => "DungeonSix",
@@ -4887,6 +4897,8 @@ mod host_tcp {
             1000 => "DungeonThousand",
             101 => "DungeonGate19One",
             102 => "DungeonGate19Two",
+            103 => "DungeonGate19Three",
+            104 => "DungeonGate19Four",
             _ => panic!("unexpected source base route"),
         }];
         assert_eq!(
@@ -4935,7 +4947,9 @@ mod host_tcp {
                     && row["Dungeon"] != 9
                     && row["Dungeon"] != 1000
                     && row["Dungeon"] != 101
-                    && row["Dungeon"] != 102)
+                    && row["Dungeon"] != 102
+                    && row["Dungeon"] != 103
+                    && row["Dungeon"] != 104)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
@@ -5441,7 +5455,15 @@ mod host_tcp {
         if gate19 {
             assert_eq!(power_attempts, family["PowerAttempts"].as_i64().unwrap());
             assert_eq!(power_exhausted, family["PowerExhausted"].as_i64().unwrap());
-            assert_eq!(power_attempts, if dungeon == 101 { 5 } else { 23 });
+            assert_eq!(
+                power_attempts,
+                match dungeon {
+                    101 => 5,
+                    102 | 103 => 23,
+                    104 => 44,
+                    _ => unreachable!(),
+                }
+            );
             let saved = read_row(&mut db, id);
             assert_eq!(
                 saved.state().unwrap()["epic_hunt_counts"]["13050"],

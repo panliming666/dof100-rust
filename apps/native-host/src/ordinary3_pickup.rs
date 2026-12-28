@@ -611,7 +611,7 @@ fn source_power_rule(
     runtime: &RoomRuntime,
     body: &[u8],
 ) -> Result<Option<(&'static PowerObjectRule, &'static PowerRewardRule)>, StoreError> {
-    if !matches!(runtime.dungeon_id, 101 | 102) || !crate::ordinary3_object::is_object_report(body)
+    if !matches!(runtime.dungeon_id, 101..=104) || !crate::ordinary3_object::is_object_report(body)
     {
         return Ok(None);
     }
