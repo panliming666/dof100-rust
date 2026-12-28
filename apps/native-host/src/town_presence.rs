@@ -3,6 +3,7 @@
 use crate::{
     entry_actor::{ActorContext, detailed_actor, scene_actor},
     online_delivery::{OwnerBinding, PeerEndpoint},
+    ordinary_party::{self, OrdinaryParties, Party},
     store::{NativeMysqlStore, StoreError},
 };
 use dof100_wire::MessageKey;
@@ -50,6 +51,8 @@ pub(crate) struct TownPresence {
     members: BTreeMap<u32, Member>,
     views: BTreeMap<u32, View>,
     invitations: BTreeMap<u16, Invitation>,
+    parties: OrdinaryParties,
+    party_peers: BTreeMap<u32, Member>,
 }
 struct Invitation {
     from_peer: u32,
@@ -57,6 +60,8 @@ struct Invitation {
     from: Member,
     to: Member,
     expires: i64,
+    application: bool,
+    party_id: u16,
 }
 pub(crate) struct PartyInvitationCommand<'a> {
     pub peer: u32,
@@ -139,7 +144,87 @@ fn area_users(owner: &Member, peers: &[&Member]) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 impl TownPresence {
-    /// Only ungrouped ordinary-town invitations and refusals are admitted.
+    pub(crate) fn current_party(&self, binding: &OwnerBinding) -> Option<&Party> {
+        self.parties.party(binding).filter(|_| self.party_peers.values().any(|peer| &peer.binding == binding && peer.current()))
+    }
+    pub(crate) fn has_multiple_current(&self, binding: &OwnerBinding) -> bool {
+        self.current_party(binding).is_some_and(|party| party.members.iter().filter(|member| self.party_peers.values().any(|peer| &peer.binding == *member && peer.current())).count() > 1)
+    }
+    fn party_view(&self, store: &NativeMysqlStore, party: &Party, now: i64) -> io::Result<Vec<u8>> {
+        let mut fatigue = Vec::new();
+        for member in &party.members {
+            let row = store.characters(&member.account).map_err(io::Error::other)?
+                .into_iter().find(|row| row.id == member.character)
+                .ok_or_else(|| io::Error::other("ordinary party character missing"))?;
+            let state = row.state().map_err(io::Error::other)?;
+            let state = crate::daily_fatigue::normalize_fatigue(&state, now).map_err(io::Error::other)?;
+            let limit = state.get("fatigue_limit").and_then(serde_json::Value::as_i64).unwrap_or(156).clamp(1, i64::from(u16::MAX));
+            let left = state.get("fatigue").and_then(serde_json::Value::as_i64).unwrap_or(limit).clamp(0, limit);
+            fatigue.push(((limit-left) as u16,limit as u16));
+        }
+        ordinary_party::view(party,99,14,&fatigue).ok_or_else(|| io::Error::other("invalid ordinary party view"))
+    }
+    fn publish_party(&self, store: &NativeMysqlStore, party: &Party, now: i64) -> io::Result<u32> {
+        if party.members.is_empty() { return Ok(0); }
+        let view=self.party_view(store,party,now)?;
+        let mut failed=0;
+        for member in &party.members {
+            let Some(peer)=self.party_peers.values().find(|p| p.binding==*member && p.current()) else {continue;};
+            if let Err(error)=peer.send(9,&view) {
+                if peer.endpoint.writer.retired(){failed+=1;}else{return Err(error);}
+            }
+        }
+        Ok(failed)
+    }
+    pub(crate) fn prune_parties(&mut self, store: &NativeMysqlStore, now: i64) -> io::Result<u32> {
+        self.party_peers.retain(|_,peer|peer.current());
+        let peers=&self.party_peers;
+        let changed=self.parties.retain_current(|binding| peers.values().any(|peer| &peer.binding==binding));
+        let mut failed=0;
+        for party in changed {failed+=self.publish_party(store,&party,now)?;}
+        Ok(failed)
+    }
+    pub(crate) fn party_command(&mut self, store: &NativeMysqlStore, command: PartyInvitationCommand<'_>) -> io::Result<u32> {
+        let PartyInvitationCommand{peer,selected,endpoint,opcode,body,now,..}=command;
+        let writer=&endpoint.writer;
+        let ack=|bytes:&[u8]|writer.write_packet(MessageKey{class:1,opcode},bytes,false);
+        let Some(binding)=endpoint.binding().map_err(io::Error::other)? else {
+            if opcode!=105{ack(&[0,20,0])?;}return Ok(0);
+        };
+        if !selected.is_some_and(|row|row.id==binding.character && row.account_id==binding.account){
+            if opcode!=105{ack(&[0,20,0])?;}return Ok(0);
+        }
+        match opcode {
+            105=>{
+                let packet=if let Some(party)=self.current_party(&binding){self.party_view(store,party,now/1000)?}else{ordinary_party::solo_view(99,14,0)};
+                writer.write_packet(MessageKey{class:0,opcode:9},&packet,false)?;
+                Ok(0)
+            }
+            12=>{
+                let Some(member)=self.members.get(&peer).filter(|m|m.current()&&m.binding==binding&&Arc::ptr_eq(&m.endpoint,endpoint)).cloned()else{
+                    ack(&[0,20,0])?;return Ok(0);
+                };
+                if body.len()!=15||body[0]>1||body[1]!=1||body[2]!=4||body[3..14]!=[0;11]||body[14]>7 {
+                    ack(&[0,20,0])?;return Ok(0);
+                }
+                let Some(party)=self.parties.create(&binding)else{ack(&[0,20,0])?;return Ok(0);};
+                self.party_peers.insert(peer,member);
+                ack(&[1])?;
+                self.publish_party(store,&party,now/1000)
+            }
+            13=>{
+                if body.len()!=4{ack(&[0,20,0])?;return Ok(0);}
+                let Some(party)=self.parties.leave(&binding)else{ack(&[1])?;return Ok(0);};
+                self.party_peers.remove(&peer);
+                self.invitations.retain(|_,invite|invite.from.binding!=binding&&invite.to.binding!=binding);
+                ack(&[1])?;
+                writer.write_packet(MessageKey{class:0,opcode:9},&ordinary_party::solo_view(99,14,party.id),false)?;
+                self.publish_party(store,&party,now/1000)
+            }
+            _=>Ok(0)
+        }
+    }
+    /// Ordinary-town invitations/applications are tied to current role bindings.
     /// The command gate surrounds all membership lookup and publication.
     pub(crate) fn party_invitation(
         &mut self,
@@ -202,7 +287,8 @@ impl TownPresence {
                 deny()?;
                 return Ok(0);
             };
-            let to = to.clone();
+            let mut to = to.clone();
+            let mut to_peer = to_peer;
             if kind == 15 {
                 let mut packet = target.to_le_bytes().to_vec();
                 packet.extend([15, 0, 0, 0, 0, 255, 255]);
@@ -214,6 +300,17 @@ impl TownPresence {
                 deny()?;
                 return Ok(0);
             }
+            let application = self.parties.party(&from.binding).is_none() && self.parties.party(&to.binding).is_some();
+            if application {
+                let leader=self.parties.party(&to.binding).and_then(|party|party.members.first()).cloned();
+                let Some(leader)=leader else{deny()?;return Ok(0);};
+                let Some((&leader_peer, leader_member))=self.members.iter().find(|(_,m)|m.binding==leader&&m.current()&&from.shares(m))else{deny()?;return Ok(0);};
+                to_peer=leader_peer;to=leader_member.clone();
+            } else if self.parties.party(&to.binding).is_some() {deny()?;return Ok(0);}
+            let (leader, applicant)=if application {(&to.binding,&from.binding)}else{(&from.binding,&to.binding)};
+            let party_id=self.parties.party(leader).map_or(0,|party|party.id);
+            if !self.parties.may_join(leader,applicant,party_id){deny()?;return Ok(0);}
+            let target=to.binding.character;
             self.invitations.retain(|_, invite| {
                 invite.expires > now && invite.from.current() && invite.to.current()
             });
@@ -232,6 +329,8 @@ impl TownPresence {
                     from: from.clone(),
                     to: to.clone(),
                     expires: now.saturating_add(60_000),
+                    application,
+                    party_id,
                 },
             );
             // Existing C4 admission allows ordinary characters only. Do not
@@ -311,7 +410,7 @@ impl TownPresence {
                 && Arc::ptr_eq(&m.endpoint, &invite.from.endpoint)
                 && m.current()
         });
-        let Some(origin) = origin.filter(|m| from.shares(m) && invite.expires > now) else {
+        let Some(origin) = origin.filter(|m| from.shares(m) && invite.expires > now).cloned() else {
             deny()?;
             return Ok(0);
         };
@@ -320,11 +419,13 @@ impl TownPresence {
         } else {
             u32::from(u16::from_le_bytes([body[7], body[8]])).max(1)
         };
-        // Acceptance is not wired until actual N9 membership and endpoint
-        // publication are implemented. Keep the unsupported branch closed.
         if choice == 0 {
-            deny()?;
-            return Ok(0);
+            let (leader, applicant)=if invite.application{(&from.binding,&origin.binding)}else{(&origin.binding,&from.binding)};
+            let Some(party)=self.parties.join(leader,applicant,invite.party_id)else{deny()?;return Ok(0);};
+            self.party_peers.insert(invite.from_peer,origin.clone());
+            self.party_peers.insert(invite.to_peer,from.clone());
+            ack(&[1,body[0],body[1],0])?;
+            return self.publish_party(store,&party,now/1000);
         }
         ack(&[1, body[0], body[1], 0])?;
         let mut packet = row.id.to_le_bytes().to_vec();
@@ -348,6 +449,7 @@ impl TownPresence {
         });
         self.members
             .retain(|id, m| online.get(&m.binding.character) == Some(id));
+        self.party_peers.retain(|id,m|m.current()&&online.get(&m.binding.character)==Some(id));
     }
 
     /// Only viewers which the source actor was independently published to
@@ -432,7 +534,7 @@ impl TownPresence {
         }
         self.members.retain(|_, member| member.current());
         self.views.retain(|id, _| self.members.contains_key(id));
-        let mut failures = 0;
+        let mut failures = self.prune_parties(store,now)?;
         let mut actors_cache = BTreeMap::new();
         for (&target_id, target) in &self.members {
             if !target.current() {
