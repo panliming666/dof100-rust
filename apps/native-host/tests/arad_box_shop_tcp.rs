@@ -328,9 +328,9 @@ fn compare_gear_case(
     println!("ARAD_GEAR_HERO_CASE {name}");
     let before = snapshot(sql);
     let own = gear_role(&before);
-    assert!(own.account_id == owner && own.level == 1);
+    assert!(own.account_id == owner && own.level == 1 && own.job == 2);
     let source_role = gear_role(&step["Before"]);
-    assert!(source_role.id == own.id && source_role.account_id == owner);
+    assert!(source_role.id == own.id && source_role.account_id == owner && source_role.job == own.job);
     println!("ARAD_GEAR_HERO_CHECK {name} existing");
     let (mut old_arad, old_power) = existing_gear_hero(&before, owner, own.id);
     let (source_arad, source_power) = existing_gear_hero(&step["Before"], owner, own.id);
@@ -338,13 +338,17 @@ fn compare_gear_case(
     assert!(old_arad["Campaign"]["Day"] == source_arad["Campaign"]["Day"]);
     let part = source["Part"].as_i64().unwrap();
     let item = u32::try_from(source["Item"].as_u64().unwrap()).unwrap();
-    assert!((12..=16).contains(&part));
+    let destination = source["Destination"].as_i64().unwrap();
+    assert!((12..=16).contains(&part) && destination >= 3);
     let catalog = dof100_native_host::arad_catalog::AradCatalog::pinned().unwrap();
     let item_power = i64::from(catalog.item_power(item));
-    assert!(item_power > 0);
+    assert!(item_power > 0 && source["CatalogPower"] == item_power);
     let before_state = role_state(&before);
+    assert!(before_state["grow_type"] == 1 && role_state(&step["Before"])["grow_type"] == 1);
     if name == "ordinary-unequip" {
-        assert!(old_power >= item_power && before_state["inventory"] == json!([]));
+        assert!(old_power >= item_power);
+        assert!(before_state["inventory"].as_array().unwrap().iter()
+            .all(|row| row[0] != destination));
         assert_eq!(
             before_state["equipment"]
                 .as_array()
@@ -419,6 +423,13 @@ fn compare_gear_case(
     let source_prior = role_state(&step["Before"]);
     let source_current = role_state(&step["After"]);
     println!("ARAD_GEAR_HERO_CHECK {name} conservation");
+    let old_bag = prior_state["inventory"].as_array().unwrap();
+    let new_bag = current_state["inventory"].as_array().unwrap();
+    assert_eq!(new_bag.len(), old_bag.len() + 1);
+    let added: Vec<_> = new_bag.iter().filter(|row| row[0] == destination).collect();
+    assert_eq!(added.len(), 1);
+    assert!(added[0][1].as_u64() == Some(u64::from(item)) && added[0][2] == 1);
+    assert!(old_bag.iter().all(|row| new_bag.contains(row)));
     for key in [
         "inventory",
         "equipment",

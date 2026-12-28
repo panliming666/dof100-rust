@@ -31,7 +31,16 @@ var log=new FileLog(Path.Combine(dir,"arad-box-shop-source-log"));
 var store=new CharStore(cfg,log,Path.Combine(dir,"arad-box-shop-source-world"));
 if(store.Counts()!=(0,0))throw new InvalidDataException("Fresh isolated source");
 for(int i=0;i<owners.Length;i++)if(!store.CreateAccount(owners[i],passwords[i]))throw new InvalidDataException("Original synthetic account creation");
-var first=store.CreateCharacter(viewer,"冒险观者",9,0,CharStore.NormalizeCareer(9,1))??throw new InvalidDataException("Original own low-level role");
+// The new mode uses an original permitted normal creation choice only.
+// The existing box-shop/closed modes retain their prior creation unchanged.
+int creationJob=gearOnly?2:9;
+byte creationGrow=CharStore.NormalizeCareer(creationJob,1);
+Exception CreationFailure(){
+    if(gearOnly)Console.WriteLine("CSHARP_ARAD_GEAR_HERO_POWER_FAIL phase=ordinary-creation");
+    return new InvalidDataException("Original own low-level role");
+}
+if(gearOnly&&!SkillBranches.HasBranch(creationJob,creationGrow))throw CreationFailure();
+var first=store.CreateCharacter(viewer,"冒险观者",creationJob,0,creationGrow)??throw CreationFailure();
 object Capture(){
     using var sql=new MySqlConnection(connection);sql.Open();
     string[] Rows(string query){using var cmd=new MySqlCommand(query,sql);using var reader=cmd.ExecuteReader();var values=new List<string>();while(reader.Read())values.Add(reader.GetString(0));return values.ToArray();}
@@ -254,15 +263,54 @@ try{
                 oldArad["Campaign"]!["Week"]!.GetValue<int>()==campaignDay/7&&
                 oldArad["Campaign"]!["Runs"] is JsonArray{Count:0}&&
                 !oldArad["TutorialGift"]!.GetValue<bool>()&&oldAccount["Coins"]!.GetValue<int>()==0);
-            phase="existing-ordinary-armor";
+            phase="existing-created-worn";
+            var created=Role(initialGear);
+            var createdEquipment=CharStore.GetEquipment(created).ToArray();
             var equipment=CharStore.GetEquipment(prior).ToArray();
-            var existing=equipment.Where(e=>e.EquipSlot==13&&e.ItemId>0&&
-                CharStore.StarterEquipmentForJob(prior.Job).Any(x=>x.EquipSlot==e.EquipSlot&&x.ItemId==e.ItemId)&&
+            Need(prior.Job==creationJob&&CharStore.GetGrowType(prior)==creationGrow);
+            var existing=equipment.Where(e=>e.EquipSlot is >=12 and <=16&&e.ItemId>0&&
+                createdEquipment.Any(x=>x.EquipSlot==e.EquipSlot&&x.ItemId==e.ItemId)).OrderBy(e=>e.EquipSlot).ToArray();
+            Need(existing.Length>0);
+            phase="ordinary-armor-metadata";
+            // The existing independently verified #73 ordinary armor catalog
+            // is only a test observation of an actual already worn item.
+            var known=new Dictionary<long,(int Part,int Level,int Durability,int Rarity)>();
+            using(var input=File.OpenRead(Path.Combine(Directory.GetCurrentDirectory(),
+                "apps/native-host/resources/native-entry/ordinary-armor-move-catalog.tsv.gz")))
+            using(var zip=new System.IO.Compression.GZipStream(input,System.IO.Compression.CompressionMode.Decompress))
+            using(var reader=new StreamReader(zip)){
+                Need(reader.ReadLine()=="schema=1"&&reader.ReadLine()=="source_commit="+Pin&&
+                    reader.ReadLine()=="item\tinternal\tlevel\tdurability\trarity");
+                while(reader.ReadLine() is {} line){
+                    var cells=line.Split('\t');
+                    Need(cells.Length==5);
+                    known.Add(long.Parse(cells[0]),(int.Parse(cells[1]),int.Parse(cells[2]),int.Parse(cells[3]),int.Parse(cells[4])));
+                }
+            }
+            var legal=existing.Where(e=>known.TryGetValue(e.ItemId,out var meta)&&meta.Part==e.EquipSlot&&
+                meta.Level<=prior.Level&&meta.Level==EquipmentMetadata.Level(e.ItemId)&&
+                meta.Rarity==EquipmentMetadata.Rarity(e.ItemId)&&
+                meta.Durability==RepairCatalog.MaxDurability(checked((int)e.ItemId))&&
+                CharStore.WornSlotForEquipment(e.ItemId)==e.EquipSlot&&
                 CharStore.IsKnownEquipment(e.ItemId)&&CharStore.SeparateCopies(e.ItemId)&&
-                WeaponRules.CanWear(prior,e.ItemId,e.EquipSlot,out _)).ToArray();
-            Need(existing.Length==1&&CharStore.GetInventory(prior).Count()==0);
-            int part=existing[0].EquipSlot;
-            uint item=checked((uint)existing[0].ItemId);
+                CharStore.VoucherDays(e.ItemId)==0&&
+                WeaponRules.CanWear(prior,e.ItemId,e.EquipSlot,out int minimum)&&minimum<=prior.Level).ToArray();
+            Need(legal.Length>0);
+            phase="ordinary-positive-power";
+            // Pure fixed-source lookup, not a creation or ownership operation.
+            var originalItemPower=typeof(AradRoster).GetMethod("ItemPower",
+                System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic)
+                ??throw new InvalidOperationException();
+            var supported=legal.Select(e=>new{Equipment=e,Power=(int)originalItemPower.Invoke(null,
+                new object[]{checked((uint)e.ItemId)})!}).Where(v=>v.Power>0).ToArray();
+            Need(supported.Length>0);
+            int part=supported[0].Equipment.EquipSlot;
+            uint item=checked((uint)supported[0].Equipment.ItemId);
+            int catalogPower=supported[0].Power;
+            phase="ordinary-free-bag-space";
+            var oldBag=CharStore.GetInventory(prior).ToArray();
+            int destination=CharStore.FreeEquipmentSlot(prior);
+            Need(destination>=3&&!oldBag.Any(x=>x.Slot==destination));
             var request=OrdinaryWearFixture.Wear(3,checked((ushort)CharStore.ActorSlotForEquipSlot(part)),item,0,ushort.MaxValue,0);
             phase="ordinary-unequip";
             long at=Now();
@@ -282,12 +330,13 @@ try{
             var bag=CharStore.GetInventory(next).ToArray();
             Need(next.Id==prior.Id&&next.AccountId==prior.AccountId&&
                 (prior with{StateJson=next.StateJson})==next&&
-                bag.Length==1&&bag[0].ItemId==item&&bag[0].Count==1&&
+                bag.Length==oldBag.Length+1&&bag.Count(x=>x.Slot==destination&&x.ItemId==item&&x.Count==1)==1&&
+                bag.Where(x=>x.Slot!=destination).OrderBy(x=>x.Slot).SequenceEqual(oldBag.OrderBy(x=>x.Slot))&&
                 CharStore.GetEquipment(next).OrderBy(e=>e.EquipSlot).SequenceEqual(
                     equipment.Where(e=>e.EquipSlot!=part).OrderBy(e=>e.EquipSlot)));
             SameExceptMove(JsonNode.Parse(prior.StateJson)!.AsObject(),JsonNode.Parse(next.StateJson)!.AsObject());
             phase="single-derived-persist";
-            Need(nextPower<priorPower&&AradRoster.HeroChanged(prior,next)&&
+            Need(priorPower-nextPower==catalogPower&&AradRoster.HeroChanged(prior,next)&&
                 Snapshot(after)["Revision"]!.GetValue<long>()-Snapshot(before)["Revision"]!.GetValue<long>()==2&&
                 JsonNode.DeepEquals(Snapshot(before)["Accounts"],Snapshot(after)["Accounts"])&&
                 JsonNode.DeepEquals(Snapshot(before)["Documents"],Snapshot(after)["Documents"]));
@@ -313,7 +362,7 @@ try{
                 finalSettings.Events.SequenceEqual(defaults.Events));
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                 SourceCommit=Pin,RustCommit=rust,Initial=initialGear,Settings=settings,Entries=entries,Steps=steps,
-                OrdinaryGearHeroPower=true,Complete=true,Cases=2,Part=part,Item=item
+                OrdinaryGearHeroPower=true,Complete=true,Cases=2,Part=part,Item=item,Destination=destination,CatalogPower=catalogPower
             }));
             Console.WriteLine("CSHARP_ARAD_GEAR_HERO_POWER_PASS cases=2 own-hero=1 unequip=1 derived=1 reject=1");
             return;
