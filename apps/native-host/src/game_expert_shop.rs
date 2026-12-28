@@ -1,4 +1,4 @@
-//! Ordinary self-owned dismantler stall only. The public profile is an
+//! Ordinary self-owned dismantler and enchanter displays only. The public profile is an
 //! ephemeral TownPresence projection; no persistence, service purchase or
 //! payment is available through these commands.
 use super::{Services, Session, current_town_owner, db, send};
@@ -12,7 +12,7 @@ use std::io;
 
 fn request(body: &[u8], town: u32, area: u32) -> Option<ExpertShop> {
     if body.len() != 16
-        || body[0] != 0
+        || !matches!(body[0], 0 | 3)
         || u32::from_le_bytes(body[1..5].try_into().ok()?) != 1
         || !(1..=11).contains(&body[5])
         || u32::from_le_bytes(body[6..10].try_into().ok()?) != 0
@@ -21,6 +21,7 @@ fn request(body: &[u8], town: u32, area: u32) -> Option<ExpertShop> {
         return None;
     }
     Some(ExpertShop {
+        kind: body[0],
         grade: body[5],
         x: u16::from_le_bytes(body[10..12].try_into().ok()?),
         y: u16::from_le_bytes(body[12..14].try_into().ok()?),
@@ -29,10 +30,15 @@ fn request(body: &[u8], town: u32, area: u32) -> Option<ExpertShop> {
     })
 }
 
-fn machine(row: &CharacterRecord) -> Option<(u8, u32, Vec<u8>)> {
+fn machine(row: &CharacterRecord, kind: u8) -> Option<(u8, u32, Vec<u8>)> {
     let state = row.state().ok()?;
     let job = state.get("expert_job")?.as_object()?;
-    if job.get("id")?.as_i64()? != 3 {
+    let profession = match kind {
+        0 => 3,
+        3 => 1,
+        _ => return None,
+    };
+    if job.get("id")?.as_i64()? != profession {
         return None;
     }
     let grade = u8::try_from(job.get("machine_level")?.as_i64()?).ok()?;
@@ -74,6 +80,7 @@ fn current_machine(
     session: &Session,
     services: &Services,
     binding: &OwnerBinding,
+    kind: u8,
 ) -> Option<(u8, u32, Vec<u8>)> {
     let selected = session.selected.as_ref()?;
     let snapshot = services.store.account_snapshot(&binding.account).ok()?;
@@ -98,7 +105,7 @@ fn current_machine(
     {
         return None;
     }
-    machine(&runtime)
+    machine(&runtime, kind)
 }
 
 pub(super) fn handle(
@@ -131,7 +138,8 @@ pub(super) fn handle(
             let Some(shop) = request(body, runtime.town, runtime.area) else {
                 return deny(writer);
             };
-            let Some((grade, _, details)) = current_machine(session, services, &binding) else {
+            let Some((grade, _, details)) = current_machine(session, services, &binding, shop.kind)
+            else {
                 return deny(writer);
             };
             if grade != shop.grade
@@ -159,7 +167,12 @@ pub(super) fn handle(
             else {
                 return deny(writer);
             };
-            let Some((grade, durability, _)) = current_machine(session, services, &binding) else {
+            // The ordinary enchanter display is not an entry or service endpoint.
+            if shop.kind != 0 {
+                return deny(writer);
+            }
+            let Some((grade, durability, _)) = current_machine(session, services, &binding, 0)
+            else {
                 return deny(writer);
             };
             if grade != shop.grade {
@@ -203,7 +216,13 @@ mod tests {
         let shop = request(&body, 361, 1).unwrap();
         assert_eq!((shop.grade, shop.x, shop.y), (3, 20, 30));
         assert_eq!(shop.notice(5).len(), 25);
-        for (at, value) in [(0, 3), (1, 2), (5, 12), (6, 1), (14, 0)] {
+        let mut enchanter = body;
+        enchanter[0] = 3;
+        let shop = request(&enchanter, 361, 1).unwrap();
+        assert_eq!(shop.kind, 3);
+        assert_eq!(shop.notice(5).len(), 26);
+        assert_eq!(&shop.notice(5)[24..], &[0, 0]);
+        for (at, value) in [(0, 2), (1, 2), (5, 12), (6, 1), (14, 0)] {
             let mut bad = body;
             bad[at] = value;
             assert!(request(&bad, 361, 1).is_none());

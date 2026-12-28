@@ -1,7 +1,7 @@
 name: Native self-owned ordinary expert shop source parity
 on:
   push:
-    branches: ['feat/prd-inventory-expert-self-shop']
+    branches: ['feat/prd-inventory-expert-self-shop', 'feat/prd-inventory-expert-kind3-shop']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-expert-self-shop-oracle/**'
@@ -82,9 +82,9 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_STALL_SOURCE_JSON="$fixture_dir/source.json"
           dotnet run --project tools/csharp-expert-self-shop-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_STALL_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^STALL_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_EXPERT_SELF_SHOP_PASS cases=38$' "$fixture_dir/source.log"
-          echo 'CSHARP_EXPERT_SELF_SHOP_PASS cases=38'
+          grep -q '^CSHARP_EXPERT_SELF_SHOP_PASS cases=54$' "$fixture_dir/source.log"
+          echo 'CSHARP_EXPERT_SELF_SHOP_PASS cases=54'
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test expert_self_shop actual_source_self_stall_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^STALL_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
-          grep -E '^NATIVE_EXPERT_SELF_SHOP_PASS cases=38 frames=[0-9]+$' "$fixture_dir/rust.log"
+          grep -E '^NATIVE_EXPERT_SELF_SHOP_PASS cases=54 frames=[0-9]+$' "$fixture_dir/rust.log"
           grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
           echo 'test result: ok. 1 passed'
