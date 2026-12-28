@@ -1,4 +1,5 @@
-//! C20 main bag, non-equipment categories. No account-cargo or talisman routing.
+//! C20 main bag, existing non-equipment categories and the exact ordinary
+//! bare-title equipment-tab slice. No account-cargo or talisman routing.
 use crate::{
     personal_cargo_sort::{
         SortResult, exact_triple, material_stack_capacity, redirect_material, slot_evidence,
@@ -164,7 +165,140 @@ enum Plan {
     NoChange,
     Save(Value, bool),
 }
+// Category 1 remains closed for every other equipment family. This is
+// only the fixed-source already-held bare title, with strictly writable
+// original rows, original opened cells, and no inventory/skill attributes.
+fn plan_title_equipment(state: &Value, order: u32, now: i64) -> Result<Plan, StoreError> {
+    if order != 0 {
+        return Ok(Plan::Reject);
+    }
+    let stage = match state.get("inventory_expansion_stage") {
+        None => 0,
+        Some(value) => match value.as_i64().filter(|n| (0..=3).contains(n)) {
+            Some(n) => n as i32,
+            None => return Ok(Plan::Reject),
+        },
+    };
+    let last = 40 + stage * 8;
+    let Some(raw) = state.get("inventory").and_then(Value::as_array) else {
+        return Ok(Plan::Reject);
+    };
+    let Ok(mut strict) = crate::inventory::rows(state) else {
+        return Ok(Plan::Reject);
+    };
+    let mut rows = crate::tutorial_flags::inventory(state, now);
+    strict.sort_unstable();
+    rows.sort_unstable();
+    if raw.len() != strict.len()
+        || rows != strict
+        || rows.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != rows.len()
+        || rows.iter().any(|r| !exact_triple(state, false, *r))
+    {
+        return Ok(Plan::Reject);
+    }
+    let is_title = crate::main_bag_moves::bare_title;
+    if rows.iter().any(|r| {
+        ((9..=64).contains(&r.0) && (!is_title(r.1) || r.0 > last))
+            || (is_title(r.1)
+                && (r.2 != 1
+                    || !((3..=8).contains(&r.0) || (9..=last).contains(&r.0))
+                    || crate::period_inventory::classify(r.1) != 0))
+    }) || !rows
+        .iter()
+        .any(|r| (9..=last).contains(&r.0) && is_title(r.1))
+    {
+        return Ok(Plan::Reject);
+    }
+    let positions = (9..=last)
+        .filter(|s| !crate::tutorial_flags::locked(state, *s))
+        .collect::<Vec<_>>();
+    let mut selected = rows
+        .iter()
+        .copied()
+        .filter(|r| (9..=last).contains(&r.0) && !crate::tutorial_flags::locked(state, r.0))
+        .collect::<Vec<_>>();
+    if selected.len() > positions.len() {
+        return Ok(Plan::Reject);
+    }
+    // The original WornSlot, level, rarity and ItemId are identical for
+    // every admitted individual title, so only the stable old slot remains.
+    selected.sort_by_key(|r| r.0);
+    let map = mapping(&selected, &positions);
+    let mut neutral = state.clone();
+    let Some(root) = neutral.as_object_mut() else {
+        return Ok(Plan::Reject);
+    };
+    for name in ["inventory_locks", "equipment_lock", "sort_lock"] {
+        if let Some(value) = state.get(name).filter(|v| !v.is_null()) {
+            let Some(values) = value.as_object() else {
+                return Ok(Plan::Reject);
+            };
+            if values.keys().any(|key| {
+                key.parse::<i32>()
+                    .ok()
+                    .is_none_or(|n| n < 0 || n.to_string() != *key)
+            }) {
+                return Ok(Plan::Reject);
+            }
+        }
+        root.shift_remove(name);
+    }
+    let mut keys = rows
+        .iter()
+        .filter(|r| is_title(r.1))
+        .map(|r| r.0)
+        .collect::<Vec<_>>();
+    keys.extend(map.iter().map(|(_, to)| *to));
+    if !crate::main_bag_moves::bare_title_positions_clean(&neutral, &keys)
+        || map.iter().any(|&(from, to)| {
+            crate::tutorial_flags::locked(state, from) || crate::tutorial_flags::locked(state, to)
+        })
+    {
+        return Ok(Plan::Reject);
+    }
+    if map.iter().all(|(from, to)| from == to) {
+        return Ok(Plan::NoChange);
+    }
+    // Never change or coalesce a title, and never sort the quickbar or
+    // an unrelated ordinary tab. Only the selected unlocked source keys
+    // are allowed to change, via the existing original attribute planner.
+    let mut expected = rows
+        .iter()
+        .map(|r| {
+            map.iter()
+                .find(|(from, _)| *from == r.0)
+                .map_or(*r, |(_, to)| (*to, r.1, r.2))
+        })
+        .collect::<Vec<_>>();
+    if expected.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != expected.len() {
+        return Ok(Plan::Reject);
+    }
+    let mut next = state.clone();
+    if move_attrs(state, &mut next, &map, now).is_err() {
+        return Ok(Plan::Reject);
+    }
+    next = crate::period_inventory::write_effective_inventory(&next, &expected, now)?;
+    if move_expiry(state, &mut next, &map).is_err()
+        || !crate::main_bag_moves::bare_title_unchanged(state, &next, &keys, &[])
+    {
+        return Ok(Plan::Reject);
+    }
+    let mut actual = crate::tutorial_flags::inventory(&next, now);
+    let Ok(mut actual_strict) = crate::inventory::rows(&next) else {
+        return Ok(Plan::Reject);
+    };
+    expected.sort_unstable();
+    actual.sort_unstable();
+    actual_strict.sort_unstable();
+    if actual != expected || actual_strict != expected {
+        return Ok(Plan::Reject);
+    }
+    Ok(Plan::Save(next, false))
+}
 fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreError> {
+    if cat == 1 {
+        return plan_title_equipment(state, order, now);
+    }
     let first = match cat {
         2 => 65,
         3 => 121,
@@ -318,6 +452,38 @@ pub fn execute(
     let Some(current) = snapshot.characters.iter().find(|r| r.id == row.id) else {
         return Ok(reject());
     };
+    // The newly admitted equipment-tab branch requires the exact actual
+    // selected character and current fixed-view revision, including its
+    // no-op read. Never reuse a candidate or stale selected row as authority.
+    if cat == 1 {
+        if row.account_id != snapshot.account.id
+            || current.account_id != snapshot.account.id
+            || snapshot
+                .characters
+                .iter()
+                .filter(|r| r.id == row.id)
+                .count()
+                != 1
+            || snapshot
+                .globals
+                .get("AccountFixedMaterialBlocks")
+                .and_then(|v| v.get(&row.account_id))
+                .is_some()
+            || crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
+                != selected_fixed_revision
+        {
+            return Ok(reject());
+        }
+        let selected_physical =
+            match crate::selection_switch::source_selected_physical(&snapshot, row) {
+                Ok(value) => value,
+                Err(StoreError::InvalidRecord) => return Ok(reject()),
+                Err(e) => return Err(e),
+            };
+        if selected_physical != *current {
+            return Ok(reject());
+        }
+    }
     let runtime = if row.state_json == current.state_json {
         crate::selection_switch::source_selected_runtime(&snapshot, row)?
     } else {
@@ -359,6 +525,11 @@ pub fn execute(
             merged = did_merge;
             let candidate =
                 crate::ordinary3_pickup::commit_candidate(&snapshot, &before, next, now)?;
+            // The narrow title branch still passes the original strict bag
+            // serialization preflight, never a permissive legacy reader.
+            if cat == 1 && crate::inventory::main_bag_body(&snapshot, &candidate, now).is_err() {
+                return Ok(reject());
+            }
             match store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true) {
                 Ok(saved) => Some(saved),
                 Err(_) => return Ok(reject()),
@@ -386,4 +557,84 @@ pub fn execute(
         }
     }
     Ok(Some(SortResult { prepared, packets }))
+}
+
+#[cfg(test)]
+mod bare_title_main_sort_tests {
+    use super::*;
+
+    fn ordinary_title_fixture() -> Value {
+        let title = 400330062i64;
+        json!({"inventory":[[18,title,1],[16,title,1],[12,title,1],[3,title,1],[65,1107,2]],
+            "inventory_expansion_stage":0,"inventory_locks":{"12":true},
+            "personal_cargo_items":[[7,1107,1]],"gold":7,"cera":0})
+    }
+
+    #[test]
+    fn source_bare_title_equipment_sort_keeps_lock_quick_and_individual_rows() {
+        let title = 400330062i64;
+        let state = ordinary_title_fixture();
+        let previous = state.clone();
+        let now = 1_800_000_000;
+        let Plan::Save(sorted, merged) = plan(&state, 1, 0, now).unwrap() else {
+            panic!("original title-only equipment tab sort");
+        };
+        assert!(!merged);
+        assert_eq!(
+            sorted["inventory"],
+            json!([
+                [3, title, 1],
+                [9, title, 1],
+                [10, title, 1],
+                [12, title, 1],
+                [65, 1107, 2]
+            ])
+        );
+        let mut before = state.clone();
+        let mut after = sorted.clone();
+        before.as_object_mut().unwrap().shift_remove("inventory");
+        after.as_object_mut().unwrap().shift_remove("inventory");
+        assert_eq!(before, after);
+        assert_eq!(state, previous);
+        assert!(matches!(plan(&sorted, 1, 0, now).unwrap(), Plan::NoChange));
+        assert!(matches!(plan(&state, 1, 1, now).unwrap(), Plan::Reject));
+    }
+
+    #[test]
+    fn bare_title_equipment_sort_rejects_other_gear_and_legacy_or_unverified_state() {
+        let title = 400330062i64;
+        let state = ordinary_title_fixture();
+        let now = 1_800_000_000;
+        for (key, value) in [
+            (
+                "inventory",
+                json!([[16, 14000, 1], [18, title, 1], [65, 1107, 2]]),
+            ),
+            ("inventory", json!([[16, 400360007, 1], [18, title, 1]])),
+            ("inventory", json!([[16, title, 1], [41, title, 1]])),
+            ("inventory", json!([[16, title, 2], [18, title, 1]])),
+            ("inventory", json!([[16, title, 1], [16, title, 1]])),
+            (
+                "inventory",
+                json!([[16, title, 1, "legacy"], [18, title, 1]]),
+            ),
+            ("inventory", json!([[16, title, 1], [18, title, 1.5]])),
+            ("inventory", json!([[16, title, 1], [65, title, 1]])),
+            ("inventory", json!([[65, 1107, 2]])),
+            ("inventory_expansion_stage", json!(4)),
+            ("inventory_expansion_stage", json!(1.5)),
+            ("inventory_locks", json!({" +12\0":true})),
+            ("durability", json!({"16":0})),
+            ("change_ability", json!({"9":[title,1]})),
+            ("adventure_item_expiry", json!({"18":[title,now+60]})),
+            ("skill_switch_cn", json!({})),
+            ("unknown_slot_metadata", json!({"16":1})),
+        ] {
+            let mut blocked = state.clone();
+            blocked[key] = value;
+            let unchanged = blocked.clone();
+            assert!(matches!(plan(&blocked, 1, 0, now).unwrap(), Plan::Reject));
+            assert_eq!(blocked, unchanged);
+        }
+    }
 }

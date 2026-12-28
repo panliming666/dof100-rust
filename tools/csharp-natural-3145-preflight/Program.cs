@@ -19,13 +19,14 @@ try
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
     bool controlled10100=args.Length==2&&args[1]=="--controlled-10100";
+    bool nameDecoration=args.Length==2&&args[1]=="--controlled-name-decoration";
     bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
     bool storyHandInCompare=nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!nameDecoration)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -334,6 +335,13 @@ try
             phase="controlled-3149-private-summary";
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
             Console.WriteLine("CSHARP_CONTROLLED_3149_PASS rooms=6 kills=31 ready=1 settled=1 card=1 handin=1 controlled-prior=true");
+            return;
+        }
+        if(nameDecoration){
+            var result=await ControlledNameDecoration.RunAsync(store,born,Capture,Role,Current,Step,
+                value=>phase=value,Pin,Required("RUST_COMMIT"));
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
+            Console.WriteLine("CSHARP_NAME_DECORATION_ACTUAL_PASS selected=1 town=1 reselect=1 controlled-preheld=true");
             return;
         }
         Need(Reply(await Step("select",4,[0,0]),4));
