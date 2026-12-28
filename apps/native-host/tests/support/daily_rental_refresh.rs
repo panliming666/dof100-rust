@@ -443,7 +443,41 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
             .map(|f| f[16..].to_vec())
             .collect::<Vec<_>>()
     );
-    assert!(!settle.iter().any(|f| f[0] == 0 && matches!(op(f), 36 | 13)));
+    // The original independent AdventureDay post-dispatch suffix (source
+    // run 52152133741, artifact 17993032070) has one empty Arad list 44,
+    // not a second worn/main-bag refresh. Check the complete observed tail.
+    assert_eq!(
+        settle.iter().map(|f| (f[0], op(f))).collect::<Vec<_>>(),
+        [
+            (0, 733),
+            (0, 1765),
+            (0, 1765),
+            (0, 1765),
+            (0, 1765),
+            (0, 1765),
+            (0, 1331),
+            (0, 707),
+            (0, 708),
+            (0, 13),
+            (0, 1878),
+            (0, 1879),
+            (0, 1880),
+            (0, 1882),
+            (0, 1881),
+            (0, 1883),
+            (0, 1884),
+            (0, 1970),
+            (0, 1969),
+        ]
+    );
+    assert_eq!(
+        settle
+            .iter()
+            .filter(|f| f[0] == 0 && op(f) == 13)
+            .map(|f| f[16..].to_vec())
+            .collect::<Vec<_>>(),
+        [vec![44, 0, 0]]
+    );
     assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 733));
     assert!(settle.iter().any(|f| f[0] == 0 && op(f) == 1331));
     equal(
