@@ -220,7 +220,10 @@ fn move_range(item: i64) -> Option<i32> {
 // Source-confirmed ordinary held consumables for personal cargo only.
 // No shared pool, acquisition or consumption is enabled by this classifier.
 fn ordinary_recovery(item: i64) -> bool {
-    matches!(item, 8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117)
+    matches!(
+        item,
+        8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117
+    )
 }
 
 /// Pinned ordinary non-instance stacks from the source ordinary3 catalog.

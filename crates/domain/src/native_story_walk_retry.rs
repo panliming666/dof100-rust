@@ -104,7 +104,9 @@ impl<Owner: Eq> PendingStoryWalk<Owner> {
             || self.quest != quest
             || (self.town, self.area) != area
             || !facts.permits_retry()
-            || now_ms.checked_sub(self.encountered_ms).is_none_or(|elapsed| elapsed > MAX_RETRY_MS)
+            || now_ms
+                .checked_sub(self.encountered_ms)
+                .is_none_or(|elapsed| elapsed > MAX_RETRY_MS)
         {
             return MovementObservation::Discard;
         }
@@ -140,54 +142,117 @@ mod tests {
     #[test]
     fn original_retry_includes_exact_two_seconds_but_not_later() {
         let p = observed(100);
-        let MovementObservation::Retain(p) = p.observe_movement(&1, 3160, (40, 3), 2000, false, FACTS) else {
+        let MovementObservation::Retain(p) =
+            p.observe_movement(&1, 3160, (40, 3), 2000, false, FACTS)
+        else {
             panic!("unreached original location should retain the observation");
         };
-        assert!(matches!(p.observe_movement(&1, 3160, (40, 3), 2100, true, FACTS), MovementObservation::MatchingLocation));
-        assert!(matches!(observed(100).observe_movement(&1, 3160, (40, 3), 2101, true, FACTS), MovementObservation::Discard));
-        assert!(matches!(observed(100).observe_movement(&1, 3160, (40, 3), 99, true, FACTS), MovementObservation::Discard));
+        assert!(matches!(
+            p.observe_movement(&1, 3160, (40, 3), 2100, true, FACTS),
+            MovementObservation::MatchingLocation
+        ));
+        assert!(matches!(
+            observed(100).observe_movement(&1, 3160, (40, 3), 2101, true, FACTS),
+            MovementObservation::Discard
+        ));
+        assert!(matches!(
+            observed(100).observe_movement(&1, 3160, (40, 3), 99, true, FACTS),
+            MovementObservation::Discard
+        ));
     }
 
     #[test]
     fn pending_never_survives_changed_owner_quest_or_region() {
-        for (owner, quest, area) in [(2, 3160, (40, 3)), (1, 3162, (40, 3)), (1, 3160, (40, 1)), (1, 3160, (39, 3))] {
-            assert!(matches!(observed(100).observe_movement(&owner, quest, area, 101, true, FACTS), MovementObservation::Discard));
+        for (owner, quest, area) in [
+            (2, 3160, (40, 3)),
+            (1, 3162, (40, 3)),
+            (1, 3160, (40, 1)),
+            (1, 3160, (39, 3)),
+        ] {
+            assert!(matches!(
+                observed(100).observe_movement(&owner, quest, area, 101, true, FACTS),
+                MovementObservation::Discard
+            ));
         }
     }
 
     #[test]
     fn encounter_and_retry_require_every_original_observed_condition() {
         let invalid = [
-            WalkFacts { town_phase: false, ..FACTS },
-            WalkFacts { current_owner: false, ..FACTS },
-            WalkFacts { runtime_accepted: false, ..FACTS },
-            WalkFacts { stored_accepted: false, ..FACTS },
-            WalkFacts { stored_completed: true, ..FACTS },
-            WalkFacts { character_eligible: false, ..FACTS },
-            WalkFacts { requirements_met: false, ..FACTS },
-            WalkFacts { already_ready: true, ..FACTS },
+            WalkFacts {
+                town_phase: false,
+                ..FACTS
+            },
+            WalkFacts {
+                current_owner: false,
+                ..FACTS
+            },
+            WalkFacts {
+                runtime_accepted: false,
+                ..FACTS
+            },
+            WalkFacts {
+                stored_accepted: false,
+                ..FACTS
+            },
+            WalkFacts {
+                stored_completed: true,
+                ..FACTS
+            },
+            WalkFacts {
+                character_eligible: false,
+                ..FACTS
+            },
+            WalkFacts {
+                requirements_met: false,
+                ..FACTS
+            },
+            WalkFacts {
+                already_ready: true,
+                ..FACTS
+            },
         ];
         for facts in invalid {
-            assert!(PendingStoryWalk::observe_encounter(1, 3162, (40, 1), 100, true, false, facts).is_none());
-            assert!(matches!(observed(100).observe_movement(&1, 3160, (40, 3), 101, true, facts), MovementObservation::Discard));
+            assert!(
+                PendingStoryWalk::observe_encounter(1, 3162, (40, 1), 100, true, false, facts)
+                    .is_none()
+            );
+            assert!(matches!(
+                observed(100).observe_movement(&1, 3160, (40, 3), 101, true, facts),
+                MovementObservation::Discard
+            ));
         }
-        assert!(PendingStoryWalk::observe_encounter(1, 3161, (40, 3), 100, true, false, FACTS).is_none());
-        assert!(PendingStoryWalk::observe_encounter(1, 3160, (40, 3), 100, false, false, FACTS).is_none());
-        assert!(PendingStoryWalk::observe_encounter(1, 3160, (40, 3), 100, true, true, FACTS).is_none());
+        assert!(
+            PendingStoryWalk::observe_encounter(1, 3161, (40, 3), 100, true, false, FACTS)
+                .is_none()
+        );
+        assert!(
+            PendingStoryWalk::observe_encounter(1, 3160, (40, 3), 100, false, false, FACTS)
+                .is_none()
+        );
+        assert!(
+            PendingStoryWalk::observe_encounter(1, 3160, (40, 3), 100, true, true, FACTS).is_none()
+        );
     }
 
     #[test]
     fn a_fresh_original_encounter_can_replace_an_expired_observation() {
         let mut pending = Some(observed(100));
         let prior = pending.take().unwrap();
-        assert!(matches!(prior.observe_movement(&1, 3160, (40, 3), 3000, true, FACTS), MovementObservation::Discard));
+        assert!(matches!(
+            prior.observe_movement(&1, 3160, (40, 3), 3000, true, FACTS),
+            MovementObservation::Discard
+        ));
         assert!(pending.is_none());
         pending = PendingStoryWalk::observe_encounter(1, 3160, (40, 3), 3000, true, false, FACTS);
         // MatchingLocation does not return another pending value: the
         // original retry consumes it before any independent store attempt,
         // including a failed store attempt. We do not simulate a save.
         let prior = pending.take().unwrap();
-        assert!(matches!(prior.observe_movement(&1, 3160, (40, 3), 3001, true, FACTS), MovementObservation::MatchingLocation));
+        assert!(matches!(
+            prior.observe_movement(&1, 3160, (40, 3), 3001, true, FACTS),
+            MovementObservation::MatchingLocation
+        ));
         assert!(pending.is_none());
     }
 }

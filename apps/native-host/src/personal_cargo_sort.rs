@@ -640,21 +640,34 @@ mod ordinary_gear_sort_tests {
                 }
             }),
             account: AccountRecord {
-                id: owner.clone(), created: 0, password_hash: None, other: BTreeMap::new(),
+                id: owner.clone(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
             },
             characters: vec![CharacterRecord {
-                id: 1, account_id: owner, slot: 0, name: "fixture".into(),
-                level: 1, job: 0, favorite_slot: 0, state_json: state.to_string(),
+                id: 1,
+                account_id: owner,
+                slot: 0,
+                name: "fixture".into(),
+                level: 1,
+                job: 0,
+                favorite_slot: 0,
+                state_json: state.to_string(),
                 other: BTreeMap::new(),
             }],
         };
         let original = snapshot.clone();
-        let Plan::Save(sorted) = plan(&snapshot, &snapshot.characters[0],0,now).unwrap()
-        else { panic!("original ordinary personal sort expected") };
+        let Plan::Save(sorted) = plan(&snapshot, &snapshot.characters[0], 0, now).unwrap() else {
+            panic!("original ordinary personal sort expected")
+        };
         let sorted_state = sorted.state().unwrap();
         let mut actual = rows(&sorted_state, now).unwrap();
         actual.sort_unstable();
-        assert_eq!(actual, vec![(0,1107,2),(1,2660671,4),(2,2660671,3),(3,8474,1)]);
+        assert_eq!(
+            actual,
+            vec![(0, 1107, 2), (1, 2660671, 4), (2, 2660671, 3), (3, 8474, 1)]
+        );
         assert_eq!(sorted_state["inventory"], state["inventory"]);
         assert_eq!(sorted_state["inventory_locks"], state["inventory_locks"]);
         assert_eq!(sorted_state["gold"], state["gold"]);
@@ -662,17 +675,22 @@ mod ordinary_gear_sort_tests {
         assert!(!redirect_material(2660671));
         let mut unchanged = snapshot.clone();
         unchanged.characters[0] = sorted;
-        assert!(matches!(plan(&unchanged,&unchanged.characters[0],0,now).unwrap(),Plan::NoChange));
-        for (key,value) in [
+        assert!(matches!(
+            plan(&unchanged, &unchanged.characters[0], 0, now).unwrap(),
+            Plan::NoChange
+        ));
+        for (key, value) in [
             ("adventure_item_expiry", json!({"131077":[2660671,now+1]})),
             ("unknown_slot_metadata", json!({"131077":{"opaque":1}})),
         ] {
             let mut invalid = snapshot.clone();
-            let mut state=invalid.characters[0].state().unwrap();
-            state[key]=value;
-            invalid.characters[0].state_json=state.to_string();
-            assert!(matches!(plan(&invalid,&invalid.characters[0],0,now).unwrap(),
-                Plan::Rejected | Plan::Unsupported));
+            let mut state = invalid.characters[0].state().unwrap();
+            state[key] = value;
+            invalid.characters[0].state_json = state.to_string();
+            assert!(matches!(
+                plan(&invalid, &invalid.characters[0], 0, now).unwrap(),
+                Plan::Rejected | Plan::Unsupported
+            ));
         }
         assert_eq!(snapshot.characters, original.characters);
         assert_eq!(snapshot.globals, original.globals);

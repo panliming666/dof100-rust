@@ -839,14 +839,21 @@ mod remy_move_tests {
                     "inventory_expansion_stage": 0,
                     "gold": 7,
                     "cera": 0
-                }).to_string(),
+                })
+                .to_string(),
                 other: BTreeMap::new(),
             }],
         }
     }
 
     fn request(source: u16, first: u32, target: u16, second: u32, count: u32) -> BagRequest {
-        BagRequest { source, first, count, target, second }
+        BagRequest {
+            source,
+            first,
+            count,
+            target,
+            second,
+        }
     }
 
     fn ordinary_move_case(item: u32) {
@@ -859,37 +866,81 @@ mod remy_move_tests {
         let snapshot = fixture(json!([[65, item, 2], [66, item, 3], [67, 8474, 1]]));
         let original = snapshot.clone();
         let row = &snapshot.characters[0];
-        let Plan::Changed { character, move_value, merged } =
-            plan(&snapshot, row, request(65, item, 66, item, 0), "Town", now).unwrap()
-        else { panic!("source ordinary swap expected") };
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(&snapshot, row, request(65, item, 66, item, 0), "Town", now).unwrap()
+        else {
+            panic!("source ordinary swap expected")
+        };
         assert!(!merged && move_value == 0);
         let result = character.state().unwrap();
-        assert_eq!(result["inventory"], json!([[65, item, 3], [66, item, 2], [67, 8474, 1]]));
+        assert_eq!(
+            result["inventory"],
+            json!([[65, item, 3], [66, item, 2], [67, 8474, 1]])
+        );
         assert_eq!(result["gold"], 7);
         assert_eq!(result["cera"], 0);
 
         let mut moved = snapshot.clone();
         moved.characters[0] = character;
-        let Plan::Changed { character, move_value, merged } =
-            plan(&moved, &moved.characters[0], request(65, item, 3, 0, 1), "Town", now).unwrap()
-        else { panic!("source ordinary split into original quickbar expected") };
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(
+            &moved,
+            &moved.characters[0],
+            request(65, item, 3, 0, 1),
+            "Town",
+            now,
+        )
+        .unwrap()
+        else {
+            panic!("source ordinary split into original quickbar expected")
+        };
         assert!(!merged && move_value == 1);
-        assert_eq!(character.state().unwrap()["inventory"],
-            json!([[3, item, 1], [65, item, 2], [66, item, 2], [67, 8474, 1]]));
+        assert_eq!(
+            character.state().unwrap()["inventory"],
+            json!([[3, item, 1], [65, item, 2], [66, item, 2], [67, 8474, 1]])
+        );
 
         moved.characters[0] = character;
-        let Plan::Changed { character, move_value, merged } =
-            plan(&moved, &moved.characters[0], request(3, item, 66, item, 1), "Town", now).unwrap()
-        else { panic!("source counted same-template merge expected") };
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(
+            &moved,
+            &moved.characters[0],
+            request(3, item, 66, item, 1),
+            "Town",
+            now,
+        )
+        .unwrap()
+        else {
+            panic!("source counted same-template merge expected")
+        };
         assert!(!merged && move_value == 1);
-        assert_eq!(character.state().unwrap()["inventory"], row.state().unwrap()["inventory"]);
+        assert_eq!(
+            character.state().unwrap()["inventory"],
+            row.state().unwrap()["inventory"]
+        );
 
-        let Plan::Changed { character, move_value, merged } =
-            plan(&snapshot, row, request(65, item, 67, 8474, 0), "Town", now).unwrap()
-        else { panic!("source ordinary different-stack swap expected") };
+        let Plan::Changed {
+            character,
+            move_value,
+            merged,
+        } = plan(&snapshot, row, request(65, item, 67, 8474, 0), "Town", now).unwrap()
+        else {
+            panic!("source ordinary different-stack swap expected")
+        };
         assert!(!merged && move_value == 0);
-        assert_eq!(character.state().unwrap()["inventory"],
-            json!([[65, 8474, 1], [66, item, 3], [67, item, 2]]));
+        assert_eq!(
+            character.state().unwrap()["inventory"],
+            json!([[65, 8474, 1], [66, item, 3], [67, item, 2]])
+        );
         assert_eq!(snapshot.characters, original.characters);
         assert_eq!(snapshot.globals, original.globals);
         assert_eq!(snapshot.revision, original.revision);
@@ -899,12 +950,28 @@ mod remy_move_tests {
             request(65, item, 177, 0, 1),
             request(65, item, 66, item, 3),
         ] {
-            assert!(matches!(plan(&snapshot, row, rejected, "Town", now).unwrap(), Plan::Reject(_)));
+            assert!(matches!(
+                plan(&snapshot, row, rejected, "Town", now).unwrap(),
+                Plan::Reject(_)
+            ));
         }
-        assert!(matches!(plan(&snapshot, row, request(65, 8474, 66, item, 1), "Town", now).unwrap(), Plan::Reject(true)));
+        assert!(matches!(
+            plan(&snapshot, row, request(65, 8474, 66, item, 1), "Town", now).unwrap(),
+            Plan::Reject(true)
+        ));
 
         let full = fixture(json!([[65, item, 1], [66, item, i32::MAX]]));
-        assert!(matches!(plan(&full,&full.characters[0],request(65, item, 66, item, 1),"Town",now).unwrap(), Plan::Reject(_)));
+        assert!(matches!(
+            plan(
+                &full,
+                &full.characters[0],
+                request(65, item, 66, item, 1),
+                "Town",
+                now
+            )
+            .unwrap(),
+            Plan::Reject(_)
+        ));
         for (key, value) in [
             ("inventory_locks", json!({"65":true})),
             ("inventory_locks", json!({"66":true})),
@@ -916,7 +983,14 @@ mod remy_move_tests {
             blocked.characters[0].state_json = state.to_string();
             let before = blocked.clone();
             assert!(matches!(
-                plan(&blocked, &blocked.characters[0], request(65, item, 66, item, 1), "Town", now).unwrap(),
+                plan(
+                    &blocked,
+                    &blocked.characters[0],
+                    request(65, item, 66, item, 1),
+                    "Town",
+                    now
+                )
+                .unwrap(),
                 Plan::Reject(_) | Plan::Unsupported
             ));
             assert_eq!(blocked.characters, before.characters);
