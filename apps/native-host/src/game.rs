@@ -34,6 +34,8 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
+#[path = "game_honey_time.rs"]
+mod game_honey_time;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -402,6 +404,7 @@ struct Session {
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     live_activity: crate::live_activity_schedule::ActivitySession,
     journey_sample: Option<(u16, i64, i64)>,
+    honey: game_honey_time::State,
     title_stay: Option<TownTitleStay>,
     arad_refresh_at: i64,
     arad_region: u8,
@@ -773,6 +776,7 @@ fn complete_entry_quest_sync(
                 )?;
             }
         }
+        game_honey_time::publish(writer, session, services, now, true)?;
     }
     Ok(())
 }
@@ -2950,6 +2954,7 @@ fn journey_time(
     leaving: bool,
     flush: bool,
 ) -> io::Result<()> {
+    game_honey_time::record(session, services, now, leaving, flush)?;
     if !services.journey_schedule.current().enabled
         || !current_town_owner(session, services)?
         || !matches!(
@@ -3997,6 +4002,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         weekly_clock: None,
         live_activity: crate::live_activity_schedule::ActivitySession::default(),
         journey_sample: None,
+        honey: game_honey_time::State::default(),
         title_stay: None,
         arad_refresh_at: 0,
         arad_region: 0,
@@ -4476,6 +4482,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+            if game_honey_time::handle(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+                now,
+            )? {
+                continue;
+            }
             if let Some(reply) = crate::activity_routes::unhandled_activity(
                 packet.key.opcode,
                 &packet.body,
@@ -8620,6 +8636,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         && session.live_activity.weekly_pending()
                         && services.journey_schedule.current().weekly_enabled;
                     weekly_publish(&mut writer, &mut session, services, weekly_added)?;
+                    game_honey_time::publish(&mut writer, &mut session, services, now, false)?;
                     if weekly_added {
                         session.live_activity.weekly_published();
                     }

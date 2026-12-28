@@ -10,6 +10,8 @@ pub struct JourneySchedule {
     pub enabled: bool,
     pub weekly_enabled: bool,
     pub weekly_start_day: Option<i32>,
+    /// Explicit, isolated HoneyTime short-progress profile; claims stay closed.
+    pub honey_enabled: bool,
     /// Exact isolated operator profile for a read-only existing contract.
     pub privilege_read_only: bool,
 }
@@ -40,6 +42,23 @@ impl JourneySchedule {
         let snapshot: Snapshot = serde_json::from_str(json).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid activity file")
         })?;
+        if snapshot.master_enabled && snapshot.events.iter().any(|e| e.id == 313 && e.enabled) {
+            // Source dates are rotation anchors, not extra eligibility
+            // switches. Accept only the explicit standalone Honey profile.
+            if !snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                || snapshot.events.iter().any(|e| e.enabled && e.id != 313)
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid or unsupported Honey-only activity profile",
+                ));
+            }
+            return Ok(Self {
+                revision: snapshot.revision,
+                honey_enabled: true,
+                ..Self::default()
+            });
+        }
         if snapshot.master_enabled
             && snapshot
                 .events
@@ -53,6 +72,7 @@ impl JourneySchedule {
                 enabled: false,
                 weekly_enabled: false,
                 weekly_start_day: None,
+                honey_enabled: false,
                 // An ordinary source master switch may have 2484 enabled by
                 // default. Never activate the read-only projection unless
                 // the operator explicitly isolates it and turns both the
@@ -116,6 +136,7 @@ impl JourneySchedule {
                 && snapshot.events.iter().any(|e| e.id == 389 && e.enabled),
             weekly_enabled,
             weekly_start_day,
+            honey_enabled: false,
             privilege_read_only: false,
         })
     }
@@ -131,6 +152,9 @@ impl JourneySchedule {
         }
         if self.weekly_enabled {
             ids.push(2208);
+        }
+        if self.honey_enabled {
+            ids.push(313);
         }
         if self.privilege_read_only && owned {
             ids.push(2484);

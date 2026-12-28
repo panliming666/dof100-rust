@@ -125,6 +125,12 @@ impl NativeFestivalCatalog {
         // expiry-aware projection. All other activity gates remain intact.
         crate::roster_image::RosterImages::read(Some(account))?;
         for (key, default) in self.account.as_object().ok_or_else(invalid)? {
+            if key == "HoneyTime" {
+                // A valid, unclaimed Honey time record may survive disabling
+                // the activity and relogin. This is not a claim admission.
+                crate::honey_time::Book::read(account.get(key).ok_or_else(invalid)?)?;
+                continue;
+            }
             if !matches!(
                 key.as_str(),
                 "Abaddon"

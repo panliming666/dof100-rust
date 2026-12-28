@@ -11,6 +11,7 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.
         session.journey_sample = None;
+        session.honey.reset();
     }
     if !view.schedule.enabled {
         session.journey_shown = None;

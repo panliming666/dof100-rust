@@ -76,6 +76,7 @@ mod game_pet_artifact_ordinary_proof;
 mod game_roger_ordinary_proof;
 pub mod guild;
 pub mod guild_packets;
+mod honey_time;
 mod inherit_ordinary;
 pub(crate) mod instant_emotes;
 pub mod inventory;
