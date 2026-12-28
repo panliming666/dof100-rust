@@ -425,9 +425,21 @@ fn base_quest_scope(
     row: &CharacterRecord,
     runtime: &RoomRuntime,
 ) -> Result<bool, StoreError> {
-    Ok(dungeon == 3
-        || runtime.accepted_quests.is_empty()
-            && crate::quests::accepted_ids(&row.state()?)?.is_empty())
+    if dungeon == 3 {
+        return Ok(true);
+    }
+    if !runtime.accepted_quests.is_empty()
+        || !crate::quests::accepted_ids(&row.state()?)?.is_empty()
+    {
+        return Ok(false);
+    }
+    if matches!(dungeon, 101 | 102) {
+        // Until automatic daily quest 13050 is supported, only admit the
+        // original post-campaign, out-of-offer-range ordinary route.
+        let completed = crate::quests::NativeQuestCatalog::pinned()?.effective_completed(row)?;
+        return Ok(row.level > 84 && completed.contains(&3757));
+    }
+    Ok(true)
 }
 
 /// The source remembers the valid gate before the independent fatigue debit.
@@ -493,6 +505,9 @@ pub fn plan(
     }
     if !base_quest_scope(dungeon, row, &runtime)? {
         packets.push(packet(1, 16, vec![0, 20, 0]));
+        if matches!(dungeon, 101 | 102) {
+            feedback(&mut packets, "入场 · 当前任务路线尚未支持。")?;
+        }
         return Ok(finish(row.clone(), runtime, packets, false));
     }
     let data = catalog()?;
@@ -760,6 +775,14 @@ mod gate19_admission {
             );
             assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
             row.state_json = json!({"completed_quests":[3697],"accepted_quests":[]}).to_string();
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.level = 85;
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.state_json =
+                json!({"completed_quests":[3697,3757],"accepted_quests":[]}).to_string();
+            row.level = 84;
+            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            row.level = 85;
             for difficulty in 0..5 {
                 assert_eq!(
                     admission_feedback(dungeon, &row, &runtime, difficulty).unwrap(),

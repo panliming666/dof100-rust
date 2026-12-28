@@ -814,8 +814,11 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-dungeon-{dungeon}-native"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);if(dungeon!=5)seed=Level(fixture.Store,seed,StoryEntry.ForSelection(null,dungeon)!.Level);
         bool gate19=dungeon is 101 or 102;
         if(gate19){
+            // Test a legitimate post-chapter save; the original auto-daily
+            // mission is validated separately and is not silently suppressed.
+            seed=Level(fixture.Store,seed,85);
             var state=JsonNode.Parse(seed.StateJson)!.AsObject();
-            state["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{3697});
+            state["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{3697,3757});
             state["accepted_quests"]=new JsonArray();
             state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(14,0,600,250,5));
             seed=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!.Invoke(fixture.Store,[seed,state.ToJsonString(),seed.Level])??throw new InvalidDataException("Gate19 source lawful town fixture rejected");
@@ -832,7 +835,21 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         int powerAttempts=0,powerExhausted=0,powerHits=0;
         var objectives=JsonSerializer.SerializeToElement(typeof(EpicQuests).GetProperty("Objectives",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!);var clears=objectives.GetProperty("DungeonClears").Deserialize<EpicQuests.ClearDef[]>()!;
         var entryCandidates=clears.Where(clear=>Enumerable.Range(0,5).Any(difficulty=>clear.AppliesTo(dungeon,difficulty))&&QuestCatalog.IsAutoMission(clear.Quest)).Select(clear=>clear.Quest).Concat(objectives.GetProperty("AutoAccept").EnumerateArray().Where(auto=>auto.GetProperty("Dungeons").EnumerateArray().Any(d=>d.GetUInt32()==dungeon)).Select(auto=>auto.GetProperty("Quest").GetUInt32())).Distinct().ToArray();
-        if(entryCandidates.Length!=0)throw new InvalidDataException("Native ordinary scope requires no independent auto-entry missions");
+        if(gate19){
+            if(!entryCandidates.SequenceEqual(new uint[]{13050}))
+                throw new InvalidDataException("Gate19 source auto-entry mission catalog changed");
+            var activities=new ActivityControl(Path.Combine(output,$"gate19-eligibility-{dungeon}"));
+            var chapter=JsonNode.Parse(seed.StateJson)!.AsObject();
+            chapter["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{3697});
+            foreach(var level in new[]{81,84,85}){
+                var offered=seed with{Level=level,StateJson=chapter.ToJsonString()};
+                if(!EpicQuests.OnEntry(offered,dungeon,4,activities).SequenceEqual(new uint[]{13050}))
+                    throw new InvalidDataException("Original Gate19 eligible auto daily mission did not appear");
+            }
+            if(EpicQuests.OnEntry(seed,dungeon,4,activities).Count!=0)
+                throw new InvalidDataException("Original Gate19 post-chapter base still has automatic entry mission");
+            Console.WriteLine($"CSHARP_GATE19_AUTO_ENTRY_CHECK_PASS dungeon={dungeon} eligible=13050 post-chapter-ineligible=true");
+        }else if(entryCandidates.Length!=0)throw new InvalidDataException("Native ordinary scope requires no independent auto-entry missions");
         try{
             steps.Add(await Step(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id))),"select"));steps.Add(await Step(1715,[],"ready"));
             if(gate19){

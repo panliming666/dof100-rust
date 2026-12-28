@@ -165,6 +165,8 @@ jobs:
             -- --focused "$PROFILE" "$evidence/source.json" 2>&1 | tee "$evidence/host-source.log"
           grep -F "CSHARP_FOCUSED_${PROFILE^^}_SOURCE_PASS" "$evidence/host-source.log"
           grep -F 'CSHARP_FOCUSED_SOURCE_COMPLETE' "$evidence/host-source.log"
+          grep -F 'CSHARP_GATE19_AUTO_ENTRY_CHECK_PASS dungeon=101' "$evidence/host-source.log"
+          grep -F 'CSHARP_GATE19_AUTO_ENTRY_CHECK_PASS dungeon=102' "$evidence/host-source.log"
           export CSHARP_AUTH_SOURCE_JSON="$evidence/source.json"
           export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
           export RUST_AUTH_TEST_PASSWORD="$password"
@@ -202,7 +204,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rustfmt +1.88.0 --edition 2021 --config skip_children=true --check apps/native-host/src/{game,town_movement,ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup}.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction}.rs 2>&1 | tee artifacts/gate19/format.log
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{game,town_movement,ordinary_catalog,ordinary3_entry,ordinary3_combat,ordinary3_pickup}.rs apps/native-host/tests/{gate19_power,ordinary3_combat,ordinary3_card_dispatch_transaction}.rs 2>&1 | tee artifacts/gate19/format.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
