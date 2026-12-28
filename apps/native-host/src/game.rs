@@ -5109,8 +5109,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, packet.key.opcode, &reply)?;
                 }
                 64 if crate::privilege_view::protected_product(&packet.body) => {
-                    let reply = crate::privilege_view::denial(64)
-                        .expect("closed privilege purchase");
+                    let reply =
+                        crate::privilege_view::denial(64).expect("closed privilege purchase");
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
@@ -7676,6 +7676,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                153 => {
+                    guild_application_delivery::membership_native(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
                     guild_application_delivery::dispatch(
                         &mut writer,
@@ -7705,6 +7714,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(db)?
                         .expect("checked guild creation command");
                     guild_creation_delivery::chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        command,
+                        now,
+                    )?;
+                }
+                17 if current_town_owner(&session, services)?
+                    && crate::guild::application::membership_chat(&packet.body)
+                        .map_err(db)?
+                        .is_some() =>
+                {
+                    let command = crate::guild::application::membership_chat(&packet.body)
+                        .map_err(db)?
+                        .expect("checked guild membership command");
+                    guild_application_delivery::membership_chat(
                         &mut writer,
                         &mut session,
                         services,
@@ -9119,14 +9144,18 @@ fn publish_roster_snapshot(
     // or pending reads cannot advertise an entitlement. The existing mailbox
     // cache / roster image pipeline below remains unchanged.
     let privilege = if schedule.privilege_read_only && session.selected.is_none() {
-        services.store.load_journey_document().ok().and_then(|saved| {
-            crate::privilege_view::RosterPrivilege::read(
-                saved.document.as_ref(),
-                &snapshot,
-                true,
-                now,
-            )
-        })
+        services
+            .store
+            .load_journey_document()
+            .ok()
+            .and_then(|saved| {
+                crate::privilege_view::RosterPrivilege::read(
+                    saved.document.as_ref(),
+                    &snapshot,
+                    true,
+                    now,
+                )
+            })
     } else {
         None
     };
@@ -9142,12 +9171,7 @@ fn publish_roster_snapshot(
     )?;
     session.live_activity.display_published(display);
     send(writer, 0, 1588, &[0, 0, 255, 255, 255, 255, 0, 0, 0])?;
-    send(
-        writer,
-        0,
-        1631,
-        &crate::privilege_view::body(privilege),
-    )?;
+    send(writer, 0, 1631, &crate::privilege_view::body(privilege))?;
     if !primed {
         send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
     }
