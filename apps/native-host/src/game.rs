@@ -4333,6 +4333,71 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, opcode, &[0, 1, 0])?;
                     }
                 }
+                1800 | 1805 => {
+                    // The introductory and daily login receipts belong only
+                    // to this verified warm account and its default UI region.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_arad_reward(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure_day::WarmAradRewardScope {
+                                    row,
+                                    cache: &cache,
+                                    opcode,
+                                    body: &packet.body,
+                                    now: (now / 1000) as i64,
+                                    runtime: &session.room_runtime,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        session.owner_snapshot = Some(change.snapshot.clone());
+                        session.adopt_roster_snapshot(&change.snapshot);
+                        session
+                            .endpoint
+                            .set_adventure(Some(change.cache))
+                            .map_err(db)?;
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
                 1395 => {
                     // Ordinary C4-initialized warm owner overview. All other
                     // C1395 paths remain unimplemented rather than imply a
