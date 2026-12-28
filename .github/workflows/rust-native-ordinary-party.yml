@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          evidence="$GITHUB_WORKSPACE/artifacts/ordinary-party"
+          evidence="$RUNNER_TEMP/ordinary-party-private"
           mkdir -p "$evidence"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
@@ -57,7 +57,7 @@ jobs:
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           fmt_status=0
           rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/ordinary_party.rs apps/native-host/src/town_presence.rs apps/native-host/src/game.rs apps/native-host/tests/ordinary_party.rs apps/native-host/src/lib.rs > "$evidence/format.log" || fmt_status=$?
-          cat "$evidence/format.log"
+            echo "Ordinary party format check failed."
 
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="native-ordinary-party-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -99,18 +99,17 @@ jobs:
           test -n "$source_root"
           source_root="$(dirname "$source_root")"
           dotnet run --project tools/csharp-ordinary-party-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_ORDINARY_PARTY_JSON" \
-            2>&1 | tee "$evidence/source.log"
+            >"$evidence/source.log" 2>&1
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline \
             --test ordinary_party -- --include-ignored --nocapture \
-            2>&1 | tee "$evidence/test.log"
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test ordinary_party --locked --offline -- -D warnings 2>&1 | tee "$evidence/clippy.log"
+            >"$evidence/test.log" 2>&1
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test ordinary_party --locked --offline -- -D warnings >"$evidence/clippy.log" 2>&1
           grep -q 'ORDINARY_PARTY_SOURCE_PASS views=12' "$evidence/source.log"
           grep -q 'ORDINARY_PARTY_NATIVE_PASS source_views=12' "$evidence/test.log"
           sha256sum "$evidence/source.json" "$evidence/test.log" > "$evidence/sha256.txt"
           test "$fmt_status" = 0
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          printf 'Ordinary party source and native checks passed.\n'
+          printf 'ordinary-party-source-sha256=%s\n' "$(sha256sum "$evidence/source.json" | awk '{print $1}')"
+      - name: Clean temporary private ordinary party data
         if: always()
-        with:
-          name: ordinary-party-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/ordinary-party/
-          if-no-files-found: error
+        run: rm -rf -- "$RUNNER_TEMP/ordinary-party-private"
