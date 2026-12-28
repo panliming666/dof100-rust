@@ -717,3 +717,6 @@ impl NativeGuildEntry {
         Ok(out)
     }
 }
+
+#[path = "guild_create.rs"]
+pub(crate) mod create;
