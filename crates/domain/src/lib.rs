@@ -291,6 +291,7 @@ pub mod native_current_role_assets;
 pub mod native_posttutorial_rewards;
 pub mod native_quest_object;
 pub mod native_quest_steps;
+pub mod native_completion_voucher_observation;
 pub mod native_shared_materials;
 
 pub mod native_collection_quests;
@@ -387,6 +388,7 @@ pub mod native_early_quest_xp;
 pub mod native_early_quest_catch_up;
 
 pub mod native_3145_reward_placement;
+pub mod native_destiny_profile_observation;
 pub mod native_dgn3_free_card;
 pub mod native_dgn3_ground_ledger;
 pub mod native_dgn3_ground_pickup;
@@ -574,6 +576,7 @@ pub mod native_recovery_observation;
 pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;
+pub mod native_sky_castle_readiness;
 
 mod trade;
 pub use trade::{Trade, TradeAssets, TradeError, TradeOffer, TradeParty, TradePhase};
