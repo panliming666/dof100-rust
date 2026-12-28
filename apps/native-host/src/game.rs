@@ -5724,7 +5724,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
-                        let adventure_before = (result.quest == 13050).then(|| before.clone());
+                        let adventure_before = matches!(result.quest, 13050 | 13053)
+                            .then(|| before.clone());
                         let packets =
                             if let Some((prior, physical)) = result.shared_before.as_ref() {
                                 crate::quest_complete::packets_with_pool(
@@ -5765,7 +5766,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                         // The original C34 dispatch refreshes the owner's
                         // adventure progress after the saved hand-in frames.
-                        // Only the verified 13050 path is opened here.
+                        // Only the verified district daily paths are opened here.
                         if let Some(before) = adventure_before {
                             let row = session.selected.as_ref().expect("completed selected owner");
                             let at = (now / 1000) as i64;
