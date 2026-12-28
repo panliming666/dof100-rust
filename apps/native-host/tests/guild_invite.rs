@@ -273,21 +273,13 @@ fn source_guild_invites_current_roles_reservations_and_join() {
     assert_eq!(cases.len(), 3);
     let before = store.world_revision().unwrap();
     let globals = store.world_globals().unwrap();
-    ack(
-        &peer.exchange(151, &request("GuildCand")),
-        151,
-        &[0, 36, 0],
-    );
+    ack(&peer.exchange(151, &request("GuildCand")), 151, &[0, 36, 0]);
     ack(
         &owner.exchange(151, &request("GuildOther")),
         151,
         &[0, 39, 0],
     );
-    ack(
-        &owner.exchange(151, &request("guildcand")),
-        151,
-        &[0, 3, 0],
-    );
+    ack(&owner.exchange(151, &request("guildcand")), 151, &[0, 3, 0]);
     ack(
         &candidate.exchange(151, &request("GuildThird")),
         151,
