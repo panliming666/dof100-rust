@@ -138,7 +138,10 @@ fn check_cases(
         let exp = decode(&expected[0]);
         assert_eq!(&actual[0][..7], &exp[..7]);
         assert_eq!(&actual[0][13..], &exp[13..]);
-        assert!(raw_snapshot(sql) == before, "{phase} C{op} raw physical state");
+        assert!(
+            raw_snapshot(sql) == before,
+            "{phase} C{op} raw physical state"
+        );
     }
     cases.len()
 }
@@ -165,9 +168,10 @@ fn actual_csharp_guild_ranking_tcp() {
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
     let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
-    assert!(user.strip_prefix("audit_").is_some_and(|id| {
-        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
-    }));
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|id| { id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) })
+    );
     let store = Arc::new(
         NativeMysqlStore::initialize_empty(
             NativeMysqlConfig::local(
