@@ -135,6 +135,26 @@ fn synthetic_card_independent_role_and_document_stages() {
     assert_eq!(unchanged.revision, 0);
     assert_eq!(unchanged.characters, before.characters);
 
+    let mut fault_sql = config.seed_connection();
+    fault_sql
+        .query_drop(
+            "ALTER TABLE cn100_world ADD CONSTRAINT synthetic_world_revision_fault CHECK (revision = 0)",
+        )
+        .unwrap_or_else(|_| panic!("isolated world fault setup failed"));
+    assert!(matches!(
+        primary.save_native_world_stage(&before, &next, &before.globals, true),
+        Err(StoreError::Unavailable)
+    ));
+    let rolled_back = secondary.account_snapshot("synthetic-a").unwrap();
+    assert_eq!(rolled_back.revision, 0);
+    assert_eq!(rolled_back.characters, before.characters);
+    let surviving_mail = secondary.load_journey_document().unwrap();
+    assert_eq!(surviving_mail.revision, 1);
+    assert_eq!(surviving_mail.document.as_ref(), Some(&mail_payload));
+    fault_sql
+        .query_drop("ALTER TABLE cn100_world DROP CHECK synthetic_world_revision_fault")
+        .unwrap_or_else(|_| panic!("isolated world fault cleanup failed"));
+
     let saved = primary
         .save_native_world_stage(&before, &next, &before.globals, true)
         .unwrap();
@@ -163,6 +183,29 @@ fn synthetic_card_independent_role_and_document_stages() {
 
     let mut last_payload = mail_payload;
     last_payload["SyntheticMetadata"] = json!("second");
+    fault_sql
+        .query_drop(
+            "ALTER TABLE cn100_documents ADD CONSTRAINT synthetic_document_revision_fault CHECK (revision < 2)",
+        )
+        .unwrap_or_else(|_| panic!("isolated document fault setup failed"));
+    assert!(matches!(
+        secondary.save_ordinary3_mail_document(&after_rejections, last_payload.clone()),
+        Err(StoreError::Unavailable)
+    ));
+    let retained = primary.account_snapshot("synthetic-a").unwrap();
+    assert_eq!(retained.revision, 1);
+    assert_eq!(retained.characters, current.characters);
+    let retained_mail = primary.load_journey_document().unwrap();
+    assert_eq!(retained_mail.revision, 1);
+    assert_eq!(
+        retained_mail.document.as_ref(),
+        after_rejections.document.as_ref()
+    );
+    fault_sql
+        .query_drop("ALTER TABLE cn100_documents DROP CHECK synthetic_document_revision_fault")
+        .unwrap_or_else(|_| panic!("isolated document fault cleanup failed"));
+    drop(fault_sql);
+
     let last_mail = secondary
         .save_ordinary3_mail_document(&after_rejections, last_payload.clone())
         .unwrap();
