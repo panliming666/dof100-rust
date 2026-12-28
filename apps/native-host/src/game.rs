@@ -3827,6 +3827,38 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
                 }
+                1468 => {
+                    // Original C1468 is an owner-only display query, not the
+                    // display edit or shop paths. The request carries no ID.
+                    let body = if current_town_owner(&session, services)?
+                        && crate::adventure::candidate_request(&packet.body)
+                    {
+                        let owner = session
+                            .account
+                            .as_deref()
+                            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                        let rows = services
+                            .store
+                            .adventure_candidate_roles(owner)
+                            .map_err(db)?;
+                        // Current native ordinary N1 uses group 99/channel 14.
+                        let group = crate::entry_static::channel1_body(99, 14, (now / 1000) as i64)
+                            .map_err(db)?[7];
+                        crate::adventure::candidates_body(
+                            &rows,
+                            owner,
+                            group,
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    } else {
+                        vec![0, 1, 0]
+                    };
+                    crate::adventure::publish_candidates(&body, |body| {
+                        send(&mut writer, 1, packet.key.opcode, body)
+                    })?;
+                }
                 409 => {
                     let body = crate::title_return_query::response(
                         session.selected.as_ref(),
@@ -6838,3 +6870,7 @@ mod game_seria_gold_proof;
 #[cfg(test)]
 #[path = "game_title_return_query_proof.rs"]
 mod game_title_return_query_proof;
+
+#[cfg(test)]
+#[path = "game_adventure_candidates_proof.rs"]
+mod game_adventure_candidates_proof;

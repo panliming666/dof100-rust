@@ -104,6 +104,105 @@ pub(crate) fn team_level(mut balance: u64) -> u8 {
     level as u8
 }
 
+// C1468 only displays the current account's eligible source members.
+// This is independent of AdventureAccounts currency, display writes or rewards.
+pub(crate) fn candidate_request(body: &[u8]) -> bool {
+    body.len() == 2 && body[0] < 16
+}
+
+pub(crate) fn candidates_body(
+    rows: &[CharacterRecord],
+    owner: &str,
+    group: u8,
+    body: &[u8],
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    if !candidate_request(body) || owner.is_empty() {
+        return Err(StoreError::InvalidRecord);
+    }
+    if rows.iter().any(|row| row.account_id != owner) {
+        return Err(StoreError::InvalidRecord);
+    }
+    let job = body[0];
+    let minimum_stage = (body[1] >> 4) & 7;
+    let wanted_branch = if matches!(job, 9 | 10) {
+        1
+    } else {
+        body[1] & 15
+    };
+    const FLAGS: [u8; 16] = [62, 30, 62, 62, 30, 30, 30, 30, 62, 2, 2, 62, 30, 30, 30, 30];
+    let mut found = Vec::new();
+    for row in rows {
+        if row.job != job || row.level < 90 {
+            continue;
+        }
+        let b = branch(row)?;
+        let s = stage(row)?;
+        if b == wanted_branch
+            && matches!(s, 2 | 3)
+            && s >= minimum_stage
+            && b < 8
+            && FLAGS[usize::from(job)] & (1 << b) != 0
+        {
+            found.push((row, s));
+        }
+    }
+    found.sort_by(|(a, sa), (b, sb)| {
+        sb.cmp(sa)
+            .then(b.level.cmp(&a.level))
+            .then(a.slot.cmp(&b.slot))
+            .then(a.id.cmp(&b.id))
+    });
+    let count = found.len().min(usize::from(u8::MAX));
+    if count == 0 {
+        return Ok(vec![1, 0]);
+    }
+    let mut output = vec![1, 1, group, count as u8];
+    for (row, s) in found.into_iter().take(count) {
+        let mut entry = [0u8; 52];
+        entry[0] = job;
+        entry[1] = wanted_branch;
+        let state = row.state()?;
+        // Source GetEquipment ignores expired growth instances and only
+        // projects the first actual equipped weapon, not a bag copy.
+        let weapon = state
+            .get("equipment")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find_map(|v| {
+                let numbers = v
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_i64)
+                    .collect::<Vec<_>>();
+                if numbers.len() != 2
+                    || numbers[0] != 11
+                    || numbers[1] <= 0
+                    || crate::craft::growth_expired(&state, 65547, numbers[1], now)
+                {
+                    return None;
+                }
+                Some(numbers[1] as u32)
+            })
+            .unwrap_or(0);
+        u32_at(&mut entry, 4, weapon);
+        i32_at(&mut entry, 8, i32::from(row.level));
+        i32_at(&mut entry, 12, i32::from(row.id));
+        let name = encoded_prefix(&row.name, 29)?;
+        entry[20..20 + name.len()].copy_from_slice(&name);
+        entry[50..52].copy_from_slice(&u16::from(s).to_le_bytes());
+        output.extend_from_slice(&entry);
+    }
+    Ok(output)
+}
+pub(crate) fn publish_candidates(
+    body: &[u8],
+    send: impl FnOnce(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    send(body)
+}
+
 impl NativeAdventureProfile {
     pub fn from_snapshot(snapshot: &NativeAccountSnapshot, now: i64) -> Result<Self, StoreError> {
         if !(0..=253_402_271_999).contains(&now)
