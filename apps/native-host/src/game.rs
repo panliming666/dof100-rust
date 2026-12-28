@@ -5322,6 +5322,50 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                33 if crate::quest_arrival::request(&packet.body) => {
+                    let result = crate::quest_arrival::execute(
+                        &services.store,
+                        crate::quest_arrival::Scope {
+                            row: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            current: current_town_owner(&session, services)?,
+                            authority: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            runtime: &session.room_runtime,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result {
+                        crate::quest_abandon::adopt_saved(
+                            saved,
+                            crate::quest_abandon::AbandonCache {
+                                selected: &mut session.selected,
+                                owner_snapshot: &mut session.owner_snapshot,
+                                roster: &mut session.roster,
+                                authority: &mut session.roster_authority,
+                                accepted: &mut session.room_runtime.accepted_quests,
+                            },
+                        )
+                        .map_err(db)?;
+                        send(&mut writer, 1, 33, &crate::quest_arrival::ack())?;
+                        let active = crate::quest_arrival::active(
+                            session
+                                .owner_snapshot
+                                .as_ref()
+                                .expect("C33 committed snapshot"),
+                            session.selected.as_ref().expect("C33 committed role"),
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        send(&mut writer, 0, 561, &active)?;
+                    } else {
+                        send(&mut writer, 1, 33, &[0, 7, 0])?;
+                    }
+                }
                 31 => {
                     let current = if let Some(row) = session.selected.as_ref() {
                         services

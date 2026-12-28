@@ -81,6 +81,7 @@ pub mod premium_state;
 pub mod purify;
 pub mod quest_abandon;
 pub mod quest_accept;
+mod quest_arrival;
 pub mod quest_complete;
 pub mod quest_progress;
 mod quest_shared_cube;
