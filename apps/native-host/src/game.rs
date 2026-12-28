@@ -8105,6 +8105,35 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::pet_hatch::parse(&packet.body).map_err(db)? {
+                        let context = crate::pet_hatch::Context {
+                            current: owner,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        let outcome = crate::pet_hatch::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            &packet.body,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::expert_recipe::parse(&packet.body) {
                         let context = crate::expert_recipe::Context {
                             current: owner,
@@ -9243,6 +9272,9 @@ mod game_expert_recipe_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
+#[cfg(test)]
+#[path = "game_pet_hatch_proof.rs"]
+mod game_pet_hatch_proof;
 #[cfg(test)]
 #[path = "game_pet_moves_proof.rs"]
 mod game_pet_moves_proof;

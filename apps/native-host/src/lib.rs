@@ -94,6 +94,7 @@ pub mod personal_cargo;
 pub mod personal_cargo_expansion;
 pub mod personal_cargo_sort;
 pub mod pet_bead;
+mod pet_hatch;
 pub mod pet_inventory;
 mod pet_moves;
 pub mod pet_rename;
