@@ -1,0 +1,101 @@
+name: Native ordinary existing compass display focused regression
+on:
+  push:
+    branches: ['feat/prd-compass-display']
+    paths:
+      - apps/native-host/src/compass_display.rs
+      - apps/native-host/resources/native-entry/compass-display-ids.txt
+      - apps/native-host/src/lib.rs
+      - apps/native-host/src/town_entry.rs
+      - apps/native-host/tests/support/compass_display_tcp.rs
+      - apps/native-host/tests/support/daily_rental_refresh.rs
+      - tools/csharp-compass-display-oracle/**
+      - .github/workflows/rust-native-compass-display.yml
+permissions:
+  contents: read
+concurrency:
+  group: native-compass-display-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  actual-source-and-local-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Initialize random synthetic login fixture
+        run: bash tools/ci/init-synthetic-fixture.sh
+      - name: Original pure compass view first, then Rust local ordinary C4
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export SOURCE_COMMIT=68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{compass_display,lib,town_entry}.rs apps/native-host/tests/support/{compass_display_tcp,daily_rental_refresh}.rs
+          private_dir="$(mktemp -d)"
+          private_log="$private_dir/verify.log"
+          cid=""
+          export CN100_COMPASS_SOURCE_FIXTURE="$private_dir/source-fixture.json"
+          cleanup() {
+            if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+            rm -rf "$private_dir"
+            unset MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MYSQL_USER CN100_COMPASS_DB_USER CN100_COMPASS_DB_PASSWORD CN100_COMPASS_SOURCE_FIXTURE CN100_SYNTHETIC_LOGIN_SECRET
+          }
+          trap cleanup EXIT
+          if ! dotnet run --project tools/csharp-compass-display-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- --catalog apps/native-host/resources/native-entry/compass-display-ids.txt --fixture "$CN100_COMPASS_SOURCE_FIXTURE" > "$private_log" 2>&1; then
+            grep -oE 'error [A-Z]+[0-9]+|COMPASS_SOURCE_FAILURE|Build FAILED' "$private_log" | sort -u || true
+            exit 1
+          fi
+          grep -Fx 'CSHARP_COMPASS_READONLY_PASS directory=656 ordinary_rows=3 source_invalid=3 copy_only=true db=not-run tcp=not-run' "$private_log"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          export CN100_COMPASS_RUST_DATABASE="compass_display_rs_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          export CN100_COMPASS_DB_USER="compass_$(openssl rand -hex 8)"
+          export CN100_COMPASS_DB_PASSWORD="$(openssl rand -hex 32)"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$CN100_COMPASS_DB_USER"
+          echo "::add-mask::$CN100_COMPASS_DB_PASSWORD"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          export MYSQL_DATABASE="$CN100_COMPASS_RUST_DATABASE"
+          export MYSQL_USER="$CN100_COMPASS_DB_USER" MYSQL_PASSWORD="$CN100_COMPASS_DB_PASSWORD"
+          [[ "$MYSQL_DATABASE" =~ ^compass_display_rs_[0-9]+$ && "$MYSQL_USER" =~ ^compass_[a-f0-9]+$ ]]
+          cid="$(docker run -d -p 127.0.0.1::3306 -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD "$image" --log-bin-trust-function-creators=1)"
+          ready=false
+          for _ in $(seq 1 120); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld && MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT 1"' >/dev/null 2>&1; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true
+          export CN100_COMPASS_DB_PORT="$(docker port "$cid" 3306/tcp | awk -F: '{print $NF}')"
+          [[ "$CN100_COMPASS_DB_PORT" =~ ^[0-9]+$ ]]
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib compass_display::tests > "$private_log" 2>&1; then
+            grep -oE 'error\[E[0-9]+\]|compass_display\.rs:[0-9]+:[0-9]+|test result: FAILED' "$private_log" | sort -u || true
+            exit 1
+          fi
+          grep -F 'test result: ok. 7 passed; 0 failed' "$private_log"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test daily_session daily_rental_refresh::compass_display_tcp::native_compass_existing_display -- --ignored --exact --nocapture > "$private_log" 2>&1; then
+            grep -oE 'error\[E[0-9]+\]|(compass_display_tcp|compass_display|daily_rental_refresh)\.rs:[0-9]+:[0-9]+|test result: FAILED' "$private_log" | sort -u || true
+            exit 1
+          fi
+          grep -Fx 'NATIVE_COMPASS_READONLY_PASS entries=3 existing_rows=3 other_role_isolated=true source_bytes=exact physical_compass_writes=zero relogin=true' "$private_log"
+          grep -F 'test result: ok. 1 passed; 0 failed' "$private_log"
+      - name: Clear ephemeral login fixture environment
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '%s\n' 'CN100_SYNTHETIC_LOGIN_SECRET=' >> "$GITHUB_ENV"

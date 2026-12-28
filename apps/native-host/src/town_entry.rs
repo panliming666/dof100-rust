@@ -174,6 +174,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "pet_supply_until",
         "pet_quest_serial", // validated persisted native pet task-instance bindings
         "jade_inventory",   // existing known raw153 rows, read-only projection
+        "miang_compasses",  // existing source-known compass rows, display only
         "unsealed",
         "durability",
         "equipment_craft",
@@ -216,6 +217,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     crate::character_rename::validate_archive(&state)?;
     crate::pet_moves::validate_pet_quest_serial(&state)?;
     let _ = crate::pet_moves::existing_jades(&state)?;
+    let _ = crate::compass_display::body(&state)?;
     crate::role_friends::ids(row)?;
     if !crate::skins::known_role_choices(&state) || !(1..=100).contains(&row.level) || row.job > 15
     {
@@ -715,7 +717,7 @@ fn guild_packets(
         out.push(packet(14, update));
     }
     out.push(packet(13, crate::pet_moves::existing_jades(&row.state()?)?));
-    out.push(packet(13, vec![48, 0, 0]));
+    out.push(packet(13, crate::compass_display::body(&row.state()?)?));
     out.push(packet(
         13,
         crate::personal_cargo::personal_cargo_body(row, now)?,
