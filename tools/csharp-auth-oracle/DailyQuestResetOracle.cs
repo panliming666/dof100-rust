@@ -113,7 +113,9 @@ internal static class NativeDailyQuestResetOracle
             if(variant==9)Fault(sql,true);
             try{await (Task)refresh.Invoke(game,[stream,session])!;}catch(Exception ex){error=(ex is TargetInvocationException call&&call.InnerException!=null?call.InnerException:ex).GetType().Name;}
             finally{stream.Observe=null;if(variant==9)Fault(sql,false);}
-            var frames=await Frames(stream);var after=World(sql);var final=Physical(sql,row.Id);var finalSelected=session.Selected;var finalRuntime=NativeRoomLoadingOracle.View(session);
+            // The original publisher closes its transport after an output fault.
+            // MemoryStream.ToArray retains only bytes successfully written before closure.
+            byte[][] frames; if(session.TransportFailed){using var prefix=new MemoryStream(stream.ToArray());frames=await Frames(prefix);}else frames=await Frames(stream);var after=World(sql);var final=Physical(sql,row.Id);var finalSelected=session.Selected;var finalRuntime=NativeRoomLoadingOracle.View(session);
             var attempted=stream.Attempted.ToArray();bool failed=session.TransportFailed;
             var opcodes=frames.Select(Op).ToArray();bool wrote=after.Revision==world.Revision+1;
             bool expectedWrite=variant is not (2 or 3 or 6 or 9);
