@@ -234,12 +234,21 @@ fn c99_connect(auth_address: SocketAddr, game_address: SocketAddr) -> Client {
     mid.push(0);
     mid.extend_from_slice(&512u32.to_le_bytes());
     mid.extend_from_slice(&[0; 512 + 12 + 2]);
-    assert!(
-        client
-            .exchange(1, &mid)
-            .iter()
-            .any(|f| f[0] == 1 && op(f) == 1 && f[16] == 1)
+    let auth_replies = client.exchange(1, &mid);
+    let auth_ack_count = auth_replies
+        .iter()
+        .filter(|f| f.len() > 16 && f[0] == 1 && op(f) == 1)
+        .count();
+    let auth_success = auth_replies
+        .iter()
+        .any(|f| f[0] == 1 && op(f) == 1 && f[16] == 1);
+    println!(
+        "AVATAR_C99_NATIVE_AUTH replies={} ack={} success={}",
+        auth_replies.len(),
+        auth_ack_count,
+        u8::from(auth_success)
     );
+    assert!(auth_success);
     assert!(
         client
             .exchange(8, &[])
