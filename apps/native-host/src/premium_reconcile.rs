@@ -572,7 +572,7 @@ impl ReconcileCatalog {
         }
         trimmed.insert(id);
     }
-    fn refresh_expert(&self, state: &mut Value, level: i32) -> Result<bool, StoreError> {
+    pub(crate) fn refresh_expert(&self, state: &mut Value, level: i32) -> Result<bool, StoreError> {
         let Some(expert) = state.get_mut("expert_job").and_then(Value::as_object_mut) else {
             return Ok(false);
         };

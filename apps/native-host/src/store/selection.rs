@@ -570,6 +570,42 @@ impl NativeMysqlStore {
         })
     }
 
+    /// C238 can consume or grant canonical shared crystals while changing
+    /// the selected role's existing recipe/experience/ordinary inventory.
+    /// The planner supplies only the computed twelve counts; no arbitrary
+    /// world edits or Cera delta are accepted by this dedicated transaction.
+    pub(crate) fn save_native_expert_production_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        counts: [i64; 12],
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == next.account_id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals =
+            crate::expert_production::updated_globals(expected, &next.account_id, counts)?
+                .ok_or(StoreError::InvalidRecord)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     fn save_native_world_stage_inner(
         &self,
         expected: &NativeAccountSnapshot,
