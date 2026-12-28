@@ -1211,12 +1211,14 @@ where
                             }],
                             publisher,
                         )?;
-                        let terminal = proof.into_post_terminal(
-                            &result.state.snapshot,
-                            &persisted,
-                            &result.state.runtime,
-                            context.current_owner,
-                        ).map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                        let terminal = proof
+                            .into_post_terminal(
+                                &result.state.snapshot,
+                                &persisted,
+                                &result.state.runtime,
+                                context.current_owner,
+                            )
+                            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
                         result.state.runtime.story3146_terminal = Some(terminal);
                     }
                     // The original FinishMapStep can fail without adopting

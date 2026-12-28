@@ -234,7 +234,10 @@ impl RoomRuntime {
     }
 
     pub fn apply_transition(&mut self, view: RoomTransitionRuntime) {
-        if view.phase != "Dungeon" || view.dungeon_id != self.dungeon_id || view.map_id != self.map_id {
+        if view.phase != "Dungeon"
+            || view.dungeon_id != self.dungeon_id
+            || view.map_id != self.map_id
+        {
             self.story3146_terminal = None;
         }
         self.phase = view.phase;
