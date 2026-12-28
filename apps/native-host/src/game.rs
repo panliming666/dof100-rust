@@ -3932,8 +3932,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
                         };
                         if solitary {
-                            let group = crate::entry_static::channel1_body(99, 14, (now / 1000) as i64)
-                                .map_err(db)?[7];
+                            let group =
+                                crate::entry_static::channel1_body(99, 14, (now / 1000) as i64)
+                                    .map_err(db)?[7];
                             let command = crate::adventure::DisplayCommand {
                                 selected: row,
                                 cache: &cache,
