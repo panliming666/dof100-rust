@@ -41,6 +41,28 @@ fn receipt_is_current(state: &Value, ticks: i64) -> bool {
         && empty_pending(state, "pending_story_card_mail")
 }
 
+/// A read-only exception for the exact completed settlement receipt of the
+/// supported early story. Selection does not finish a quest or deliver a card.
+pub(crate) fn validate_reselect_archive(row: &CharacterRecord) -> Result<(), StoreError> {
+    let state = row.state()?;
+    let ticks = state
+        .get("story_clear_entry")
+        .and_then(Value::as_i64)
+        .ok_or_else(invalid)?;
+    if row.job != 9
+        || !(2..70).contains(&row.level)
+        || state.get("tutorial_finished").and_then(Value::as_bool) != Some(true)
+        || state.get("accepted_quests") != Some(&serde_json::json!([3145]))
+        || !state.get("completed_quests").is_some_and(Value::is_array)
+        || crate::quests::ids(&state, "completed_quests")?.contains(&3145)
+        || state.get("wisdom_map_ready") != Some(&serde_json::json!({"3145": true}))
+        || !receipt_is_current(&state, ticks)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn current_solo_claim(row: &CharacterRecord, runtime: &RoomRuntime) -> bool {
     let cards = &runtime.cards;
     let Some(round) = cards.round.as_ref() else {
@@ -200,5 +222,51 @@ mod tests {
         ] {
             assert!(!receipt_is_current(&invalid, 101));
         }
+    }
+
+    #[test]
+    fn archive_reselect_rejects_foreign_or_unfinished_markers() {
+        // Synthetic negative parser cases only. No session, entry, card,
+        // physical save, reward or gameplay completion is constructed.
+        let initial = json!({
+            "tutorial_finished": true,
+            "accepted_quests": [3145],
+            "completed_quests": [],
+            "wisdom_map_ready": {"3145": true},
+            "story_clear_entry": 101,
+            "dungeon_reward_receipts": {"card:101": true}
+        });
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic".into(),
+            slot: 0,
+            name: "synthetic".into(),
+            level: 3,
+            job: 9,
+            state_json: initial.to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        for (field, value) in [
+            ("tutorial_finished", json!(false)),
+            ("accepted_quests", json!([4873])),
+            ("completed_quests", json!([3145])),
+            ("wisdom_map_ready", json!({"3145": false})),
+            ("wisdom_map_ready", json!({"3146": true})),
+            ("story_clear_entry", json!(-1)),
+            ("story_clear_entry", json!("101")),
+            ("dungeon_reward_receipts", json!({"card:102": true})),
+            ("dungeon_reward_receipts", json!({"card:101": false})),
+            ("pending_story_cards", json!({"card:101": {}})),
+            ("pending_story_card_mail", json!({"card:101": 1})),
+        ] {
+            let mut altered = row.clone();
+            let mut state = initial.clone();
+            state[field] = value;
+            altered.state_json = state.to_string();
+            assert!(validate_reselect_archive(&altered).is_err());
+        }
+        let foreign_job = CharacterRecord { job: 0, ..row };
+        assert!(validate_reselect_archive(&foreign_job).is_err());
     }
 }

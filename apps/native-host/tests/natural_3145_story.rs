@@ -183,13 +183,15 @@ fn fixed_signal_labels(values: &[Value]) -> String {
         .join(",")
 }
 
-fn return_diagnostics(
+fn story_diagnostics(
+    reselecting: bool,
     source: &[Value],
     native: &[Value],
     snapshot: &Value,
     own_id: u16,
     receipt_key: Option<&str>,
 ) {
+    let scope = if reselecting { "RESELECT" } else { "RETURN" };
     let mismatch =
         if source == native {
             "none"
@@ -203,7 +205,7 @@ fn return_diagnostics(
             "reply-status"
         };
     println!(
-        "NATURAL_3145_RETURN_SIGNALS source={} native={} mismatch={mismatch}",
+        "NATURAL_3145_{scope}_SIGNALS source={} native={} mismatch={mismatch}",
         fixed_signal_labels(source),
         fixed_signal_labels(native)
     );
@@ -231,7 +233,7 @@ fn return_diagnostics(
         })
     });
     println!(
-        "NATURAL_3145_RETURN_PERSIST current={same_role} entry={same_entry} receipt={receipt} no-pending={no_pending}"
+        "NATURAL_3145_{scope}_PERSIST current={same_role} entry={same_entry} receipt={receipt} no-pending={no_pending}"
     );
 }
 
@@ -324,9 +326,12 @@ fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, so
 
         let frames = client.exchange(opcode, &decode(&step["Body"]));
         let returning = name == "story-return";
+        let reselecting = name == "story-reselect-role";
+        let diagnosed = returning || reselecting;
         let observed = signals(&frames);
-        if returning {
-            return_diagnostics(
+        if diagnosed {
+            story_diagnostics(
+                reselecting,
                 step["Signals"].as_array().unwrap(),
                 &observed,
                 &snapshot(sql),
@@ -339,11 +344,11 @@ fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, so
             json!(observed) == step["Signals"],
             "ordered source story signals"
         );
-        if returning {
+        if diagnosed {
             println!("NATURAL_3145_STORY_CHECK {name} map");
         }
         verify_map(&frames, step);
-        if returning {
+        if diagnosed {
             println!("NATURAL_3145_STORY_CHECK {name} capture");
         }
         let after = snapshot(sql);
@@ -354,11 +359,13 @@ fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, so
             assert!(step["Runtime"]["Phase"] == "Town");
             assert!(step["Runtime"]["Town"] == 38 && step["Runtime"]["Area"] == 2);
             verify_story_return_location(&frames, &source["StoryReturnLocation"], original_id);
+        }
+        if diagnosed {
             println!("NATURAL_3145_STORY_CHECK {name} projection");
         }
         story_projection(&progress(&after, now), &step["After"], claimed || returning);
         assert_eq!(role.id, original_id);
-        if returning {
+        if diagnosed {
             println!("NATURAL_3145_STORY_CHECK {name} ready");
         }
         assert_eq!(story_ready(&role), readiness["After"].as_bool().unwrap());
@@ -458,6 +465,9 @@ fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, so
             assert!(state["dungeon_reward_receipts"][key] == true);
             claimed = true;
         } else {
+            if reselecting {
+                println!("NATURAL_3145_STORY_CHECK {name} conservation");
+            }
             assert!(
                 story_assets(&prior) == story_assets(&role),
                 "no pickup or second card"
@@ -469,6 +479,9 @@ fn actual_story(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, so
             );
         }
         if claimed {
+            if reselecting {
+                println!("NATURAL_3145_STORY_CHECK {name} receipt");
+            }
             let (key, _, _) = settled.as_ref().unwrap();
             assert!(state["pending_story_cards"].get(key).is_none());
             assert!(state["dungeon_reward_receipts"][key] == true);
