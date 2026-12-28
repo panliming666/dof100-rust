@@ -171,7 +171,12 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         .unwrap()
         .parse::<u64>()
         .unwrap();
-    assert!(matches!(adult, 63040 | 63042 | 63044 | 63046 | 63048));
+    const EXACT_ADDITIONAL_FORMS: [u64; 32] = [
+        63040, 63042, 63044, 63046, 63048, 63052, 63054, 63056, 63062, 63064, 63066, 63068, 63072,
+        63074, 63076, 63078, 63080, 63082, 63088, 63090, 63092, 63094, 63096, 63098, 63100, 63102,
+        63104, 63106, 63108, 63110, 63112, 63114,
+    ];
+    assert!(EXACT_ADDITIONAL_FORMS.contains(&adult));
     assert_eq!(source["Adult"], adult);
     assert_eq!(source["Egg"], adult - 1);
     assert_eq!(source["Paid"], 3);

@@ -2,7 +2,7 @@ name: Native ordinary additional old pet settlement growth source parity
 
 on:
   push:
-    branches: ['feat/prd-ordinary-pet-growth-additional']
+    branches: ['feat/prd-ordinary-pet-growth-additional', 'feat/prd-ordinary-pet-growth-batch']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
@@ -50,7 +50,7 @@ jobs:
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/pet_growth_ordinary.rs apps/native-host/tests/ordinary_pet_growth_additional.rs
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
-      - name: Actual five original ordinary pet forms on isolated source and native host
+      - name: Actual original ordinary pet forms on isolated source and native host
         shell: bash
         run: |
           set -euo pipefail
@@ -115,9 +115,17 @@ jobs:
           dotnet run --no-build --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --ordinary-pet-growth-pure apps/native-host/resources/native-entry/ordinary-pet-growth.json > "$work/csharp-pure.log" 2>&1
-          grep -Fx 'CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=10 thresholds=55' "$work/csharp-pure.log" | tee -a "$diagnostic"
+          grep -Fx 'CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=37 thresholds=55' "$work/csharp-pure.log" | tee -a "$diagnostic"
           forms=0
-          for adult in 63040 63042 63044 63046 63048; do
+          if [[ "$GITHUB_REF_NAME" == feat/prd-ordinary-pet-growth-additional ]]; then
+            target_forms=(63040 63042 63044 63046 63048)
+            expected_forms=5
+          else
+            target_forms=(63052 63054 63056 63062 63064 63066 63068 63072 63074 63076 63078 63080 63082 63088 63090 63092 63094 63096 63098 63100 63102 63104 63106 63108 63110 63112 63114)
+            expected_forms=27
+          fi
+          test "${#target_forms[@]}" = "$expected_forms"
+          for adult in "${target_forms[@]}"; do
             phase=database-initialize
             suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT$adult"
             source_db="dnf100_game_source_$suffix"
@@ -169,7 +177,7 @@ jobs:
             grep -Fx "NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_TCP_PASS adult=$adult paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1" "$work/rust-$adult.log"
             forms=$((forms+1))
           done
-          test "$forms" = 5
+          test "$forms" = "$expected_forms"
           adult=none
           phase=rust-pure
           guard_status=0
@@ -179,7 +187,11 @@ jobs:
           grep -oE 'src/pet_growth_ordinary\.rs:[0-9]+:[0-9]+' "$work/guard.log" | head -n 1 >> "$diagnostic" || true
           test "$guard_status" = 0
           grep -F 'test result: ok. 3 passed; 0 failed; 0 ignored;' "$work/guard.log" > /dev/null
-          printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_ALL_PASS forms=%d paid=15 kills=480 pet-exp-per-copy=2 rollbacks=5\n' "$forms" | tee -a "$diagnostic"
+          if [[ "$expected_forms" == 5 ]]; then
+            printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_ALL_PASS forms=5 paid=15 kills=480 pet-exp-per-copy=2 rollbacks=5\n' | tee -a "$diagnostic"
+          else
+            printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_BATCH_PASS forms=27 paid=81 kills=2592 pet-exp-per-copy=2 rollbacks=27\n' | tee -a "$diagnostic"
+          fi
           phase=complete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
