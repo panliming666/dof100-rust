@@ -179,7 +179,18 @@ impl SkillSwitchCatalog {
             slot >= start && slot <= end
         }
     }
-    fn avatar_allowed(&self, row: &CharacterRecord, item: i64, target: u8, ability: i32) -> bool {
+    pub(crate) fn avatar_slot(&self, item: i64) -> Option<u8> {
+        self.avatars
+            .get(&item)
+            .and_then(|rule| u8::try_from(rule.slot).ok())
+    }
+    pub(crate) fn avatar_allowed(
+        &self,
+        row: &CharacterRecord,
+        item: i64,
+        target: u8,
+        ability: i32,
+    ) -> bool {
         self.avatars.get(&item).is_some_and(|rule| {
             rule.slot == i32::from(target)
                 && row.job < 16
@@ -190,6 +201,34 @@ impl SkillSwitchCatalog {
                     .is_none_or(|options| options.contains(&ability))
         })
     }
+}
+/// Original SkillSwitchCN.Move: move instance references with their actual
+/// items before CommitCharacterState verifies/prunes missing references.
+pub(crate) fn relocate_avatar_refs(
+    state: &mut Value,
+    before: &CharacterRecord,
+    first: u16,
+    to: u8,
+    second: u16,
+    returned: u16,
+) -> Result<(), StoreError> {
+    if state.get("skill_switch_cn").is_none() {
+        return Ok(());
+    }
+    let Some(mut loadout) = stored(before, state) else {
+        return Ok(());
+    };
+    for part in &mut loadout.parts {
+        if part.list == 1 && part.slot == first {
+            part.list = to;
+            part.slot = second;
+        } else if part.list == to && part.slot == second {
+            part.list = 1;
+            part.slot = returned;
+        }
+    }
+    state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    Ok(())
 }
 fn int32(value: Option<&Value>, default: i32) -> i32 {
     value

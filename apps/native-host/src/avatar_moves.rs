@@ -1,0 +1,527 @@
+//! Native ordinary town avatar bag/worn swaps, including instance-bound dye
+//! and buff-switch references. Only existing objects are relocated.
+use crate::{
+    avatar_inventory::{self, Avatar},
+    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    town_entry::EntryPacket,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Request {
+    first_list: u8,
+    first: u16,
+    first_code: u32,
+    second_list: u8,
+    second: u16,
+    second_code: u32,
+    count: u32,
+}
+pub(crate) fn parse(body: &[u8]) -> Option<Request> {
+    if body.len() != 28 || (body[0] != 1 && body[11] != 1) {
+        return None;
+    }
+    if matches!(body[0], 2 | 12) || matches!(body[11], 2 | 12) {
+        return None;
+    }
+    Some(Request {
+        first_list: body[0],
+        first: u16::from_le_bytes(body[1..3].try_into().ok()?),
+        first_code: u32::from_le_bytes(body[3..7].try_into().ok()?),
+        count: u32::from_le_bytes(body[7..11].try_into().ok()?),
+        second_list: body[11],
+        second: u16::from_le_bytes(body[12..14].try_into().ok()?),
+        second_code: u32::from_le_bytes(body[14..18].try_into().ok()?),
+    })
+}
+fn code_matches(code: u32, item: i64) -> bool {
+    i64::from(if code == u32::MAX { 0 } else { code }) == item
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn position(slot: i32, last: i32, item: i64) -> bool {
+    slot >= 0 && (slot <= last || slot <= 511 && item > 0)
+}
+fn empty_avatar(slot: i32) -> Avatar {
+    Avatar {
+        slot,
+        item: 0,
+        period: 3,
+        started: 0,
+        count: 0,
+        ability: 0,
+    }
+}
+fn slot_avatar(bag: &[Avatar], slot: i32) -> Avatar {
+    bag.iter()
+        .find(|a| a.slot == slot)
+        .cloned()
+        .unwrap_or_else(|| empty_avatar(slot))
+}
+fn unique(bag: &[Avatar]) -> bool {
+    bag.iter().map(|a| a.slot).collect::<BTreeSet<_>>().len() == bag.len()
+}
+fn free(bag: &[Avatar], last: i32) -> Option<i32> {
+    (0..=last).find(|slot| !bag.iter().any(|a| a.slot == *slot))
+}
+fn write_bag(state: &mut Value, bag: &mut [Avatar]) {
+    bag.sort_by_key(|a| a.slot);
+    state["avatar_inventory"] = json!(
+        bag.iter()
+            .map(|a| json!([a.slot, a.item, a.period, a.started, a.count, a.ability]))
+            .collect::<Vec<_>>()
+    );
+}
+fn write_worn(state: &mut Value, worn: &mut [Avatar]) {
+    worn.sort_by_key(|a| a.slot);
+    state["worn_avatars"] = json!(
+        worn.iter()
+            .map(|a| json!([a.slot, a.item, a.period, a.started, a.ability]))
+            .collect::<Vec<_>>()
+    );
+}
+fn exchange_tints(
+    state: &mut Value,
+    incoming: i32,
+    outgoing: i32,
+    returned: i32,
+) -> Result<(), StoreError> {
+    let Some(value) = state.get_mut("avatar_dyes").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let map = value.as_object_mut().ok_or_else(invalid)?;
+    if map.is_empty() {
+        return Ok(());
+    }
+    // Dictionary.Remove followed by assignment reuses freed entry indexes
+    // in LIFO order in the source. Preserve the resulting serialized order.
+    let mut entries = std::mem::take(map)
+        .into_iter()
+        .map(Some)
+        .collect::<Vec<_>>();
+    let mut freed = Vec::new();
+    let mut remove = |key: i32| {
+        let key = key.to_string();
+        let index = entries
+            .iter()
+            .position(|v| v.as_ref().is_some_and(|(k, _)| *k == key))?;
+        freed.push(index);
+        entries[index]
+            .take()
+            .map(|(_, v)| v)
+            .filter(|v| !v.is_null())
+    };
+    let a = remove(incoming);
+    let b = remove(outgoing);
+    let _ = remove(returned);
+    let mut add = |key: i32, value: Value| {
+        let entry = Some((key.to_string(), value));
+        if let Some(index) = freed.pop() {
+            entries[index] = entry;
+        } else {
+            entries.push(entry);
+        }
+    };
+    if let Some(a) = a {
+        add(outgoing, a);
+    }
+    if let Some(b) = b {
+        add(returned, b);
+    }
+    map.extend(entries.into_iter().flatten());
+    if map.is_empty() {
+        state
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .shift_remove("avatar_dyes");
+    }
+    Ok(())
+}
+struct Plan {
+    row: CharacterRecord,
+    moved: u32,
+    destination: u16,
+    worn_actor: Option<u8>,
+    changed: Vec<u16>,
+}
+fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, StoreError> {
+    if r.count > 1 || r.first == u16::MAX {
+        return Ok(None);
+    }
+    let mut state = row.state()?;
+    let mut bag = avatar_inventory::read_bag(&state);
+    if !unique(&bag) {
+        return Ok(None);
+    }
+    let last = 119 + i32::from(avatar_inventory::extra_slots(&state));
+    if last > 119 {
+        state["avatar_expansion_stage"] = json!((last - 119) / 8);
+    }
+    let auto = r.second == u16::MAX;
+    let first = i32::from(r.first);
+    let second = i32::from(r.second);
+    let mut changed = Vec::new();
+    let (moved, destination, worn_actor) = if r.first_list == 1 && r.second_list == 1 {
+        if auto || first == second {
+            return Ok(None);
+        }
+        let a = slot_avatar(&bag, first);
+        let b = slot_avatar(&bag, second);
+        if !position(first, last, a.item)
+            || !position(second, last, b.item)
+            || !code_matches(r.first_code, a.item)
+            || !code_matches(r.second_code, b.item)
+            || a.item == 0 && b.item == 0
+            || a.count > 1
+            || b.count > 1
+        {
+            return Ok(None);
+        }
+        bag.retain(|p| p.slot != first && p.slot != second);
+        let moved = if a.item > 0 { a.item } else { b.item };
+        if a.item > 0 {
+            bag.push(Avatar { slot: second, ..a });
+        }
+        if b.item > 0 {
+            bag.push(Avatar { slot: first, ..b });
+        }
+        exchange_tints(&mut state, first, second, first)?;
+        crate::skill_switch_projection::relocate_avatar_refs(
+            &mut state, row, r.first, 1, r.second, r.first,
+        )?;
+        changed.extend([r.first, r.second]);
+        (moved, r.second, None)
+    } else {
+        let worn_first = matches!(r.first_list, 3 | 17);
+        if if worn_first {
+            r.second_list != 1
+        } else {
+            r.first_list != 1 || !matches!(r.second_list, 3 | 17)
+        } {
+            return Ok(None);
+        }
+        let slot = if worn_first {
+            if auto {
+                let Some(slot) = free(&bag, last) else {
+                    return Ok(None);
+                };
+                slot
+            } else {
+                second
+            }
+        } else {
+            first
+        };
+        let incoming = slot_avatar(&bag, slot);
+        if !position(slot, last, incoming.item) {
+            return Ok(None);
+        }
+        let catalog = crate::skill_switch_projection::SkillSwitchCatalog::pinned()?;
+        let actor = if worn_first {
+            r.first
+        } else if auto {
+            let Some(slot) = catalog.avatar_slot(incoming.item) else {
+                return Ok(None);
+            };
+            u16::from(slot)
+        } else {
+            r.second
+        };
+        if actor > 11 {
+            return Ok(None);
+        }
+        let actor = actor as u8;
+        let part = i32::from(crate::worn_inventory::internal_slot(actor));
+        if part == 24
+            && state
+                .get("ex_equip_slot_stat")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                & 8
+                == 0
+        {
+            return Ok(None);
+        }
+        let mut eq = state
+            .get("equipment")
+            .and_then(Value::as_array)
+            .ok_or_else(invalid)?
+            .iter()
+            .filter_map(|row| {
+                let a = row.as_array()?;
+                if a.len() != 2 {
+                    return None;
+                }
+                let slot = i32::try_from(a[0].as_i64()?).ok()?;
+                let item = u32::try_from(a[1].as_i64()?).ok()?;
+                (((0..=25).contains(&slot) || slot == 32) && item > 0).then_some((slot, item))
+            })
+            .collect::<Vec<_>>();
+        let mut worn = avatar_inventory::read_worn(&state);
+        if eq.iter().filter(|e| e.0 == part).count() > 1
+            || worn.iter().filter(|a| a.slot == part).count() > 1
+        {
+            return Ok(None);
+        }
+        let outgoing = eq
+            .iter()
+            .find(|e| e.0 == part)
+            .map_or(0, |e| i64::from(e.1));
+        let details = slot_avatar(&worn, part);
+        let fits = |item| {
+            catalog
+                .avatar_slot(item)
+                .is_some_and(|slot| i32::from(slot) == part || part == 24 && slot == 9)
+        };
+        if outgoing == 0 && incoming.item == 0
+            || details.item != 0 && details.item != outgoing
+            || !code_matches(
+                r.first_code,
+                if worn_first { outgoing } else { incoming.item },
+            )
+            || !auto
+                && !code_matches(
+                    r.second_code,
+                    if worn_first { incoming.item } else { outgoing },
+                )
+            || outgoing > 0 && !fits(outgoing)
+        {
+            return Ok(None);
+        }
+        if incoming.item > 0
+            && (!fits(incoming.item)
+                || incoming.item >= i64::from(u32::MAX)
+                || !catalog.avatar_allowed(
+                    row,
+                    incoming.item,
+                    if part == 24 { 9 } else { actor },
+                    incoming.ability,
+                )
+                || avatar_inventory::expiry(incoming.period, incoming.started, now)?.0 == u32::MAX)
+        {
+            return Ok(None);
+        }
+        changed.push(slot as u16);
+        let returned = if incoming.count > 1 && outgoing > 0 {
+            let Some(slot) = free(&bag, last) else {
+                return Ok(None);
+            };
+            changed.push(slot as u16);
+            slot
+        } else {
+            slot
+        };
+        eq.retain(|e| e.0 != part);
+        worn.retain(|a| a.slot != part);
+        let moved = if incoming.item > 0 {
+            incoming.item
+        } else {
+            outgoing
+        };
+        if incoming.item > 0 {
+            bag.retain(|a| a.slot != slot);
+            if incoming.count > 1 {
+                bag.push(Avatar {
+                    count: incoming.count - 1,
+                    ..incoming.clone()
+                });
+            }
+            eq.push((part, incoming.item as u32));
+            worn.push(Avatar {
+                slot: part,
+                count: 1,
+                ..incoming
+            });
+        }
+        if outgoing > 0 {
+            bag.push(Avatar {
+                slot: returned,
+                item: outgoing,
+                period: if details.item == 0 { 3 } else { details.period },
+                started: if details.item == 0 {
+                    now
+                } else {
+                    details.started
+                },
+                count: 1,
+                ability: details.ability,
+            });
+        }
+        eq.sort_by_key(|e| e.0);
+        state["equipment"] = json!(
+            eq.iter()
+                .map(|(slot, item)| json!([slot, item]))
+                .collect::<Vec<_>>()
+        );
+        write_worn(&mut state, &mut worn);
+        exchange_tints(&mut state, slot, 65536 + part, returned)?;
+        crate::skill_switch_projection::relocate_avatar_refs(
+            &mut state,
+            row,
+            slot as u16,
+            3,
+            u16::from(actor),
+            returned as u16,
+        )?;
+        (
+            moved,
+            if worn_first {
+                slot as u16
+            } else {
+                u16::from(actor)
+            },
+            Some(actor),
+        )
+    };
+    if !unique(&bag) || moved <= 0 || moved >= i64::from(u32::MAX) {
+        return Ok(None);
+    }
+    write_bag(&mut state, &mut bag);
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(Some(Plan {
+        row: next,
+        moved: moved as u32,
+        destination,
+        worn_actor,
+        changed,
+    }))
+}
+pub(crate) struct Outcome {
+    pub(crate) prepared: Option<PreparedSessionCommand>,
+    pub(crate) packets: Vec<EntryPacket>,
+    pub(crate) worn: bool,
+}
+pub(crate) struct Context<'a> {
+    pub(crate) current: bool,
+    pub(crate) phase: &'a str,
+    pub(crate) now: i64,
+    pub(crate) fixed_revision: Option<i64>,
+    pub(crate) guild: (u32, u32),
+}
+pub(crate) fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    r: Request,
+    c: Context<'_>,
+) -> Result<Outcome, StoreError> {
+    let reject = || {
+        let mut fail = vec![0, 2, 0, r.first_list, r.second_list];
+        fail.extend(r.first_code.to_le_bytes());
+        Outcome {
+            prepared: None,
+            packets: vec![packet(1, 19, fail)],
+            worn: false,
+        }
+    };
+    let Some(selected) = selected.filter(|_| c.current && c.phase == "Town") else {
+        return Ok(reject());
+    };
+    let snapshot = store.account_snapshot(&selected.account_id)?;
+    let Some(physical) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
+        return Ok(reject());
+    };
+    let row = if selected.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(&snapshot, selected)?
+    } else {
+        selected.clone()
+    };
+    if crate::selection_switch::source_selected_physical(&snapshot, &row)
+        .ok()
+        .as_ref()
+        != Some(physical)
+        || crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
+            != c.fixed_revision
+    {
+        return Ok(reject());
+    }
+    let Some(plan) = plan(&row, r, c.now)? else {
+        return Ok(reject());
+    };
+    let next = crate::selection_switch::source_selected_physical(&snapshot, &plan.row).and_then(
+        |next| crate::selection_switch::commit_projection(&snapshot, physical, &next, c.now),
+    )?;
+    let saved = match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
+        Ok(saved) => saved,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return Ok(reject());
+        }
+        Err(e) => return Err(e),
+    };
+    let mut ack = vec![1, r.first_list];
+    ack.extend(r.first.to_le_bytes());
+    ack.extend(plan.moved.to_le_bytes());
+    ack.push(r.second_list);
+    ack.extend(plan.destination.to_le_bytes());
+    let mut packets = vec![packet(1, 19, ack)];
+    for slot in plan.changed {
+        packets.push(packet(
+            0,
+            14,
+            avatar_inventory::bag_delta(&saved.character, slot, c.now)?,
+        ));
+    }
+    if let Some(actor) = plan.worn_actor {
+        let profile =
+            crate::adventure::NativeAdventureProfile::from_snapshot(&saved.snapshot, c.now)?;
+        let premium = crate::premium_state::PremiumView::read(
+            &saved.snapshot.globals,
+            &saved.character.account_id,
+        )?;
+        let facts = crate::entry_actor::ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: &profile.name,
+            adventure_level: profile.level,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: premium.skill_contract(c.now),
+            speech_standing: crate::social_state::standing(
+                &saved.snapshot.globals,
+                &saved.character.account_id,
+                i32::from(saved.character.id),
+            )?,
+            guild_id: c.guild.0,
+            guild_group: c.guild.1,
+        };
+        packets.push(packet(
+            0,
+            2,
+            crate::entry_actor::scene_actor(&saved.character, &facts, c.now)?,
+        ));
+        packets.push(packet(
+            0,
+            2,
+            crate::entry_actor::detailed_actor(&saved.character, &facts, true, c.now)?,
+        ));
+        let state = saved.character.state()?;
+        let item = crate::roster::equipment_for_client(&state, c.now)?
+            .iter()
+            .find(|(slot, _)| *slot == actor)
+            .map_or(0, |(_, item)| *item);
+        packets.push(packet(
+            0,
+            14,
+            crate::worn_inventory::worn_update(
+                &state,
+                actor,
+                crate::worn_inventory::internal_slot(actor),
+                item,
+            )?,
+        ));
+    }
+    Ok(Outcome {
+        prepared: Some(saved),
+        packets,
+        worn: plan.worn_actor.is_some(),
+    })
+}
