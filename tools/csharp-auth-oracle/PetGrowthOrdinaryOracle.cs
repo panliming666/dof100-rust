@@ -26,7 +26,16 @@ internal static class NativeOrdinaryPetGrowthOracle
         (63170,63169),(63172,63171),(63174,63173),(63176,63175),(63178,63177),
         (63198,63209),(63199,63210),(63245,63244),(63246,63247),(63248,63249),
         (63270,63271),(63272,63273),(63274,63275),(63276,63277),(63278,63279),
-        (63280,63281),(63282,63283),(63284,63285),(63286,63287),(63288,63289)
+        (63280,63281),(63282,63283),(63284,63285),(63286,63287),(63288,63289),
+        (63310,63348),(63311,63349),(63312,63350),(63313,63351),(63314,63352),
+        (63315,63353),(63316,63354),(63317,63355),(63318,63356),(63319,63357),
+        (63320,63358),(63321,63359),(63322,63360),(63323,63361),(63324,63362),
+        (63325,63363),(63326,63364),(63327,63365),(63328,63366),(63329,63367),
+        (63330,63368),(63331,63369),(63332,63370),(63333,63371),(63334,63372),
+        (63335,63373),(63336,63374),(63337,63375),(63338,63376),(63339,63377),
+        (63340,63378),(63341,63379),(63342,63380),(63343,63381),(63344,63382),
+        (63345,63383),(63346,63384),(63347,63385),(63405,63403),(63406,63404),
+        (63423,63421),(63424,63422),(63474,63477),(63475,63478),(63476,63479)
     ];
     private static object Metadata()
     {
@@ -39,7 +48,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                ModCatalog.Data.Pets.ContainsKey(item)||ModCatalog.Data.Pets.ContainsKey(eggItem)||
                FestivalSupplies.EventOf(item)!=0||FestivalSupplies.EventOf(eggItem)!=0||
                CharStore.VoucherDays(item)!=0||CharStore.VoucherDays(eggItem)!=0)
-                throw new InvalidOperationException("Original ordinary pet form mismatch");
+                throw new InvalidOperationException($"Original ordinary pet form mismatch adult={item} egg={eggItem}");
             forms.Add([item,eggItem,(uint)adult.Kind,adult.Start,adult.Max]);
         }
         return new{SourceCommit=Source,Thresholds=thresholds,Forms=forms};
@@ -63,9 +72,9 @@ internal static class NativeOrdinaryPetGrowthOracle
            PetInventory.Read(secondRow)[0] != (p with{Exp=2,Level=2}) ||
            PetProgress.Grow(row,row.StateJson,102,1)!=row.StateJson ||
            PetProgress.Grow(row,row.StateJson,101,0)!=row.StateJson)
-            throw new InvalidOperationException("Original pure growth rule changed");
+            throw new InvalidOperationException($"Original pure growth rule changed adult={adultItem} egg={eggItem}");
         }
-        Console.WriteLine("CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=67 thresholds=55");
+        Console.WriteLine("CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=112 thresholds=55");
     }
     internal static async Task Run(string output)
     {
