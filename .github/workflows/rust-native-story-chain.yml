@@ -1,0 +1,201 @@
+name: Native normal continuous story 3218 source parity
+
+on:
+  push:
+    branches: ['ci/story-chain-*', 'integration/prd-*-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-story-chain-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-story-chain.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-story-chain-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  actual-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned revisions and format and lint the actual Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/story-chain
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/story-chain/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/story-chain/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test story_chain --locked --offline -- -D warnings
+      - name: Execute original CSharp TCP and isolated MySQL, then Rust native TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/story-chain"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-story-chain-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_story_chain_source_$suffix"
+          rust_db="dnf100_story_chain_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password" RUST_STORY_CHAIN_DATABASE="$rust_db"
+          export CSHARP_STORY_CHAIN_JSON="$evidence/source.json"
+          export RUST_STORY_CHAIN_EVIDENCE="$evidence/rust-evidence.json"
+          dotnet run --project tools/csharp-story-chain-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_STORY_CHAIN_JSON" 2>&1 | tee "$evidence/source.log"
+          grep -F 'CSHARP_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2' "$evidence/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test story_chain --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F 'NATIVE_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2' "$evidence/rust.log"
+
+
+          python3 - <<'PY'
+          import base64,hashlib,json,os,zlib
+          from pathlib import Path
+          paths=[Path(os.environ[x]) for x in ('CSHARP_STORY_CHAIN_JSON','RUST_STORY_CHAIN_EVIDENCE')]
+          src,rust=[json.loads(p.read_bytes()) for p in paths]
+          def checksum(data):
+              crc=0xffffffff
+              for b in data:
+                  crc^=b
+                  for _ in range(8):crc=(crc>>1)^(0x4db89129 if crc&1 else 0)
+              return (~crc)&0xffffffff
+          def wire(raw):
+              f=base64.b64decode(raw);assert len(f)==int.from_bytes(f[3:7],'little')
+              if f[15]==1:
+                  assert f[7:16]==bytes([1,0,0,0,0,0,0,0,1]);return f[:3],zlib.decompress(f[16:])
+              assert checksum(f[11:])==int.from_bytes(f[7:11],'little')
+              return f[:3],f[16:]
+          def payloads(frames):return [wire(f) for f in frames]
+          def opcode(f):return int.from_bytes(f[0][1:],'little')
+          def rows(p):return {r['Id']:r for r in map(json.loads,p['Characters'])}
+          def state(p,id):return json.loads(rows(p)[id]['StateJson'])
+          def ready(p,id):
+              v=state(p,id).get('wisdom_map_ready');return isinstance(v,dict) and v.get('3218') is True
+          def available(f):
+              h,b=f;assert opcode(f)==21 and h[0]==0
+              assert len(b)-4==int.from_bytes(b[:4],'little')
+              p=4;fields=[]
+              while p<len(b):
+                  tag=b[p];p+=1;n=0;value=0
+                  while True:
+                      c=b[p];p+=1;value|=(c&127)<<n
+                      if not c&128:break
+                      n+=7
+                      assert n<=28
+                  fields.append((tag,value))
+              return [value for tag,value in fields if tag==32]
+          assert len(src['Sessions'])==2
+          for d in (src,rust):
+              assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT']
+              assert len(d['Cases'])==13
+              assert all(not e['Fault'] for e in d['Cases'])
+              byname={e['Name']:e for e in d['Cases']}; assert len(byname)==13
+              for e in d['Cases']:
+                  a,b=e['Before'],e['After'];id=e['Role'];op=e['Opcode'];frames=payloads(e['Frames'])
+                  assert len(rows(a))==len(rows(b))==1
+                  if op==31:
+                      assert 3218 not in state(a,id)['accepted_quests']
+                      assert 3218 in state(b,id)['accepted_quests']
+                      assert not ready(b,id)
+                      assert 3156 in state(a,id)['completed_quests'] and 3217 in state(a,id)['completed_quests']
+                  elif op in (35,132):
+                      assert a==b
+                  elif op==33:
+                      for k in ('Accounts','Globals','Documents'):assert a[k]==b[k]
+                      assert [opcode(f) for f in frames]==[33,561] and frames[0][1][0]==1
+                      assert 3218 in state(a,id)['accepted_quests'] and 3218 not in state(b,id)['completed_quests']
+                      x,y=state(a,id),state(b,id)
+                      if not isinstance(x.get('wisdom_map_ready'),dict):x['wisdom_map_ready']={}
+                      x['wisdom_map_ready']['3218']=True
+                      assert x==y and ready(b,id)
+                  elif op==34 and e['Name']=='finish':
+                      assert ready(a,id) and not ready(b,id)
+                      for k in ('Accounts','Globals','Documents'):assert a[k]==b[k]
+                      assert b['Revision']-a['Revision']==1
+                      x,y=state(a,id),state(b,id)
+                      assert 3218 in x['accepted_quests'] and 3218 not in y['accepted_quests']
+                      assert y['completed_quests']==x['completed_quests']+[3218]
+                      assert y['gold']-x['gold']==1512 and y['exp']-x['exp']==165032
+                      assert x['inventory']==y['inventory']
+                      assert [opcode(f) for f in frames]==[14,37,34,561,342,21]
+                      assert 3219 in available(frames[-1]) and 3218 not in available(frames[-1])
+                  elif op==34:
+                      assert a==b and [opcode(f) for f in frames]==[34] and frames[0][1]==bytes([0,7,0])
+                  elif e['Name']=='reselect':
+                      assert 3218 in state(a,id)['completed_quests'] and 3218 in state(b,id)['completed_quests']
+                      n21=[f for f in frames if opcode(f)==21];assert n21
+                      assert 3219 in available(n21[-1]) and 3218 not in available(n21[-1])
+              for name in ('before-arrival','repeat-finish','restart-repeat-finish'):assert byname[name]['Opcode']==34
+          for a,b in zip(src['Cases'],rust['Cases']):
+              for k in ('Account','Label','Name','Role','Opcode','Body','Fault'):assert a[k]==b[k]
+              assert payloads(a['Frames'])==payloads(b['Frames'])
+              if a['Opcode'] in (33,34):
+                  assert a['After']['Revision']-a['Before']['Revision']==b['After']['Revision']-b['Before']['Revision']
+          for e in src['Cases']:
+              if e['Name']=='walk':
+                  r=e['AfterRuntime'];assert (r['Phase'],r['Town'],r['Area'],r['X'],r['Y'])==('Town',39,0,1000,250)
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':13,'sessions':2,'normal_completion':1,'repeats':2,'scope':'ordinary existing 3218 C31, direct arrival C33, existing C34, N21 3219 and normal relogin; no new reward logic or other quest scope','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('NATIVE_STORY_CHAIN_INDEPENDENT_PASS',proof)
+          PY
+          printf '%s\n' "NATIVE_STORY_CHAIN_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT" > "$evidence/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-story-chain-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/story-chain
+          if-no-files-found: error
