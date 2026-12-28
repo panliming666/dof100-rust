@@ -133,7 +133,7 @@ fn ordinary_targets() -> Result<&'static Vec<(u32, u32)>, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
-fn ordinary_target(item: i64) -> Result<bool, StoreError> {
+pub(crate) fn ordinary_target(item: i64) -> Result<bool, StoreError> {
     let Ok(id) = u32::try_from(item) else {
         return Ok(false);
     };
