@@ -351,7 +351,7 @@ fn source_arad_region() {
         Some(path),
     )
     .unwrap();
-    let mut clients = BTreeMap::new();
+    let mut clients: BTreeMap<String, Client> = BTreeMap::new();
     let mut proof = Vec::new();
     let mut compared = 0;
     let mut defenses = 0;
