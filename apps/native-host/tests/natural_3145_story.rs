@@ -1,5 +1,5 @@
-//! Actual single-owner natural story, extending the already verified local
-//! source/host precondition. No new credential, network or replay helper.
+// Actual single-owner natural story, extending the already verified local
+// source/host precondition. No new credential, network or replay helper.
 include!("natural_3145_precondition.rs");
 #[path = "support/story3145_ground.rs"]
 mod story3145_ground;

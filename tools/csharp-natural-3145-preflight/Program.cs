@@ -15,8 +15,9 @@ try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
-    bool storyCompare=args.Length==2&&args[1]=="--story-compare";
-    bool storyHandIn=args.Length==2&&args[1]=="--story-hand-in";
+    bool storyHandInCompare=args.Length==2&&args[1]=="--story-hand-in-compare";
+    bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
+    bool storyHandIn=storyHandInCompare||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
     if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
@@ -90,15 +91,47 @@ try
     // The fixture observes only the original production handler's ordinary
     // responses and state in a fresh isolated role; never assign a phase,
     // experience, quest, entry, completed actor, or wallet to the session.
-    ushort[] observedNotifications=storyHandIn
+    ushort[] observedNotifications=storyHandIn&&!storyHandInCompare
         ? [21,23,24,27,28,29,30,31,34,35,37,38,342,561]
         : [21,23,24,27,28,29,30,31,34,35,37,38,561];
-    ushort[] observedReplies=storyHandIn
+    ushort[] observedReplies=storyHandIn&&!storyHandInCompare
         ? [4,5,7,15,16,31,33,34,37,39,42,45,46,120,475]
         : [4,5,15,16,31,34,37,39,42,45,46,120,475];
-    object[] Signals(byte[][] frames)=>frames.Where(f=>f.Length>16&&
-        (f[0]==0&&observedNotifications.Contains(Opcode(f))||f[0]==1&&observedReplies.Contains(Opcode(f))))
-        .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
+    ushort[] handInNotifications=[21,23,24,27,28,29,30,31,34,35,37,38,342,561];
+    ushort[] handInReplies=[4,5,7,15,16,31,33,34,36,37,39,42,45,46,120,475];
+    bool CompareHandInStep(string name)=>storyHandInCompare&&
+        (name.StartsWith("handin-",StringComparison.Ordinal)||name.StartsWith("next-",StringComparison.Ordinal));
+    object[] Signals(string name,byte[][] frames){
+        var notifications=CompareHandInStep(name)?handInNotifications:observedNotifications;
+        var replies=CompareHandInStep(name)?handInReplies:observedReplies;
+        return frames.Where(f=>f.Length>16&&
+            (f[0]==0&&notifications.Contains(Opcode(f))||f[0]==1&&replies.Contains(Opcode(f))))
+            .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
+    }
+    // Private observations of the same genuine source role only. The actual
+    // source entry ticks and its sampled card remain local to this run.
+    var handInFacts=new List<object>();
+    object HandInPhysical(Physical physical){
+        var row=Role(physical)??throw new InvalidOperationException();
+        var state=JsonNode.Parse(row.StateJson)!.AsObject();
+        var owner=Current(physical);
+        var worn=new JsonObject();
+        if(state["durability"] is JsonObject durability)
+            foreach(var pair in durability)
+                if(int.TryParse(pair.Key,out int key)&&key>=65536)
+                    worn[pair.Key]=pair.Value?.DeepClone();
+        static bool NoPending(JsonObject state,string key)=>state[key]==null||state[key] is JsonObject{Count:0};
+        return new{
+            Role=row.Id,Selected=owner!=null,GrowType=CharStore.GetGrowType(row),
+            Accepted=state["accepted_quests"]?.DeepClone(),Completed=state["completed_quests"]?.DeepClone(),
+            Wisdom=state["wisdom_map_ready"]?.DeepClone(),NpcReady=state["npc_quest_ready"]?.DeepClone(),
+            StoryReady=CharStore.WisdomReady(row,3145),NextReady=state["npc_quest_ready"]?["4873"]?.GetValue<bool>()==true,
+            StoryRemaining=CharStore.QuestRemaining(row,3145),NextRemaining=CharStore.QuestRemaining(row,4873),
+            Entry=state["story_clear_entry"]!.GetValue<long>(),Receipts=state["dungeon_reward_receipts"]?.DeepClone(),
+            NoPending=NoPending(state,"pending_story_cards")&&NoPending(state,"pending_story_card_mail"),
+            WornDurability=worn,Location=owner==null?null:new{owner.Town,owner.Area,owner.X,owner.Y,owner.Dir}
+        };
+    }
     var tutorialWear=new List<object>();int tutorialWearEligible=0;
     object ObserveTutorialWear(string name,Physical before,Physical after,bool eligible,byte[][] frames){
         var prior=Role(before)!;var current=Role(after)!;
@@ -142,6 +175,8 @@ try
         bool settlementDiagnostic=storyOnly&&name=="story-settlement";
         if(settlementDiagnostic)phase="story-settlement-before-capture";
         var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+        bool compareHandIn=CompareHandInStep(name);
+        object? handInBefore=compareHandIn?HandInPhysical(before):null;
         bool tutorialKill=op==39&&(name.StartsWith("tutorial-fight-",StringComparison.Ordinal)||name=="tutorial-repeat");
         bool eligible=false;
         if(tutorialKill){
@@ -158,6 +193,7 @@ try
         if(settlementDiagnostic)phase="story-settlement-after-capture";
         var after=Capture();
         if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
+        if(compareHandIn)handInFacts.Add(new{Name=name,Before=handInBefore,After=HandInPhysical(after)});
         if(tutorialKill){phase=name+"-wear";tutorialWear.Add(ObserveTutorialWear(name,before,after,eligible,frames));if(eligible)tutorialWearEligible++;phase=name;}
         if(storyCompare&&name.StartsWith("story-",StringComparison.Ordinal)){
             var priorRole=Role(before);var nextRole=Role(after);
@@ -165,7 +201,7 @@ try
                 After=nextRole!=null&&CharStore.WisdomReady(nextRole,3145)});
         }
         cases.Add(new{Name=name,Opcode=op,Body=body,Now=now,Zero=zero,BeforeRevision=before.Revision,AfterRevision=after.Revision,
-            Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(frames)});
+            Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(name,frames)});
         return frames;
     }
     try{
@@ -436,8 +472,24 @@ try
                     store,game,Capture,Role,Current,Step,Quest,Area,label=>phase=label);
                 phase="handin-private-summary";
                 Need(cases.Count-handInStart==14&&handIn.NextReadyOnly&&handIn.NextReselect==1);
-                // This source-only operation reports counts, never the
-                // original recorded request bodies or physical snapshots.
+                if(storyHandInCompare){
+                    Need(handInStart==92&&storyReadiness.Count==46&&handInFacts.Count==14);
+                    // Same-run private evidence only, consumed by the exact
+                    // isolated native fixture; never uploaded or printed.
+                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                        SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
+                        InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
+                        StoryCases=cases.Skip(46).Take(handInStart-46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,
+                        Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                        ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
+                            .Where(e=>e.ItemId is >0 and <=int.MaxValue)
+                            .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)}),
+                        HandIn=handIn,HandInCaseCount=cases.Count-handInStart,
+                        HandInCases=cases.Skip(handInStart),HandInFacts=handInFacts,ArchivePreserved=true
+                    }));
+                }else
+                // The original source-only operation still reports counts,
+                // never request bodies or physical snapshots.
                 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                     SourceCommit=Pin,Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,
                     Ready=storyReady,Settled=1,Card=1,StoryReselect=1,

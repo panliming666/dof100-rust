@@ -52,12 +52,26 @@ pub(crate) fn validate_reselect_archive(row: &CharacterRecord) -> Result<(), Sto
     if row.job != 9
         || !(2..70).contains(&row.level)
         || state.get("tutorial_finished").and_then(Value::as_bool) != Some(true)
-        || state.get("accepted_quests") != Some(&serde_json::json!([3145]))
-        || !state.get("completed_quests").is_some_and(Value::is_array)
-        || crate::quests::ids(&state, "completed_quests")?.contains(&3145)
-        || state.get("wisdom_map_ready") != Some(&serde_json::json!({"3145": true}))
         || !receipt_is_current(&state, ticks)
     {
+        return Err(invalid());
+    }
+    // Preserve the original supported ready-but-not-handed-in archive.
+    let story_ready = state.get("accepted_quests") == Some(&serde_json::json!([3145]))
+        && state.get("completed_quests").is_some_and(Value::is_array)
+        && !crate::quests::ids(&state, "completed_quests")?.contains(&3145)
+        && state.get("wisdom_map_ready") == Some(&serde_json::json!({"3145": true}));
+    // The pinned source's actual C34 removes the readiness key, retains the
+    // consumed card receipt, and permits an ordinary re-selection. The only
+    // later archive admitted here is its actually observed 4873 meeting-ready
+    // state, never a completed 4873 or an unobserved story branch.
+    let handed_in = state.get("completed_quests") == Some(&serde_json::json!([3145]))
+        && state.get("wisdom_map_ready") == Some(&serde_json::json!({}));
+    let no_active_quest = state.get("accepted_quests") == Some(&serde_json::json!([]))
+        && empty_pending(&state, "npc_quest_ready");
+    let next_meeting_ready = state.get("accepted_quests") == Some(&serde_json::json!([4873]))
+        && state.get("npc_quest_ready") == Some(&serde_json::json!({"4873": true}));
+    if !(story_ready || handed_in && (no_active_quest || next_meeting_ready)) {
         return Err(invalid());
     }
     Ok(())
@@ -268,5 +282,60 @@ mod tests {
         }
         let foreign_job = CharacterRecord { job: 0, ..row };
         assert!(validate_reselect_archive(&foreign_job).is_err());
+    }
+
+    #[test]
+    fn later_archive_reselect_rejects_unproven_completed_or_npc_shapes() {
+        // Synthetic parser negatives only; no session, earned card, quest or
+        // physical save is constructed. Positive paths use the actual source
+        // hand-in and meeting, followed by normal native re-selection.
+        let handed_in = json!({
+            "tutorial_finished": true,
+            "accepted_quests": [],
+            "completed_quests": [3145],
+            "wisdom_map_ready": {},
+            "story_clear_entry": 101,
+            "dungeon_reward_receipts": {"card:101": true}
+        });
+        let mut next_ready = handed_in.clone();
+        next_ready["accepted_quests"] = json!([4873]);
+        next_ready["npc_quest_ready"] = json!({"4873":true});
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic".into(),
+            slot: 0,
+            name: "synthetic".into(),
+            level: 3,
+            job: 9,
+            state_json: String::new(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        for baseline in [handed_in, next_ready.clone()] {
+            for (field, value) in [
+                ("tutorial_finished", json!(false)),
+                ("accepted_quests", json!([3146])),
+                ("completed_quests", json!([])),
+                ("completed_quests", json!([3145, 4873])),
+                ("wisdom_map_ready", json!({"3145": true})),
+                ("wisdom_map_ready", Value::Null),
+                ("npc_quest_ready", json!({"4873": false})),
+                ("npc_quest_ready", json!({"4873": true, "4874": true})),
+                ("story_clear_entry", json!(-1)),
+                ("dungeon_reward_receipts", json!({"card:102": true})),
+                ("dungeon_reward_receipts", json!({"card:101": false})),
+                ("pending_story_cards", json!({"card:101": {}})),
+                ("pending_story_card_mail", json!({"card:101": 1})),
+            ] {
+                let mut altered = baseline.clone();
+                altered[field] = value;
+                row.state_json = altered.to_string();
+                assert!(validate_reselect_archive(&row).is_err());
+            }
+        }
+        let mut unproven = next_ready;
+        unproven.as_object_mut().unwrap().remove("npc_quest_ready");
+        row.state_json = unproven.to_string();
+        assert!(validate_reselect_archive(&row).is_err());
     }
 }
