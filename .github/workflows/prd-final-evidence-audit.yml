@@ -1,0 +1,21 @@
+name: Offline final acceptance metadata consistency
+on:
+  push:
+    branches: [feat/prd-final-evidence-audit]
+    paths:
+      - tools/ci/verify_final_evidence.py
+      - tools/ci/test_verify_final_evidence.py
+      - docs/prd-final-acceptance-evidence.md
+      - .github/workflows/prd-final-evidence-audit.yml
+permissions:
+  contents: read
+jobs:
+  metadata-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check synthetic offline metadata only
+        run: python3 -m unittest discover -s tools/ci -p test_verify_final_evidence.py
