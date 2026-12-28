@@ -219,23 +219,46 @@ fn actual_source_controlled_3147_story() {
 
     println!("NATIVE_CONTROLLED_3147_CASE controlled-accept");
     let before = snapshot(&mut sql);
-    controlled_reply(&client.exchange(31, &controlled_quest(31)), 31, true);
+    let accepted_frames = client.exchange(31, &controlled_quest(31));
+    let accepted_replies = accepted_frames.iter().filter(|f| f[0] == 1 && op(f) == 31);
+    println!(
+        "NATIVE_CONTROLLED_3147_ACCEPT_ACK count={} ok={} fail={}",
+        accepted_replies.clone().count(),
+        accepted_replies.clone().any(|f| f.get(16) == Some(&1)),
+        accepted_replies.clone().any(|f| f.get(16) == Some(&0))
+    );
+    controlled_reply(&accepted_frames, 31, true);
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-revision");
     let after = snapshot(&mut sql);
     assert!(controlled_revision(&after) == controlled_revision(&before) + 1);
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-other");
+    println!(
+        "NATIVE_CONTROLLED_3147_ACCEPT_OTHER accounts={} globals={} documents={}",
+        before["Accounts"] == after["Accounts"],
+        before["Globals"] == after["Globals"],
+        before["Documents"] == after["Documents"]
+    );
     controlled_unchanged_other(&before, &after);
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-observer");
     observed.accepted(&story_role(&after));
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-repeat");
     controlled_reply(&client.exchange(31, &controlled_quest(31)), 31, true);
     assert!(snapshot(&mut sql) == after);
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-early-handin");
     controlled_reply(&client.exchange(34, &controlled_quest(34)), 34, false);
     assert!(snapshot(&mut sql) == after);
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-reselect-list");
     assert!(
         client
             .exchange(7, &[])
             .iter()
             .any(|f| f[0] == 1 && op(f) == 7)
     );
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-reselect-role");
     controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-accept-reselect-observer");
     observed.rejected_or_duplicate(&story_role(&snapshot(&mut sql)));
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-wrong-gate");
 
     let wrong = client.exchange(36, &controlled_area(0));
     assert!(controlled_notice(&wrong, 23));
