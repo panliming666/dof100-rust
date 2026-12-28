@@ -1,5 +1,5 @@
-//! Actual current-role continuation after the already verified natural story.
-//! No new login driver, external target, replay of other roles or synthetic progress.
+// Actual current-role continuation after the already verified natural story.
+// No new login driver, external target, replay of other roles or synthetic progress.
 include!("natural_3145_story.rs");
 
 const HAND_IN_NOTIFICATIONS: &[u16] = &[21, 23, 24, 27, 28, 29, 30, 31, 34, 35, 37, 38, 342, 561];

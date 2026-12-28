@@ -15,9 +15,10 @@ try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
-    bool storyHandInCompare=args.Length==2&&args[1]=="--story-hand-in-compare";
+    bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
+    bool storyHandInCompare=nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
-    bool nextEntrySource=args.Length==2&&args[1]=="--story-next-entry-source";
+    bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
     if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
@@ -100,13 +101,15 @@ try
         : [4,5,15,16,31,34,37,39,42,45,46,120,475];
     ushort[] handInNotifications=[21,23,24,27,28,29,30,31,34,35,37,38,342,561];
     ushort[] handInReplies=[4,5,7,15,16,31,33,34,36,37,39,42,45,46,120,475];
-    bool CompareHandInStep(string name)=>storyHandInCompare&&
+    bool CompareNextEntryStep(string name)=>nextEntryCompare&&
+        (name.StartsWith("meeting-handin-",StringComparison.Ordinal)||name.StartsWith("next-scene-",StringComparison.Ordinal));
+    bool CompareHandInStep(string name)=>storyHandInCompare&&!CompareNextEntryStep(name)&&
         (name.StartsWith("handin-",StringComparison.Ordinal)||name.StartsWith("next-",StringComparison.Ordinal));
     object[] Signals(string name,byte[][] frames){
-        var notifications=CompareHandInStep(name)?handInNotifications:observedNotifications;
-        var replies=CompareHandInStep(name)?handInReplies:observedReplies;
+        var notifications=CompareHandInStep(name)||CompareNextEntryStep(name)?handInNotifications:observedNotifications;
+        var replies=CompareHandInStep(name)||CompareNextEntryStep(name)?handInReplies:observedReplies;
         return frames.Where(f=>f.Length>16&&
-            (f[0]==0&&notifications.Contains(Opcode(f))||f[0]==1&&replies.Contains(Opcode(f))))
+            (f[0]==0&&(notifications.Contains(Opcode(f))||(nextEntryCompare&&name=="next-scene-door-rejected"&&Opcode(f)==488))||f[0]==1&&replies.Contains(Opcode(f))))
             .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
     }
     // Private observations of the same genuine source role only. The actual
@@ -131,6 +134,33 @@ try
             Entry=state["story_clear_entry"]!.GetValue<long>(),Receipts=state["dungeon_reward_receipts"]?.DeepClone(),
             NoPending=NoPending(state,"pending_story_cards")&&NoPending(state,"pending_story_card_mail"),
             WornDurability=worn,Location=owner==null?null:new{owner.Town,owner.Area,owner.X,owner.Y,owner.Dir}
+        };
+    }
+    var nextEntryFacts=new List<object>();
+    object NextEntryPhysical(Physical physical){
+        var row=Role(physical)??throw new InvalidOperationException();
+        var live=Current(physical);
+        var accepted=CharStore.GetAcceptedQuests(row);
+        var completed=CharStore.GetCompletedQuests(row);
+        var effective=QuestCatalog.EffectiveAccepted(row,accepted);
+        bool parent=effective.Contains(3146u);
+        bool first=effective.Contains(3157u);
+        return new{
+            ParentAvailable=live?.Phase=="Town"&&!parent&&QuestCatalog.CanAccept(row,3146,game.Activities)&&
+                QuestCatalog.Available(row,game.Activities).Contains(3146u),
+            ParentRemaining=parent?(uint?)CharStore.QuestRemaining(row,3146):null,
+            FirstStepRemaining=first?(uint?)CharStore.QuestRemaining(row,3157):null,
+            NextStepAccepted=accepted.Contains(3054u),NextStepActive=effective.Contains(3054u),
+            FirstStepPending=parent&&first&&EpicQuests.NextStep(3146,completed)==3157u,
+            ParentPending=parent&&!EpicQuests.QuestClearReady(row,3146),
+            Runtime=live==null?null:new{
+                live.Phase,live.Town,live.Area,live.DungeonId,live.MapId,
+                Quest=live.ActiveDungeonRoute?.Quest??0,
+                Loaded=live.Phase=="Dungeon"&&live.PendingRoom==null&&live.LoadedRooms.Values.Contains(live.MapId),
+                live.SettlementStarted,live.SettlementPublished,
+                NoPendingObject=live.PendingStoryObject==null,
+                live.Kills,DestroyedCount=live.DestroyedQuestObjects.Count,GroundCount=live.GroundDrops.Count()
+            }
         };
     }
     var tutorialWear=new List<object>();int tutorialWearEligible=0;
@@ -177,7 +207,9 @@ try
         if(settlementDiagnostic)phase="story-settlement-before-capture";
         var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
         bool compareHandIn=CompareHandInStep(name);
-        object? handInBefore=compareHandIn?HandInPhysical(before):null;
+        bool compareNextEntry=CompareNextEntryStep(name);
+        object? handInBefore=compareHandIn||compareNextEntry?HandInPhysical(before):null;
+        object? sceneBefore=compareNextEntry?NextEntryPhysical(before):null;
         bool tutorialKill=op==39&&(name.StartsWith("tutorial-fight-",StringComparison.Ordinal)||name=="tutorial-repeat");
         bool eligible=false;
         if(tutorialKill){
@@ -195,6 +227,22 @@ try
         var after=Capture();
         if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
         if(compareHandIn)handInFacts.Add(new{Name=name,Before=handInBefore,After=HandInPhysical(after)});
+        if(compareNextEntry){
+            if(name=="next-scene-door-rejected"){
+                int denied=Array.FindIndex(frames,f=>f.Length>16&&f[0]==1&&Opcode(f)==45&&f[16]==0);
+                int feedback=Array.FindIndex(frames,f=>f.Length>16&&f[0]==0&&Opcode(f)==488);
+                Need(denied>=0&&feedback>denied&&frames.Count(f=>f.Length>16&&f[0]==0&&Opcode(f)==488)==2);
+            }
+            if(name=="meeting-handin-4873"||name=="meeting-handin-reselect-role"){
+                var actualRow=Role(after)??throw new InvalidOperationException();
+                var raw=JsonNode.Parse(actualRow.StateJson)!.AsObject();
+                Need(raw["completed_quests"] is JsonArray done&&done.Select(x=>x!.GetValue<uint>()).SequenceEqual(new uint[]{3145,4873})&&
+                    raw["accepted_quests"] is JsonArray{Count:0}&&raw["wisdom_map_ready"] is JsonObject{Count:0}&&
+                    raw["npc_quest_ready"] is JsonObject{Count:0});
+            }
+            nextEntryFacts.Add(new{Name=name,Before=handInBefore,After=HandInPhysical(after),
+                SceneBefore=sceneBefore,SceneAfter=NextEntryPhysical(after)});
+        }
         if(tutorialKill){phase=name+"-wear";tutorialWear.Add(ObserveTutorialWear(name,before,after,eligible,frames));if(eligible)tutorialWearEligible++;phase=name;}
         if(storyCompare&&name.StartsWith("story-",StringComparison.Ordinal)){
             var priorRole=Role(before);var nextRole=Role(after);
@@ -487,6 +535,25 @@ try
                         OrdinaryRoomMove,label=>phase=label);
                     phase="next-scene-private-summary";
                     Need(cases.Count-sceneStart==6&&scene.Accepted==1&&scene.Entered==1&&scene.Loaded==1&&scene.FirstStepPending&&scene.ParentPending&&scene.DoorRejected==1);
+                    if(nextEntryCompare){
+                        Need(handInStart==92&&meetingStart==106&&sceneStart==110&&
+                            storyReadiness.Count==46&&handInFacts.Count==14&&nextEntryFacts.Count==10);
+                        // Preserve the original 106-step projection; append
+                        // only actual same-run current-role continuation facts.
+                        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                            SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
+                            InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
+                            StoryCases=cases.Skip(46).Take(handInStart-46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,
+                            Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                            ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
+                                .Where(e=>e.ItemId is >0 and <=int.MaxValue)
+                                .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)}),
+                            HandIn=handIn,HandInCaseCount=14,HandInCases=cases.Skip(handInStart).Take(14),HandInFacts=handInFacts,
+                            MeetingHandIn=meeting,MeetingCaseCount=4,SceneEntry=scene,SceneCaseCount=6,
+                            NextEntryCases=cases.Skip(meetingStart),NextEntryFacts=nextEntryFacts,ArchivePreserved=true
+                        }));
+                        Console.WriteLine("CSHARP_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0");
+                    }else
                     // Source-only aggregate; no recorded body, receipt or
                     // physical record is exported for this deferred route.
                     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
