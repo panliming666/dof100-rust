@@ -4,7 +4,7 @@ use dof100_native_host::{
     auth_http::{AuthHttpServer, SystemHostClock},
     game::{NativeGameConfig, NativeGameServer},
     journey_schedule::JourneySchedule,
-    store::{NativeMysqlConfig, NativeMysqlStore},
+    store::{NativeMysqlConfig, NativeMysqlStore, StoreError},
 };
 use std::{
     env,
@@ -69,15 +69,77 @@ fn local_database_config() -> Result<NativeMysqlConfig, Box<dyn Error>> {
     )?)
 }
 
+fn local_game_config() -> Result<(SocketAddr, SocketAddr, NativeGameConfig), Box<dyn Error>> {
+    let auth_address: SocketAddr = env::var("DNF100_AUTH_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:5052".into())
+        .parse()?;
+    let game_address: SocketAddr = env::var("DNF100_GAME_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:10019".into())
+        .parse()?;
+    if !auth_address.ip().is_loopback() || !game_address.ip().is_loopback() {
+        return Err("native host listeners require loopback addresses".into());
+    }
+    let public_address: Ipv4Addr = env::var("DNF100_PUBLIC_ADDRESS")
+        .unwrap_or_else(|_| "127.0.0.1".into())
+        .parse()?;
+    let game_config = NativeGameConfig {
+        public_address,
+        relay_port: setting("DNF100_RELAY_PORT")?.parse()?,
+        roster_slots: env::var("DNF100_ROSTER_SLOTS")
+            .unwrap_or_else(|_| "50".into())
+            .parse()?,
+    };
+    Ok((auth_address, game_address, game_config))
+}
+
+fn local_preflight() -> Result<(), Box<dyn Error>> {
+    let database = local_database_config()
+        .map_err(|_| "native preflight: invalid local database configuration")?;
+    let store = NativeMysqlStore::open(database).map_err(|error| match error {
+        StoreError::InvalidRecord => "native preflight: incompatible local database",
+        _ => "native preflight: local database unavailable",
+    })?;
+    let (auth_address, game_address, game_config) = local_game_config()
+        .map_err(|_| "native preflight: invalid local listener configuration")?;
+    NativeGameServer::preflight_local_startup(
+        &store,
+        game_address,
+        &game_config,
+        env::var_os("DNF100_ACTIVITIES_FILE").map(std::path::PathBuf::from),
+    )
+    .map_err(|error| error.to_string())?;
+
+    // Check only the two explicit loopback endpoints, together as on startup.
+    // No connection is accepted and no host service is started.
+    let auth = TcpListener::bind(auth_address)
+        .map_err(|_| "native preflight: configured authentication endpoint unavailable")?;
+    let game = TcpListener::bind(game_address)
+        .map_err(|_| "native preflight: configured game endpoint unavailable")?;
+    auth.set_nonblocking(true)
+        .map_err(|_| "native preflight: configured authentication endpoint unavailable")?;
+    game.set_nonblocking(true)
+        .map_err(|_| "native preflight: configured game endpoint unavailable")?;
+    drop(game);
+    drop(auth);
+
+    println!(
+        "Native startup preflight: ok (local database, configuration, resources and configured ports; no service started)"
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if args == ["--help"] {
         println!(
-            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
+            "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
         return Ok(());
     }
     match args.as_slice() {
+        [command] if command == "--preflight" || command == "preflight" => {
+            return local_preflight();
+        }
         [command] if command == "--validate-db" || command == "validate-db" => {
             let report = NativeMysqlStore::validate_database(local_database_config()?)?;
             println!(
@@ -101,25 +163,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let config = local_database_config()?;
     let store = Arc::new(NativeMysqlStore::open(config)?);
-    let auth_address: SocketAddr = env::var("DNF100_AUTH_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:5052".into())
-        .parse()?;
-    let game_address: SocketAddr = env::var("DNF100_GAME_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:10019".into())
-        .parse()?;
-    if !auth_address.ip().is_loopback() || !game_address.ip().is_loopback() {
-        return Err("native host listeners require loopback addresses".into());
-    }
-    let public_address: Ipv4Addr = env::var("DNF100_PUBLIC_ADDRESS")
-        .unwrap_or_else(|_| "127.0.0.1".into())
-        .parse()?;
-    let game_config = NativeGameConfig {
-        public_address,
-        relay_port: setting("DNF100_RELAY_PORT")?.parse()?,
-        roster_slots: env::var("DNF100_ROSTER_SLOTS")
-            .unwrap_or_else(|_| "50".into())
-            .parse()?,
-    };
+    let (auth_address, game_address, game_config) = local_game_config()?;
     let pending = Arc::new(PendingLogins::default());
     let auth_listener = TcpListener::bind(auth_address)?;
     let game_listener = TcpListener::bind(game_address)?;
