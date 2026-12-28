@@ -12,7 +12,7 @@ use serde_json::Value;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
-fn internal_slot(actor: u8) -> u8 {
+pub(crate) fn internal_slot(actor: u8) -> u8 {
     match actor {
         12 => 11,
         15 => 12,
@@ -59,6 +59,17 @@ fn row153(state: &Value, actor: u8, internal: u8, item: u32) -> Result<[u8; 153]
         row.attributes[1..3].copy_from_slice(&current.to_le_bytes());
     }
     Ok(row.encode())
+}
+pub(crate) fn worn_update(
+    state: &Value,
+    actor: u8,
+    internal: u8,
+    item: u32,
+) -> Result<Vec<u8>, StoreError> {
+    let mut body = vec![3, 1, 0];
+    body.extend(row153(state, actor, internal, item)?);
+    crate::craft::NativeCraftView::read(state)?.project_packet(0, 14, &mut body)?;
+    Ok(body)
 }
 pub fn ordinary_worn13_and_weapon14(
     row: &CharacterRecord,
