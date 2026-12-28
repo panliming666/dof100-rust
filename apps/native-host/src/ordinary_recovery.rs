@@ -1,8 +1,16 @@
-//! Original ordinary C44 bag consumption only. The fixed source acknowledges
-//! the held consumable and updates its count; no server HP/MP value is created.
+//! Original ordinary C44 validated bag use. Recovery consumes its held stack;
+//! Alice perfume only acknowledges the existing holding and updates its own
+//! runtime cooldown. Neither path fabricates HP, quest or APC effects.
 use crate::{
-    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
     town_entry::EntryPacket,
+};
+use dof100_domain::native_alice_perfume_rule::{
+    ALICE_PERFUME, ObservedPerfumeHolding, PerfumeObservation, PerfumeRole, PerfumeWindow,
+    observe_alice_perfume,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -19,10 +27,37 @@ fn rule(item: u32) -> Option<(u8, i64)> {
         1107 => Some((6, 0)),
         1113 => Some((6, 1)),
         8 => Some((1, 2)),
+        // Fixed ExpertSupplies.Pvf ordinary alchemy medicines only. All four
+        // have the original 10-second, nonpersistent, no-title rule. The
+        // existing use path neither creates a product nor server HP/MP.
+        1110 => Some((36, 0)),
+        1111 => Some((46, 0)),
+        1116 => Some((36, 1)),
+        1117 => Some((46, 1)),
+        // Permanent ordinary Remy from the fixed source declaration. This
+        // only admits use of the same already-held stack, never acquisition.
+        2660671 => {
+            use dof100_domain::native_regular_potion_metadata::{
+                PotionSourceDeclaration, potion_source_declaration,
+            };
+            match potion_source_declaration(item)? {
+                PotionSourceDeclaration::Regular(row)
+                    if row.minimum_level == 1
+                        && row.delay_ms == 10000
+                        && row.timer_key == 2
+                        && !row.keep
+                        && row.title == 0
+                        && row.second_title == 0 =>
+                {
+                    Some((1, 2))
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
-pub(crate) fn parse(body: &[u8]) -> Option<Request> {
+fn parse_existing_main_use(body: &[u8]) -> Option<Request> {
     let (slot_at, instance_at, item_at) = match body.len() {
         10 => (0, 2, 6),
         15 if body[2] == 0 => (0, 3, 7),
@@ -33,8 +68,16 @@ pub(crate) fn parse(body: &[u8]) -> Option<Request> {
         instance: u32::from_le_bytes(body.get(instance_at..instance_at + 4)?.try_into().ok()?),
         item: u32::from_le_bytes(body.get(item_at..item_at + 4)?.try_into().ok()?),
     };
+    Some(request)
+}
+pub(crate) fn parse(body: &[u8]) -> Option<Request> {
+    let request = parse_existing_main_use(body)?;
     rule(request.item)?;
     Some(request)
+}
+pub(crate) fn parse_perfume(body: &[u8]) -> Option<Request> {
+    let request = parse_existing_main_use(body)?;
+    (request.item == ALICE_PERFUME).then_some(request)
 }
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
@@ -128,14 +171,8 @@ pub(crate) struct Outcome {
     pub prepared: Option<PreparedSessionCommand>,
     pub packets: Vec<EntryPacket>,
 }
-pub(crate) fn execute(
-    store: &NativeMysqlStore,
-    selected: Option<&CharacterRecord>,
-    r: Request,
-    c: Context,
-    ready: &mut BTreeMap<i64, i64>,
-) -> Result<Outcome, StoreError> {
-    let deny = || Outcome {
+fn denied(r: Request) -> Outcome {
+    Outcome {
         prepared: None,
         packets: vec![packet(1, 44, {
             let mut fail = vec![0, 20, 0, 0];
@@ -143,7 +180,147 @@ pub(crate) fn execute(
             fail.extend(r.item.to_le_bytes());
             fail
         })],
+    }
+}
+
+/// Current selected native identity is compared directly with the existing
+/// session binding. There is no synthetic domain-ID mapping or authorization.
+pub(crate) struct PerfumeContext<'a> {
+    pub current: bool,
+    pub dungeon_role: Option<PerfumeRole<&'a str, u16>>,
+    pub ordinary_dungeon: bool,
+    pub alive: bool,
+    pub settlement_started: bool,
+    pub now: i64,
+    pub tick: i64,
+    pub fixed_revision: Option<i64>,
+}
+
+fn plan_perfume(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    r: Request,
+    c: &PerfumeContext<'_>,
+    ready: &BTreeMap<i64, i64>,
+) -> Result<Option<(PerfumeWindow, Vec<EntryPacket>)>, StoreError> {
+    if r.item != ALICE_PERFUME
+        || !c.current
+        || !c.ordinary_dungeon
+        || !c.alive
+        || c.settlement_started
+        || selected.id == 0
+        || selected.account_id.is_empty()
+        || snapshot.account.id != selected.account_id
+        || c.fixed_revision.is_none()
+    {
+        return Ok(None);
+    }
+    let role = PerfumeRole {
+        account: selected.account_id.as_str(),
+        character: selected.id,
     };
+    if c.dungeon_role != Some(role) {
+        return Ok(None);
+    }
+    let mut owned = snapshot
+        .characters
+        .iter()
+        .filter(|v| v.id == selected.id && v.account_id == selected.account_id);
+    let Some(physical) = owned.next() else {
+        return Ok(None);
+    };
+    let runtime = if selected.state_json == physical.state_json {
+        crate::selection_switch::source_selected_runtime(snapshot, selected)?
+    } else {
+        selected.clone()
+    };
+    if owned.next().is_some()
+        || crate::selection_switch::source_selected_physical(snapshot, &runtime)? != *physical
+        || crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?
+            != c.fixed_revision
+    {
+        return Ok(None);
+    }
+    let state = physical.state()?;
+    let slot = i32::from(r.slot);
+    let mut effective = crate::tutorial_flags::inventory(&state, c.now)
+        .into_iter()
+        .filter(|v| v.0 == slot);
+    let Some(stack) = effective.next() else {
+        return Ok(None);
+    };
+    if effective.next().is_some()
+        || !crate::main_bag_moves::ordinary_perfume_holding_safe(&state, stack)
+    {
+        return Ok(None);
+    }
+    let Some(window) = observe_alice_perfume(
+        PerfumeObservation {
+            selected: Some(role),
+            current_owner: Some(c.current),
+            dungeon_role: c.dungeon_role,
+            ordinary_dungeon: Some(c.ordinary_dungeon),
+            alive: Some(c.alive),
+            settlement_started: Some(c.settlement_started),
+            held: Some(ObservedPerfumeHolding {
+                role,
+                item: r.item,
+                count: stack.2,
+                allowed_bag_position: Some(true),
+                locked_in_bag: Some(false),
+            }),
+            monotonic_tick: Some(c.tick),
+        },
+        ready,
+    ) else {
+        return Ok(None);
+    };
+    // Original held-count refresh only. No inventory plan or durable save.
+    let body = crate::ordinary3_pickup::item_update(&state, slot, i64::from(r.item), stack.2, 0)?;
+    let mut ack = vec![1];
+    ack.extend(r.slot.to_le_bytes());
+    ack.push(0);
+    ack.extend(r.instance.to_le_bytes());
+    ack.extend(r.item.to_le_bytes());
+    Ok(Some((
+        window,
+        vec![packet(1, 44, ack), packet(0, 14, body)],
+    )))
+}
+
+pub(crate) fn execute_perfume(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    r: Request,
+    c: PerfumeContext<'_>,
+    ready: &mut BTreeMap<i64, i64>,
+) -> Result<Outcome, StoreError> {
+    let Some(row) =
+        selected.filter(|_| c.current && c.ordinary_dungeon && c.alive && !c.settlement_started)
+    else {
+        return Ok(denied(r));
+    };
+    let snapshot = store.account_snapshot(&row.account_id)?;
+    match plan_perfume(&snapshot, row, r, &c, ready) {
+        Ok(Some((window, packets))) => {
+            ready.insert(window.timer_key, window.ready_at);
+            Ok(Outcome {
+                prepared: None,
+                packets,
+            })
+        }
+        Ok(None) | Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => Ok(denied(r)),
+        Err(error) => Err(error),
+    }
+}
+pub(crate) fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    r: Request,
+    c: Context,
+    ready: &mut BTreeMap<i64, i64>,
+) -> Result<Outcome, StoreError> {
+    let deny = || denied(r);
     let Some((_, group)) = rule(r.item) else {
         return Ok(deny());
     };
@@ -238,6 +415,175 @@ mod tests {
         }
     }
     #[test]
+    fn existing_perfume_only_observes_same_owned_stack_and_individual_timer() {
+        // Detached pure input: represents an existing legal holding, not
+        // acquiring a quest item, entering a dungeon, or proving eligibility.
+        let initial = row(30, json!({"inventory":[[65, ALICE_PERFUME, 2]],"gold":7}));
+        let role = PerfumeRole {
+            account: initial.account_id.as_str(),
+            character: initial.id,
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 4,
+            globals: json!({"AccountFixedMaterials":{
+                "unit-fixture":{"Version":1,"Revision":3,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+            }}),
+            account: crate::store::AccountRecord {
+                id: initial.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![initial.clone()],
+        };
+        let request = Request {
+            slot: 65,
+            instance: 1,
+            item: ALICE_PERFUME,
+        };
+        let mut ready = BTreeMap::from([(0, 10000), (1, 20000)]);
+        let context = || PerfumeContext {
+            current: true,
+            dungeon_role: Some(role),
+            ordinary_dungeon: true,
+            alive: true,
+            settlement_started: false,
+            now: 1_700_000_000,
+            tick: 10,
+            fixed_revision: Some(3),
+        };
+        let (window, replies) = plan_perfume(&snapshot, &initial, request, &context(), &ready)
+            .unwrap()
+            .unwrap();
+        assert_eq!(window.timer_key, i64::from(ALICE_PERFUME).wrapping_neg());
+        assert_eq!(window.ready_at, 1510);
+        assert_eq!(replies.len(), 2);
+        assert_eq!(
+            (replies[0].class, replies[0].opcode, replies[0].body[0]),
+            (1, 44, 1)
+        );
+        assert_eq!(
+            replies[1].body,
+            crate::ordinary3_pickup::item_update(
+                &initial.state().unwrap(),
+                65,
+                i64::from(ALICE_PERFUME),
+                2,
+                0
+            )
+            .unwrap()
+        );
+        // The pure plan itself cannot change either inventory or timers.
+        assert_eq!(ready, BTreeMap::from([(0, 10000), (1, 20000)]));
+        assert_eq!(snapshot.characters, vec![initial.clone()]);
+        // Same detached runtime map only; no real XP, quest or item change.
+        ready.insert(window.timer_key, window.ready_at);
+        let mut early = context();
+        early.tick = 1509;
+        assert!(
+            plan_perfume(&snapshot, &initial, request, &early, &ready)
+                .unwrap()
+                .is_none()
+        );
+        early.tick = 1510;
+        let (later, _) = plan_perfume(&snapshot, &initial, request, &early, &ready)
+            .unwrap()
+            .unwrap();
+        assert_eq!(later.ready_at, 3010);
+        assert_eq!((ready[&0], ready[&1]), (10000, 20000));
+        for modified in [
+            PerfumeContext {
+                current: false,
+                ..context()
+            },
+            PerfumeContext {
+                dungeon_role: None,
+                ..context()
+            },
+            PerfumeContext {
+                dungeon_role: Some(PerfumeRole {
+                    account: "other",
+                    character: initial.id,
+                }),
+                ..context()
+            },
+            PerfumeContext {
+                ordinary_dungeon: false,
+                ..context()
+            },
+            PerfumeContext {
+                alive: false,
+                ..context()
+            },
+            PerfumeContext {
+                settlement_started: true,
+                ..context()
+            },
+            PerfumeContext {
+                fixed_revision: None,
+                ..context()
+            },
+            PerfumeContext {
+                fixed_revision: Some(4),
+                ..context()
+            },
+        ] {
+            assert!(
+                plan_perfume(&snapshot, &initial, request, &modified, &BTreeMap::new())
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        for inventory in [
+            json!([]),
+            json!([[65, 8474, 2]]),
+            json!([[65, ALICE_PERFUME, 0]]),
+            json!([[65, ALICE_PERFUME, 2], [65, ALICE_PERFUME, 1]]),
+        ] {
+            let altered = row(30, json!({"inventory":inventory}));
+            let mut own = snapshot.clone();
+            own.characters[0] = altered.clone();
+            assert!(
+                plan_perfume(&own, &altered, request, &context(), &BTreeMap::new())
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let locked = row(
+            30,
+            json!({"inventory":[[65, ALICE_PERFUME, 2]],"inventory_locks":{"65":true}}),
+        );
+        let mut own = snapshot.clone();
+        own.characters[0] = locked.clone();
+        assert!(
+            plan_perfume(&own, &locked, request, &context(), &BTreeMap::new())
+                .unwrap()
+                .is_none()
+        );
+        let mut stale = initial.clone();
+        stale.name = "stale".into();
+        assert!(
+            plan_perfume(&snapshot, &stale, request, &context(), &BTreeMap::new())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            plan_perfume(
+                &snapshot,
+                &initial,
+                Request {
+                    slot: 177,
+                    ..request
+                },
+                &context(),
+                &BTreeMap::new()
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    #[test]
     fn ordinary_recovery_scope_and_groups() {
         assert_eq!(rule(8474), Some((1, 0)));
         assert_eq!(rule(1107), Some((6, 0)));
@@ -301,7 +647,7 @@ mod tests {
             ] {
                 all_hash = fold(all_hash, field);
             }
-            let expected = matches!(row.item, 8474 | 1107 | 1113 | 8);
+            let expected = matches!(row.item, 8474 | 1107 | 1113 | 8 | 2660671);
             assert_eq!(rule(row.item).is_some(), expected);
             if let Some((min, group)) = rule(row.item) {
                 assert_eq!(u32::from(min), row.minimum_level);
@@ -316,7 +662,7 @@ mod tests {
             separate_hash = fold(separate_hash, item);
             assert!(rule(item).is_none());
         }
-        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 4));
+        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 5));
         assert_eq!(
             (all_hash, separate_hash),
             (0x044067757bf506f1, 0x2e529229cc88b165)
@@ -358,6 +704,138 @@ mod tests {
                 .is_none()
         );
     }
+    #[test]
+    fn existing_permanent_remy_uses_same_ordinary_group_without_other_effects() {
+        // Detached existing holding, not cash-shop/mail/event acquisition.
+        // Original source generic use has no server HP/MP or title effect.
+        let request = Request {
+            slot: 69,
+            instance: 1,
+            item: 2660671,
+        };
+        assert_eq!(rule(request.item), rule(8));
+        let state = json!({"inventory":[[65,8,1],[69,2660671,2],[70,8474,1]],"gold":7});
+        let initial = row(1, state.clone());
+        let (next, left) = plan(&initial, request, 1800000000).unwrap().unwrap();
+        assert_eq!(left, 1);
+        let mut expected = state.clone();
+        expected["inventory"][1][2] = json!(1);
+        assert_eq!(next.state().unwrap(), expected);
+        assert_eq!(initial.state().unwrap(), state);
+        assert_eq!(
+            plan(&next, request, 1800000000)
+                .unwrap()
+                .unwrap()
+                .0
+                .state()
+                .unwrap()["inventory"],
+            json!([[65, 8, 1], [70, 8474, 1]])
+        );
+        for inventory in [
+            json!([[69, 8, 1]]),
+            json!([[69, 2660671, 0]]),
+            json!([[69, 2660671, 1], [69, 2660671, 2]]),
+            json!([[69, 2660671, 1, 1]]),
+        ] {
+            assert!(
+                plan(&row(1, json!({"inventory":inventory})), request, 1800000000)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let mut locked = state.clone();
+        locked["inventory_locks"] = json!({"69":true});
+        assert!(
+            plan(&row(1, locked), request, 1800000000)
+                .unwrap()
+                .is_none()
+        );
+        let mut wrong_position = request;
+        wrong_position.slot = 177;
+        assert!(
+            plan(
+                &row(1, json!({"inventory":[[177,2660671,1]]})),
+                wrong_position,
+                1800000000
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(rule(490008888).is_none()); // original event item remains closed
+    }
+
+    #[test]
+    fn existing_ordinary_alchemy_products_follow_source_hp_mp_groups() {
+        use dof100_domain::native_expert_recipe_metadata::original_expert_recipe_metadata;
+        // Already-held pure document shapes, not a profession qualification
+        // or a newly produced or granted stack. The normal consume planner
+        // remains responsible for the same original physical row.
+        let products = crate::expert_production::product_metadata().unwrap();
+        for (item, level, group, recipe, rank) in [
+            (1110, 36, 0, 2600149, 1),
+            (1111, 46, 0, 2600151, 2),
+            (1116, 36, 1, 2600150, 1),
+            (1117, 46, 1, 2600152, 2),
+        ] {
+            let meta = original_expert_recipe_metadata(recipe).unwrap();
+            assert_eq!(
+                (meta.profession, meta.rank, meta.product, meta.count),
+                (2, rank, item, 1)
+            );
+            let item_key = item.to_string();
+            let original = &products["Products"][item_key.as_str()];
+            assert_eq!(original["Start"], 65);
+            assert_eq!(original["End"], 120);
+            assert_eq!(original["Capacity"], i32::MAX);
+            assert_eq!(original["Separate"], false);
+            assert_eq!(rule(item), Some((level, group)));
+            assert_eq!(
+                rule(item).unwrap().1,
+                rule(if group == 0 { 8474 } else { 1113 }).unwrap().1
+            );
+            let request = Request {
+                slot: 65,
+                instance: 1,
+                item,
+            };
+            let state = json!({"inventory":[[65,item,2],[66,8,1]],"gold":7});
+            let existing = row(level, state.clone());
+            let (next, left) = plan(&existing, request, 1800000000).unwrap().unwrap();
+            let mut expected = state.clone();
+            expected["inventory"][0][2] = json!(1);
+            assert_eq!(left, 1);
+            assert_eq!(next.state().unwrap(), expected);
+            assert_eq!(existing.state().unwrap(), state);
+            assert!(
+                plan(&row(level - 1, state.clone()), request, 1800000000)
+                    .unwrap()
+                    .is_none()
+            );
+            let mut locked = state;
+            locked["inventory_locks"] = json!({"65":true});
+            assert!(
+                plan(&row(level, locked), request, 1800000000)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                plan(
+                    &row(level, json!({"inventory":[[177,item,1]]})),
+                    Request {
+                        slot: 177,
+                        ..request
+                    },
+                    1800000000
+                )
+                .unwrap()
+                .is_none()
+            );
+        }
+        for summon in [2600029, 2681922, 2600154, 10015717] {
+            assert!(rule(summon).is_none());
+        }
+    }
+
     #[test]
     fn ordinary_recovery_last_copy_preserves_other_rows() {
         let r = Request {

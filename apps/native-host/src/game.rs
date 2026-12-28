@@ -9344,6 +9344,64 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 44 => {
+                    if let Some(request) = crate::ordinary_recovery::parse_perfume(&packet.body) {
+                        let runtime = &session.room_runtime;
+                        let binding = session.endpoint.binding().map_err(db)?;
+                        let mut dungeon = binding.is_some()
+                            && runtime.phase == "Dungeon"
+                            && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+                            && crate::ordinary_catalog::base_map(
+                                runtime.dungeon_id,
+                                runtime.map_id,
+                            )
+                            .map_err(db)?
+                            && runtime.material_run_paid
+                            && runtime.active_dungeon_route.is_none()
+                            && runtime.pending_story_walk.is_none()
+                            && runtime.siroco_chain_quest == 0;
+                        if dungeon
+                            && let Some(binding) = binding.as_ref()
+                            && services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?
+                                .has_multiple_current(binding)
+                        {
+                            dungeon = false;
+                        }
+                        let context = crate::ordinary_recovery::PerfumeContext {
+                            current: current_town_owner(&session, services)?,
+                            dungeon_role: binding.as_ref().map(|b| {
+                                dof100_domain::native_alice_perfume_rule::PerfumeRole {
+                                    account: b.account.as_str(),
+                                    character: b.character,
+                                }
+                            }),
+                            ordinary_dungeon: dungeon,
+                            alive: !runtime.player_dead,
+                            settlement_started: runtime.settlement_started
+                                || runtime.settlement_published,
+                            now: (now / 1000) as i64,
+                            tick: services.clock.monotonic_millis()?,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|r| session.roster_authority.get(&r.id))
+                                .and_then(|v| v.fixed_revision),
+                        };
+                        let outcome = crate::ordinary_recovery::execute_perfume(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                            &mut session.ordinary_recovery_ready,
+                        )
+                        .map_err(db)?;
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::ordinary_recovery::parse(&packet.body) {
                         let context = crate::ordinary_recovery::Context {
                             current: current_town_owner(&session, services)?,
