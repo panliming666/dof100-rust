@@ -33,14 +33,17 @@ internal static class Controlled10100Story
     static void SameOwner(CharRow initial,CharRow actual)=>Need(initial.Id==actual.Id&&initial.AccountId==actual.AccountId);
     static void SameAssets(CharRow a,CharRow b)=>Need(CharStore.GetInventory(a).SequenceEqual(CharStore.GetInventory(b))
         && CharStore.GetEquipment(a).SequenceEqual(CharStore.GetEquipment(b))&&CharStore.GetCera(a)==CharStore.GetCera(b));
-    static void SeedControlledPrior(CharStore store,CharRow born,Func<Physical> capture){
+    static void SeedControlledPrior(CharStore store,CharRow born,Func<Physical> capture,Action<string> phase){
+        phase("controlled-10100-prior-initial");
         Need(born.Level==1&&CharStore.GetAcceptedQuests(born).Count==0&&CharStore.GetCompletedQuests(born).Count==0);
         Need(!AwakeningDialogue.Ready(born,Quest));
         // Use the actual original current row, including its nonserialized
         // fixed-material view version. A raw JSON capture is not write authority.
+        phase("controlled-10100-prior-runtime-row");
         var currentSource=store.FindCharacter(born.Id)??throw new InvalidDataException();
         Need(JsonSerializer.Serialize(currentSource)==JsonSerializer.Serialize(born));
         // Source original level reducer, test-local only before any C4.
+        phase("controlled-10100-prior-level");
         var level=typeof(CharStore).GetMethod("WithExpAndLevel",BindingFlags.Static|BindingFlags.NonPublic,
             null,[typeof(string),typeof(ulong),typeof(int)],null)??throw new InvalidDataException();
         var state=JsonNode.Parse((string)level.Invoke(null,[currentSource.StateJson,CharStore.TotalExpForLevel(17),17])!)!.AsObject();
@@ -53,37 +56,49 @@ internal static class Controlled10100Story
         state["npc_quest_ready"]=new JsonObject();
         state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(39,0,582,177,5));
         var before=capture();
+        phase("controlled-10100-prior-save");
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",BindingFlags.Instance|BindingFlags.NonPublic,
             null,[typeof(CharRow),typeof(string),typeof(int)],null)??throw new InvalidDataException();
-        var actual=(CharRow?)commit.Invoke(store,[currentSource,state.ToJsonString(),17])??throw new InvalidDataException();
+        var actual=(CharRow?)commit.Invoke(store,[currentSource,state.ToJsonString(),17]);
+        phase("controlled-10100-prior-save-return");
+        Need(actual!=null);
         var stored=capture();
+        phase("controlled-10100-prior-readback-row");
         Need(before.Characters.Length==1&&stored.Characters.Length==1);
         var physical=JsonSerializer.Deserialize<CharRow>(stored.Characters.Single())??throw new InvalidDataException();
         Need(stored.Revision==before.Revision+1&&JsonSerializer.Serialize(physical)==JsonSerializer.Serialize(actual));
+        phase("controlled-10100-prior-readback-account-docs");
         Need(stored.Accounts.SequenceEqual(before.Accounts)&&stored.Documents.SequenceEqual(before.Documents));
+        phase("controlled-10100-prior-readback-globals");
         var expectedGlobals=JsonNode.Parse(before.Globals)!.AsObject();
         var actualGlobals=JsonNode.Parse(stored.Globals)!.AsObject();
         // The original baseline normalizer establishes the actual missing
         // zero account mirror after a fresh role's first subsequent save.
         // No new currency or foreign balance is accepted.
-        Need(CharStore.GetCera(born)==0&&CharStore.GetCera(actual)==0
+        phase("controlled-10100-prior-cera-normalization");
+        Need(CharStore.GetCera(born)==0&&CharStore.GetCera(actual!)==0
             && expectedGlobals["AccountCera"] is JsonObject);
         var expectedCera=expectedGlobals["AccountCera"]!.AsObject();
         Need(expectedCera.Count==0||(expectedCera.Count==1&&expectedCera[born.AccountId]?.GetValue<int>()==0));
         if(!expectedCera.ContainsKey(born.AccountId))expectedCera[born.AccountId]=CharStore.GetCera(born);
+        phase("controlled-10100-prior-readback-globals");
         Need(JsonNode.DeepEquals(expectedGlobals,actualGlobals));
-        Need(CharStore.GetCompletedQuests(actual).SequenceEqual(new[]{3156u})&&CharStore.GetAcceptedQuests(actual).Count==0);
-        SameAssets(born,actual);Need(CharStore.GetGold(born)==CharStore.GetGold(actual));
+        phase("controlled-10100-prior-readback-task");
+        Need(CharStore.GetCompletedQuests(actual!).SequenceEqual(new[]{3156u})&&CharStore.GetAcceptedQuests(actual!).Count==0);
+        phase("controlled-10100-prior-readback-economy");
+        SameAssets(born,actual!);Need(CharStore.GetGold(born)==CharStore.GetGold(actual!));
     }
     internal static async Task<object> RunAsync(CharStore store, GameServer game, CharRow born,
         Func<Physical> capture,Func<Physical,CharRow?> role,Func<Physical,GameSession?> current,
         Func<string,ushort,byte[],bool,Task<byte[][]>> step,Func<Task<CharRow>> reconnect,
-        string sourceCommit,string rustCommit){
+        Action<string> phase,string sourceCommit,string rustCommit){
         CharRow Row()=>role(capture())??throw new InvalidDataException();
         GameSession Live()=>current(capture())??throw new InvalidDataException();
-        SeedControlledPrior(store,born,capture);
+        SeedControlledPrior(store,born,capture,phase);
+        phase("controlled-10100-actual-select");
         Need(Reply(await step("controlled-10100-select",4,[0,0],false),4));
         Need(Notice(await step("controlled-10100-exit",36,ExitHome(),false),23));
+        phase("controlled-10100-actual-origin");
         Need(Live().Phase=="Town"&&Live().Town==39&&Live().Area==0);
         var initial=Row();SameOwner(born,initial);
         Need(initial.Level==17&&CharStore.GetAcceptedQuests(initial).Count==0&&!AwakeningDialogue.Ready(initial,Quest));
@@ -121,7 +136,7 @@ internal static class Controlled10100Story
         Need(CharStore.GetExp(final)==CharStore.GetExp(ready)+reward.Exp&&CharStore.GetGold(final)==(long)CharStore.GetGold(ready)+reward.Gold);
         SameAssets(ready,final);
         Need(Reply(await step("controlled-10100-repeat-handin",34,Task(34),true),34,false));
-        var back=await reconnect();SameOwner(initial,back);
+        var back=await reconnect();phase("controlled-10100-relogin-readback");SameOwner(initial,back);
         Need(back.Level==final.Level&&CharStore.GetExp(back)==CharStore.GetExp(final)&&CharStore.GetGold(back)==CharStore.GetGold(final));
         Need(CharStore.GetCompletedQuests(back).SequenceEqual(new[]{3156u,Quest})&&CharStore.GetAcceptedQuests(back).Count==0&&!AwakeningDialogue.Ready(back,Quest));
         SameAssets(final,back);

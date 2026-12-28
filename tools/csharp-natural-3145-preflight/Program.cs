@@ -280,23 +280,28 @@ try
         byte[] create=new byte[5+name.Length+4+4];
         create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
         Need(Reply(await Step("fresh-create",5,create),5));
+        if(controlled10100)phase="controlled-10100-fresh-created";
         var born=Role(Capture())!;
         Need(born.Level==1&&born.Job==9&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
         if(controlled10100){
             async Task<CharRow> ReconnectControlled(){
+                phase="controlled-10100-relogin-close";
                 client.Dispose();
                 for(int wait=0;wait<100&&Current(Capture())!=null;wait++)await Task.Delay(20);
                 Need(Current(Capture())==null);
                 using var back=new NativeClient();
+                phase="controlled-10100-relogin-open";
                 await ConnectNormal(back);
+                phase="controlled-10100-relogin-select";
                 Need(Reply(await back.Exchange(4,[0,0]),4));
+                phase="controlled-10100-relogin-town";
                 Need(Has(await back.Exchange(36,Controlled10100Story.ExitHome()),23));
                 var actual=Role(Capture())??throw new InvalidDataException();
                 Need(Current(Capture())?.Town==39&&Current(Capture())?.Area==0);
                 return actual;
             }
             var result=await Controlled10100Story.RunAsync(store,game,born,Capture,Role,Current,Step,
-                ReconnectControlled,Pin,Required("RUST_COMMIT"));
+                ReconnectControlled,label=>phase=label,Pin,Required("RUST_COMMIT"));
             phase="controlled-10100-private-summary";
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
             Console.WriteLine("CSHARP_CONTROLLED_10100_PASS accepted=1 ready=1 handin=1 duplicate-zero=1 relogin=1 controlled-prior=true");
