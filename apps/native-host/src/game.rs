@@ -7793,6 +7793,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                593 => {
+                    let context = crate::expert_enchant::Context {
+                        current: session.selected.as_ref().is_some_and(|row| {
+                            session.account.as_deref() == Some(row.account_id.as_str())
+                        }),
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    let outcome = crate::expert_enchant::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 239 => {
                     let events = crate::skin_slot_unlock::visible_configured_events(
                         services.activity_file.as_deref(),
@@ -8627,6 +8657,9 @@ mod game_collect_box_proof;
 #[cfg(test)]
 #[path = "game_equipment_repair_proof.rs"]
 mod game_equipment_repair_proof;
+#[cfg(test)]
+#[path = "game_expert_enchant_proof.rs"]
+mod game_expert_enchant_proof;
 #[cfg(test)]
 #[path = "game_expert_giveup_proof.rs"]
 mod game_expert_giveup_proof;

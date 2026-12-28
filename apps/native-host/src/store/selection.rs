@@ -606,6 +606,41 @@ impl NativeMysqlStore {
         })
     }
 
+    /// C593 enchanter application can spend original gold crystals together
+    /// with the existing equipment's card record and profession durability.
+    /// The scope is only this selected role and twelve derived fixed counts.
+    pub(crate) fn save_native_expert_enchant_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        counts: [i64; 12],
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == next.account_id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if source_cera(before)? != source_cera(next)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals =
+            crate::expert_production::updated_globals(expected, &next.account_id, counts)?
+                .ok_or(StoreError::InvalidRecord)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     fn save_native_world_stage_inner(
         &self,
         expected: &NativeAccountSnapshot,
