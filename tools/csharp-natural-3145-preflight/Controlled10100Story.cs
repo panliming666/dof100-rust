@@ -60,7 +60,18 @@ internal static class Controlled10100Story
         Need(before.Characters.Length==1&&stored.Characters.Length==1);
         var physical=JsonSerializer.Deserialize<CharRow>(stored.Characters.Single())??throw new InvalidDataException();
         Need(stored.Revision==before.Revision+1&&JsonSerializer.Serialize(physical)==JsonSerializer.Serialize(actual));
-        Need(stored.Accounts.SequenceEqual(before.Accounts)&&stored.Globals==before.Globals&&stored.Documents.SequenceEqual(before.Documents));
+        Need(stored.Accounts.SequenceEqual(before.Accounts)&&stored.Documents.SequenceEqual(before.Documents));
+        var expectedGlobals=JsonNode.Parse(before.Globals)!.AsObject();
+        var actualGlobals=JsonNode.Parse(stored.Globals)!.AsObject();
+        // The original baseline normalizer establishes the actual missing
+        // zero account mirror after a fresh role's first subsequent save.
+        // No new currency or foreign balance is accepted.
+        Need(CharStore.GetCera(born)==0&&CharStore.GetCera(actual)==0
+            && expectedGlobals["AccountCera"] is JsonObject);
+        var expectedCera=expectedGlobals["AccountCera"]!.AsObject();
+        Need(expectedCera.Count==0||(expectedCera.Count==1&&expectedCera[born.AccountId]?.GetValue<int>()==0));
+        if(!expectedCera.ContainsKey(born.AccountId))expectedCera[born.AccountId]=CharStore.GetCera(born);
+        Need(JsonNode.DeepEquals(expectedGlobals,actualGlobals));
         Need(CharStore.GetCompletedQuests(actual).SequenceEqual(new[]{3156u})&&CharStore.GetAcceptedQuests(actual).Count==0);
         SameAssets(born,actual);Need(CharStore.GetGold(born)==CharStore.GetGold(actual));
     }
