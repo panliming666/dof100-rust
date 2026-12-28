@@ -15,7 +15,8 @@ try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
-    if(args.Length!=1||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    bool storyOnly=args.Length==2&&args[1]=="--story-only";
+    if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -93,8 +94,13 @@ try
         .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
     async Task<byte[][]> Step(string name,ushort op,byte[] body,bool zero=false){
         phase=name;
+        bool settlementDiagnostic=storyOnly&&name=="story-settlement";
+        if(settlementDiagnostic)phase="story-settlement-before-capture";
         var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
-        var frames=await client.Exchange(op,body);var after=Capture();
+        if(settlementDiagnostic)phase="story-settlement-dispatch";
+        var frames=await client.Exchange(op,body);
+        if(settlementDiagnostic)phase="story-settlement-after-capture";
+        var after=Capture();
         if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
         cases.Add(new{Name=name,Opcode=op,Body=body,Now=now,Zero=zero,BeforeRevision=before.Revision,AfterRevision=after.Revision,
             Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(frames)});
@@ -203,6 +209,169 @@ try
         var current=Current(Capture())!;var story=SirocoQuestChain.ForQuest(quest)!;
         Need(Reply(entered,16)&&Has(entered,29)&&current.Phase=="DungeonSelect"&&current.DungeonId==storyDungeon&&
             current.MapId==story.First&&current.ActiveDungeonRoute?.Quest==quest&&CharStore.GetFatigue(Role(Capture())!)==priorFatigue-1);
+        if(storyOnly){
+            // Continue from the real natural entry. The source owns the
+            // route, enemy placements, random wear/loot and card draw.
+            // No persistent row, runtime field or clock is assigned here.
+            phase="story-catalog";
+            var normalRooms=story.Rooms.ToArray();
+            Need(cases.Count==46&&normalRooms.Length==6&&current.ActiveDungeonRoute?.Quest==quest);
+            var currentEntry=current.DungeonEnteredAt;
+            Need(currentEntry!=default);
+            int storyKills=0,storyClears=0,storyReady=0,dropCount=0,wearCount=0;
+            int paidFatigue=CharStore.GetFatigue(Role(Capture())!);
+            string Assets(CharRow row)=>JsonSerializer.Serialize(CharStore.GetInventory(row)
+                .GroupBy(x=>x.ItemId).OrderBy(g=>g.Key).Select(g=>new{Item=g.Key,Count=g.Sum(x=>(long)x.Count)}));
+            int NaturalWear(CharRow before,CharRow after,bool first){
+                var worn=CharStore.GetEquipment(before).OrderBy(e=>e.EquipSlot).ToArray();
+                Need(worn.Select(e=>(e.EquipSlot,e.ItemId)).SequenceEqual(
+                    CharStore.GetEquipment(after).OrderBy(e=>e.EquipSlot).Select(e=>(e.EquipSlot,e.ItemId))));
+                var old=CharStore.GetDurability(before);var now=CharStore.GetDurability(after);
+                var allowed=new HashSet<int>();
+                int changed=0,armorChanges=0;
+                foreach(var item in worn){
+                    if(item.ItemId is 0 or >int.MaxValue)continue;
+                    int part=item.EquipSlot,max=RepairCatalog.MaxDurability((int)item.ItemId),key=65536+part;
+                    if(max<=0)continue;
+                    int previous=old.TryGetValue(key,out int a)?Math.Min(max,a):max;
+                    int updated=now.TryGetValue(key,out int b)?Math.Min(max,b):max;
+                    bool eligible=part==11||part==CharStore.OffHandSlot||part is >=12 and <=16;
+                    Need(previous-updated is 0 or 1);
+                    if(previous!=updated){
+                        Need(first&&eligible&&previous>0);allowed.Add(key);changed++;
+                        if(part is >=12 and <=16)armorChanges++;
+                    }
+                }
+                Need(armorChanges<=1&&old.Keys.Concat(now.Keys).Distinct().All(k=>allowed.Contains(k)||
+                    (old.TryGetValue(k,out int a)==now.TryGetValue(k,out int b)&&a==b)));
+                return changed;
+            }
+            bool Ready(CharRow row)=>CharStore.GetAcceptedQuests(row).SequenceEqual(new[]{quest})&&
+                !CharStore.GetCompletedQuests(row).Contains(quest)&&CharStore.WisdomReady(row,quest)&&
+                CharStore.QuestRemaining(row,quest)==0;
+            for(int index=0;index<normalRooms.Length;index++){
+                var room=normalRooms[index];
+                phase="story-arrival-"+index;
+                Need(current.MapId==room.Id&&current.Phase=="DungeonSelect"&&current.DungeonEnteredAt==currentEntry);
+                var loaded=await Step("story-load-"+index,37,[]);
+                Need(Reply(loaded,37)&&Has(loaded,30)&&current.Phase=="Dungeon"&&!current.SettlementStarted);
+                var enemies=Packets.BaseRoomMonsters(room.Id)
+                    .Where(a=>a.Item5!=1&&!Packets.IsExtendedFriend(room.Id,a.Item1)).ToArray();
+                Need(enemies.Length>0&&enemies.Length==Packets.RoomMonsterCount(room.Id));
+                for(int n=0;n<enemies.Length;n++){
+                    var actor=enemies[n];
+                    bool last=index==normalRooms.Length-1&&n==enemies.Length-1;
+                    phase="story-current-"+storyKills;
+                    Need(current.MapId==room.Id&&current.Phase=="Dungeon"&&current.ActiveDungeonRoute?.Quest==quest&&
+                        current.DungeonEnteredAt==currentEntry&&current.KilledByMap.GetValueOrDefault(room.Id)?.Contains(actor.Item1)!=true);
+                    var before=Role(Capture())!;
+                    var priorDrops=current.GroundDrops.ToDictionary(p=>p.Key,p=>p.Value);
+                    uint exp=checked(Packets.MonsterKillExp(actor.Item3,before.Level,1.0,current.DungeonDifficulty)*2);
+                    byte[] death=new byte[38];BitConverter.GetBytes((uint)actor.Item1).CopyTo(death,0);
+                    var frames=await Step("story-fight-"+storyKills,39,death);
+                    storyKills++;
+                    var after=Role(Capture())!;
+                    wearCount+=NaturalWear(before,after,n==0);
+                    var spawned=current.GroundDrops.Where(p=>!priorDrops.ContainsKey(p.Key)).ToArray();
+                    dropCount+=spawned.Length;
+                    Need(priorDrops.All(p=>current.GroundDrops.TryGetValue(p.Key,out var retained)&&retained==p.Value)&&
+                        spawned.All(p=>p.Value.Count>0&&p.Value.Item>=0&&p.Value.Map==room.Id));
+                    Need(Has(frames,38)&&Has(frames,37)&&current.KilledByMap.GetValueOrDefault(room.Id)?.Contains(actor.Item1)==true&&
+                        CharStore.GetExp(after)==CharStore.GetExp(before)+exp&&CharStore.GetFatigue(after)==paidFatigue&&
+                        CharStore.GetGold(after)==CharStore.GetGold(before)&&CharStore.GetCera(after)==CharStore.GetCera(before)&&Assets(after)==Assets(before));
+                    int clearAt=Array.FindIndex(frames,f=>f[0]==0&&Opcode(f)==31);
+                    int readyAt=Array.FindIndex(frames,f=>f[0]==0&&Opcode(f)==561);
+                    storyClears+=frames.Count(f=>f[0]==0&&Opcode(f)==31);
+                    if(last){
+                        Need(Ready(after)&&readyAt>=0&&clearAt>readyAt&&current.SettlementStarted&&!current.SettlementPublished);
+                        storyReady++;
+                    }else Need(clearAt<0&&!CharStore.WisdomReady(after,quest));
+                    if(storyKills==1||last){
+                        var dropSnapshot=current.GroundDrops.ToDictionary(p=>p.Key,p=>p.Value);
+                        var replay=await Step("story-repeat-"+storyKills,39,death,true);
+                        Need(!Has(replay,31)&&current.Kills==storyKills&&
+                            current.GroundDrops.Count==dropSnapshot.Count&&dropSnapshot.All(p=>current.GroundDrops.TryGetValue(p.Key,out var retained)&&retained==p.Value));
+                    }
+                }
+                if(index+1<normalRooms.Length){
+                    var target=normalRooms[index+1];
+                    byte[] move=new byte[64];move[0]=checked((byte)target.X);move[1]=checked((byte)target.Y);
+                    var moved=await Step("story-next-"+index,45,move);
+                    Need(Reply(moved,45)&&Has(moved,29)&&current.MapId==target.Id&&current.Phase=="DungeonSelect"&&
+                        CharStore.GetFatigue(Role(Capture())!)==paidFatigue);
+                }
+            }
+            phase="story-actual-clear";
+            var cleared=Role(Capture())!;
+            Need(storyKills==28&&storyClears==1&&storyReady==1&&current.Kills==storyKills&&
+                current.SettlementStarted&&!current.SettlementPublished&&Ready(cleared));
+            // Normal C4 loads the source launcher defaults. Verify the
+            // actual naturally selected role has only the legacy reward grade,
+            // with no active timed/service/consumable bonus, then apply the
+            // exact original ClearExperience same-base integer premium term.
+            phase="story-clear-bonus-context";
+            Need(current.Perks==SoloPerks.Legacy&&current.ElfRing==null&&
+                current.AssaultPotionClears==0&&current.JoannPotion==0&&current.JoannPotionClears==0&&
+                !SummerFruit.HasClearElixir(cleared,DateTimeOffset.UtcNow)&&!StoryEntry.NoCombatExp(storyDungeon)&&cleared.Level<100);
+            uint basis=checked(Packets.ClearExpFor(storyDungeon,1.0,current.DungeonDifficulty)*3u);
+            uint clearExp=AdventureRules.ClearReward(basis,current.Adventure.Level);
+            int premiumRate=(current.Perks.HasRewardGrade?20:0)+(current.Perks.BlackDiamond?5:0);
+            if(clearExp>0&&premiumRate!=0)
+                clearExp=(uint)Math.Min(uint.MaxValue,(ulong)clearExp*(uint)(100+premiumRate)/100);
+            var settlement=await Step("story-settlement",46,new byte[16]);
+            phase="story-settlement-role";
+            var settled=Role(Capture())!;
+            phase="story-settlement-state";
+            var settledState=JsonNode.Parse(settled.StateJson)!.AsObject();
+            string cardKey=$"card:{currentEntry.UtcTicks}";
+            phase="story-settlement-pending";
+            var pendingCards=settledState[CharStore.StoryCards]!.AsObject();
+            phase="story-settlement-card-key";
+            var card=pendingCards[cardKey]!.AsObject();
+            phase="story-settlement-card-read";
+            uint cardItem=card["item"]!.GetValue<uint>();int cardGold=card["gold"]!.GetValue<int>();
+            phase="story-settlement-signals";
+            Need(current.SettlementPublished&&Has(settlement,34)&&Has(settlement,35)&&!Reply(settlement,46));
+            phase="story-settlement-ready";
+            Need(Ready(settled));
+            phase="story-settlement-exp";
+            Need(CharStore.GetExp(settled)==CharStore.GetExp(cleared)+clearExp);
+            phase="story-settlement-fatigue";
+            Need(CharStore.GetFatigue(settled)==paidFatigue);
+            phase="story-settlement-assets";
+            Need(CharStore.GetGold(settled)==CharStore.GetGold(cleared)&&CharStore.GetCera(settled)==CharStore.GetCera(cleared)&&Assets(settled)==Assets(cleared));
+            phase="story-settlement-receipt";
+            Need(settledState["story_clear_entry"]!.GetValue<long>()==currentEntry.UtcTicks&&pendingCards.Count==1);
+            phase="story-settlement-card-rule";
+            Need(DungeonRewards.OrdinaryCardItem(cardItem)&&cardGold is >=170 and <=23000);
+            var repeatSettlement=await Step("story-repeat-settlement",46,new byte[16],true);
+            Need(!Has(repeatSettlement,34)&&!Has(repeatSettlement,35));
+            var returned=await Step("story-return",42,[]);
+            var returnedRow=Role(Capture())!;
+            var returnedState=JsonNode.Parse(returnedRow.StateJson)!.AsObject();
+            var home=Current(Capture())!;
+            long Held(CharRow row,uint item)=>CharStore.GetInventory(row).Where(x=>x.ItemId==item).Sum(x=>(long)x.Count);
+            string OtherAssets(CharRow row)=>JsonSerializer.Serialize(CharStore.GetInventory(row).Where(x=>x.ItemId!=cardItem)
+                .GroupBy(x=>x.ItemId).OrderBy(g=>g.Key).Select(g=>new{Item=g.Key,Count=g.Sum(x=>(long)x.Count)}));
+            Need(Reply(returned,42)&&home.Phase=="Town"&&home.Town==38&&home.Area==2&&Ready(returnedRow)&&
+                CharStore.GetExp(returnedRow)==CharStore.GetExp(settled)&&CharStore.GetFatigue(returnedRow)==paidFatigue&&
+                CharStore.GetCera(returnedRow)==CharStore.GetCera(settled)&&CharStore.GetGold(returnedRow)==CharStore.GetGold(settled)+cardGold&&
+                Held(returnedRow,cardItem)==Held(settled,cardItem)+1&&OtherAssets(returnedRow)==OtherAssets(settled)&&
+                returnedState[CharStore.StoryCards]?[cardKey]==null&&returnedState["dungeon_reward_receipts"]?[cardKey]!=null);
+            Need((await Step("story-reselect-list",7,[])).Any(f=>f[0]==1&&Opcode(f)==7)&&Current(Capture())==null);
+            Need(Reply(await Step("story-reselect-role",4,[0,0]),4));
+            var selected=Role(Capture())!;
+            Need(Current(Capture())?.Selected?.Id==returnedRow.Id&&Ready(selected)&&
+                CharStore.GetExp(selected)==CharStore.GetExp(returnedRow)&&CharStore.GetFatigue(selected)==paidFatigue&&
+                CharStore.GetGold(selected)==CharStore.GetGold(returnedRow)&&CharStore.GetCera(selected)==CharStore.GetCera(returnedRow)&&Assets(selected)==Assets(returnedRow)&&
+                JsonNode.Parse(selected.StateJson)?["dungeon_reward_receipts"]?[cardKey]!=null);
+            phase="story-private-summary";
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,
+                Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,ClearExperience=clearExp}));
+            Console.WriteLine($"CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops={dropCount} wear={wearCount}");
+            return;
+        }
         phase="private-evidence";
         Need(cases.Count==46);
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,InitialCharacters=initial.Characters.Length,Cases=cases,Final=Progress(Capture())}));
