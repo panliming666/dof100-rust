@@ -1,0 +1,83 @@
+name: Native visual beast local self-view regression
+on:
+  push:
+    branches: ['feat/prd-native-beast-self']
+    paths:
+      - 'apps/native-host/tests/skill_training_proof.rs'
+      - 'apps/native-host/tests/support/native_beast_tcp.rs'
+      - '.github/workflows/rust-native-beast-self.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-beast-self-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  local-self:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Initialize random synthetic login fixture
+        run: bash tools/ci/init-synthetic-fixture.sh
+      - name: Local disposable database and only visual self-view regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/skill_training_proof.rs apps/native-host/tests/support/native_beast_tcp.rs
+
+          export CN100_BEAST_FIXTURE_DATABASE="beast_fixture_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          export CN100_BEAST_FIXTURE_DB_USER="beast_$(openssl rand -hex 8)"
+          export CN100_BEAST_FIXTURE_DB_PASSWORD="$(openssl rand -hex 32)"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$CN100_BEAST_FIXTURE_DB_USER"
+          echo "::add-mask::$CN100_BEAST_FIXTURE_DB_PASSWORD"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          export MYSQL_DATABASE="$CN100_BEAST_FIXTURE_DATABASE"
+          export MYSQL_USER="$CN100_BEAST_FIXTURE_DB_USER"
+          export MYSQL_PASSWORD="$CN100_BEAST_FIXTURE_DB_PASSWORD"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="beast-self-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_log="$(mktemp)"
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null 2>&1 || true
+            fi
+            rm -f "$private_log"
+            unset MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MYSQL_USER CN100_BEAST_FIXTURE_DB_USER CN100_BEAST_FIXTURE_DB_PASSWORD CN100_SYNTHETIC_LOGIN_SECRET
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --label "dof100-audit=$label" -p 127.0.0.1::3306 -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD "$image")"
+          export CN100_BEAST_FIXTURE_DB_PORT="$(docker port "$cid" 3306/tcp | awk -F: '{print $NF}')"
+          [[ "$CN100_BEAST_FIXTURE_DB_PORT" =~ ^[0-9]+$ ]]
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld && MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT 1"' >/dev/null 2>&1; then
+              ready=1; break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test skill_training_proof native_beast_tcp::normal_native_visual_set_and_relogin -- --ignored --exact --nocapture > "$private_log" 2>&1; then
+            # Do not publish raw local fixture, environment, archive, or protocol logs.
+            grep -oE 'error\[E[0-9]+\]|native_beast_tcp\.rs:[0-9]+:[0-9]+|test result: FAILED|test result: ok\.' "$private_log" | sort -u || true
+            exit 1
+          fi
+          grep -Fx 'NATIVE_BEAST_LOCAL_SELF_PASS actions=6 relogins=2 archive_unchanged=true' "$private_log"
+          grep -F 'test result: ok. 1 passed; 0 failed' "$private_log"
+      - name: Clear ephemeral login fixture environment
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '%s\n' 'CN100_SYNTHETIC_LOGIN_SECRET=' >> "$GITHUB_ENV"

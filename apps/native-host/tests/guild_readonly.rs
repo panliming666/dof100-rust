@@ -118,8 +118,7 @@ fn open(
     let password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
     assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -222,9 +221,10 @@ fn source_guild_circle_and_envelope_readonly_privacy() {
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
     let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
-    assert!(user.strip_prefix("audit_").is_some_and(|id| {
-        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
-    }));
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|id| { id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) })
+    );
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
@@ -275,7 +275,6 @@ fn source_guild_circle_and_envelope_readonly_privacy() {
     )
     .unwrap();
 
-
     let (mut owner, _) = open(&auth, address, "view_owner", "aabbccddee10", now);
     let (mut member, _) = open(&auth, address, "view_member", "aabbccddee11", now);
     let (mut other, _) = open(&auth, address, "view_other", "aabbccddee12", now);
@@ -285,7 +284,10 @@ fn source_guild_circle_and_envelope_readonly_privacy() {
     panel(&mut member, &store, &panels["view_member"]);
     panel(&mut other, &store, &panels["view_other"]);
     let expected = decode(&panels["view_owner"]["Envelopes"]);
-    assert_eq!(u32::from_le_bytes(expected[11..15].try_into().unwrap()), 500);
+    assert_eq!(
+        u32::from_le_bytes(expected[11..15].try_into().unwrap()),
+        500
+    );
     for (opcode, request, fail) in [
         (1775, indexed(1), vec![0, 34, 0]),
         (1296, indexed(1), vec![0, 34, 0, 0, 0, 0, 0]),

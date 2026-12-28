@@ -1315,8 +1315,12 @@ pub(crate) fn envelope_view(
             }
         }
     }
-    let (taken, spent) = if let Some(daily) = book["EnvelopeAccounts"].get(row.account_id.as_str()) {
-        let saved_day = daily.get("Day").map_or(Some(0), Value::as_i64).ok_or_else(invalid)?;
+    let (taken, spent) = if let Some(daily) = book["EnvelopeAccounts"].get(row.account_id.as_str())
+    {
+        let saved_day = daily
+            .get("Day")
+            .map_or(Some(0), Value::as_i64)
+            .ok_or_else(invalid)?;
         if saved_day == day {
             let counter = |key: &str| {
                 daily
