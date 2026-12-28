@@ -42,6 +42,17 @@ foreach(long item in new long[]{1065,6002,6004,3027,3028,3030,3142,3151,3156,361
         AccountCargoPolicy.Allows(item,false)!=(item is not (3610 or 3619)))
         throw new InvalidOperationException("Source ordinary binding/capacity changed "+item);
 }
+foreach(long item in new long[]{8474,1107,1113}){
+    bool free=item!=8474;
+    if(!RegularPotions.Items.TryGetValue(item,out var potion)||potion.Keep||potion.Title!=0||potion.Second!=0||
+       RegularPotions.RequiresSeparateAction(item)||CharStore.CategoryRange(item)!=(65,120)||
+       (long)capacity.Invoke(null,[item])! !=int.MaxValue||CharStore.SeparateCopies(item)||CharStore.VoucherDays(item)!=0||
+       CharStore.DailyShopItem(item)||CharStore.SpecialWeekly(item)||CharStore.MondayCashItem(item)||CharStore.MonthlyCashItem(item)||
+       (bool)typeof(CharStore).GetMethod("RaidWeeklyItem",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!||
+       (bool)typeof(CharStore).GetMethod("SharedStone",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!||
+       AccountCargoPolicy.Binding(item)!=(free?"[free]":"[trade]")||AccountCargoPolicy.Allows(item,false)!=free)
+        throw new InvalidOperationException("Shared recovery source metadata changed");
+}
 foreach(long item in new long[]{10002610,10002617}){
     if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||AccountCargoPolicy.Allows(item,false)||AccountCargoPolicy.Allows(item,true))
         throw new InvalidOperationException("Source finite legacy material boundary changed "+item);
@@ -82,7 +93,8 @@ JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new 
 long deadline=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000,old=deadline-72000,personalDeadline=deadline+3600;
 var r=Physical(role.Id);var state=State(r);state["gold"]=123456;
 var bag=state["inventory"]!.AsArray();
-for(int i=bag.Count-1;i>=0;i--)if(bag[i]![0]!.GetValue<int>() is 25 or 26 or 27 or 28 or 65 or 67 or >=121 and <=128 or 233)bag.RemoveAt(i);
+for(int i=bag.Count-1;i>=0;i--)if(bag[i]![0]!.GetValue<int>() is 25 or 26 or 27 or 28 or 65 or 67 or >=80 and <=84 or >=121 and <=128 or 233)bag.RemoveAt(i);
+bag.Add(new JsonArray(80,1107,8));bag.Add(new JsonArray(81,1113,9));bag.Add(new JsonArray(82,8474,6));bag.Add(new JsonArray(83,1113,2));
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(67,prototype,1));
 bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));bag.Add(new JsonArray(124,3610,4));
 bag.Add(new JsonArray(125,3027,1));bag.Add(new JsonArray(128,3028,1));
@@ -96,11 +108,11 @@ state["equipment_craft"]=new JsonObject{["131075"]=new JsonObject{["Item"]=10401
     ["28"]=new JsonObject{["Item"]=14000,["BoundByWear"]=true}};
 state["change_ability"]=new JsonObject{["131075"]=new JsonArray(10401,65537),["25"]=new JsonArray(14000,65537)};
 state["adventure_item_expiry"]=new JsonObject{["67"]=new JsonArray(prototype,deadline),["131078"]=new JsonArray(prototype,personalDeadline)};
-state["inventory_locks"]=new JsonObject{["125"]=true,["126"]=true,["131076"]=true,["131077"]=true};
+state["inventory_locks"]=new JsonObject{["83"]=true,["125"]=true,["126"]=true,["131076"]=true,["131077"]=true};
 r["StateJson"]=state.ToJsonString();WriteRole(role.Id,r);
 foreach(var who in new[]{sibling,other}){
     var row=Physical(who.Id);var st=State(row);var inv=st["inventory"]!.AsArray();
-    for(int i=inv.Count-1;i>=0;i--)if((inv[i]![0]!.GetValue<int>() is 25 or 26 or 27 or 67 or 121 or 122 or 123) || (who.Id==other.Id && (inv[i]![0]!.GetValue<int>() is >=125 and <=132 or >=235 and <=236)))inv.RemoveAt(i);
+    for(int i=inv.Count-1;i>=0;i--)if((inv[i]![0]!.GetValue<int>() is 25 or 26 or 27 or 67 or >=80 and <=84 or 121 or 122 or 123) || (who.Id==other.Id && (inv[i]![0]!.GetValue<int>() is >=125 and <=132 or >=235 and <=236)))inv.RemoveAt(i);
     inv.Add(new JsonArray(121,3027,who.Id==sibling.Id?1:2));
     if(who.Id==other.Id){inv.Add(new JsonArray(125,10002610,990));inv.Add(new JsonArray(128,2680313,1000));inv.Add(new JsonArray(129,2680313,5));inv.Add(new JsonArray(130,3019,7));inv.Add(new JsonArray(235,3227,12));}
     st["personal_cargo_items"]=new JsonArray(new JsonArray(1,3156,who.Id==sibling.Id?3:4));
@@ -300,6 +312,27 @@ if(Quantity(roleFinal["inventory"],25,14000)!=1||Quantity(siblingFinal["inventor
     !JsonNode.DeepEquals(roleFinal["unsealed"]!["25"],Seal(3))||!JsonNode.DeepEquals(roleFinal["change_ability"]!["25"],new JsonArray(14000,65537))||
     Cargo(World(),owner)["Items"]!.AsArray().Any(r=>r![0]!.GetValue<int>()==3))
     throw new InvalidOperationException("Source ordinary account instance state");
+await Check("recovery-trade-bound-rejected",Move(0,82,8474,1,12,3),select:0,account:owner);
+await Check("recovery-locked-source",Move(0,83,1113,1,12,3));
+await Check("recovery-closed-cargo",Move(0,80,1107,1,12,8));
+await Check("recovery-rollback",Move(0,80,1107,4,12,3),fault:true);
+await Check("recovery-hp-deposit",Move(0,80,1107,4,12,3),target:3);
+await Check("recovery-stale-count",Move(0,80,1107,99,12,3),resync:true);
+await Check("recovery-foreign-withdraw-rejected",Move(12,3,1107,1,0,80),select:0,account:otherOwner);
+await Check("recovery-sibling-wrong-tab",Move(12,3,1107,1,0,121),select:1,account:owner);
+await Check("recovery-hp-sibling-withdraw",Move(12,3,1107,2,0,80),target:80);
+await Check("recovery-hp-sibling-deposit",Move(0,80,1107,1,12,3),target:3);
+await Check("recovery-hp-owner-explicit-no-redirect",Move(12,3,1107,1,0,84),target:84,select:0);
+await Check("recovery-hp-owner-withdraw-remaining",Move(12,3,1107,2,0,80),target:80);
+await Check("recovery-mp-deposit",Move(0,81,1113,9,12,3),target:3);
+await Check("recovery-mp-sibling-withdraw",Move(12,3,1113,9,0,81),target:81,select:1);
+roleFinal=State(Physical(role.Id));siblingFinal=State(Physical(sibling.Id));
+if(Quantity(roleFinal["inventory"],80,1107)!=6||Quantity(roleFinal["inventory"],84,1107)!=1||
+   Quantity(siblingFinal["inventory"],80,1107)!=1||Quantity(roleFinal["inventory"],81,1113)!=0||
+   Quantity(siblingFinal["inventory"],81,1113)!=9||Quantity(roleFinal["inventory"],83,1113)!=2||
+   Quantity(roleFinal["inventory"],82,8474)!=6||
+   Cargo(World(),owner)["Items"]!.AsArray().Any(r=>r![0]!.GetValue<int>()==3))
+    throw new InvalidOperationException("Shared recovery original asset conservation");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Accounts=accounts,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases={cases.Count}");
