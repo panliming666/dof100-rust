@@ -1,7 +1,7 @@
 name: Native ordinary NPC meeting focused
 on:
   push:
-    branches: ['feat/prd-quest-skills']
+    branches: ['feat/prd-quest-skills-npc-2']
     paths:
       - 'apps/native-host/src/quest_arrival.rs'
       - '.github/workflows/rust-native-npc-meeting.yml'
@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: false
 env:
   CARGO_INCREMENTAL: '0'
+  NPC_MEET_WAVE: ${{ github.event_name == 'push' && '2' || 'all' }}
   RUST_COMMIT: ${{ github.sha }}
   SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
 jobs:
@@ -78,9 +79,11 @@ jobs:
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           dotnet run --project tools/csharp-npc-meeting-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_NPC_MEETING_JSON" > "$evidence/source.log" 2>&1 || { tail -200 "$evidence/source.log"; exit 1; }
-          grep -F "CSHARP_NPC_MEETING_PASS cases=175 sessions=34" "$evidence/source.log"
+          counts="cases=581 sessions=110"
+          if [[ "$NPC_MEET_WAVE" = 2 ]]; then counts="cases=406 sessions=76"; fi
+          grep -F "CSHARP_NPC_MEETING_PASS $counts" "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test npc_meeting_tcp --locked -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F "NATIVE_NPC_MEETING_TCP_PASS cases=175 sessions=34" "$evidence/rust.log"
+          grep -F "NATIVE_NPC_MEETING_TCP_PASS $counts" "$evidence/rust.log"
           (cd "$evidence" && sha256sum source.json rust.json > sums.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

@@ -119,13 +119,22 @@ fn target(body: &[u8]) -> Option<Target> {
 
 // Explicit ordinary destinations from GameServer.NpcQuests.cs. Only
 // catalog meetings without item costs, event-step completion, or another
-// specialized handler are in this tranche.
+// specialized handler are in this verified ordinary meeting scope.
 fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
     match id {
         3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
         3161 | 3165 | 3167 | 3176 => Some(&[(40, 0), (40, 3)]),
         3166 | 3184 | 3186 | 3289 | 3329 => Some(&[(39, 0)]),
         3172 | 3180 | 3195 => Some(&[(40, 0)]),
+        3174 | 3175 | 3219 | 3220 | 3253 | 3288 => Some(&[(40, 2)]),
+        3192 | 3217 | 3225 | 3252 | 3279 | 3280 => Some(&[(39, 1)]),
+        3194 | 3196 | 3207 | 3208 | 3216 => Some(&[(40, 1), (40, 4), (40, 6)]),
+        3226 | 3234 | 3235 | 3251 | 3254 => Some(&[(41, 0)]),
+        3227 | 3231 | 3250 | 3268 => Some(&[(41, 1)]),
+        3255 | 3267 | 3277 => Some(&[(42, 2)]),
+        3266 | 3276 => Some(&[(42, 0)]),
+        3282 | 3290 | 3294 | 3298 | 3324 | 3328 => Some(&[(43, 0)]),
+        3331 => Some(&[(40, 1), (40, 6)]),
         _ => None,
     }
 }
@@ -403,7 +412,11 @@ mod npc_tests {
     #[test]
     fn every_plain_meeting_records_only_its_flag_and_retries_without_mutation() {
         for id in [3159, 3181, 3221, 3222, 3330, 3161, 3165, 3167, 3176, 3166,
-            3184, 3186, 3289, 3329, 3172, 3180, 3195] {
+            3184, 3186, 3289, 3329, 3172, 3180, 3195,
+            3174, 3175, 3219, 3220, 3253, 3288, 3192, 3217, 3225, 3252,
+             3279, 3280, 3194, 3196, 3207, 3208, 3216, 3226, 3234, 3235,
+             3251, 3254, 3227, 3231, 3250, 3268, 3255, 3267, 3277, 3266,
+             3276, 3282, 3290, 3294, 3298, 3324, 3328, 3331] {
             let row = character(id);
             let body = meeting(id, 0);
             assert!(request(&body));
@@ -441,7 +454,7 @@ mod npc_tests {
 
     #[test]
     fn unknown_and_cost_or_event_meetings_stay_outside_scope() {
-        for id in [0, 3173, 3609, 6420, 8925, 30000] {
+        for id in [0, 3173, 3193, 3269, 3345, 3609, 6420, 8925, 30000] {
             assert!(!request(&meeting(id, 0)));
         }
     }
