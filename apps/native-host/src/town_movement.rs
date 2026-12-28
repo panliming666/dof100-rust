@@ -829,6 +829,19 @@ fn plan_inner(
             ));
         }
     }
+    // The original ordinary Town38/Area5 C15 display reuses the current
+    // character's saved altar remaining-count view. This is not admission,
+    // does not change the count and cannot open an unsupported dungeon.
+    if context.current_owner
+        && runtime.location.phase == "Town"
+        && runtime.location.town == 38
+        && runtime.location.area == 5
+        && let Some(row) = row
+    {
+        for body in crate::entry_dungeons::altar_counts(row, context.now)? {
+            packets.push(packet(0, 537, body, false));
+        }
+    }
     packets.push(packet(1, 15, vec![1, 1, 0], false));
     packets.push(packet(0, 27, vec![0; 47], false));
     Ok(finish(row, runtime, packets))
