@@ -13,6 +13,7 @@ pub mod arad_packets;
 pub mod arad_progress;
 pub mod arad_roster;
 pub mod arad_state;
+pub(crate) mod aura_travel;
 pub mod auth;
 pub mod auth_http;
 mod avatar_dye;

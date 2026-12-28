@@ -1183,6 +1183,256 @@ fn adopt_selection(
     Ok(())
 }
 
+/// Refresh the town display without selecting or registering another role.
+fn adopt_repeat_town(
+    session: &mut Session,
+    state: &crate::selection_session::SelectionSessionState,
+) -> Result<(), StoreError> {
+    let logical = state.selected.as_ref().ok_or(StoreError::InvalidRecord)?;
+    let physical = crate::selection_switch::source_selected_physical(&state.snapshot, logical)?;
+    session.selected = Some(physical.clone());
+    if let Some(row) = session
+        .roster
+        .iter_mut()
+        .find(|r| r.id == physical.id && r.account_id == physical.account_id)
+    {
+        *row = physical.clone();
+        session.roster_authority.insert(
+            row.id,
+            crate::selection_session::RequestedRoster::from_physical(&state.snapshot, row)?,
+        );
+    }
+    session.owner_snapshot = Some(state.snapshot.clone());
+    session.room_runtime = state.runtime.clone();
+    session.endpoint.set_adventure(state.adventure.clone())?;
+    session.entry_quest_pending = state.entry_quest_sync_pending;
+    session.guild_circles = state.guild_circles.clone();
+    session.arad_refresh_at = state.arad_refresh_at;
+    session.scene_guild = state.scene_guild;
+    session.scene_circle = state.scene_circle;
+    cache_selected_resume_view(session, &state.snapshot);
+    Ok(())
+}
+fn aura_denial(writer: &mut SharedWriter, reason: &str, feedback: bool) -> io::Result<()> {
+    send(writer, 1, 462, &crate::aura_travel::denial())?;
+    if feedback {
+        for short in [false, true] {
+            send(
+                writer,
+                0,
+                488,
+                &crate::town_entry::activity_body(reason, short).map_err(db)?,
+            )?;
+        }
+    }
+    Ok(())
+}
+fn aura_travel(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    use crate::selection_session::{
+        SelectionContext, SelectionServiceStage, SelectionSessionState,
+    };
+    let owner = current_town_owner(session, services)? && session.room_runtime.phase == "Town";
+    if !owner {
+        return aura_denial(writer, crate::aura_travel::INVALID, false);
+    }
+    let Some(row) = session.selected.clone() else {
+        return aura_denial(writer, crate::aura_travel::INVALID, false);
+    };
+    let Some(binding) = session.endpoint.binding().map_err(db)? else {
+        return aura_denial(writer, crate::aura_travel::INVALID, true);
+    };
+    // Party occupancy is true server-owned, online-generation authority.
+    // Even a one-member created party has different source TownBurst
+    // party notifications; defer that whole path until independently proven.
+    if services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town-view lock"))?
+        .current_party(&binding)
+        .is_some()
+    {
+        return aura_denial(writer, crate::aura_travel::INVALID, true);
+    }
+    let Some(expected) = session.owner_snapshot.as_ref() else {
+        return aura_denial(writer, crate::aura_travel::INVALID, true);
+    };
+    let (snapshot, all_characters) = match services
+        .store
+        .account_snapshot_with_all_characters(&row.account_id)
+    {
+        Ok(data) => data,
+        Err(_) => return aura_denial(writer, crate::aura_travel::INVALID, true),
+    };
+    let physical = match crate::quest_shared_cube::physical_selected(expected, &snapshot, &row) {
+        Ok(row) => row,
+        Err(_) => return aura_denial(writer, crate::aura_travel::INVALID, true),
+    };
+    let position = match crate::aura_travel::plan(&physical, body, (now / 1000) as i64) {
+        Ok(Ok(position)) => position,
+        Ok(Err(reason)) => return aura_denial(writer, &reason, true),
+        Err(_) => return aura_denial(writer, crate::aura_travel::INVALID, true),
+    };
+    // Current native factory supports only the normal solo town lifecycle.
+    // Party state is not reconstructed from the client payload.
+    let guild_runtime = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        crate::guild::GuildRuntime {
+            online: online
+                .iter()
+                .filter_map(|(&id, &peer)| (peer != session.peer).then_some(id))
+                .collect(),
+            circles: session.guild_circles.clone(),
+        }
+    };
+    let context = SelectionContext {
+        target: physical.id,
+        legacy_room: true,
+        black_diamond: false,
+        account_options_due: false,
+        channel_reconnect: false,
+        room_type: 128,
+        all_characters: &all_characters,
+        guild_runtime: &guild_runtime,
+    };
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let mut state = SelectionSessionState {
+        selected: Some(
+            crate::selection_switch::source_selected_runtime(&snapshot, &physical).map_err(db)?,
+        ),
+        snapshot,
+        runtime: session.room_runtime.clone(),
+        adventure: session.endpoint.adventure().map_err(db)?,
+        auction: auction.clone(),
+        guild_circles: session.guild_circles.clone(),
+        arad_refresh_at: session.arad_refresh_at,
+        entry_quest_sync_pending: session.entry_quest_pending,
+        scene_guild: session.scene_guild,
+        scene_circle: session.scene_circle,
+    };
+    if crate::town_entry::validate_ordinary_entry_character_with_switch(&physical).is_err()
+        || crate::town_entry::pristine_account(&state.snapshot).is_err()
+        || crate::selection_session::validate_admission(
+            &state,
+            &physical,
+            &context,
+            (now / 1000) as i64,
+        )
+        .is_err()
+        || crate::ordinary3_session::initialize_shared_auction_cache(
+            &services.store,
+            &state.snapshot,
+            &mut auction,
+        )
+        .is_err()
+    {
+        return aura_denial(writer, crate::aura_travel::INVALID, true);
+    }
+    state.auction = auction.clone();
+    session.room_runtime.town = position.town;
+    session.room_runtime.area = position.area;
+    session.room_runtime.x = position.x;
+    session.room_runtime.y = position.y;
+    session.room_runtime.dir = position.dir;
+    // Match Source: remember before ACK. For the supported town38 areas
+    // the original catalog intentionally skips durable public landing.
+    remember_public_town(session, services, now)?;
+    state.runtime = session.room_runtime.clone();
+    send(writer, 1, 462, &[1])?;
+    let result = crate::selection_session::execute_repeat_town(
+        &services.store,
+        state,
+        &context,
+        || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+        |publication, current| {
+            adopt_repeat_town(session, &publication.state)?;
+            *auction = publication.state.auction;
+            for mut packet in publication.packets {
+                if packet.class == 0
+                    && packet.opcode == 1605
+                    && services.journey_schedule.current().weekly_enabled
+                {
+                    let outcome =
+                        weekly_publish_locked(writer, session, services, &mut auction, true)
+                            .map_err(|_| StoreError::Unavailable);
+                    current.auction = auction.clone();
+                    outcome?;
+                    session.live_activity.weekly_published();
+                }
+                if packet.class == 0 && packet.opcode == 108 {
+                    packet.body = crate::live_activity_schedule::visibility_body(
+                        &services.journey_schedule.current(),
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+                }
+                if crate::town_rest_session::selection_full_profile(publication.stage, &packet) {
+                    session.rest_cache = crate::town_rest_session::profile(
+                        session.selected.as_ref(),
+                        &session.room_runtime.phase,
+                        session.rest_cache.as_ref(),
+                        services
+                            .clock
+                            .monotonic_millis()
+                            .map_err(|_| StoreError::Unavailable)?,
+                        true,
+                    )?;
+                }
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+                if packet.class == 0 && packet.opcode == 108 {
+                    session.live_activity.display_published(packet.body.clone());
+                }
+                if publication.stage == SelectionServiceStage::AdventurePublish
+                    && packet.class == 0
+                    && packet.opcode == 1331
+                {
+                    share_account_profile(
+                        session,
+                        services,
+                        &publication.state.snapshot,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+                }
+            }
+            Ok(())
+        },
+    );
+    adopt_repeat_town(session, &result.state).map_err(db)?;
+    *auction = result.state.auction;
+    if result.close_transport {
+        return Err(db(result
+            .failure
+            .map_or(StoreError::Unavailable, |f| f.error)));
+    }
+    if result.completed && services.journey_schedule.current().enabled {
+        drop(auction);
+        journey_login(session, services, now)?;
+        journey_publish(writer, session, services, now)?;
+        journey_time(session, services, now, false, false)?;
+    }
+    sync_town_presence(session, services, 36, &[], now, false)
+}
+
 /// The legacy entry transaction remains available for archive shapes whose
 /// additional source mutations have not yet entered the staged service.
 fn try_staged_selection(
@@ -3663,7 +3913,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // owner. A retired selected socket receives no edit result.
                     continue;
                 }
-                let denial = if packet.key.opcode == 251 {
+                let denial = if packet.key.opcode == 462 {
+                    crate::aura_travel::denial()
+                } else if packet.key.opcode == 251 {
                     vec![0, 22, 0]
                 } else if matches!(packet.key.opcode, 290 | 291) {
                     vec![0, 21, 0]
@@ -4889,6 +5141,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                462 => aura_travel(&mut writer, &mut session, services, &packet.body, now)?,
                 745 => {
                     let owner = current_town_owner(&session, services)?;
                     crate::town_movement::precheck_area(
@@ -8406,3 +8659,7 @@ mod game_pc_weapon_proof;
 #[cfg(test)]
 #[path = "game_town_effect_proof.rs"]
 mod game_town_effect_proof;
+
+#[cfg(test)]
+#[path = "game_aura_travel_proof.rs"]
+mod game_aura_travel_proof;
