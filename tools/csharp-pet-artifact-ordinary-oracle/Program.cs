@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
