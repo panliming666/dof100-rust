@@ -201,7 +201,10 @@ impl PeerEndpoint {
                     && state.binding.as_ref().is_some_and(|binding| {
                         binding.account == row.account_id && binding.character == row.id
                     })
-                    && state.adventure.as_ref().is_some_and(|cache| cache.owner == row.id)
+                    && state
+                        .adventure
+                        .as_ref()
+                        .is_some_and(|cache| cache.owner == row.id)
             })
             .map(warm_selection_digest);
         Ok(())
