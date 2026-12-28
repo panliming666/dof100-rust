@@ -834,9 +834,11 @@ fn visible_adventure_profile(
     let Some(viewer) = session.endpoint.binding().map_err(db)? else {
         return Ok(None);
     };
-    if session.selected.as_ref().is_none_or(|row| {
-        row.id != viewer.character || row.account_id != viewer.account
-    }) {
+    if session
+        .selected
+        .as_ref()
+        .is_none_or(|row| row.id != viewer.character || row.account_id != viewer.account)
+    {
         return Ok(None);
     }
     let resolve = || -> io::Result<Option<(u32, crate::online_delivery::OwnerBinding)>> {
@@ -866,9 +868,10 @@ fn visible_adventure_profile(
         return Ok(None);
     };
     if snapshot.account.id != subject.account
-        || !snapshot.characters.iter().any(|row| {
-            row.id == subject.character && row.account_id == subject.account
-        })
+        || !snapshot
+            .characters
+            .iter()
+            .any(|row| row.id == subject.character && row.account_id == subject.account)
     {
         return Ok(None);
     }
@@ -4648,8 +4651,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 1395 => {
-                    let target = <[u8; 2]>::try_from(packet.body.as_slice())
-                        .map(u16::from_le_bytes);
+                    let target =
+                        <[u8; 2]>::try_from(packet.body.as_slice()).map(u16::from_le_bytes);
                     if let Ok(target) = target
                         && !matches!(target, 0 | u16::MAX)
                         && session.selected.as_ref().is_none_or(|row| row.id != target)
@@ -9285,6 +9288,42 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .fetch_add(failures, Ordering::AcqRel);
                     }
                 }
+                1722 => {
+                    let context = crate::inherit_ordinary::Context {
+                        current: current_town_owner(&session, services)?
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0,
+                        phase: &session.room_runtime.phase,
+                        position: crate::town_movement::resume::Position {
+                            town: session.room_runtime.town,
+                            area: session.room_runtime.area,
+                            x: session.room_runtime.x,
+                            y: session.room_runtime.y,
+                            dir: session.room_runtime.dir,
+                        },
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::inherit_ordinary::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 430 => {
                     let context = crate::forge_zero::Context {
                         current: current_town_owner(&session, services)?
@@ -9935,6 +9974,9 @@ mod game_expert_recipe_proof;
 #[cfg(test)]
 #[path = "game_forge_zero_proof.rs"]
 mod game_forge_zero_proof;
+#[cfg(test)]
+#[path = "game_inherit_ordinary_proof.rs"]
+mod game_inherit_ordinary_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;

@@ -54,6 +54,7 @@ mod forge_zero;
 pub mod game;
 pub mod guild;
 pub mod guild_packets;
+mod inherit_ordinary;
 pub(crate) mod instant_emotes;
 pub mod inventory;
 pub mod journey;
