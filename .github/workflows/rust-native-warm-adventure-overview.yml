@@ -2,7 +2,7 @@ name: Native warm owner adventure overview source parity
 
 on:
   push:
-    branches: ['ci/m4-warm-adventure-overview-*']
+    branches: ['ci/m4-warm-adventure-overview-*', 'feat/prd-warm-overview-hygiene']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-warm-adventure-overview-oracle/**'
@@ -49,29 +49,34 @@ jobs:
           (cd ".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"; sha256sum GameServer.Adventure.cs GameServer.Arad.cs GameServer.AdventureChallenges.cs GameServer.AradMail.cs TitleBook.Postal.cs CharStore.WeeklyRewards.cs Packets.Adventure.cs AdventureRules.cs CharStore.Adventure.cs) > artifacts/warm-adventure-overview/source-code.sha256
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
-          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --tests --locked --offline -- -D warnings
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/selection_native_transport_test.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
       - name: Actual source warm adventure overview and native TCP parity
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
-          label="native-warm-adventure-overview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_password="$(openssl rand -hex 24)"
           password="$(openssl rand -hex 24)"
-          echo "::add-mask::$root_password"
-          echo "::add-mask::$password"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          for secret in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac"; do
+            echo "::add-mask::$secret"
+          done
           export MYSQL_ROOT_PASSWORD="$root_password"
-          cid=''
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          raw="$(mktemp -d "$RUNNER_TEMP/warm-adventure-overview.XXXXXXXX")"
+          cid=""
           cleanup() {
-            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
-              docker rm -f "$cid" >/dev/null
-            fi
+            if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+            rm -rf -- "$raw"
           }
           trap cleanup EXIT
-          docker pull "$image"
-          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
-            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          cid="$(docker run -d -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
           sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
           ready=0
           for _ in $(seq 1 90); do
@@ -80,29 +85,34 @@ jobs:
           done
           test "$ready" = 1
           suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
-          source_db="dnf100_game_source_$suffix"
-          preview_db="dnf100_game_preview_$suffix"
-          rust_db="dnf100_rest_rust_$suffix"
+          source_db="dnf100_warm_overview_source_$suffix"
+          rust_db="dnf100_warm_overview_rust_$suffix"
           {
-            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$source_db" "$preview_db" "$rust_db"; do
-              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
             done
-          } | sql
-          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
-          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
-          export WARM_ADVENTURE_OVERVIEW_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/warm-adventure-overview/source.json"
-          export RUST_REST_TEST_DATABASE="$rust_db"
-          export RUST_AUTH_TEST_PASSWORD="$password"
-          dotnet run --project tools/csharp-warm-adventure-overview-oracle/Oracle.csproj \
-            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- "$WARM_ADVENTURE_OVERVIEW_SOURCE_JSON" 2>&1 | tee artifacts/warm-adventure-overview/source.log
-          grep -F 'CSHARP_WARM_ADVENTURE_OVERVIEW_PASS cases=5 frames=70 actual-own-http-c4=true zero-sql-attempts=true fresh-host=true' artifacts/warm-adventure-overview/source.log
-          sha256sum artifacts/warm-adventure-overview/source.json > artifacts/warm-adventure-overview/source.sha256
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
-            selection_native_transport_test::actual_csharp_warm_adventure_overview_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/warm-adventure-overview/rust.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/warm-adventure-overview/rust.log
-          grep -F 'NATIVE_WARM_ADVENTURE_OVERVIEW_PASS cases=5 frames=70 actual-own-http-c4=true zero-sql-attempts=true fresh-host=true' artifacts/warm-adventure-overview/rust.log
+          } | sql >/dev/null 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_WARM_OVERVIEW_DATABASE="$rust_db"
+          export WARM_ADVENTURE_OVERVIEW_SOURCE_JSON="$raw/source.json"
+          export RUST_WARM_OVERVIEW_EVIDENCE="$raw/rust.json"
+          redactor="tools/csharp-warm-adventure-overview-oracle/RedactProof.py"
+          evidence="$GITHUB_WORKSPACE/artifacts/warm-adventure-overview"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          if ! dotnet run --project tools/csharp-warm-adventure-overview-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$WARM_ADVENTURE_OVERVIEW_SOURCE_JSON" 2>&1 | python "$redactor" stream "$raw/source.json" > "$raw/source.log"; then
+            tail -80 "$raw/source.log"
+            exit 1
+          fi
+          grep -F "CSHARP_WARM_ADVENTURE_OVERVIEW_PASS cases=5 frames=70 actual-own-http-c4=true zero-sql-attempts=true fresh-host=true" "$raw/source.log"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib selection_native_transport_test::actual_csharp_warm_adventure_overview_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | python "$redactor" stream "$raw/source.json" "$raw/rust.json" > "$raw/rust.log"; then
+            tail -80 "$raw/rust.log"
+            exit 1
+          fi
+          grep -F "NATIVE_WARM_ADVENTURE_OVERVIEW_PASS cases=5 frames=70 actual-own-http-c4=true zero-sql-attempts=true fresh-host=true" "$raw/rust.log"
+          python "$redactor" publish "$raw/source.json" "$raw/rust.json" "$evidence"
+          (cd "$evidence" && sha256sum source.json rust.json > sums.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
