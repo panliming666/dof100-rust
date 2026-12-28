@@ -3555,7 +3555,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // owner. A retired selected socket receives no edit result.
                     continue;
                 }
-                let denial = if packet.key.opcode == 485 && packet.body.first() == Some(&1) {
+                let denial = if packet.key.opcode == 251 {
+                    vec![0, 22, 0]
+                } else if packet.key.opcode == 485 && packet.body.first() == Some(&1) {
                     vec![0, 1, 0]
                 } else if packet.key.opcode == 44 {
                     crate::pet_rename::item_use_rejection(&packet.body)
@@ -6329,6 +6331,74 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                251 => {
+                    let effect = crate::town_effect::execute(
+                        &services.store,
+                        crate::town_effect::Scope {
+                            selected: session.selected.as_ref(),
+                            expected: session.owner_snapshot.as_ref(),
+                            owner: current_town_owner(&session, services)?,
+                            alive: !session.room_runtime.player_dead,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            tick: services.clock.monotonic_millis()?,
+                            timers: &session.purify_ready_at,
+                        },
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = effect.saved {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        if let Some(row) = session
+                            .roster
+                            .iter_mut()
+                            .find(|r| r.id == saved.character.id)
+                        {
+                            *row = saved.character;
+                            session.roster_authority.insert(
+                                row.id,
+                                crate::selection_session::RequestedRoster::from_physical(
+                                    &saved.snapshot,
+                                    row,
+                                )
+                                .map_err(db)?,
+                            );
+                        }
+                    }
+                    if let Some((key, ready)) = effect.timer {
+                        session.purify_ready_at.insert(key, ready);
+                    }
+                    for packet in effect.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                        if packet.class == 0 && packet.opcode == 219 {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            let mut presence = services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?;
+                            presence.retain_online(&online);
+                            drop(online);
+                            let failures = presence.town_effect(session.peer, &packet.body)?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failures, Ordering::AcqRel);
+                        }
+                    }
+                }
                 1551 => {
                     if let Some(row) = session
                         .selected
@@ -7902,3 +7972,7 @@ mod game_name_check_proof;
 #[cfg(test)]
 #[path = "game_pc_weapon_proof.rs"]
 mod game_pc_weapon_proof;
+
+#[cfg(test)]
+#[path = "game_town_effect_proof.rs"]
+mod game_town_effect_proof;

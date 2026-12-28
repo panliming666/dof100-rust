@@ -376,6 +376,32 @@ impl TownPresence {
         }
         Ok(failures)
     }
+    /// The current actor's effect is visible only to current-generation
+    /// peers whose published public scene contains that actor.
+    pub(crate) fn town_effect(&self, source: u32, body: &[u8]) -> io::Result<u32> {
+        let Some(member) = self.members.get(&source).filter(|m| m.current()) else {
+            return Ok(0);
+        };
+        let mut failures = 0;
+        for (id, target) in &self.members {
+            if !target.current()
+                || !member.shares(target)
+                || !self.views.get(id).is_some_and(|v| {
+                    v.owner == target.binding && v.peers.contains(&member.binding.character)
+                })
+            {
+                continue;
+            }
+            if let Err(error) = target.send(219, body) {
+                if target.endpoint.writer.retired() {
+                    failures += 1;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(failures)
+    }
     /// Refresh both actor views only for peers which already know this
     /// current role in the same public town. No area/member reload.
     pub(crate) fn refresh_actor(
