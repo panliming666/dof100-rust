@@ -4799,6 +4799,31 @@ mod host_tcp {
     fn actual_source_gate19_104_complete_tcp() {
         run_source_dungeon_base(104, 86, 9);
     }
+    #[test]
+    #[ignore = "pinned Gate32 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate32_190_complete_tcp() {
+        run_source_dungeon_base(190, 106, 16);
+    }
+    #[test]
+    #[ignore = "pinned Gate32 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate32_191_complete_tcp() {
+        run_source_dungeon_base(191, 110, 14);
+    }
+    #[test]
+    #[ignore = "pinned Gate32 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate32_192_complete_tcp() {
+        run_source_dungeon_base(192, 88, 12);
+    }
+    #[test]
+    #[ignore = "pinned Gate32 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate32_193_complete_tcp() {
+        run_source_dungeon_base(193, 105, 13);
+    }
+    #[test]
+    #[ignore = "pinned Gate32 source plus real native TCP/MySQL; Actions only"]
+    fn actual_source_gate32_194_complete_tcp() {
+        run_source_dungeon_base(194, 130, 15);
+    }
     fn dungeon_request(dungeon: u32, difficulty: u8) -> [u8; 5] {
         let mut body = [0; 5];
         body[..4].copy_from_slice(&dungeon.to_le_bytes());
@@ -4889,7 +4914,12 @@ mod host_tcp {
     fn run_source_dungeon_base(dungeon: u32, expected_kills: i64, expected_rooms: usize) {
         let source = source();
         let game = &source["Game"];
-        let gate19 = matches!(dungeon, 101..=104);
+        let gate32 = matches!(dungeon, 190..=194);
+        let district = gate32 || matches!(dungeon, 101..=104);
+        let auto_quest = if gate32 { 13053 } else { 13050 };
+        let quest_key = auto_quest.to_string();
+        let power_item = if gate32 { 10099829 } else { 3341 };
+        let district_name = if gate32 { "GATE32" } else { "GATE19" };
         let family = &game["OrdinaryThreeCardNetwork"][match dungeon {
             5 => "DungeonFive",
             6 => "DungeonSix",
@@ -4901,11 +4931,20 @@ mod host_tcp {
             102 => "DungeonGate19Two",
             103 => "DungeonGate19Three",
             104 => "DungeonGate19Four",
+            190 => "DungeonGate32One",
+            191 => "DungeonGate32Two",
+            192 => "DungeonGate32Three",
+            193 => "DungeonGate32Four",
+            194 => "DungeonGate32Five",
             _ => panic!("unexpected source base route"),
         }];
         assert_eq!(
             family["OnEntryCandidates"],
-            if gate19 { json!([13050]) } else { json!([]) }
+            if district {
+                json!([auto_quest])
+            } else {
+                json!([])
+            }
         );
         let metadata: Value = serde_json::from_slice(
             dof100_native_host::ordinary_catalog::additional(dungeon)
@@ -4951,7 +4990,12 @@ mod host_tcp {
                     && row["Dungeon"] != 101
                     && row["Dungeon"] != 102
                     && row["Dungeon"] != 103
-                    && row["Dungeon"] != 104)
+                    && row["Dungeon"] != 104
+                    && row["Dungeon"] != 190
+                    && row["Dungeon"] != 191
+                    && row["Dungeon"] != 192
+                    && row["Dungeon"] != 193
+                    && row["Dungeon"] != 194)
                 .all(
                     |row| !dof100_native_host::ordinary_catalog::native_ordinary(
                         row["Dungeon"].as_u64().unwrap() as u32
@@ -4998,7 +5042,7 @@ mod host_tcp {
         let select = STANDARD.decode(steps[0]["Body"].as_str().unwrap()).unwrap();
         let (mut peer, _) = connect_mail_peer(address, &auth, &account, now, &select);
         peer.command(1715, &[]);
-        if !gate19 {
+        if !district {
             let before = read_row(&mut db, id);
             let rejected = peer.command(16, &dungeon_request(dungeon, 0));
             assert_eq!(require(&rejected, 1, 16), &[0, 20, 0]);
@@ -5022,8 +5066,9 @@ mod host_tcp {
         let mut power_attempts = 0;
         let mut power_hits = 0;
         let mut power_exhausted = 0;
+        let mut power_guards = 0;
         let mut power_counts = std::collections::BTreeMap::new();
-        for step in steps.iter().skip(if gate19 { 2 } else { 3 }) {
+        for step in steps.iter().skip(if district { 2 } else { 3 }) {
             let op = step["Opcode"].as_u64().unwrap() as u16;
             let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
             let name = step["Name"].as_str().unwrap();
@@ -5078,7 +5123,7 @@ mod host_tcp {
                     );
                 }
                 (39, "power-attempt") => {
-                    assert!(gate19);
+                    assert!(district);
                     let code = u32::from_le_bytes(body[..4].try_into().unwrap());
                     let used = power_counts.entry((current_map, code)).or_insert(0i32);
                     *used += 1;
@@ -5087,7 +5132,7 @@ mod host_tcp {
                             .as_array()
                             .unwrap()
                             .iter()
-                            .filter(|r| r[1] == 3341)
+                            .filter(|r| r[1] == power_item)
                             .map(|r| r[2].as_i64().unwrap())
                             .sum()
                     };
@@ -5114,6 +5159,15 @@ mod host_tcp {
                         assert_eq!(before, after);
                     }
                     power_attempts += 1;
+                }
+                (39, "power-before-ready" | "power-wrong-room") => {
+                    assert!(district && frames.is_empty() && source_frames.is_empty());
+                    assert_eq!(before, after);
+                    assert_eq!(
+                        store.account_snapshot(&account.id).unwrap().revision,
+                        rev_before
+                    );
+                    power_guards += 1;
                 }
                 (39, "power-exhausted") => {
                     assert!(frames.is_empty());
@@ -5175,10 +5229,10 @@ mod host_tcp {
                             - after.state().unwrap()["fatigue"].as_i64().unwrap(),
                         1
                     );
-                    if gate19 {
+                    if district {
                         assert_eq!(
                             after.state().unwrap()["accepted_quests"],
-                            serde_json::json!([13050])
+                            serde_json::json!([auto_quest])
                         );
                         assert_eq!(require(&frames, 0, 561), require(&source_frames, 0, 561));
                     }
@@ -5235,13 +5289,13 @@ mod host_tcp {
                         .unwrap();
                     assert_eq!(actor["Level"], metadata["Level"]);
                     kills += 1;
-                    if gate19 {
+                    if district {
                         let state = after.state().unwrap();
                         assert_eq!(
-                            state["epic_hunt_counts"]["13050"],
-                            source_after.state().unwrap()["epic_hunt_counts"]["13050"]
+                            state["epic_hunt_counts"][quest_key.as_str()],
+                            source_after.state().unwrap()["epic_hunt_counts"][quest_key.as_str()]
                         );
-                        assert_eq!(state["epic_hunt_counts"]["13050"][0], kills);
+                        assert_eq!(state["epic_hunt_counts"][quest_key.as_str()][0], kills);
                         assert_eq!(require(&frames, 0, 561), require(&source_frames, 0, 561));
                         let quest_at = frames
                             .iter()
@@ -5451,29 +5505,34 @@ mod host_tcp {
             paid_fault_attempts,
             family["PaidFaultAttempts"].as_u64().unwrap()
         );
-        if matches!(dungeon, 9 | 1000) || gate19 {
+        if matches!(dungeon, 9 | 1000) || district {
             assert_eq!((selector_count, rejected_progress), (2, 4));
         }
-        if gate19 {
+        if district {
             assert_eq!(power_attempts, family["PowerAttempts"].as_i64().unwrap());
             assert_eq!(power_exhausted, family["PowerExhausted"].as_i64().unwrap());
+            assert_eq!(power_guards, 2);
             assert_eq!(
                 power_attempts,
                 match dungeon {
                     101 => 5,
                     102 | 103 => 23,
                     104 => 44,
+                    190 => 15,
+                    191 => 14,
+                    192 => 12,
+                    193 | 194 => 11,
                     _ => unreachable!(),
                 }
             );
             let saved = read_row(&mut db, id);
             assert_eq!(
-                saved.state().unwrap()["epic_hunt_counts"]["13050"],
+                saved.state().unwrap()["epic_hunt_counts"][quest_key.as_str()],
                 serde_json::json!([kills, 1])
             );
-            println!("NATIVE_GATE19_HUNT_TCP_PASS dungeon={dungeon} kills={kills} boss=1");
+            println!("NATIVE_{district_name}_HUNT_TCP_PASS dungeon={dungeon} kills={kills} boss=1");
             println!(
-                "NATIVE_GATE19_HOST_PASS dungeon={dungeon} attempts={power_attempts} exhausted={power_exhausted} observed-hits={power_hits} actual-tcp=true difficulty=4"
+                "NATIVE_{district_name}_HOST_PASS dungeon={dungeon} attempts={power_attempts} exhausted={power_exhausted} observed-hits={power_hits} actual-tcp=true difficulty=4"
             );
         }
         drop(peer);
@@ -5525,7 +5584,7 @@ mod host_tcp {
             "NATIVE_ORDINARY_DUNGEON{dungeon}_TCP_PASS directory={} kills={kills} rooms={} actual-pickup=true fixed-normal={} paid-fatigue=1 repeat-kill=true repeat-clear=true repeat-card=true exit-original-position=true entry-sql-fault-attempts={sql_fault_attempts} pickup-sql-fault-attempts={pickup_fault_attempts} card-sql-fault-attempts={card_fault_attempts} paid-sql-fault-attempts={paid_fault_attempts} selectors-no-run={selector_count} stale-or-phase-guards={rejected_progress}",
             entries.len(),
             visited.len(),
-            !gate19
+            !district
         );
     }
 

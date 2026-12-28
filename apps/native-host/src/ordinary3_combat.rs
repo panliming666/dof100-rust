@@ -239,7 +239,7 @@ fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError
                 || data.rules.r#type.len() != 20
                 || data.rules.difficulty.len() != 25
                 || data.rules.party.len() != 20
-                || if matches!(dungeon, 101..=104) {
+                || if crate::ordinary_catalog::district(dungeon).is_some() {
                     data.story_stones.len() != 5
                         || data.story_stones.iter().enumerate().any(|(index, source)| {
                             source.difficulty != index as i32
@@ -554,17 +554,19 @@ pub type OrdinaryCombatPlan = TutorialCombatPlan;
 /// Initial complete scope is the ordinary six-room route with no active quest
 /// objectives. Story mazes and quest reward callbacks own separate plans.
 pub(crate) fn ordinary_quest_scope(dungeon: u32, quests: &[u32]) -> bool {
-    quests.is_empty() || matches!(dungeon, 101..=104) && quests.iter().all(|id| *id == 13050)
+    quests.is_empty()
+        || crate::ordinary_catalog::district(dungeon)
+            .is_some_and(|district| quests.iter().all(|id| *id == district.auto_quest))
 }
 
 /// Return only the original normal/boss placement after the combat planner
 /// has established a new confirmed room kill. Never use arbitrary item/body
 /// fields as quest credit.
-pub(crate) fn gate19_hunt_target(
+pub(crate) fn district_hunt_target(
     runtime: &RoomRuntime,
     actor: u32,
 ) -> Result<Option<(u32, bool)>, StoreError> {
-    if !matches!(runtime.dungeon_id, 101..=104) {
+    if crate::ordinary_catalog::district(runtime.dungeon_id).is_none() {
         return Ok(None);
     }
     Ok(maps(runtime.dungeon_id)?

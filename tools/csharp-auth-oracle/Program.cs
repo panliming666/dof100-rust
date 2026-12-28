@@ -21,7 +21,7 @@ if(args.Length==2&&args[0]=="--quest-accept-proof"){
 
 if(args.Length==2&&args[0]=="--quest-accept"){await NativeQuestAcceptOracle.Run(args[1]);return;}
 if(args.Length>0&&args[0]=="--focused"){
-    if(args.Length!=3)throw new ArgumentException("Expected --focused <selection|combat|cards|ordinary-loot|gate19|gate19-extended|resume> <output JSON path>.");
+    if(args.Length!=3)throw new ArgumentException("Expected --focused <selection|combat|cards|ordinary-loot|gate19|gate19-extended|gate32|district-power|resume> <output JSON path>.");
     await NativeFocusedOracle.Run(args[1],args[2]);
     return;
 }
@@ -80,6 +80,7 @@ if(args.Length==2&&args[0]=="--skill-reset"){
 if(args.Length==2&&args[0]=="--ordinary-catalog"){NativeOrdinaryCatalogOracle.Export(args[1]);return;}
 if(args.Length==2&&args[0]=="--gate19-catalog"){NativeGate19CatalogOracle.Export(args[1]);return;}
 if(args.Length==2&&args[0]=="--gate19-extended-catalog"){NativeGate19CatalogOracle.ExportExtended(args[1]);return;}
+if(args.Length==2&&args[0]=="--gate32-catalog"){NativeGate32CatalogOracle.Export(args[1]);return;}
 if(args.Length==2&&args[0]=="--entry-metadata"){
     string path=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
     File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{Tutorial=NativeTutorialMetadata.Read(),Premium=NativePremiumMetadata.Read(),RoomLoading=NativeRoomLoadingMetadata.Read(),RoomTransition=NativeRoomTransitionOracle.Metadata(),Combat=NativeTutorialCombatOracle.ReadMetadata(),TownExit=NativeTownExitOracle.Metadata(),SkillSwitch=NativeSkillSwitchMetadata.Read(),TownMovement=NativeTownMovementOracle.Metadata(),OrdinaryThreeRoom=NativeOrdinaryThreeRoomOracle.Metadata(),OrdinaryThreeCombat=NativeOrdinaryThreeCombatOracle.Metadata(),Journey=NativeJourneyMetadata.Read(),Selection=NativeSelectionMetadata.Read(),OrdinaryThreeSettlement=NativeOrdinaryThreeSettlementOracle.Metadata(),StoryHunt=NativeStoryHuntMetadata.Read(),OrdinaryThreeCardClaim=NativeOrdinaryThreeCardClaimOracle.Metadata()}));
