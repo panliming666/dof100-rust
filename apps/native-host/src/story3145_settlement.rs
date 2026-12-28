@@ -152,8 +152,12 @@ pub(crate) fn plan46_story3146(
         .archive_entries(snapshot, row, context.runtime, context.current_owner)?
         .ok_or_else(invalid)?;
     let confirmed = crate::story3146_pickup::confirmed_keys(
-        snapshot, row, context.runtime, context.current_owner,
-    )?.ok_or_else(invalid)?;
+        snapshot,
+        row,
+        context.runtime,
+        context.current_owner,
+    )?
+    .ok_or_else(invalid)?;
     if !crate::story3146_archive::before_clear_save(&row.state()?, prior, current, &confirmed) {
         return Err(invalid());
     }
@@ -224,9 +228,14 @@ fn plan46_inner(
     let state = row.state()?;
     if let Some((prior, current)) = story3146 {
         let confirmed = crate::story3146_pickup::confirmed_keys(
-            snapshot, row, context.runtime, context.current_owner,
-        )?.ok_or_else(invalid)?;
-        if current != ticks || !crate::story3146_archive::before_clear_save(&state, prior, current, &confirmed)
+            snapshot,
+            row,
+            context.runtime,
+            context.current_owner,
+        )?
+        .ok_or_else(invalid)?;
+        if current != ticks
+            || !crate::story3146_archive::before_clear_save(&state, prior, current, &confirmed)
         {
             return Err(invalid());
         }
@@ -487,9 +496,20 @@ fn plan_exit_free_core(
     next["gold"] = json!(balance);
     if let Some((prior, current)) = archive {
         let confirmed = crate::story3146_pickup::confirmed_keys(
-            snapshot, row, context.runtime, context.current_owner,
-        )?.ok_or_else(invalid)?;
-        if !crate::story3146_archive::after_card_claim(&state, &next, prior, current, Some(&draw), &confirmed) {
+            snapshot,
+            row,
+            context.runtime,
+            context.current_owner,
+        )?
+        .ok_or_else(invalid)?;
+        if !crate::story3146_archive::after_card_claim(
+            &state,
+            &next,
+            prior,
+            current,
+            Some(&draw),
+            &confirmed,
+        ) {
             return Err(invalid());
         }
     }

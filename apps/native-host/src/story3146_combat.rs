@@ -5,8 +5,8 @@ use crate::{
     room_loading::RoomRuntime,
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
 };
-use serde_json::Value;
 use dof100_domain::native_ordinary_pickup_receipt::{CardReceiptPhase, GroundReceiptKey};
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 const QUEST: u32 = 3146;
@@ -27,7 +27,9 @@ fn no_pending(state: &Value, key: &str) -> bool {
 /// Keep the previously completed natural 3145 archive as an independent
 /// prior receipt. It must never be adopted as a receipt for this current run.
 fn original_archive(
-    state: &Value, entry_ticks: i64, confirmed: &BTreeSet<GroundReceiptKey>,
+    state: &Value,
+    entry_ticks: i64,
+    confirmed: &BTreeSet<GroundReceiptKey>,
 ) -> bool {
     let Some(previous) = state.get("story_clear_entry").and_then(Value::as_i64) else {
         return false;
@@ -35,7 +37,11 @@ fn original_archive(
     previous > 0
         && previous < entry_ticks
         && crate::story3146_archive::live_receipts(
-            state, previous, entry_ticks, CardReceiptPhase::BeforeCurrentClaim, confirmed,
+            state,
+            previous,
+            entry_ticks,
+            CardReceiptPhase::BeforeCurrentClaim,
+            confirmed,
         )
         && no_pending(state, "pending_story_cards")
         && no_pending(state, "pending_story_card_mail")
@@ -81,9 +87,9 @@ pub(crate) fn route_supported(
     {
         return Ok(false);
     }
-    let Some(confirmed) = crate::story3146_pickup::confirmed_keys(
-        snapshot, row, runtime, current_owner,
-    )? else {
+    let Some(confirmed) =
+        crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+    else {
         return Ok(false);
     };
     let state = row.state()?;
@@ -316,9 +322,9 @@ impl VerifiedStory3146PostTerminal {
         {
             return Ok(false);
         }
-        let Some(confirmed) = crate::story3146_pickup::confirmed_keys(
-            snapshot, row, runtime, current_owner,
-        )? else {
+        let Some(confirmed) =
+            crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
             return Ok(false);
         };
         let state = row.state()?;
@@ -391,14 +397,23 @@ impl VerifiedStory3146PostTerminal {
         draw: crate::ordinary3_settlement::CardDraw,
     ) -> Result<Option<VerifiedStory3146Settled>, StoreError> {
         let Some(confirmed) = crate::story3146_pickup::confirmed_keys(
-            before_snapshot, before, runtime, current_owner,
-        )? else {
+            before_snapshot,
+            before,
+            runtime,
+            current_owner,
+        )?
+        else {
             return Ok(None);
         };
         if !self.matches_current(before_snapshot, before, runtime, current_owner)?
             || crate::story3146_pickup::confirmed_keys(
-                saved_snapshot, candidate, runtime, current_owner,
-            )?.as_ref() != Some(&confirmed)
+                saved_snapshot,
+                candidate,
+                runtime,
+                current_owner,
+            )?
+            .as_ref()
+                != Some(&confirmed)
             || runtime.story3146_settled.is_some()
             || saved_snapshot.revision <= before_snapshot.revision
             || !self.same_current_terminal(saved_snapshot, candidate, runtime, current_owner)?
@@ -476,9 +491,9 @@ impl VerifiedStory3146Settled {
         runtime: &RoomRuntime,
         current_owner: bool,
     ) -> Result<Option<(i64, i64)>, StoreError> {
-        let Some(confirmed) = crate::story3146_pickup::confirmed_keys(
-            snapshot, row, runtime, current_owner,
-        )? else {
+        let Some(confirmed) =
+            crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
             return Ok(None);
         };
         let cards = &runtime.cards;
@@ -512,9 +527,9 @@ impl VerifiedStory3146Settled {
         runtime: &RoomRuntime,
         current_owner: bool,
     ) -> Result<Option<(i64, i64)>, StoreError> {
-        let Some(confirmed) = crate::story3146_pickup::confirmed_keys(
-            snapshot, row, runtime, current_owner,
-        )? else {
+        let Some(confirmed) =
+            crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
             return Ok(None);
         };
         let cards = &runtime.cards;

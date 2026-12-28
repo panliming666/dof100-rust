@@ -1260,54 +1260,101 @@ where
         .map_err(|error| failure(OrdinaryStage::Guard, error))?;
     let original = result.state.runtime.clone();
     let planning = OrdinaryPickupContext {
-        runtime: &original, current_owner: context.current_owner, now: clock(),
-        journey_visible: context.journey_visible, pickup_rules: context.pickup_rules,
+        runtime: &original,
+        current_owner: context.current_owner,
+        now: clock(),
+        journey_visible: context.journey_visible,
+        pickup_rules: context.pickup_rules,
         store_ok: true,
     };
     let mut plan = crate::ordinary3_pickup::plan43_story3146_grant(
-        &result.state.snapshot, &row, context.body, &planning,
-    ).map_err(|error| failure(OrdinaryStage::Guard,error))?;
+        &result.state.snapshot,
+        &row,
+        context.body,
+        &planning,
+    )
+    .map_err(|error| failure(OrdinaryStage::Guard, error))?;
     if let Some(candidate) = plan.candidate.as_ref() {
-        let key = u32::from_le_bytes(context.body.get(..4)
-            .ok_or_else(|| failure(OrdinaryStage::Guard,StoreError::InvalidRecord))?
-            .try_into().map_err(|_| failure(OrdinaryStage::Guard,StoreError::InvalidRecord))?);
-        if !plan.packets.iter().any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body == [1])
-            || plan.packets.iter().any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body != [1])
+        let key = u32::from_le_bytes(
+            context
+                .body
+                .get(..4)
+                .ok_or_else(|| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?
+                .try_into()
+                .map_err(|_| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?,
+        );
+        if !plan
+            .packets
+            .iter()
+            .any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body == [1])
+            || plan
+                .packets
+                .iter()
+                .any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body != [1])
         {
-            return Err(failure(OrdinaryStage::PickupSave,StoreError::InvalidRecord));
+            return Err(failure(
+                OrdinaryStage::PickupSave,
+                StoreError::InvalidRecord,
+            ));
         }
         crate::story3146_pickup::confirm_plan(
-            &result.state.snapshot,&row,&original,context.current_owner,key,candidate,&plan.runtime,
-        ).map_err(|error| failure(OrdinaryStage::PickupSave,error))?;
-        let globals = plan.candidate_globals.as_ref()
-            .ok_or_else(|| failure(OrdinaryStage::PickupSave,StoreError::InvalidRecord))?;
-        match store.save_ordinary3_pickup(&result.state.snapshot,candidate,globals) {
+            &result.state.snapshot,
+            &row,
+            &original,
+            context.current_owner,
+            key,
+            candidate,
+            &plan.runtime,
+        )
+        .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+        let globals = plan
+            .candidate_globals
+            .as_ref()
+            .ok_or_else(|| failure(OrdinaryStage::PickupSave, StoreError::InvalidRecord))?;
+        match store.save_ordinary3_pickup(&result.state.snapshot, candidate, globals) {
             Ok(saved) => {
                 let ledger = crate::story3146_pickup::confirm_saved(
-                    &result.state.snapshot,&row,&original,context.current_owner,key,
-                    &saved.snapshot,candidate,&plan.runtime,
-                ).map_err(|error| failure(OrdinaryStage::PickupSave,error))?;
-                adopt(&mut result.state,saved);
+                    &result.state.snapshot,
+                    &row,
+                    &original,
+                    context.current_owner,
+                    key,
+                    &saved.snapshot,
+                    candidate,
+                    &plan.runtime,
+                )
+                .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+                adopt(&mut result.state, saved);
                 result.state.character = crate::selection_switch::source_selected_runtime(
-                    &result.state.snapshot,&result.state.character,
-                ).map_err(|error| failure(OrdinaryStage::PickupSave,error))?;
+                    &result.state.snapshot,
+                    &result.state.character,
+                )
+                .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
                 plan.runtime.story3146_pickup_ledger = Some(ledger);
             }
             Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
-                result.caught.push(failure(OrdinaryStage::PickupSave,error));
+                result
+                    .caught
+                    .push(failure(OrdinaryStage::PickupSave, error));
                 plan = crate::ordinary3_pickup::plan43_story3146_grant(
-                    &result.state.snapshot,&row,context.body,
-                    &OrdinaryPickupContext { store_ok:false,..planning },
-                ).map_err(|error| failure(OrdinaryStage::Guard,error))?;
+                    &result.state.snapshot,
+                    &row,
+                    context.body,
+                    &OrdinaryPickupContext {
+                        store_ok: false,
+                        ..planning
+                    },
+                )
+                .map_err(|error| failure(OrdinaryStage::Guard, error))?;
             }
-            Err(error) => return Err(failure(OrdinaryStage::PickupSave,error)),
+            Err(error) => return Err(failure(OrdinaryStage::PickupSave, error)),
         }
     }
     // The verified narrow original profile has no independently enabled
     // Journey pickup document. Do not enqueue a fact beyond this scope.
     result.state.runtime = plan.runtime;
-    publish(result,OrdinaryStage::PickedAdopted,Vec::new(),publisher)?;
-    publish(result,OrdinaryStage::Core43,plan.packets,publisher)
+    publish(result, OrdinaryStage::PickedAdopted, Vec::new(), publisher)?;
+    publish(result, OrdinaryStage::Core43, plan.packets, publisher)
 }
 
 fn pickup<P, C>(

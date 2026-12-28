@@ -87,29 +87,44 @@ fn story3146_pickup_catalog() -> Result<&'static Catalog, StoreError> {
             || header["Dungeon"].as_u64() != Some(3)
             || header["Quest"].as_u64() != Some(3146)
             || header["Level"].as_u64() != Some(5)
-            || header["CombatCatalogSha256"].as_str() != Some("97edc299ce7551ad778cb1262684b3f9e99745e0c58a50b80cd97c2156e0d4ab")
+            || header["CombatCatalogSha256"].as_str()
+                != Some("97edc299ce7551ad778cb1262684b3f9e99745e0c58a50b80cd97c2156e0d4ab")
         {
             return Err(invalid());
         }
         let data: Catalog = serde_json::from_slice(raw).map_err(|_| invalid())?;
         let combat: Value = serde_json::from_slice(include_bytes!(
             "../resources/native-entry/story3146-combat-catalog.json"
-        )).map_err(|_| invalid())?;
-        let original = combat["Levels"][0]["Items"].as_array().ok_or_else(invalid)?;
+        ))
+        .map_err(|_| invalid())?;
+        let original = combat["Levels"][0]["Items"]
+            .as_array()
+            .ok_or_else(invalid)?;
         let mut ids = BTreeSet::new();
-        if data.items.len() != 202 || original.len() != 202
-            || !data.power_objects.is_empty() || data.power_reward.is_some()
+        if data.items.len() != 202
+            || original.len() != 202
+            || !data.power_objects.is_empty()
+            || data.power_reward.is_some()
             || data.items.iter().any(|rule| {
-                !ids.insert(rule.item) || rule.item <= 0 || rule.stack_capacity <= 0
-                    || !matches!((rule.start, rule.end), (9,64)|(65,120)|(121,176)|(233,288))
-                    || !original.iter().any(|item| item["Item"].as_i64() == Some(rule.item)
-                        && item["Durability"].as_u64() == Some(u64::from(rule.durability)))
+                !ids.insert(rule.item)
+                    || rule.item <= 0
+                    || rule.stack_capacity <= 0
+                    || !matches!(
+                        (rule.start, rule.end),
+                        (9, 64) | (65, 120) | (121, 176) | (233, 288)
+                    )
+                    || !original.iter().any(|item| {
+                        item["Item"].as_i64() == Some(rule.item)
+                            && item["Durability"].as_u64() == Some(u64::from(rule.durability))
+                    })
             })
         {
             return Err(invalid());
         }
         Ok(data)
-    }).as_ref().map_err(|error| *error)
+    })
+    .as_ref()
+    .map_err(|error| *error)
 }
 pub struct OrdinaryPickupContext<'a> {
     pub runtime: &'a RoomRuntime,
@@ -500,12 +515,22 @@ fn plan43_inner(
     }
     let supported = if story3146 {
         !context.journey_visible
-            && context.pickup_rules.as_array().is_some_and(|rules| rules.is_empty())
+            && context
+                .pickup_rules
+                .as_array()
+                .is_some_and(|rules| rules.is_empty())
             && crate::story3146_combat::pickup_route_supported(
-                snapshot, row, context.runtime, context.current_owner,
+                snapshot,
+                row,
+                context.runtime,
+                context.current_owner,
             )?
             && ["pending_operating_mail", "pending_pickup_announcements"]
-                .iter().all(|key| row.state().is_ok_and(|state| state.get(*key).is_none_or(Value::is_null)))
+                .iter()
+                .all(|key| {
+                    row.state()
+                        .is_ok_and(|state| state.get(*key).is_none_or(Value::is_null))
+                })
     } else {
         grant_supported(snapshot, row, context, separate_journey)?
     };
@@ -522,10 +547,12 @@ fn plan43_inner(
     if story3146 && drop.picked != replay {
         return Err(invalid());
     }
-    let pickup_data = || if story3146 {
-        story3146_pickup_catalog()
-    } else {
-        catalog(context.runtime.dungeon_id)
+    let pickup_data = || {
+        if story3146 {
+            story3146_pickup_catalog()
+        } else {
+            catalog(context.runtime.dungeon_id)
+        }
     };
     let mut granted = vec![];
     if !drop.picked && !replay {
@@ -657,7 +684,8 @@ fn plan43_inner(
     removed.push(0);
     out.packets.push(packet(0, 39, removed));
     for (slot, item, count) in granted {
-        let rule = pickup_data()?.items
+        let rule = pickup_data()?
+            .items
             .iter()
             .find(|r| r.item == item)
             .ok_or_else(invalid)?;
@@ -860,8 +888,16 @@ mod story3146_pickup_catalog_tests {
     fn source_story_rules_cover_exact_own_items_without_changing_base_catalog() {
         let story = story3146_pickup_catalog().unwrap();
         let base = catalog(3).unwrap();
-        let story_ids = story.items.iter().map(|item| item.item).collect::<BTreeSet<_>>();
-        let base_ids = base.items.iter().map(|item| item.item).collect::<BTreeSet<_>>();
+        let story_ids = story
+            .items
+            .iter()
+            .map(|item| item.item)
+            .collect::<BTreeSet<_>>();
+        let base_ids = base
+            .items
+            .iter()
+            .map(|item| item.item)
+            .collect::<BTreeSet<_>>();
         assert_eq!(story_ids.len(), 202);
         assert_eq!(base_ids.len(), 211);
         assert_eq!(story_ids.intersection(&base_ids).count(), 201);
