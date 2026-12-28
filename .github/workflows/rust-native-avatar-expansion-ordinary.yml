@@ -189,7 +189,6 @@ jobs:
           name: native-avatar-expansion-ordinary-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             artifacts/avatar-expansion-ordinary/diagnostic.txt
-            artifacts/avatar-expansion-ordinary/source-redacted.json
             artifacts/avatar-expansion-ordinary/source.sha256
             artifacts/avatar-expansion-ordinary/source-redacted.log
             artifacts/avatar-expansion-ordinary/rust-redacted.log
