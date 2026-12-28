@@ -1143,3 +1143,59 @@ pub(crate) fn unread_mail(
         .min(usize::from(u16::MAX));
     Ok(packet(0, 99, (unread as u16).to_le_bytes().to_vec()))
 }
+
+#[cfg(test)]
+mod synthetic_receipt_state_test {
+    use super::receipt_state;
+    use serde_json::json;
+
+    #[test]
+    fn repeated_receipt_confirmation_preserves_unrelated_state() {
+        let initial = json!({
+            "unrelated": {"value": 42},
+            "dungeon_reward_receipts": {"synthetic-first": true}
+        });
+        let reserved = receipt_state(initial, "synthetic-second", true).unwrap();
+        let confirmed = receipt_state(reserved.clone(), "synthetic-second", false).unwrap();
+        assert_eq!(reserved, confirmed);
+        assert_eq!(
+            confirmed,
+            json!({
+                "unrelated": {"value": 42},
+                "dungeon_reward_receipts": {
+                    "synthetic-first": true,
+                    "synthetic-second": true
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn missing_or_null_receipt_container_starts_empty() {
+        for initial in [
+            json!({"unrelated": 3}),
+            json!({"unrelated": 3, "dungeon_reward_receipts": null}),
+        ] {
+            let reserved = receipt_state(initial, "synthetic-only", true).unwrap();
+            assert_eq!(
+                reserved,
+                json!({
+                    "unrelated": 3,
+                    "dungeon_reward_receipts": {"synthetic-only": true}
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_receipt_container_rejects_reservation() {
+        for malformed in [json!([]), json!("invalid"), json!(4), json!(false)] {
+            let initial = json!({
+                "unrelated": 9,
+                "dungeon_reward_receipts": malformed
+            });
+            assert!(receipt_state(initial.clone(), "synthetic-only", true).is_err());
+            assert_ne!(initial["dungeon_reward_receipts"], json!({}));
+        }
+    }
+}

@@ -1,0 +1,22 @@
+name: Synthetic card receipt component
+on:
+  push:
+    branches: [feat/prd-card-receipt-synthetic]
+    paths:
+      - apps/native-host/src/ordinary3_cards.rs
+      - .github/workflows/prd-card-receipt-synthetic.yml
+permissions:
+  contents: read
+jobs:
+  synthetic-receipt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/ordinary3_cards.rs
+      - name: Test synthetic receipt state only
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --lib synthetic_receipt_state_test
