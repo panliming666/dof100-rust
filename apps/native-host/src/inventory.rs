@@ -443,10 +443,18 @@ mod synthetic_fixed_projection_defense_test {
             (json!({"9":[item,1],"131072":[item,2]}), 1u32, 2u32),
             (json!({"+0009 ":[item,3],"131072\0":[item,4]}), 3, 4),
             (json!({"\u{00a0}9":[item,5],"131072\0 ":[item,6]}), 0, 0),
-            (json!({"9":[item,7],"131072":[item,8],"10":[item,4294967296u64],
-                    "0009":[item,9],"+131072":[item,10]}), 7, 8),
-            (json!({"9":[item,7],"131072":[item,8],"0009":[0,9],
-                    "+131072":[item,0]}), 7, 8),
+            (
+                json!({"9":[item,7],"131072":[item,8],"10":[item,4294967296u64],
+                    "0009":[item,9],"+131072":[item,10]}),
+                7,
+                8,
+            ),
+            (
+                json!({"9":[item,7],"131072":[item,8],"0009":[0,9],
+                    "+131072":[item,0]}),
+                7,
+                8,
+            ),
             (json!({"9":[item+1,1],"131072":[item+1,2]}), 0, 0),
         ];
         for (abilities, bag_expected, cargo_expected) in cases {
@@ -468,26 +476,44 @@ mod synthetic_fixed_projection_defense_test {
             let mut baseline_snapshot = snapshot.clone();
             baseline_snapshot.characters[0].state_json = baseline.to_string();
             let bag = super::main_bag_body(&snapshot, row, 0).unwrap();
-            let bag_baseline = super::main_bag_body(
-                &baseline_snapshot, &baseline_snapshot.characters[0], 0,
-            ).unwrap();
-            let bag_row = bag[5..].chunks_exact(153)
-                .find(|r| u16::from_le_bytes([r[0],r[1]]) == 9).unwrap();
-            let bag_base = bag_baseline[5..].chunks_exact(153)
-                .find(|r| u16::from_le_bytes([r[0],r[1]]) == 9).unwrap();
-            let cargo = crate::personal_cargo::personal_cargo_body(row,0).unwrap();
-            let cargo_baseline = crate::personal_cargo::personal_cargo_body(
-                &baseline_snapshot.characters[0], 0,
-            ).unwrap();
+            let bag_baseline =
+                super::main_bag_body(&baseline_snapshot, &baseline_snapshot.characters[0], 0)
+                    .unwrap();
+            let bag_row = bag[5..]
+                .chunks_exact(153)
+                .find(|r| u16::from_le_bytes([r[0], r[1]]) == 9)
+                .unwrap();
+            let bag_base = bag_baseline[5..]
+                .chunks_exact(153)
+                .find(|r| u16::from_le_bytes([r[0], r[1]]) == 9)
+                .unwrap();
+            let cargo = crate::personal_cargo::personal_cargo_body(row, 0).unwrap();
+            let cargo_baseline =
+                crate::personal_cargo::personal_cargo_body(&baseline_snapshot.characters[0], 0)
+                    .unwrap();
             assert_eq!(cargo.len(), 159);
             let cargo_row = &cargo[5..158];
             let cargo_base = &cargo_baseline[5..158];
-            for (actual, base, expected) in [(bag_row,bag_base,bag_expected),(cargo_row,cargo_base,cargo_expected)] {
-                assert_eq!(u32::from_le_bytes(actual[144..148].try_into().unwrap()), expected);
+            for (actual, base, expected) in [
+                (bag_row, bag_base, bag_expected),
+                (cargo_row, cargo_base, cargo_expected),
+            ] {
+                assert_eq!(
+                    u32::from_le_bytes(actual[144..148].try_into().unwrap()),
+                    expected
+                );
                 assert_eq!(&actual[..144], &base[..144]);
                 assert_eq!(&actual[148..], &base[148..]);
             }
-            assert_eq!(serde_json::to_value(&crate::craft::NativeCraftView::read(&state).unwrap().abilities).unwrap(),old_read);
+            assert_eq!(
+                serde_json::to_value(
+                    &crate::craft::NativeCraftView::read(&state)
+                        .unwrap()
+                        .abilities
+                )
+                .unwrap(),
+                old_read
+            );
             assert_eq!(snapshot.characters, original.characters);
             assert_eq!(snapshot.globals, original.globals);
             assert_eq!(snapshot.revision, original.revision);

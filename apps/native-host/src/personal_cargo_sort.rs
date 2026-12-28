@@ -118,7 +118,10 @@ fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
 }
 
 fn ordinary_recovery(item: i64) -> bool {
-    matches!(item, 8 | 8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117)
+    matches!(
+        item,
+        8 | 8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117
+    )
 }
 fn supported(item: i64) -> bool {
     redirect_material(item)
