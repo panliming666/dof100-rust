@@ -5918,11 +5918,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
                             let hero_saved = services
                                 .store
-                                .save_ordinary3_adventure(
-                                    &saved.snapshot,
-                                    physical,
-                                    &hero_globals,
-                                )
+                                .save_ordinary3_adventure(&saved.snapshot, physical, &hero_globals)
                                 .map_err(db)?;
                             session.owner_snapshot = Some(hero_saved.snapshot.clone());
                             session.adopt_roster_snapshot(&hero_saved.snapshot);
@@ -6150,8 +6146,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
-                        let adventure_before = matches!(result.quest, 13050 | 13053)
-                            .then(|| before.clone());
+                        let adventure_before =
+                            matches!(result.quest, 13050 | 13053).then(|| before.clone());
                         let packets =
                             if let Some((prior, physical)) = result.shared_before.as_ref() {
                                 crate::quest_complete::packets_with_pool(
