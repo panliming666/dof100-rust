@@ -139,7 +139,7 @@ pub(crate) fn prepare_exit_after_card(
     monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
     prepare_exit_after_card_core(
-        store, snapshot, row, body, context, cache, monotonic, false, false, false,
+        store, snapshot, row, body, context, cache, monotonic, false, false, false, false,
     )
 }
 
@@ -153,7 +153,7 @@ pub(crate) fn prepare_exit_after_card_story3146(
     monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
     prepare_exit_after_card_core(
-        store, snapshot, row, body, context, cache, monotonic, true, false, false,
+        store, snapshot, row, body, context, cache, monotonic, true, false, false, false,
     )
 }
 
@@ -167,7 +167,7 @@ pub(crate) fn prepare_exit_after_card_story3147(
     monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
     prepare_exit_after_card_core(
-        store, snapshot, row, body, context, cache, monotonic, false, true, false,
+        store, snapshot, row, body, context, cache, monotonic, false, true, false, false,
     )
 }
 
@@ -181,7 +181,21 @@ pub(crate) fn prepare_exit_after_card_story3148(
     monotonic: impl FnMut() -> Result<i64, StoreError>,
 ) -> Result<OrdinaryExitStep, StoreError> {
     prepare_exit_after_card_core(
-        store, snapshot, row, body, context, cache, monotonic, false, false, true,
+        store, snapshot, row, body, context, cache, monotonic, false, false, true, false,
+    )
+}
+
+pub(crate) fn prepare_exit_after_card_story3149(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &Ordinary3ExitContext<'_, '_>,
+    cache: Option<&TownRestCache>,
+    monotonic: impl FnMut() -> Result<i64, StoreError>,
+) -> Result<OrdinaryExitStep, StoreError> {
+    prepare_exit_after_card_core(
+        store, snapshot, row, body, context, cache, monotonic, false, false, false, true,
     )
 }
 
@@ -197,6 +211,7 @@ fn prepare_exit_after_card_core(
     story3146: bool,
     story3147: bool,
     story3148: bool,
+    story3149: bool,
 ) -> Result<OrdinaryExitStep, StoreError> {
     let runtime = context.runtime;
     if !context.selected
@@ -240,7 +255,21 @@ fn prepare_exit_after_card_core(
     {
         return Err(StoreError::RevisionConflict);
     }
-    if story3148 {
+    if story3149 {
+        if story3146
+            || story3147
+            || story3148
+            || !ordinary_story_return_location(row, runtime)
+            || runtime
+                .story3149_settled
+                .as_ref()
+                .ok_or_else(invalid)?
+                .claimed_entries(&live, row, runtime, context.current_owner)?
+                .is_none()
+        {
+            return Err(invalid());
+        }
+    } else if story3148 {
         if story3146
             || story3147
             || !ordinary_story_return_location(row, runtime)

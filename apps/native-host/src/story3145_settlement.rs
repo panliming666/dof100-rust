@@ -137,7 +137,7 @@ pub(crate) fn plan46(
         body,
         context,
         random,
-        (None, None, None),
+        (None, None, None, None),
     )
 }
 
@@ -174,7 +174,7 @@ pub(crate) fn plan46_story3146(
         body,
         context,
         random,
-        (Some((prior, current)), None, None),
+        (Some((prior, current)), None, None, None),
     )
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn plan46_story3147(
         body,
         context,
         random,
-        (None, Some((previous, current)), None),
+        (None, Some((previous, current)), None, None),
     )
 }
 
@@ -241,7 +241,40 @@ pub(crate) fn plan46_story3148(
         body,
         context,
         random,
-        (None, None, Some((previous, current))),
+        (None, None, Some((previous, current)), None),
+    )
+}
+
+/// Actual fifth ordinary source settlement, using its own dungeon 7 table.
+pub(crate) fn plan46_story3149(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinarySettlementContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinarySettlementPlan, StoreError> {
+    let row = persisted(snapshot, selected)?;
+    let terminal = context
+        .runtime
+        .story3149_terminal
+        .as_ref()
+        .ok_or_else(invalid)?;
+    if !terminal.matches_current(snapshot, row, context.runtime, context.current_owner)? {
+        return Err(invalid());
+    }
+    let state = row.state()?;
+    let previous = state["story_clear_entry"].as_i64().ok_or_else(invalid)?;
+    let current = context.runtime.dungeon_entered_at_ticks;
+    if !crate::story3149_archive::before_clear_save(&state, previous, current) {
+        return Err(invalid());
+    }
+    plan46_inner(
+        snapshot,
+        selected,
+        body,
+        context,
+        random,
+        (None, None, None, Some((previous, current))),
     )
 }
 
@@ -253,9 +286,9 @@ fn plan46_inner(
     body: &[u8],
     context: &OrdinarySettlementContext<'_>,
     random: &mut impl LootRandom,
-    stories: (StoryEntry, StoryEntry, StoryEntry),
+    stories: (StoryEntry, StoryEntry, StoryEntry, StoryEntry),
 ) -> Result<OrdinarySettlementPlan, StoreError> {
-    let (story3146, story3147, story3148) = stories;
+    let (story3146, story3147, story3148, story3149) = stories;
     let mut out = OrdinarySettlementPlan {
         globals: snapshot.globals.clone(),
         character: selected.clone(),
@@ -275,11 +308,15 @@ fn plan46_inner(
         return Ok(out);
     }
     let row = persisted(snapshot, selected)?;
-    if u8::from(story3146.is_some()) + u8::from(story3147.is_some()) + u8::from(story3148.is_some())
+    if u8::from(story3146.is_some())
+        + u8::from(story3147.is_some())
+        + u8::from(story3148.is_some())
+        + u8::from(story3149.is_some())
         > 1
         || (story3146.is_none()
             && story3147.is_none()
             && story3148.is_none()
+            && story3149.is_none()
             && !crate::story3145_combat::settlement_ready(
                 snapshot,
                 row,
@@ -307,7 +344,20 @@ fn plan46_inner(
     let ticks = context.runtime.dungeon_entered_at_ticks;
     let key = card_key(ticks)?;
     let state = row.state()?;
-    if let Some((previous, current)) = story3148 {
+    if let Some((previous, current)) = story3149 {
+        if current != ticks
+            || context.runtime.dungeon_id != 7
+            || !crate::story3149_entry::terminal_scope(
+                snapshot,
+                row,
+                context.runtime,
+                context.current_owner,
+            )?
+            || !crate::story3149_archive::before_clear_save(&state, previous, current)
+        {
+            return Err(invalid());
+        }
+    } else if let Some((previous, current)) = story3148 {
         if current != ticks
             || context.runtime.dungeon_id != 9
             || !crate::story3148_entry::terminal_scope(
@@ -355,7 +405,16 @@ fn plan46_inner(
     }
     // The already proven ordinary dungeon-three source clear formula includes
     // the actual legacy QQ reward grade. Other modifiers remain closed.
-    let award = if story3148.is_some() {
+
+    let award = if story3149.is_some() {
+        crate::ordinary3_settlement::clear_experience_for_dungeon(
+            7,
+            row.level,
+            context.runtime.dungeon_difficulty,
+            context.adventure_level,
+            context.boosts,
+        )
+    } else if story3148.is_some() {
         crate::ordinary3_settlement::clear_experience_for_dungeon(
             9,
             row.level,
@@ -402,7 +461,17 @@ fn plan46_inner(
     // records this visit atomically with experience, before any result notice.
     next["pending_story_cards"] = json!({(key): {"item": draw.free, "gold": draw.gold}});
     next["story_clear_entry"] = json!(ticks);
-    if let Some((previous, current)) = story3148 {
+    if let Some((previous, current)) = story3149 {
+        if !crate::story3149_archive::after_clear_save(
+            &state,
+            &next,
+            previous,
+            current,
+            Some(&draw),
+        ) {
+            return Err(invalid());
+        }
+    } else if let Some((previous, current)) = story3148 {
         if !crate::story3148_archive::after_clear_save(
             &state,
             &next,
@@ -577,13 +646,44 @@ pub(crate) fn verify_story3148_saved(
 /// Only the current original completed visit's already-persisted free card.
 /// No manual choice, paid card, other visit, missing reservation fallback,
 /// recovery or mailbox grant is available on this narrow path.
+pub(crate) fn verify_story3149_saved(
+    before_snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    runtime: &crate::room_loading::RoomRuntime,
+    current_owner: bool,
+    saved_snapshot: &NativeAccountSnapshot,
+    candidate: &CharacterRecord,
+    cards: &OrdinaryCardState,
+) -> Result<Option<crate::story3149_settlement::VerifiedStory3149Settled>, StoreError> {
+    let draw = round_draw(cards, before)?;
+    crate::story3149_settlement::verify_saved(
+        before_snapshot,
+        before,
+        runtime,
+        current_owner,
+        saved_snapshot,
+        candidate,
+        cards,
+        draw,
+    )
+}
+
+/// Only the current original completed visit's already-persisted free card.
+/// No manual choice, paid card, other visit, missing reservation fallback,
+/// recovery or mailbox grant is available on this narrow path.
 pub(crate) fn plan_exit_free(
     snapshot: &NativeAccountSnapshot,
     selected: &CharacterRecord,
     context: &CardClaimContext<'_>,
     random: &mut impl LootRandom,
 ) -> Result<CardClaimPlan, StoreError> {
-    plan_exit_free_core(snapshot, selected, context, random, false, false, false)
+    plan_exit_free_core(
+        snapshot,
+        selected,
+        context,
+        random,
+        (false, false, false, false),
+    )
 }
 
 pub(crate) fn plan_exit_free_story3146(
@@ -592,7 +692,13 @@ pub(crate) fn plan_exit_free_story3146(
     context: &CardClaimContext<'_>,
     random: &mut impl LootRandom,
 ) -> Result<CardClaimPlan, StoreError> {
-    plan_exit_free_core(snapshot, selected, context, random, true, false, false)
+    plan_exit_free_core(
+        snapshot,
+        selected,
+        context,
+        random,
+        (true, false, false, false),
+    )
 }
 
 pub(crate) fn plan_exit_free_story3147(
@@ -601,7 +707,13 @@ pub(crate) fn plan_exit_free_story3147(
     context: &CardClaimContext<'_>,
     random: &mut impl LootRandom,
 ) -> Result<CardClaimPlan, StoreError> {
-    plan_exit_free_core(snapshot, selected, context, random, false, true, false)
+    plan_exit_free_core(
+        snapshot,
+        selected,
+        context,
+        random,
+        (false, true, false, false),
+    )
 }
 
 pub(crate) fn plan_exit_free_story3148(
@@ -610,7 +722,28 @@ pub(crate) fn plan_exit_free_story3148(
     context: &CardClaimContext<'_>,
     random: &mut impl LootRandom,
 ) -> Result<CardClaimPlan, StoreError> {
-    plan_exit_free_core(snapshot, selected, context, random, false, false, true)
+    plan_exit_free_core(
+        snapshot,
+        selected,
+        context,
+        random,
+        (false, false, true, false),
+    )
+}
+
+pub(crate) fn plan_exit_free_story3149(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<CardClaimPlan, StoreError> {
+    plan_exit_free_core(
+        snapshot,
+        selected,
+        context,
+        random,
+        (false, false, false, true),
+    )
 }
 
 fn plan_exit_free_core(
@@ -618,10 +751,9 @@ fn plan_exit_free_core(
     selected: &CharacterRecord,
     context: &CardClaimContext<'_>,
     random: &mut impl LootRandom,
-    story3146: bool,
-    story3147: bool,
-    story3148: bool,
+    route: (bool, bool, bool, bool),
 ) -> Result<CardClaimPlan, StoreError> {
+    let (story3146, story3147, story3148, story3149) = route;
     let row = persisted(snapshot, selected)?;
     let mut out = CardClaimPlan {
         globals: snapshot.globals.clone(),
@@ -643,7 +775,27 @@ fn plan_exit_free_core(
     {
         return Ok(out);
     }
-    let archive = if story3148 {
+    let archive = if story3149 {
+        if story3146
+            || story3147
+            || story3148
+            || !crate::story3145_exit::ordinary_story_return_location(row, context.runtime)
+        {
+            return Err(invalid());
+        }
+        let witness = context
+            .runtime
+            .story3149_settled
+            .as_ref()
+            .ok_or_else(invalid)?;
+        let entries = witness
+            .archive_entries(snapshot, row, context.runtime, context.current_owner)?
+            .ok_or_else(invalid)?;
+        if &round_draw(context.cards, row)? != witness.draw() {
+            return Err(invalid());
+        }
+        Some(entries)
+    } else if story3148 {
         if story3146
             || story3147
             || !crate::story3145_exit::ordinary_story_return_location(row, context.runtime)
@@ -745,7 +897,11 @@ fn plan_exit_free_core(
     }
     next["gold"] = json!(balance);
     if let Some((prior, current)) = archive {
-        if story3148 {
+        if story3149 {
+            if !crate::story3149_archive::after_card_claim(&state, &next, current, Some(&draw)) {
+                return Err(invalid());
+            }
+        } else if story3148 {
             if !crate::story3148_archive::after_card_claim(&state, &next, current, Some(&draw)) {
                 return Err(invalid());
             }
@@ -1096,5 +1252,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.experience, 11242);
+    }
+    #[test]
+    fn original_dungeon_seven_clear_basis_is_independent() {
+        let ordinary = crate::ordinary3_settlement::clear_experience_for_dungeon(
+            7,
+            11,
+            0,
+            1,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(ordinary.basis, 15036);
+        assert_eq!(ordinary.experience, 15036);
+        let legacy = crate::ordinary3_settlement::clear_experience_for_dungeon(
+            7,
+            11,
+            0,
+            1,
+            crate::ordinary3_settlement::ClearBoosts {
+                reward_grade: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(legacy.experience, 18043);
     }
 }
