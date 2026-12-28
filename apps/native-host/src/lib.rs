@@ -159,6 +159,7 @@ pub mod room_transition;
 pub mod roster;
 pub(crate) mod roster_image;
 mod rune_moves;
+mod second_notice;
 pub mod selection_accepted;
 pub mod selection_allowance;
 pub mod selection_fragments;

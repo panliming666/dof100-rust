@@ -218,7 +218,7 @@ pub fn select_burst(
             402,
             include_bytes!("../resources/native-entry/Select402.bin").to_vec(),
         ),
-        packet(426, vec![0]),
+        packet(426, crate::second_notice::body(&row.state()?)?),
         packet(
             397,
             include_bytes!("../resources/native-entry/Select397.bin").to_vec(),

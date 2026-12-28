@@ -510,3 +510,6 @@ mod epic_liquid_tcp;
 
 #[path = "compass_display_tcp.rs"]
 mod compass_display_tcp;
+
+#[path = "second_notice_tcp.rs"]
+mod second_notice_tcp;
