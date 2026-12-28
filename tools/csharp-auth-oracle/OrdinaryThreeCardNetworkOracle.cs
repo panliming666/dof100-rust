@@ -99,6 +99,27 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         Console.WriteLine($"CSHARP_ORDINARY3_CARD_NETWORK_SOURCE_PASS families={cases.Count} actual-kills=128 full-DispatchAsync=true socket-post-hooks=original-order automatic-before-C70=true ACK72-real42=true Journey-shared-cache=true");return new{Cases=cases,BoundaryCases=await ReadBoundaries(connection,log,output,prototype),MailCases=await ReadMail(connection,log,output,prototype),MasteryHost=await ReadMasteryHost(connection,log,output,prototype),TobyHost=await ReadTobyHost(connection,log,output,prototype),LoadingLifecycle=await ReadLoadingLifecycle(connection,log,output,prototype),EntryTransport=await ReadEntryTransport(connection,log,output,prototype),PaidPublication=await ReadPaidPublication(connection,log,output,prototype),SettlementRecovery=await ReadSettlementRecovery(connection,log,output,prototype),OrdinaryLife=await ReadOrdinaryLife(connection,log,output,prototype),RevivalRefill=await ReadRevivalRefill(connection,log,output,prototype),MultiMail=await ReadMultiMail(connection,log,output,prototype),DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true),DungeonThousand=await ReadDungeonBase(connection,log,output,prototype,1000,[0,1,2,4,3,4,5,6],63),DungeonThousandLow=await ReadDungeonLow(connection,log,output,prototype,1000),DungeonThousandFatigue=await ReadDungeonLow(connection,log,output,prototype,1000,true)};
     }
 
+    // Narrow source profile for the dungeon-owned loot catalog regression.
+    // Reuse existing original dungeon observations without unrelated card/UI families.
+    internal static async Task<object> ReadRegisteredDungeonBases(string connection,FileLog log,string output,CharRow prototype)
+    {
+        return new{
+            DungeonFive=await ReadDungeonBase(connection,log,output,prototype,5,[0,1,2,3,4,1,6,5,7],50),
+            DungeonSix=await ReadDungeonBase(connection,log,output,prototype,6,[0,1,3,4,2,4,5,6],63),
+            DungeonSixLow=await ReadDungeonLow(connection,log,output,prototype,6),
+            DungeonSeven=await ReadDungeonBase(connection,log,output,prototype,7,[0,1,2,1,3,4,5,6],52),
+            DungeonSevenLow=await ReadDungeonLow(connection,log,output,prototype,7),
+            DungeonEight=await ReadDungeonBase(connection,log,output,prototype,8,[0,1,2,1,3,4,5,6],61),
+            DungeonEightLow=await ReadDungeonLow(connection,log,output,prototype,8),
+            DungeonNine=await ReadDungeonBase(connection,log,output,prototype,9,[0,1,2,1,3,4,5,6],55),
+            DungeonNineLow=await ReadDungeonLow(connection,log,output,prototype,9),
+            DungeonNineFatigue=await ReadDungeonLow(connection,log,output,prototype,9,true),
+            DungeonThousand=await ReadDungeonBase(connection,log,output,prototype,1000,[0,1,2,4,3,4,5,6],63),
+            DungeonThousandLow=await ReadDungeonLow(connection,log,output,prototype,1000),
+            DungeonThousandFatigue=await ReadDungeonLow(connection,log,output,prototype,1000,true)
+        };
+    }
+
     // Test-only observation: a nontransactional counter retains proof that the
     // real InnoDB update reached its trigger even though the update rolls back.
     // Nothing in production or the source dispatcher reads this table.
