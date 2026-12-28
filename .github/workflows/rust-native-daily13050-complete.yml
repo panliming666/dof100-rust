@@ -4,6 +4,8 @@ on:
     branches: ['feat/prd-quest-complete-13050']
     paths:
       - 'apps/native-host/src/quest_complete.rs'
+      - 'apps/native-host/src/quest_complete/legacy_smoke_13050.rs'
+      - 'apps/native-host/src/game.rs'
       - 'apps/native-host/tests/daily13050_complete.rs'
       - 'tools/csharp-daily13050-complete-oracle/**'
       - '.github/workflows/rust-native-daily13050-complete.yml'
@@ -45,7 +47,9 @@ jobs:
           data = json.load(gzip.open(frozen))
           assert data["Quests"]["13050"] == {"Lv":81,"Exp":635516,"Diff":50,"Epic":0,"Ign":0,"Gold":-1,"Fix":[[10163959,15,-1,-1]],"Sel":[]}
           assert data["ItemCats"]["10163959"] == 3
+          assert data["Quests"]["3147"]["Exp"] == 814 and data["Quests"]["3147"]["Fix"] == [[1107,5,-1,-1],[1113,5,-1,-1]]
           PY
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib quest_complete::legacy_smoke_13050 -- --nocapture
       - name: Actual CSharp and native owner Daily 13050 edits
         run: |
           set -euo pipefail
@@ -89,7 +93,7 @@ jobs:
       - name: Focused Rust formatting check
         if: always()
         run: |
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/tests/daily13050_complete.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/quest_complete/legacy_smoke_13050.rs apps/native-host/tests/daily13050_complete.rs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

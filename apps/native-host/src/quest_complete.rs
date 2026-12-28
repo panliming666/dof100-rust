@@ -838,3 +838,6 @@ pub fn failure_packets(result: &FinishResult) -> Result<Vec<EntryPacket>, StoreE
     }
     Ok(packets)
 }
+
+#[cfg(test)]
+mod legacy_smoke_13050;
