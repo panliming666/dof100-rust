@@ -1066,7 +1066,11 @@ mod story3145_catalog_tests {
         let three = story3145_loot_catalog(3).unwrap();
         let five = story3145_loot_catalog(5).unwrap();
         assert_eq!(
-            (three.level, three.rules.gear.len(), three.rules.stacks.len()),
+            (
+                three.level,
+                three.rules.gear.len(),
+                three.rules.stacks.len()
+            ),
             (3, 217, 986)
         );
         assert_eq!(
