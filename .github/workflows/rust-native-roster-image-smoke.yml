@@ -1,0 +1,73 @@
+name: Roster image directly affected roster path smoke
+on:
+  push:
+    branches: ['feat/prd-roster-image']
+    paths:
+      - 'apps/native-host/src/roster_image.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/festival.rs'
+      - '.github/workflows/rust-native-roster-image-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-roster-image-smoke-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+jobs:
+  roster-path-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Existing settings and order native entry smoke only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/roster-image-smoke
+          git rev-parse HEAD > artifacts/roster-image-smoke/rust-commit.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="roster-image-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          export RUST_SETTINGS_TCP_DATABASE="dnf100_settings_tcp_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          export RUST_ROLE_ORDER_TCP_DATABASE="dnf100_role_order_tcp_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$RUST_SETTINGS_TCP_DATABASE" "$RUST_ROLE_ORDER_TCP_DATABASE"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"; done
+          } | sql
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked game::game_character_settings_proof::actual_native_settings_tcp_and_relogin -- --ignored --exact --nocapture 2>&1 | tee artifacts/roster-image-smoke/settings.log
+          grep -F 'NATIVE_SETTINGS_TCP_PASS authenticated=true roster=true selected=true duplicate=true failure=true relogin=true' artifacts/roster-image-smoke/settings.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline game::game_role_order_proof::native_role_order_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/roster-image-smoke/order.log
+          grep -F 'NATIVE_CHARACTER_ORDER_TCP_PASS authenticated=true stale=true replay=true retry=true relogin=true' artifacts/roster-image-smoke/order.log
+          sha256sum artifacts/roster-image-smoke/*.log > artifacts/roster-image-smoke/logs.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: roster-image-affected-roster-smoke-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/roster-image-smoke
+          retention-days: 7
