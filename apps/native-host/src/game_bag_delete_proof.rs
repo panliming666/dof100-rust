@@ -63,12 +63,13 @@ fn join(
     pending: Arc<PendingLogins>,
     mac: &str,
     now: u64,
+    credentials: (&str, &str),
 ) -> (TcpStream, u16) {
     let auth = AuthService::new(store, pending);
     assert_eq!(
         auth.login(
             &serde_json::to_vec(
-                &json!({"account":"bag_delete_owner","password":"economy-test-only","mac":mac})
+                &json!({"account":credentials.0,"password":credentials.1,"mac":mac})
             )
             .unwrap(),
             now
@@ -202,7 +203,7 @@ fn actual_csharp_bag_delete_tcp() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    assert_eq!(source["Commits"], 24);
+    assert_eq!(source["Commits"], 27);
     assert_eq!(source["Faults"], 2);
     assert_eq!(source["PaidReceipts"], 2);
     let db = std::env::var("RUST_BAG_DELETE_DATABASE").unwrap();
@@ -211,12 +212,25 @@ fn actual_csharp_bag_delete_tcp() {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let sql_user = std::env::var("RUST_BAG_DELETE_SQL_USER").unwrap();
+    let test_account = std::env::var("RUST_BAG_DELETE_TEST_ACCOUNT").unwrap();
+    let login_password = std::env::var("RUST_BAG_DELETE_LOGIN_PASSWORD").unwrap();
+    fn random_suffix(value: &str, prefix: &str, n: usize) -> bool {
+        value.strip_prefix(prefix).is_some_and(|v| {
+            v.len() == n
+                && v.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }
+    assert!(random_suffix(&sql_user, "cn100_audit_", 12));
+    assert!(random_suffix(&test_account, "delete_", 8));
+    assert!(random_suffix(&password, "", 48) && random_suffix(&login_password, "", 48));
     let store = Arc::new(
         NativeMysqlStore::initialize_empty(
             NativeMysqlConfig::local(
                 "127.0.0.1:33360".parse().unwrap(),
                 &db,
-                "cn100_audit",
+                &sql_user,
                 password.clone(),
             )
             .unwrap(),
@@ -229,16 +243,18 @@ fn actual_csharp_bag_delete_tcp() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(db))
-            .user(Some("cn100_audit"))
+            .user(Some(sql_user.clone()))
             .pass(Some(password)),
     )
     .unwrap();
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 61);
+    assert_eq!(cases.len(), 66);
     let mut commits = 0;
     let mut paid_receipts = 0;
     for case in cases {
         let tag = case["Name"].as_str().unwrap();
+        println!("BAG_DELETE_CASE {tag}");
+        assert!(case["Before"]["Accounts"][0]["Id"].as_str() == Some(test_account.as_str()));
         seed(&mut sql, &case["Before"]);
         let selected = case["Selected"].as_object().map(|_| row(&case["Selected"]));
         let context = crate::bag_delete::Context {
@@ -290,8 +306,37 @@ fn actual_csharp_bag_delete_tcp() {
         compare_packets(&sent, &case["Frames"], tag);
         compare(&mut sql, &case["After"], tag);
     }
-    assert_eq!(commits, 24);
+    assert_eq!(commits, 27);
     assert_eq!(paid_receipts, 2);
+    // Existing legal ordinary source item, but an opaque position-linked
+    // legacy record must never be discarded by the modified path.
+    let ordinary = cases
+        .iter()
+        .find(|c| c["Name"] == "ordinary-armor-single-copy")
+        .unwrap();
+    let mut opaque = ordinary["Before"].clone();
+    let mut actor = row(&opaque["Characters"][0]);
+    let mut state = actor.state().unwrap();
+    state["unknown_slot_metadata"] = json!({"9":{"opaque":true}});
+    actor.state_json = state.to_string();
+    opaque["Characters"][0] = serde_json::to_value(&actor).unwrap();
+    seed(&mut sql, &opaque);
+    let guarded = crate::bag_delete::execute(
+        &store,
+        Some(&actor),
+        &decode(&ordinary["Body"]),
+        &crate::bag_delete::Context {
+            current_owner: true,
+            active_skill_payment_context: false,
+            now: ordinary["Now"].as_i64().unwrap(),
+        },
+    )
+    .unwrap();
+    assert!(
+        guarded.saved.is_none() && guarded.paid_skill_cubes.is_none() && guarded.packets.len() == 1
+    );
+    compare(&mut sql, &opaque, "ordinary opaque original-state retained");
+    println!("NATIVE_BAG_DELETE_OPAQUE_UNCHANGED");
     seed(&mut sql, &source["TcpInitial"]);
     let role = row(&source["TcpInitial"]["Characters"][0]);
     let now = source["TcpNow"].as_u64().unwrap() * 1000;
@@ -310,12 +355,20 @@ fn actual_csharp_bag_delete_tcp() {
         Arc::new(Clock(now)),
     )
     .unwrap();
-    let (mut old, mut old_seq) = join(addr, store.clone(), pending.clone(), "aabbccddee61", now);
+    let (mut old, mut old_seq) = join(
+        addr,
+        store.clone(),
+        pending.clone(),
+        "aabbccddee61",
+        now,
+        (&test_account, &login_password),
+    );
     let steps = source["Tcp"].as_array().unwrap();
-    assert_eq!(steps.len(), 6);
+    assert_eq!(steps.len(), 8);
     let mut active = None;
     for step in steps {
         let peer = step["Peer"].as_str().unwrap();
+        println!("BAG_DELETE_TCP_STEP {peer}");
         if peer == "Retired" {
             let old_peer = {
                 let _gate = game.test_services.command_gate.lock().unwrap();
@@ -326,7 +379,14 @@ fn actual_csharp_bag_delete_tcp() {
                     .remove(&role.id)
                     .unwrap()
             };
-            let pair = join(addr, store.clone(), pending.clone(), "aabbccddee62", now);
+            let pair = join(
+                addr,
+                store.clone(),
+                pending.clone(),
+                "aabbccddee62",
+                now,
+                (&test_account, &login_password),
+            );
             assert_ne!(
                 game.test_services.online.lock().unwrap().get(&role.id),
                 Some(&old_peer)
@@ -358,6 +418,6 @@ fn actual_csharp_bag_delete_tcp() {
     drop(active);
     game.stop();
     println!(
-        "NATIVE_BAG_DELETE_TCP_PASS cases=61 commits={commits} paidSkill={paid_receipts} tcp=6"
+        "NATIVE_BAG_DELETE_TCP_PASS cases=66 commits={commits} paidSkill={paid_receipts} tcp=8"
     );
 }

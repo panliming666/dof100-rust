@@ -1366,7 +1366,10 @@ pub(super) fn speech(
     let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
         return Ok(());
     };
-    if crate::social_state::standing(&snapshot.globals, &row.account_id, i32::from(row.id)).map_err(db)? >= 300 {
+    if crate::social_state::standing(&snapshot.globals, &row.account_id, i32::from(row.id))
+        .map_err(db)?
+        >= 300
+    {
         return Ok(());
     }
     let now = (now / 1000) as i64;
@@ -1374,24 +1377,38 @@ pub(super) fn speech(
         return publish(writer, &feedback("请先加入公会。", false).map_err(db)?);
     };
     let group = crate::entry_static::channel1_body(99, 14, now).map_err(db)?[7];
-    let Some(message) = crate::private_chat::public_packet(request, row.id, group, &row.name).map_err(db)? else {
+    let Some(message) =
+        crate::private_chat::public_packet(request, row.id, group, &row.name).map_err(db)?
+    else {
         return Ok(());
     };
     send(writer, message.class, message.opcode, &message.body)?;
     let all = peers(services)?;
     for peer in &all {
         if peer.binding == binding
-            || !view.members.iter().any(|member| member.id == peer.binding.character && member.account_id == peer.binding.account)
+            || !view.members.iter().any(|member| {
+                member.id == peer.binding.character && member.account_id == peer.binding.account
+            })
             || peer.endpoint.chat_binding().map_err(db)?.as_ref() != Some(&peer.binding)
-            || !crate::social_state::private_message_allowed(&snapshot.globals, &row.account_id, &peer.binding.account).map_err(db)?
+            || !crate::social_state::private_message_allowed(
+                &snapshot.globals,
+                &row.account_id,
+                &peer.binding.account,
+            )
+            .map_err(db)?
         {
             continue;
         }
-        if let Err(error) = peer.endpoint.publish_public_chat(&peer.binding, &message.body) {
+        if let Err(error) = peer
+            .endpoint
+            .publish_public_chat(&peer.binding, &message.body)
+        {
             if !peer.endpoint.writer.retired() {
                 return Err(error);
             }
-            services.peer_delivery_failures.fetch_add(1, Ordering::AcqRel);
+            services
+                .peer_delivery_failures
+                .fetch_add(1, Ordering::AcqRel);
             peer.endpoint.retire();
         }
     }
@@ -1402,16 +1419,31 @@ pub(super) fn speech(
     {
         return Ok(());
     }
-    if let Some(saved) = app::first_chat_contribution(&services.store, &snapshot, &row, &roster, &request.text, now).map_err(db)? {
+    if let Some(saved) = app::first_chat_contribution(
+        &services.store,
+        &snapshot,
+        &row,
+        &roster,
+        &request.text,
+        now,
+    )
+    .map_err(db)?
+    {
         adopt(session, saved);
         if let Some((snapshot, row, roster)) = snapshot_for(services, &binding)?
             && let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)?
         {
             let runtime = online_runtime(&all, session.guild_circles.clone());
-            publish(writer, &crate::guild_packets::application_show(&row, &view, now, &runtime).map_err(db)?)?;
+            publish(
+                writer,
+                &crate::guild_packets::application_show(&row, &view, now, &runtime).map_err(db)?,
+            )?;
             session.guild_circles = view.group["Extension"]["Circles"].clone();
         }
-        publish(writer, &feedback("今日首次公会发言，贡献度 +50。", false).map_err(db)?)?;
+        publish(
+            writer,
+            &feedback("今日首次公会发言，贡献度 +50。", false).map_err(db)?,
+        )?;
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 //! R187: native costume option adjustment with the nine verified
-//! non-event source tickets and the complete primary native option table. No new costume, entitlement or reward is granted.
+//! non-event source tickets, the primary table, and verified native supplemental
+//! adjustment rows. No new costume, entitlement or reward is granted.
 use crate::{
     avatar_inventory,
     skill_switch_projection::{self, SkillSwitchCatalog},
@@ -100,6 +101,127 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|error| *error)
 }
+// The supplementary table is derived from the pinned native AvatarServices
+// grade/part ranges and AdjustmentRanges/AdjustmentValues. Each option carries
+// its own source job mask intersected with the already pinned wear rule.
+// It contains no primary, Panda, optional Mod or unverified item.
+const FALLBACK_HASH: &str = "19f03db2e6a27dc9d9fd33f7102791e14c96c950dce8f00119ef68f56ccc8def";
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct FallbackGroup {
+    grade: u8,
+    part: u8,
+    jobs: u16,
+    options: Vec<(i32, u16)>,
+    items: Vec<i64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct FallbackResource {
+    schema: u8,
+    source_commit: String,
+    groups: Vec<FallbackGroup>,
+}
+struct FallbackCatalog {
+    groups: Vec<FallbackGroup>,
+    index: BTreeMap<i64, usize>,
+}
+fn fallback_catalog() -> Result<&'static FallbackCatalog, StoreError> {
+    static DATA: OnceLock<Result<FallbackCatalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let encoded = include_str!("../resources/native-entry/avatar-option-change-fallback.b64")
+            .lines()
+            .collect::<String>();
+        let zipped = STANDARD.decode(encoded).map_err(|_| invalid())?;
+        let mut bytes = Vec::new();
+        flate2::read::GzDecoder::new(zipped.as_slice())
+            .take(626481)
+            .read_to_end(&mut bytes)
+            .map_err(|_| invalid())?;
+        if bytes.len() != 626480 || format!("{:x}", Sha256::digest(&bytes)) != FALLBACK_HASH {
+            return Err(invalid());
+        }
+        let data: FallbackResource = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        if data.schema != 1 || data.source_commit != SOURCE || data.groups.len() != 413 {
+            return Err(invalid());
+        }
+        let primary = catalog()?;
+        let rules = SkillSwitchCatalog::pinned()?;
+        let mut index = BTreeMap::new();
+        let mut counts = [0usize; 4];
+        for (i, group) in data.groups.iter().enumerate() {
+            if !(1..=3).contains(&group.grade)
+                || group.part > 7
+                || group.jobs == 0
+                || group.options.is_empty()
+                || group.options.windows(2).any(|w| w[0].0 >= w[1].0)
+                || group.options.iter().any(|&(option, jobs)| {
+                    !(0..=255).contains(&option) || jobs == 0 || jobs & !group.jobs != 0
+                })
+                || group.items.is_empty()
+            {
+                return Err(invalid());
+            }
+            for &item in &group.items {
+                if item <= 0
+                    || item >= i64::from(u32::MAX)
+                    || primary.index.contains_key(&item)
+                    || rules.avatar_slot(item) != Some(group.part)
+                    || index.insert(item, i).is_some()
+                {
+                    return Err(invalid());
+                }
+                counts[usize::from(group.grade)] += 1;
+            }
+        }
+        if index.len() != 58218 || counts != [0, 395, 55044, 2779] {
+            return Err(invalid());
+        }
+        Ok(FallbackCatalog {
+            groups: data.groups,
+            index,
+        })
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+
+/// Primary source rows precede the native additional table. In the latter,
+/// a wrong job fails the original grade lookup; a known job with an invalid
+/// option retains the grade and is rejected at the option gate.
+fn native_option(
+    row: &CharacterRecord,
+    item: i64,
+    choice: i32,
+) -> Result<Option<(u8, u8, bool)>, StoreError> {
+    let primary = catalog()?;
+    if let Some(group) = primary
+        .index
+        .get(&item)
+        .and_then(|i| primary.groups.get(*i))
+    {
+        let available =
+            row.job < 16 && group.jobs & (1u16 << row.job) != 0 && group.options.contains(&choice);
+        return Ok(Some((group.grade, group.part, available)));
+    }
+    let fallback = fallback_catalog()?;
+    let Some(group) = fallback
+        .index
+        .get(&item)
+        .and_then(|i| fallback.groups.get(*i))
+    else {
+        return Ok(None);
+    };
+    if row.job >= 16 || group.jobs & (1u16 << row.job) == 0 {
+        return Ok(None);
+    }
+    let available = group
+        .options
+        .iter()
+        .any(|&(option, jobs)| option == choice && jobs & (1u16 << row.job) != 0);
+    Ok(Some((group.grade, group.part, available)))
+}
+
 #[derive(Clone, Copy)]
 struct Request {
     source: u16,
@@ -184,18 +306,14 @@ fn plan(row: &CharacterRecord, request: Request, now: i64) -> PlanResult {
     if !remaining_valid(avatar, now) {
         return Ok(Err(EXPIRY));
     }
-    let table = catalog()?;
-    let Some(group) = table
-        .index
-        .get(&avatar.item)
-        .and_then(|index| table.groups.get(*index))
+    let Some((item_grade, part, available)) = native_option(row, avatar.item, request.option)?
     else {
         return Ok(Err(UNKNOWN));
     };
     let Some(grade) = ticket_grade(request.ticket) else {
         return Ok(Err(POSITION));
     };
-    if grade != group.grade && !(grade == 2 && group.grade == 1) {
+    if grade != item_grade && !(grade == 2 && item_grade == 1) {
         return Ok(Err(match grade {
             2 => "高级调整箱仅适用于普通和高级装扮。",
             3 => "稀有调整箱仅适用于稀有装扮。",
@@ -203,15 +321,8 @@ fn plan(row: &CharacterRecord, request: Request, now: i64) -> PlanResult {
             _ => POSITION,
         }));
     }
-    if row.job >= 16
-        || group.jobs & (1u16 << row.job) == 0
-        || !group.options.contains(&request.option)
-        || !SkillSwitchCatalog::pinned()?.avatar_allowed(
-            row,
-            avatar.item,
-            group.part,
-            request.option,
-        )
+    if !available
+        || !SkillSwitchCatalog::pinned()?.avatar_allowed(row, avatar.item, part, request.option)
     {
         return Ok(Err(OPTION));
     }
@@ -584,6 +695,30 @@ mod tests {
         let mut body = vec![0; 13];
         body[2..6].copy_from_slice(&490026240u32.to_le_bytes());
         assert!(parse(&body).is_none());
+        let fallback = fallback_catalog().unwrap();
+        assert_eq!(fallback.index.len(), 58218);
+        for (item, ticket, choice) in [(39404, ORDINARY, 1), (39020, ORDINARY, 2), (39028, RARE, 3)]
+        {
+            let row = role(item, ticket);
+            let plan = plan(&row, request(item, ticket, choice), NOW)
+                .unwrap()
+                .unwrap();
+            assert_eq!(plan.remaining, 1);
+            assert_eq!(plan.next.state().unwrap()["avatar_inventory"][0][5], choice);
+        }
+        let row = role(41081, RARE);
+        assert!(plan(&row, request(41081, RARE, 25), NOW).unwrap().is_err());
+        let matching = CharacterRecord { job: 9, ..row };
+        assert!(
+            plan(&matching, request(41081, RARE, 25), NOW)
+                .unwrap()
+                .is_ok()
+        );
+        assert!(
+            native_option(&role(401500284, RARE), 401500284, 1)
+                .unwrap()
+                .is_none()
+        );
     }
     #[test]
     fn one_copy_one_ticket_preserves_other_costume_dye_and_switch_reference() {

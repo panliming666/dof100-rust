@@ -312,15 +312,21 @@ pub(crate) fn public_request(body: &[u8]) -> Result<Option<PublicChat>, StoreErr
                     | "公会领奖"
             )
     };
-    let guild_message = if matches!(body[0], 2 | 3)
-        && at == body.len()
-        && at - 11 <= 154
-        && command == "公会发言"
-    {
-        Some(message.trim().splitn(2, ' ').nth(1).unwrap_or_default().trim().to_owned())
-    } else {
-        None
-    };
+    let guild_message =
+        if matches!(body[0], 2 | 3) && at == body.len() && at - 11 <= 154 && command == "公会发言"
+        {
+            Some(
+                message
+                    .trim()
+                    .split_once(' ')
+                    .map(|(_, value)| value)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
     Ok(Some(PublicChat {
         mode: body[0],
         text: message,

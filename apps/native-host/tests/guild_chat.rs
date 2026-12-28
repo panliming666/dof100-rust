@@ -233,56 +233,112 @@ fn source_guild_chat_current_membership_daily_once_and_rollback() {
     )
     .unwrap();
 
-
     let mut clients = std::collections::BTreeMap::new();
-    for (index, account) in ["speech_owner","speech_peer","speech_block","speech_other","speech_guest","speech_muted"].into_iter().enumerate(){
-        let (client,_)=open(&auth,address,account,&format!("aabbccddee{}",10+index),now,account!="speech_peer");
-        clients.insert(account,client);
+    for (index, account) in [
+        "speech_owner",
+        "speech_peer",
+        "speech_block",
+        "speech_other",
+        "speech_guest",
+        "speech_muted",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (client, _) = open(
+            &auth,
+            address,
+            account,
+            &format!("aabbccddee{}", 10 + index),
+            now,
+            account != "speech_peer",
+        );
+        clients.insert(account, client);
     }
-    let cases=source["Cases"].as_array().unwrap();assert_eq!(cases.len(),17);
-    for case in cases{
-        let account=case["Account"].as_str().unwrap();
-        match case["Transition"].as_str().unwrap(){
-            "leave"=>{
-                let frames=clients.get_mut(account).unwrap().exchange(153,&[0;5]);
-                let ack=frames.iter().find(|f|f[0]==1&&op(f)==153).unwrap();
-                assert_eq!(ack[16],1);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 17);
+    for case in cases {
+        let account = case["Account"].as_str().unwrap();
+        match case["Transition"].as_str().unwrap() {
+            "leave" => {
+                let frames = clients.get_mut(account).unwrap().exchange(153, &[0; 5]);
+                let ack = frames.iter().find(|f| f[0] == 1 && op(f) == 153).unwrap();
+                assert_eq!(ack[16], 1);
             }
-            "reentry"=>{
-                let mut old=clients.remove(account).unwrap();let _=old.exchange(7,&[]);drop(old);
-                let(client,_)=open(&auth,address,account,"aabbccddee10",now,true);clients.insert(account,client);
+            "reentry" => {
+                let mut old = clients.remove(account).unwrap();
+                let _ = old.exchange(7, &[]);
+                drop(old);
+                let (client, _) = open(&auth, address, account, "aabbccddee10", now, true);
+                clients.insert(account, client);
             }
-            "next-day"=>{
-                let others=clients.keys().copied().filter(|name|*name!=account).collect::<Vec<_>>();
-                for peer in others{
-                    let mut old=clients.remove(peer).unwrap();
-                    let _=old.exchange(7,&[]);drop(old);
+            "next-day" => {
+                let others = clients
+                    .keys()
+                    .copied()
+                    .filter(|name| *name != account)
+                    .collect::<Vec<_>>();
+                for peer in others {
+                    let mut old = clients.remove(peer).unwrap();
+                    let _ = old.exchange(7, &[]);
+                    drop(old);
                 }
-                clock.0.fetch_add(86_400_000,Ordering::SeqCst);
-                clock.1.fetch_add(1_000,Ordering::SeqCst);
-                let client=clients.get_mut(account).unwrap();
-                let _=client.probe();let _=client.probe();
+                clock.0.fetch_add(86_400_000, Ordering::SeqCst);
+                clock.1.fetch_add(1_000, Ordering::SeqCst);
+                let client = clients.get_mut(account).unwrap();
+                let _ = client.probe();
+                let _ = client.probe();
             }
-            _=>{}
+            _ => {}
         }
-        for client in clients.values_mut(){let _=client.probe();}
-        if !case["Rate"].as_bool().unwrap(){clock.1.fetch_add(1000,Ordering::SeqCst);}
-        let before=store.world_revision().unwrap();
-        let mut other_globals=store.world_globals().unwrap();other_globals.as_object_mut().unwrap().remove("Guilds");
-        let(_,roster)=store.account_snapshot_with_all_characters(account).unwrap();
-        if case["Fault"].as_bool().unwrap(){sql.query_drop("CREATE TRIGGER guild_chat_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild speech fault'").unwrap();}
-        let frames=clients.get_mut(account).unwrap().exchange(17,&decode(&case["Body"]));
-        if case["Fault"].as_bool().unwrap(){sql.query_drop("DROP TRIGGER guild_chat_fault").unwrap();}
-        compare(&frames,case,account);
-        for(&name,client)in &mut clients{if name!=account{compare(&client.probe(),case,name);}}
-        let expected:Value=serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-        let mut actual=store.world_globals().unwrap();
-        assert!(actual["Guilds"]==expected["Guilds"],"{} guild ledger mismatch",case["Label"]);
+        for client in clients.values_mut() {
+            let _ = client.probe();
+        }
+        if !case["Rate"].as_bool().unwrap() {
+            clock.1.fetch_add(1000, Ordering::SeqCst);
+        }
+        let before = store.world_revision().unwrap();
+        let mut other_globals = store.world_globals().unwrap();
+        other_globals.as_object_mut().unwrap().remove("Guilds");
+        let (_, roster) = store.account_snapshot_with_all_characters(account).unwrap();
+        if case["Fault"].as_bool().unwrap() {
+            sql.query_drop("CREATE TRIGGER guild_chat_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild speech fault'").unwrap();
+        }
+        let frames = clients
+            .get_mut(account)
+            .unwrap()
+            .exchange(17, &decode(&case["Body"]));
+        if case["Fault"].as_bool().unwrap() {
+            sql.query_drop("DROP TRIGGER guild_chat_fault").unwrap();
+        }
+        compare(&frames, case, account);
+        for (&name, client) in &mut clients {
+            if name != account {
+                compare(&client.probe(), case, name);
+            }
+        }
+        let expected: Value =
+            serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
+        let mut actual = store.world_globals().unwrap();
+        assert!(
+            actual["Guilds"] == expected["Guilds"],
+            "{} guild ledger mismatch",
+            case["Label"]
+        );
         actual.as_object_mut().unwrap().remove("Guilds");
-        assert!(actual==other_globals,"guild speech touched unrelated globals");
-        assert_eq!(store.world_revision().unwrap()-before,case["After"]["Revision"].as_i64().unwrap()-case["Before"]["Revision"].as_i64().unwrap(),"{}",case["Label"]);
-        let(_,after)=store.account_snapshot_with_all_characters(account).unwrap();
-        assert!(after==roster,"guild speech modified roles or inventory");
+        assert!(
+            actual == other_globals,
+            "guild speech touched unrelated globals"
+        );
+        assert_eq!(
+            store.world_revision().unwrap() - before,
+            case["After"]["Revision"].as_i64().unwrap()
+                - case["Before"]["Revision"].as_i64().unwrap(),
+            "{}",
+            case["Label"]
+        );
+        let (_, after) = store.account_snapshot_with_all_characters(account).unwrap();
+        assert!(after == roster, "guild speech modified roles or inventory");
     }
     println!("GUILD_CHAT_NATIVE_PASS cases=17 legitimate-event=true once=true rollback=true");
 }

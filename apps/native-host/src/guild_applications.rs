@@ -1355,7 +1355,8 @@ pub(crate) fn first_chat_contribution(
 ) -> Result<Option<PreparedSessionCommand>, StoreError> {
     if !current(snapshot, row)
         || !valid_line(text, 255)?
-        || crate::social_state::standing(&snapshot.globals, &row.account_id, i32::from(row.id))? >= 300
+        || crate::social_state::standing(&snapshot.globals, &row.account_id, i32::from(row.id))?
+            >= 300
     {
         return Ok(None);
     }
@@ -1376,9 +1377,17 @@ pub(crate) fn first_chat_contribution(
     }
     actor_member["Speech"] = json!(day);
     for field in ["Points", "Monthly"] {
-        actor_member[field] = super::checked_i32(n(&actor_member, field)?.checked_add(50).ok_or_else(invalid)?)?;
+        actor_member[field] = super::checked_i32(
+            n(&actor_member, field)?
+                .checked_add(50)
+                .ok_or_else(invalid)?,
+        )?;
     }
-    actor_member["Total"] = json!(n(&actor_member, "Total")?.checked_add(50).ok_or_else(invalid)?);
+    actor_member["Total"] = json!(
+        n(&actor_member, "Total")?
+            .checked_add(50)
+            .ok_or_else(invalid)?
+    );
     let id = n(&view.group, "Id")?;
     roll_group(&mut book["Groups"][id.to_string()], now)?;
     book["People"][row.id.to_string()] = actor_member;
