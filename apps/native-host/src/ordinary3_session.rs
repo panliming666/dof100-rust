@@ -1256,16 +1256,29 @@ where
         }
     }
     if story3147 {
+        let terminal_check = |category: &'static str| {
+            if std::env::var_os("CN100_CONTROLLED_3147_DIAG").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+            {
+                eprintln!("NATIVE_CONTROLLED_3147_TERMINAL_CHECK {category}");
+            }
+        };
         let current = selected_authority(&result.state.snapshot, &result.state.character, false)
-            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+            .map_err(|error| {
+                terminal_check("physical-authority-error");
+                failure(OrdinaryStage::StoryReadySave, error)
+            })?;
         if let Some(proof) = crate::story3147_combat::verify_target_clear(
             &result.state.snapshot,
             &current,
             &result.state.runtime,
             context.current_owner,
         )
-        .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
-        {
+        .map_err(|error| {
+            terminal_check("target-verify-error");
+            failure(OrdinaryStage::StoryReadySave, error)
+        })? {
+            terminal_check("target-verified");
             if let Some((candidate, ready_packet)) = crate::story3147_ready::plan_ready(
                 &proof,
                 &result.state.snapshot,
@@ -1274,25 +1287,35 @@ where
                 context.current_owner,
                 clock(),
             )
-            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
-            {
+            .map_err(|error| {
+                terminal_check("ready-candidate-error");
+                failure(OrdinaryStage::StoryReadySave, error)
+            })? {
+                terminal_check("ready-candidate");
                 let before_revision = result.state.snapshot.revision;
                 match store
                     .save_native_character_no_cera_delta_stage(&result.state.snapshot, &candidate)
                 {
                     Ok(saved) => {
+                        terminal_check("ready-cas-saved");
                         adopt(&mut result.state, saved);
                         result.state.character = crate::selection_switch::source_selected_runtime(
                             &result.state.snapshot,
                             &result.state.character,
                         )
-                        .map_err(|error| failure(OrdinaryStage::StoryReady561, error))?;
+                        .map_err(|error| {
+                            terminal_check("ready-selected-projection-error");
+                            failure(OrdinaryStage::StoryReady561, error)
+                        })?;
                         let persisted = selected_authority(
                             &result.state.snapshot,
                             &result.state.character,
                             false,
                         )
-                        .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                        .map_err(|error| {
+                            terminal_check("ready-physical-projection-error");
+                            failure(OrdinaryStage::StoryReadySave, error)
+                        })?;
                         if before_revision.checked_add(1) != Some(result.state.snapshot.revision)
                             || persisted != candidate
                             || !crate::story3147_ready::ready_transition_observed(
@@ -1300,17 +1323,20 @@ where
                             )
                             .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
                         {
+                            terminal_check("ready-persisted-denied");
                             return Err(failure(
                                 OrdinaryStage::StoryReadySave,
                                 StoreError::InvalidRecord,
                             ));
                         }
+                        terminal_check("ready-persisted-exact");
                         publish(
                             result,
                             OrdinaryStage::StoryReady561,
                             vec![ready_packet],
                             publisher,
                         )?;
+                        terminal_check("n561-published");
                         result.state.runtime.settlement_started = true;
                         publish(
                             result,
@@ -1323,6 +1349,7 @@ where
                             }],
                             publisher,
                         )?;
+                        terminal_check("n31-published");
                         let terminal = proof
                             .into_post_terminal(
                                 &result.state.snapshot,
@@ -1330,15 +1357,23 @@ where
                                 &result.state.runtime,
                                 context.current_owner,
                             )
-                            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                            .map_err(|error| {
+                                terminal_check("postterminal-denied");
+                                failure(OrdinaryStage::StoryReadySave, error)
+                            })?;
                         result.state.runtime.story3147_terminal = Some(terminal);
+                        terminal_check("postterminal-accepted");
                     }
                     Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                        terminal_check("ready-cas-rejected");
                         result
                             .caught
                             .push(failure(OrdinaryStage::StoryReadySave, error));
                     }
-                    Err(error) => return Err(failure(OrdinaryStage::StoryReadySave, error)),
+                    Err(error) => {
+                        terminal_check("ready-cas-error");
+                        return Err(failure(OrdinaryStage::StoryReadySave, error));
+                    }
                 }
             }
         }

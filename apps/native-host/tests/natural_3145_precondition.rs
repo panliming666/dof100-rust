@@ -70,9 +70,35 @@ impl Client {
         self.until_barrier()
     }
     fn until_barrier(&mut self) -> Vec<Vec<u8>> {
-        let mut frames = Vec::new();
+        let mut frames: Vec<Vec<u8>> = Vec::new();
         for _ in 0..512 {
-            let frame = self.frame();
+            let frame = match self.try_frame() {
+                Ok(frame) => frame,
+                Err(error) => {
+                    if std::env::var_os("CN100_CONTROLLED_3147_DIAG").as_deref()
+                        == Some(std::ffi::OsStr::new("1"))
+                    {
+                        let kind = match error.kind() {
+                            std::io::ErrorKind::UnexpectedEof => "eof",
+                            std::io::ErrorKind::TimedOut => "timeout",
+                            std::io::ErrorKind::WouldBlock => "would-block",
+                            std::io::ErrorKind::ConnectionReset => "reset",
+                            std::io::ErrorKind::BrokenPipe => "broken-pipe",
+                            _ => "other",
+                        };
+                        let notice = |code| frames.iter().any(|f| f[0] == 0 && op(f) == code);
+                        eprintln!(
+                            "NATIVE_CONTROLLED_3147_FRAME_END kind={kind} frames={} n37={} n38={} n561={} n31={}",
+                            frames.len(),
+                            notice(37),
+                            notice(38),
+                            notice(561),
+                            notice(31)
+                        );
+                    }
+                    panic!("actual native frame");
+                }
+            };
             if frame[0] == 1 && op(&frame) == 637 {
                 return frames;
             }
