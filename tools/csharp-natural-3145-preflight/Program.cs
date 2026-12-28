@@ -12,6 +12,7 @@ using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string phase="isolated-setup";
 bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
+bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
@@ -24,7 +25,7 @@ try
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!nameDecoration)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!nameDecoration)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -293,6 +294,14 @@ try
             // raw prior state, account, packet cases or sampled item IDs.
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(summary));
             Console.WriteLine("CSHARP_CONTROLLED_3147_PASS rooms=6 kills=39 ready=1 settled=1 card=1 handin=1 controlled-prior=true");
+            return;
+        }
+        if(controlled3148){
+            var summary=await Controlled3148Story.RunAsync(store,game,born,Capture,Role,Current,Step,
+                Quest,Area,OrdinaryRoomMove,label=>phase=label,Pin,Required("RUST_COMMIT"));
+            phase="controlled-fourth-private-summary";
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(summary));
+            Console.WriteLine("CSHARP_CONTROLLED_3148_PASS rooms=6 kills=25 ready=1 settled=1 card=1 handin=1 next4875=1 controlled-prior=true");
             return;
         }
         if(controlled10100){
@@ -665,7 +674,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);

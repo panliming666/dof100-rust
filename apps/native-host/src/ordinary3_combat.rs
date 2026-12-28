@@ -1228,17 +1228,38 @@ fn plan39_core(
     if !story_scope {
         // Original C39 confirms a current map's already processed actor
         // before rejecting a new death in settlement. Only the legitimate
-        // retained 3147 terminal witness can use this separate zero-loot
-        // replay path; the normal combat scope and other stories stay closed.
-        if route == CombatRoute::Story3147 {
+        // retained terminal witness for this exact story can use the
+        // separate zero-loot replay; normal combat scope remains unchanged.
+        if matches!(
+            route,
+            CombatRoute::Story3147 | CombatRoute::Story3148 | CombatRoute::Story3149
+        ) {
             let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
-            if crate::story3147_combat::terminal_replay_supported(
-                snapshot,
-                row,
-                runtime,
-                context.current_owner,
-                actor,
-            )? {
+            let replay = match route {
+                CombatRoute::Story3147 => crate::story3147_combat::terminal_replay_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Story3148 => crate::story3148_combat::terminal_replay_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Story3149 => crate::story3149_combat::terminal_replay_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                _ => false,
+            };
+            if replay {
                 out.packets.push(confirmed_death_replay(
                     u16::try_from(actor).map_err(|_| invalid())?,
                 ));

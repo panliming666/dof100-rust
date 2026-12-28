@@ -1,0 +1,131 @@
+name: Native ordinary two-piece avatar craft focused
+on:
+  push:
+    branches: ['feat/prd-ordinary-avatar-c99']
+    paths:
+      - 'apps/native-host/src/avatar_c99.rs'
+      - 'apps/native-host/src/avatar_c99_catalog.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/resources/native-entry/avatar-c99-static-*.b64'
+      - 'apps/native-host/tests/ordinary_avatar_c99.rs'
+      - 'crates/domain/src/native_avatar_craft_lifetime.rs'
+      - 'tools/csharp-arad-box-shop-oracle/**'
+      - '.github/workflows/rust-native-ordinary-avatar-c99.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-avatar-c99-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Focused ordinary avatar craft rules and native compilation
+        run: |
+          set -euo pipefail
+          umask 077
+          raw="$(mktemp -d "$RUNNER_TEMP/avatar-c99-build.XXXXXXXX")"
+          trap 'rm -rf -- "$raw"' EXIT
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$raw/tools.log" 2>&1
+          if ! rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/avatar_c99.rs apps/native-host/src/avatar_c99_catalog.rs apps/native-host/src/game.rs apps/native-host/tests/ordinary_avatar_c99.rs crates/domain/src/native_avatar_craft_lifetime.rs > "$raw/fmt.log" 2>&1; then
+            echo 'Scoped avatar craft format failed'; exit 1
+          fi
+          if ! cargo +1.88.0 test --locked -p dof100-domain --lib native_avatar_craft_lifetime > "$raw/domain.log" 2>&1; then
+            echo 'Scoped source lifetime rules failed'; exit 1
+          fi
+          grep -q '^test result: ok\. 2 passed; 0 failed;' "$raw/domain.log"
+          if ! cargo +1.88.0 clippy --locked --manifest-path apps/native-host/Cargo.toml --lib --test ordinary_avatar_c99 -- -D warnings > "$raw/clippy.log" 2>&1; then
+            echo 'Scoped native avatar craft check failed'; exit 1
+          fi
+          if ! cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib avatar_c99 > "$raw/rules.log" 2>&1; then
+            echo 'Scoped native avatar craft rules failed'; exit 1
+          fi
+          grep -q '^test result: ok\. 6 passed; 0 failed;' "$raw/rules.log"
+          if ! cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_avatar_c99 --no-run > "$raw/target.log" 2>&1; then
+            echo 'Scoped native avatar craft target failed'; exit 1
+          fi
+          echo 'ORDINARY_AVATAR_C99_TARGET_PASS lifetime=2 native=6 linked=1'
+      - name: Actual existing ordinary owner two-piece craft with original independent server randomness
+        run: |
+          set -euo pipefail
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          game_other="fixture_$(openssl rand -hex 6)"
+          game_other_password="$(openssl rand -hex 24)"
+          test "$game_other" != "$game_owner"
+          for secret in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$game_other" "$game_other_password"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_TEST_GAME_OTHER_OWNER="$game_other" CN100_TEST_GAME_OTHER_PASSWORD="$game_other_password"
+          raw="$(mktemp -d "$RUNNER_TEMP/avatar-c99.XXXXXXXX")"
+          cid=""
+          cleanup() {
+            if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+            rm -rf -- "$raw"
+            unset MYSQL_ROOT_PASSWORD CN100_MYSQL_CONNECTION RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC CN100_TEST_GAME_OTHER_OWNER CN100_TEST_GAME_OTHER_PASSWORD
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          # This existing source oracle enforces its original isolated schema prefix.
+          source_db="dnf100_arad_box_shop_source_$suffix"
+          rust_db="dnf100_avatar_c99_rust_$suffix"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql >/dev/null 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_ORDINARY_AVATAR_C99_DATABASE="$rust_db"
+          export CSHARP_ORDINARY_AVATAR_C99_JSON="$raw/source.json"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          # Full physical fixtures, randomized outcomes, accounts, frames and
+          # logs remain on this isolated runner; never print or upload them.
+          if ! dotnet run --project tools/csharp-arad-box-shop-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ORDINARY_AVATAR_C99_JSON" --ordinary-avatar-c99 > "$raw/source.log" 2>&1; then
+            grep -Ex 'CSHARP_ORDINARY_AVATAR_C99_FAIL phase=(metadata|ordinary-existing-fixture|prepare-reload|select|open-ordinary-tool|open-locked-tool|duplicate-slot|wrong-item|invalid-choice|invalid-option|locked-tool|locked-avatar|mixed-period|expired-avatar|explicit-ordinary|duplicate-explicit|random-timed|rollback-ordinary|retry-ordinary|duplicate-retry|private-fixture)' "$raw/source.log" || true
+            echo 'Isolated source ordinary avatar proof failed'; exit 1
+          fi
+          grep -qxF 'CSHARP_ORDINARY_AVATAR_C99_PASS cases=14 success=3 rejected=11 actual-draw=1 controlled-held=1 windows=2' "$raw/source.log"
+          echo 'CSHARP_ORDINARY_AVATAR_C99_PASS cases=14 success=3 rejected=11 actual-draw=1 controlled-held=1 windows=2'
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test ordinary_avatar_c99 --locked source_ordinary_avatar_c99 -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
+            grep -Ex 'AVATAR_C99_NATIVE_PHASE (prepare|window)|AVATAR_C99_NATIVE_CASE (duplicate-slot|wrong-item|invalid-choice|invalid-option|locked-tool|locked-avatar|mixed-period|expired-avatar|explicit-ordinary|duplicate-explicit|random-timed|rollback-ordinary|retry-ordinary|duplicate-retry)|AVATAR_C99_NATIVE_CHECK (before|physical|frames)|AVATAR_C99_NATIVE_DIAG phase=(source|identity|native-store|fixture|register|create-roles|starter-bag|held-shape|canonical-wallet|host-start|auth|select|initial-projection|fixed-view|window-before|window-exchange|window-frames|window-physical|case-select|case-before|case-source|case-exchange|case-physical|case-frames|case-success|final)|AVATAR_C99_NATIVE_PANIC phase=(source|identity|native-store|fixture|register|create-roles|starter-bag|held-shape|canonical-wallet|host-start|auth|select|initial-projection|fixed-view|window-before|window-exchange|window-frames|window-physical|case-select|case-before|case-source|case-exchange|case-physical|case-frames|case-success|final) source=(test|shared|other) line=[0-9]{1,6}|AVATAR_C99_NATIVE_ROLE identity=[01] branch=[01] ordinary=[01]|AVATAR_C99_NATIVE_STARTER same=[01] free=[01]|AVATAR_C99_NATIVE_WALLET owner=[01] other=[01]|AVATAR_C99_NATIVE_PROJECTION bag=[01] avatars=[01] baglocks=[01] avatarlocks=[01] dyes=[01] last=[01]|AVATAR_C99_NATIVE_ZERO version=[01] revision=[01] counts=[01] unblocked=[01]|AVATAR_C99_NATIVE_STATE revision=[01] globals=[01] accounts=[01] documents=[01] characters=[01]|AVATAR_C99_NATIVE_FRAME actual=[0-9]{1,3} expected=[0-9]{1,3}|AVATAR_C99_NATIVE_FRAME_MATCH header=[01] body=[01]|AVATAR_C99_NATIVE_AUTH replies=[0-9]{1,3} ack=[0-9]{1,3} success=[01]|AVATAR_C99_NATIVE_AUTH_SERVICE success=[01]|AVATAR_C99_NATIVE_AUTH_FIXTURE success=1' "$raw/native.log" | tail -n 20 || true
+            echo 'Isolated native ordinary avatar proof failed'; exit 1
+          fi
+          grep -qxF 'NATIVE_ORDINARY_AVATAR_C99_PASS cases=14 success=3 rejected=11 actual-draw=1 controlled-held=1 windows=2' "$raw/native.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$raw/native.log"
+          echo 'NATIVE_ORDINARY_AVATAR_C99_PASS cases=14 success=3 rejected=11 actual-draw=1 controlled-held=1 windows=2'
