@@ -31,6 +31,10 @@ foreach(long item in new long[]{1065,6002,6004,3027,3028,3030,3142,3151,3156,361
         AccountCargoPolicy.Allows(item,false)!=(item is not (3610 or 3619)))
         throw new InvalidOperationException("Source ordinary binding/capacity changed "+item);
 }
+foreach(long item in new long[]{10002610,10002617}){
+    if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||AccountCargoPolicy.Allows(item,false)||AccountCargoPolicy.Allows(item,true))
+        throw new InvalidOperationException("Source finite legacy material boundary changed "+item);
+}
 if(AccountCargoPolicy.Allows(0,false)||AccountCargoPolicy.Allows(prototype,false)||(long)capacity.Invoke(null,[(long)prototype])! !=1)
     throw new InvalidOperationException("Source prototype boundary changed");
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -60,8 +64,9 @@ state["inventory_locks"]=new JsonObject{["125"]=true,["126"]=true,["131076"]=tru
 r["StateJson"]=state.ToJsonString();WriteRole(role.Id,r);
 foreach(var who in new[]{sibling,other}){
     var row=Physical(who.Id);var st=State(row);var inv=st["inventory"]!.AsArray();
-    for(int i=inv.Count-1;i>=0;i--)if(inv[i]![0]!.GetValue<int>() is 67 or 121 or 122 or 123)inv.RemoveAt(i);
+    for(int i=inv.Count-1;i>=0;i--)if((inv[i]![0]!.GetValue<int>() is 67 or 121 or 122 or 123) || (who.Id==other.Id && inv[i]![0]!.GetValue<int>() is >=125 and <=127))inv.RemoveAt(i);
     inv.Add(new JsonArray(121,3027,who.Id==sibling.Id?1:2));
+    if(who.Id==other.Id)inv.Add(new JsonArray(125,10002610,990));
     st["personal_cargo_items"]=new JsonArray(new JsonArray(1,3156,who.Id==sibling.Id?3:4));
     row["StateJson"]=st.ToJsonString();WriteRole(who.Id,row);
 }
@@ -76,7 +81,7 @@ root["AccountCargoItems"]![owner]=new JsonObject{["Capacity"]=8,["Gold"]=12345,
     ["Attributes"]=new JsonObject{["unsealed"]=new JsonObject{["131076"]=Seal(2)},
         ["adventure_item_expiry"]=new JsonObject{["131078"]=new JsonArray(prototype,deadline),["131079"]=new JsonArray(prototype,old)}}}.ToJsonString();
 root["AccountCargoItems"]![otherOwner]=new JsonObject{["Capacity"]=8,["Gold"]=777,
-    ["Items"]=new JsonArray(new JsonArray(0,3027,100)),["UnknownMetadata"]=new JsonObject{["Mark"]=1}}.ToJsonString();
+    ["Items"]=new JsonArray(new JsonArray(0,3027,100),new JsonArray(1,10002610,1000),new JsonArray(2,10002617,30)),["UnknownMetadata"]=new JsonObject{["Mark"]=1}}.ToJsonString();
 using(var write=new MySqlCommand("UPDATE cn100_world SET globals_json=@root WHERE singleton=1",sql)){
     write.Parameters.AddWithValue("root",root.ToJsonString());write.ExecuteNonQuery();
 }
@@ -220,6 +225,14 @@ await Check("foreign-owner-independent-no-redirect",Move(12,0,3027,1,0,123),targ
 await Check("positive-fixed-current",Move(0,65,6002,1,12,1),target:1,select:0,account:owner);
 await Check("positive-fixed-aba-old-token-reject",Move(0,121,3027,1,12,0),aba:true);
 await Check("positive-fixed-aba-current-after-reconnect",Move(0,121,3027,1,12,0),target:0,select:0,reconnect:true);
+// Bound material remains local to its selected character on rejected deposit.
+// The positive paths recover already-present legacy account-warehouse stacks.
+await Check("finite-bound-deposit-rejected",Move(0,125,10002610,1,12,3),select:0,account:otherOwner);
+await Check("finite-legacy-withdraw-at-cap",Move(12,1,10002610,10,0,125),target:125,account:otherOwner);
+await Check("finite-legacy-withdraw-over-cap",Move(12,1,10002610,1,0,125),account:otherOwner);
+await Check("finite-legacy-withdraw-empty",Move(12,1,10002610,20,0,126),target:126,account:otherOwner);
+await Check("finite-second-legacy-withdraw",Move(12,2,10002617,10,0,127),target:127,account:otherOwner);
+await Check("finite-second-bound-redeposit-rejected",Move(0,127,10002617,1,12,2),account:otherOwner);
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Accounts=accounts,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases={cases.Count}");
