@@ -268,6 +268,63 @@ mod tests {
         unknown["inventory"][0] = json!([65, 1107, 2, 1]);
         assert!(plan(&row(6, unknown), r, 1800000000).unwrap().is_none());
     }
+    // A source-metadata declaration is not use authority. Check every
+    // static declaration against the admitted production allow-list without
+    // executing gameplay, SQL, a real or synthetic clock, or any reward.
+    #[test]
+    fn ordinary_recovery_fixed_source_rule_preflight() {
+        use dof100_domain::native_regular_potion_metadata::{
+            potion_source_separate_action_rows, regular_potion_source_rows,
+        };
+        let regular = regular_potion_source_rows();
+        let separate = potion_source_separate_action_rows();
+        let fold = |hash: u64, field: u32| {
+            field
+                .to_le_bytes()
+                .iter()
+                .fold(hash, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
+        };
+        let mut all_hash = 0xcbf29ce484222325;
+        let mut separate_hash = 0xcbf29ce484222325;
+        let mut admitted = 0;
+        for row in regular {
+            for field in [
+                row.item,
+                row.minimum_level,
+                row.delay_ms,
+                row.timer_key as u32,
+                u32::from(row.keep),
+                row.title,
+                row.second_title,
+            ] {
+                all_hash = fold(all_hash, field);
+            }
+            let expected = matches!(row.item, 8474 | 1107 | 1113);
+            assert_eq!(rule(row.item).is_some(), expected);
+            if let Some((min, group)) = rule(row.item) {
+                assert_eq!(u32::from(min), row.minimum_level);
+                assert_eq!(group, i64::from(row.timer_key));
+                assert_eq!(row.delay_ms, 10000);
+                assert!(!row.keep);
+                assert_eq!((row.title, row.second_title), (0, 0));
+                admitted += 1;
+            }
+        }
+        for &item in separate {
+            separate_hash = fold(separate_hash, item);
+            assert!(rule(item).is_none());
+        }
+        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 3));
+        assert_eq!(
+            (all_hash, separate_hash),
+            (0x044067757bf506f1, 0x2e529229cc88b165)
+        );
+        println!(
+            "NATIVE_REGULAR_POTION_RULES_PASS ordinary={admitted} regular={} separate={} aggregate={all_hash:016x}/{separate_hash:016x}",
+            regular.len(),
+            separate.len()
+        );
+    }
     #[test]
     fn ordinary_recovery_last_copy_preserves_other_rows() {
         let r = Request {
