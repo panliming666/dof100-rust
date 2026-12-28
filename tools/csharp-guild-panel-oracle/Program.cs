@@ -65,7 +65,8 @@ foreach(var (row,name) in new[]{(owner,"青云Panel1"),(other,"苍月Panel2")}){
         throw new InvalidDataException("Source guild setup rejected");
 }
 foreach(var row in rows){
-    if(!store.JoinGuildInvitation(Current(owner),Current(row),1,now).Ok||!store.GuildDo(Current(row),GuildAction.Login,now).Ok)
+    bool joined=row.AccountId==owner.AccountId?store.GuildDo(Current(row),GuildAction.Join,now,"青云Panel1").Ok:store.JoinGuildInvitation(Current(owner),Current(row),1,now).Ok;
+    if(!joined||!store.GuildDo(Current(row),GuildAction.Login,now).Ok)
         throw new InvalidDataException("Source guild member setup rejected");
 }
 if(!store.GuildGrade(Current(owner),"source-panel-grade","fixture",2,null,null,member.Id).Ok)

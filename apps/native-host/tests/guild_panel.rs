@@ -121,8 +121,7 @@ fn open(
     let password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
     assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -154,25 +153,53 @@ fn ack(frames: &[Vec<u8>], opcode: u16, expected: &[u8]) {
     assert_eq!(body(frames, 1, opcode).unwrap(), expected);
 }
 
-fn query(client:&mut Client,store:&NativeMysqlStore,code:u16,body:&[u8])->Vec<Vec<u8>>{
-    let before=store.world_revision().unwrap();let globals=store.world_globals().unwrap();
-    let (_,roster)=store.account_snapshot_with_all_characters(&client.account).unwrap();
-    let frames=client.exchange(code,body);
-    assert_eq!(store.world_revision().unwrap(),before,"query C{code} changed revision");
-    assert_eq!(store.world_globals().unwrap(),globals,"query C{code} changed globals");
-    let (_,after)=store.account_snapshot_with_all_characters(&client.account).unwrap();assert_eq!(after,roster,"query C{code} changed roster");frames
+fn query(client: &mut Client, store: &NativeMysqlStore, code: u16, body: &[u8]) -> Vec<Vec<u8>> {
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let (_, roster) = store
+        .account_snapshot_with_all_characters(&client.account)
+        .unwrap();
+    let frames = client.exchange(code, body);
+    assert_eq!(
+        store.world_revision().unwrap(),
+        before,
+        "query C{code} changed revision"
+    );
+    assert_eq!(
+        store.world_globals().unwrap(),
+        globals,
+        "query C{code} changed globals"
+    );
+    let (_, after) = store
+        .account_snapshot_with_all_characters(&client.account)
+        .unwrap();
+    assert_eq!(after, roster, "query C{code} changed roster");
+    frames
 }
-fn expected_info(frames:&[Vec<u8>],panel:&Value){assert_eq!(body(frames,0,70).unwrap(),decode(&panel["Info"]));}
-fn panels(client:&mut Client,store:&NativeMysqlStore,panel:&Value){
-    let frames=query(client,store,74,&[]);expected_info(&frames,panel);assert!(body(&frames,1,74).is_none());
-    let frames=query(client,store,339,&1u32.to_le_bytes());expected_info(&frames,panel);ack(&frames,339,&[1]);
-    let mut request=0xa1b2c3d4u32.to_le_bytes().to_vec();request.extend([0;3]);
-    let frames=query(client,store,140,&request);expected_info(&frames,panel);
-    let pages=panel["Pages"].as_array().unwrap();assert_eq!(pages.len(),2);
-    for page in pages{let op=page["Opcode"].as_u64().unwrap()as u16;ack(&frames,op,&decode(&page["Body"]));}
-    for legacy in panel["Legacy"].as_array().unwrap(){
-        let opcode=legacy["Opcode"].as_u64().unwrap()as u16;
-        let frames=query(client,store,opcode,&[]);ack(&frames,opcode,&decode(&legacy["Body"]));
+fn expected_info(frames: &[Vec<u8>], panel: &Value) {
+    assert_eq!(body(frames, 0, 70).unwrap(), decode(&panel["Info"]));
+}
+fn panels(client: &mut Client, store: &NativeMysqlStore, panel: &Value) {
+    let frames = query(client, store, 74, &[]);
+    expected_info(&frames, panel);
+    assert!(body(&frames, 1, 74).is_none());
+    let frames = query(client, store, 339, &1u32.to_le_bytes());
+    expected_info(&frames, panel);
+    ack(&frames, 339, &[1]);
+    let mut request = 0xa1b2c3d4u32.to_le_bytes().to_vec();
+    request.extend([0; 3]);
+    let frames = query(client, store, 140, &request);
+    expected_info(&frames, panel);
+    let pages = panel["Pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 2);
+    for page in pages {
+        let op = page["Opcode"].as_u64().unwrap() as u16;
+        ack(&frames, op, &decode(&page["Body"]));
+    }
+    for legacy in panel["Legacy"].as_array().unwrap() {
+        let opcode = legacy["Opcode"].as_u64().unwrap() as u16;
+        let frames = query(client, store, opcode, &[]);
+        ack(&frames, opcode, &decode(&legacy["Body"]));
     }
 }
 #[test]
@@ -190,9 +217,10 @@ fn source_guild_member_panels_pagination_and_privacy() {
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
     let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
-    assert!(user.strip_prefix("audit_").is_some_and(|id| {
-        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
-    }));
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|id| { id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) })
+    );
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
@@ -243,31 +271,40 @@ fn source_guild_member_panels_pagination_and_privacy() {
     )
     .unwrap();
 
-
-    let (mut owner,_)=open(&auth,address,"panel_owner","aabbccddee10",now);
-    let (mut member,_)=open(&auth,address,"panel_member","aabbccddee11",now);
-    let (mut other,_)=open(&auth,address,"panel_other","aabbccddee12",now);
-    let (mut guest,_)=open(&auth,address,"panel_guest","aabbccddee13",now);
-    panels(&mut owner,&store,&source["Online"]);
-    panels(&mut member,&store,&source["Member"]);
-    for (client,opcode,request) in [
-        (&mut owner,74,2u32.to_le_bytes().to_vec()),
-        (&mut other,339,1u32.to_le_bytes().to_vec()),
-        (&mut guest,67,vec![]),
-    ]{
-        let frames=query(client,&store,opcode,&request);ack(&frames,opcode,&[0,106,0]);assert!(body(&frames,0,70).is_none());
+    let (mut owner, _) = open(&auth, address, "panel_owner", "aabbccddee10", now);
+    let (mut member, _) = open(&auth, address, "panel_member", "aabbccddee11", now);
+    let (mut other, _) = open(&auth, address, "panel_other", "aabbccddee12", now);
+    let (mut guest, _) = open(&auth, address, "panel_guest", "aabbccddee13", now);
+    panels(&mut owner, &store, &source["Online"]);
+    panels(&mut member, &store, &source["Member"]);
+    for (client, opcode, request) in [
+        (&mut owner, 74, 2u32.to_le_bytes().to_vec()),
+        (&mut other, 339, 1u32.to_le_bytes().to_vec()),
+        (&mut guest, 67, vec![]),
+    ] {
+        let frames = query(client, &store, opcode, &request);
+        ack(&frames, opcode, &[0, 106, 0]);
+        assert!(body(&frames, 0, 70).is_none());
     }
-    for (opcode,request) in [(140,vec![0;3]),(140,vec![1;5]),(67,vec![0;9]),(339,vec![0;3])]{
-        let frames=query(&mut owner,&store,opcode,&request);ack(&frames,opcode,&[0,106,0]);assert!(body(&frames,0,70).is_none());
+    for (opcode, request) in [
+        (140, vec![0; 3]),
+        (140, vec![1; 5]),
+        (67, vec![0; 9]),
+        (339, vec![0; 3]),
+    ] {
+        let frames = query(&mut owner, &store, opcode, &request);
+        ack(&frames, opcode, &[0, 106, 0]);
+        assert!(body(&frames, 0, 70).is_none());
     }
-    let frames=query(&mut owner,&store,67,&2u32.to_le_bytes());
-    ack(&frames,67,&decode(&source["Online"]["Legacy"][0]["Body"]));
-    let _=member.exchange(7,&[]);drop(member);
-    panels(&mut owner,&store,&source["Offline"]);
-    let (mut member,_)=open(&auth,address,"panel_member","aabbccddee11",now);
-    let _=member.probe();
-    panels(&mut owner,&store,&source["Online"]);
-    let expected:Value=serde_json::from_str(initial["Globals"].as_str().unwrap()).unwrap();
-    assert_eq!(store.world_globals().unwrap()["Guilds"],expected["Guilds"]);
+    let frames = query(&mut owner, &store, 67, &2u32.to_le_bytes());
+    ack(&frames, 67, &decode(&source["Online"]["Legacy"][0]["Body"]));
+    let _ = member.exchange(7, &[]);
+    drop(member);
+    panels(&mut owner, &store, &source["Offline"]);
+    let (mut member, _) = open(&auth, address, "panel_member", "aabbccddee11", now);
+    let _ = member.probe();
+    panels(&mut owner, &store, &source["Online"]);
+    let expected: Value = serde_json::from_str(initial["Globals"].as_str().unwrap()).unwrap();
+    assert_eq!(store.world_globals().unwrap()["Guilds"], expected["Guilds"]);
     println!("GUILD_PANEL_NATIVE_PASS members=67 pages=2 privacy=true persistence=true");
 }

@@ -1052,8 +1052,9 @@ pub(super) fn member_panel(
         74 | 339 => {
             if !body.is_empty()
                 && (body.len() != 4
-                    || i64::from(i32::from_le_bytes(body.try_into().expect("validated length")))
-                        != guild::n(&panel.view.group, "Id").map_err(db)?)
+                    || i64::from(i32::from_le_bytes(
+                        body.try_into().expect("validated length"),
+                    )) != guild::n(&panel.view.group, "Id").map_err(db)?)
             {
                 return fail(writer);
             }
@@ -1072,8 +1073,7 @@ pub(super) fn member_panel(
             if body.len() < 4 || !app::padding(body, 4) {
                 return fail(writer);
             }
-            let reference =
-                u32::from_le_bytes(body[..4].try_into().expect("validated length"));
+            let reference = u32::from_le_bytes(body[..4].try_into().expect("validated length"));
             publish(
                 writer,
                 &crate::guild_packets::application_show(row, &panel.view, now, &runtime)
