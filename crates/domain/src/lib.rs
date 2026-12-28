@@ -578,6 +578,7 @@ pub mod native_recovery_observation;
 pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;
+pub mod native_ordinary_pickup_receipt;
 pub mod native_sky_castle_readiness;
 
 mod trade;

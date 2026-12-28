@@ -48,6 +48,17 @@ pub fn rows(state: &Value, now: i64) -> Result<Vec<(i32, i64, i64)>, StoreError>
     Ok(out)
 }
 
+// The old read-only display dictionaries use Int32.TryParse with
+// NumberStyles.Integer: ASCII space/tab/newlines, optional sign, and trailing
+// NULs after the entire number. Rust's Unicode trim accepts extra keys that
+// the source ignores. Do not use this compatibility parser for mutations.
+fn display_slot(raw: &str) -> Option<i32> {
+    raw.trim_end_matches('\0')
+        .trim_matches([' ', '\t', '\n', '\r', '\u{000b}', '\u{000c}'])
+        .parse::<i32>()
+        .ok()
+}
+
 // GetUnsealed/GetDurability parse their complete maps before selecting cargo
 // keys. A malformed numeric value returns the already collected dictionary.
 fn integer(value: &Value) -> Result<Option<i32>, ()> {
@@ -81,7 +92,7 @@ fn seal_at(state: &Value, key: i32) -> Option<Seal> {
     let map = state.get("unsealed")?.as_object()?;
     let mut found = None;
     'records: for (raw, record) in map {
-        let Ok(slot) = raw.trim().parse::<i32>() else {
+        let Some(slot) = display_slot(raw) else {
             continue;
         };
         if !record.is_object() {
@@ -119,7 +130,7 @@ pub(crate) fn durability_at(state: &Value, key: i32) -> Option<i32> {
     let map = state.get("durability")?.as_object()?;
     let mut found = None;
     for (raw, value) in map {
-        let Ok(slot) = raw.trim().parse::<i32>() else {
+        let Some(slot) = display_slot(raw) else {
             continue;
         };
         match integer(value) {
@@ -728,7 +739,7 @@ pub fn plan_plain_move(
                 (start, start + 31 + crate::tutorial_flags::expansion(&state))
             };
             target_slot = (first..=last)
-                .chain((3..=8).filter(|_| !deposit && matches!(start, 9 | 65)))
+                .chain((3..=8).filter(|_| !deposit && start == 65))
                 .find(|slot| !used.contains(slot) && allowed(*slot))
                 .unwrap_or(-1);
         }
@@ -970,6 +981,161 @@ pub fn execute_plain_move(
         prepared: Some(prepared),
         packets,
     }))
+}
+
+#[cfg(test)]
+mod source_display_slot_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn original_display_slot_aliases_and_prefix_are_source_exact() {
+        for accepted in ["13", " \t+13\r\n", "13\0", "13\0\0", "13 \0"] {
+            assert_eq!(display_slot(accepted), Some(13));
+        }
+        for rejected in [
+            "13\u{00a0}",
+            "\u{00a0}13",
+            "13\u{2003}",
+            "13\u{200b}",
+            "13\u{3000}",
+            "\013",
+            "13\0 ",
+            "1\03",
+            "13\0x",
+            "2147483648",
+        ] {
+            assert_eq!(display_slot(rejected), None);
+        }
+        assert_eq!(display_slot("-13"), Some(-13));
+        let state = json!({
+            "durability": {
+                "13": 4,
+                "13\u{00a0}": 2147483648i64,
+                " +13\0": 0,
+                "13\0 ": 6,
+                "14": 7,
+                "15": 2147483648i64,
+                "16": 8
+            },
+            "unsealed": {
+                "13": {"count": 1, "ids": [1], "w1": [2], "w2": [3]},
+                "13\u{00a0}": {"count": 2147483648i64},
+                " +13\0": {"count": 1, "ids": [4], "w1": [5], "w2": [6]},
+                "13\0 ": {"count": 1, "ids": [7], "w1": [8], "w2": [9]},
+                "14": {"count": 1, "ids": [8], "w1": [9], "w2": [10]},
+                "15": {"count": 2147483648i64},
+                "16": {"count": 1, "ids": [11], "w1": [12], "w2": [13]}
+            }
+        });
+        let original = state.clone();
+        assert_eq!(durability_at(&state, 13), Some(0));
+        assert_eq!(durability_at(&state, 14), Some(7));
+        assert_eq!(durability_at(&state, 16), None);
+        let mut attributes = [0; 143];
+        assert!(apply_slot_seal(&mut attributes, &state, 13));
+        assert_eq!(
+            (
+                attributes[61],
+                attributes[62],
+                attributes[65],
+                attributes[68]
+            ),
+            (1, 4, 5, 6)
+        );
+        assert!(seal_at(&state, 14).is_some());
+        assert!(seal_at(&state, 16).is_none());
+        assert_eq!(state, original);
+    }
+}
+
+#[cfg(test)]
+mod source_auto_withdraw_tests {
+    use super::*;
+    use crate::store::{AccountRecord, NativeAccountSnapshot};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    fn fixture(start: i32, end: i32, filler: i64, held: i64) -> NativeAccountSnapshot {
+        let owner = "withdraw-scope-fixture".to_owned();
+        NativeAccountSnapshot {
+            revision: 1,
+            account: AccountRecord {
+                id: owner.clone(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            globals: json!({
+                "AccountFixedMaterials": {
+                    (owner.clone()): {"Version": 1, "Revision": 0, "Counts": [0,0,0,0,0,0,0,0,0,0,0,0]}
+                }
+            }),
+            characters: vec![CharacterRecord {
+                id: 1,
+                account_id: owner,
+                slot: 0,
+                name: "fixture".into(),
+                level: 1,
+                job: 0,
+                favorite_slot: 0,
+                state_json: json!({
+                    "inventory_expansion_stage": 0,
+                    "personal_cargo_expansion_stage": 0,
+                    "inventory": (start..=end).map(|slot| json!([slot, filler, 1])).collect::<Vec<_>>(),
+                    "personal_cargo_items": [[0, held, 1]]
+                }).to_string(),
+                other: BTreeMap::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn original_auto_withdraw_uses_quickbar_only_for_consumables() {
+        let now = 1_800_000_000;
+        let request = |item| PersonalRequest {
+            source: 2,
+            source_slot: 0,
+            destination: 0,
+            target: u16::MAX,
+            count: 1,
+            item,
+        };
+        let full = fixture(9, 40, 10401, 10401);
+        let original = full.clone();
+        assert!(
+            plan_plain_move(&full, &full.characters[0], request(10401), now)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(full.characters, original.characters);
+        assert_eq!(full.globals, original.globals);
+        assert_eq!(full.revision, original.revision);
+
+        for (snapshot, target, item) in [
+            (fixture(9, 39, 10401, 10401), 40, 10401),
+            (fixture(65, 96, 1107, 8474), 3, 8474),
+        ] {
+            let original = snapshot.clone();
+            let row = &snapshot.characters[0];
+            let planned = plan_plain_move(&snapshot, row, request(item), now)
+                .unwrap()
+                .unwrap();
+            let before = row.state().unwrap();
+            let after = planned.character.state().unwrap();
+            assert_eq!(planned.target, target);
+            assert!(rows(&after, now).unwrap().is_empty());
+            let mut expected = crate::tutorial_flags::inventory(&before, now);
+            expected.push((target, i64::from(item), 1));
+            expected.sort_unstable();
+            let mut actual = crate::tutorial_flags::inventory(&after, now);
+            actual.sort_unstable();
+            assert_eq!(actual, expected);
+            assert_eq!(snapshot.characters, original.characters);
+            assert_eq!(snapshot.globals, original.globals);
+            assert_eq!(snapshot.revision, original.revision);
+        }
+    }
 }
 
 #[cfg(test)]
