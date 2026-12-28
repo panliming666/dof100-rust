@@ -340,6 +340,7 @@ struct Session {
     entry_quest_pending: bool,
     guild_circles: Value,
     guild_creation: crate::guild::create::Intent,
+    guild_grade_receipts: guild_application_delivery::GradeReceipts,
     room_runtime: crate::room_loading::RoomRuntime,
     scene_guild: u32,
     scene_circle: u32,
@@ -3719,6 +3720,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         entry_quest_pending: false,
         guild_circles: Value::Null,
         guild_creation: crate::guild::create::Intent::default(),
+        guild_grade_receipts: guild_application_delivery::GradeReceipts::new()?,
         room_runtime: crate::room_loading::RoomRuntime {
             phase: "Connected".to_owned(),
             ..Default::default()
@@ -3852,6 +3854,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            session.guild_grade_receipts.observe(packet.sequence)?;
             guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
@@ -7748,6 +7751,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &mut writer,
                         &mut session,
                         services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
+                126 | 740 | 741 => {
+                    guild_application_delivery::grade(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
                         &packet.body,
                         now,
                     )?;
