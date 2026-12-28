@@ -656,6 +656,71 @@ pub fn plan39(
     now: i64,
     entropy: CombatEntropy,
 ) -> Result<TutorialCombatPlan, StoreError> {
+    plan39_inner(
+        TutorialCombatInvocation {
+            snapshot,
+            row,
+            runtime,
+            current_owner,
+            body,
+            now,
+            entropy,
+        },
+        None,
+    )
+}
+
+/// Only production handling of the established ordinary job-nine tutorial
+/// defers the original terminal save. A valid newly processed actor and
+/// the existing source completion decision remain the sole admission.
+pub(crate) fn plan39_staged(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    body: &[u8],
+    now: i64,
+    entropy: CombatEntropy,
+) -> Result<(TutorialCombatPlan, Option<TutorialRoomCompletion>), StoreError> {
+    let mut completion = None;
+    let combat = plan39_inner(
+        TutorialCombatInvocation {
+            snapshot,
+            row,
+            runtime,
+            current_owner,
+            body,
+            now,
+            entropy,
+        },
+        Some(&mut completion),
+    )?;
+    Ok((combat, completion))
+}
+
+struct TutorialCombatInvocation<'a> {
+    snapshot: &'a NativeAccountSnapshot,
+    row: &'a CharacterRecord,
+    runtime: &'a RoomRuntime,
+    current_owner: bool,
+    body: &'a [u8],
+    now: i64,
+    entropy: CombatEntropy,
+}
+
+fn plan39_inner(
+    invocation: TutorialCombatInvocation<'_>,
+    deferred: Option<&mut Option<TutorialRoomCompletion>>,
+) -> Result<TutorialCombatPlan, StoreError> {
+    let TutorialCombatInvocation {
+        snapshot,
+        row,
+        runtime,
+        current_owner,
+        body,
+        now,
+        entropy,
+    } = invocation;
     let mut result = TutorialCombatPlan {
         globals: snapshot.globals.clone(),
         character: row.clone(),
@@ -824,6 +889,21 @@ pub fn plan39(
         result.packets.extend(packets);
     }
     let completion = complete_native_room(&result.character, &result.runtime)?;
+    if let Some(stage) = deferred.filter(|_| {
+        row.job == 9
+            && row.level < 100
+            && result.character.level < 100
+            && completion.completed
+            && completion.character != result.character
+    }) {
+        let route = NativeTutorialCatalog::pinned()?.route(row)?;
+        if !route.event_only && route.dungeon == runtime.dungeon_id {
+            // Preserve the actual combat row, killed set and pre-completion
+            // output until its existing first commit and sends have succeeded.
+            *stage = Some(completion);
+            return Ok(result);
+        }
+    }
     result.character = completion.character;
     result.runtime = completion.runtime;
     result.packets.extend(completion.packets);
@@ -953,4 +1033,56 @@ pub fn complete_native_room(
     result.packets.push(packet(0, 31, vec![0]));
     result.completed = true;
     Ok(result)
+}
+
+#[cfg(test)]
+mod staged_terminal_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_owner_or_noncombat_never_creates_terminal_stage() {
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic".into(),
+            slot: 0,
+            name: "synthetic".into(),
+            level: 1,
+            job: 9,
+            state_json: "{}".into(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: json!({}),
+            account: crate::store::AccountRecord {
+                id: row.account_id.clone(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![row.clone()],
+        };
+        // No fabricated actors, active tutorial, eligibility, or completion.
+        for (current_owner, phase) in [(false, "Dungeon"), (true, "Town"), (true, "Dungeon")] {
+            let runtime = RoomRuntime {
+                phase: phase.to_owned(),
+                ..RoomRuntime::default()
+            };
+            let (plan, stage) = plan39_staged(
+                &snapshot,
+                &row,
+                &runtime,
+                current_owner,
+                &[],
+                0,
+                CombatEntropy::legal_outcomes().next().unwrap(),
+            )
+            .unwrap();
+            assert!(stage.is_none());
+            assert_eq!(plan.character, row);
+            assert_eq!(plan.runtime, runtime);
+            assert_eq!(plan.globals, snapshot.globals);
+        }
+    }
 }
