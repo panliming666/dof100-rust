@@ -50,6 +50,7 @@ impl Member {
 /// profession record. Zero fee is the only supported self-owned scope.
 #[derive(Clone, Copy)]
 pub(crate) struct ExpertShop {
+    pub kind: u8,
     pub grade: u8,
     pub town: u32,
     pub area: u32,
@@ -58,7 +59,7 @@ pub(crate) struct ExpertShop {
 }
 impl ExpertShop {
     pub(crate) fn notice(self, actor: u16) -> Vec<u8> {
-        let mut body = vec![0];
+        let mut body = vec![self.kind];
         body.extend(actor.to_le_bytes());
         body.extend(1u32.to_le_bytes());
         body.push(self.grade);
@@ -68,6 +69,9 @@ impl ExpertShop {
         body.extend(self.y.to_le_bytes());
         body.extend(0u32.to_le_bytes());
         body.push(0);
+        if self.kind == 3 {
+            body.push(0);
+        }
         body
     }
 }

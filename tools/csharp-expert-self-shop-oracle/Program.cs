@@ -35,6 +35,7 @@ if(store.Counts()!=(0,0)||!store.CreateAccount(account,password)||!store.CreateA
 var owner=store.CreateCharacter(account,"店铺本人",9,0,CharStore.NormalizeCareer(9,1))!;
 var sibling=store.CreateCharacter(account,"店铺同户",9,1,CharStore.NormalizeCareer(9,1))!;
 var peer=store.CreateCharacter(otherAccount,"店铺路人",9,0,CharStore.NormalizeCareer(9,1))!;
+var enchanter=store.CreateCharacter(account,"店铺附魔本人",9,2,CharStore.NormalizeCareer(9,1))!;
 var withSkills=typeof(CharStore).GetMethod("WithSkillsAndSpSpent",BindingFlags.Static|BindingFlags.NonPublic)!;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",BindingFlags.Instance|BindingFlags.NonPublic,null,[typeof(CharRow),typeof(string)],null)!;
 foreach(var (role,durability) in new[]{(owner,240),(sibling,0)}){
@@ -51,6 +52,23 @@ foreach(var (role,durability) in new[]{(owner,240),(sibling,0)}){
     var seeded=(string)withSkills.Invoke(null,[state.ToJsonString(),skills,CharStore.GetSpSpent(current)])!;
     if(commit.Invoke(store,[store.FindCharacter(current.Id)!,seeded])==null)throw new InvalidDataException("Source persisted ordinary machine fixture");
 }
+// Independent pre-existing legitimate profession record in the synthetic source world.
+{
+    var current=store.SetLevel(account,enchanter.Id,60)??throw new InvalidDataException("Source legitimate enchanter level");
+    var state=JsonNode.Parse(current.StateJson)!.AsObject();
+    state["tutorial_finished"]=true;
+    state["accepted_quests"]=new JsonArray();
+    state["completed_quests"]=new JsonArray();
+    state["expert_job"]=new JsonObject{["id"]=1,["exp"]=500,["level"]=6,["machine_level"]=6,["durability"]=100,["giveups"]=0,["recipes"]=new JsonArray(10015130,10015129)};
+    var skills=CharStore.GetSkills(current);
+    ExpertJobs.LearnSkill(current,ExpertJobs.Paths.Single(p=>p.Id==1),skills);
+    var seeded=(string)withSkills.Invoke(null,[state.ToJsonString(),skills,CharStore.GetSpSpent(current)])!;
+    if(commit.Invoke(store,[store.FindCharacter(current.Id)!,seeded])==null)throw new InvalidDataException("Source persisted ordinary enchanter fixture");
+}
+var enchanting=store.FindCharacter(enchanter.Id)!;
+if(ExpertJobs.Current(enchanting)!=1||ExpertJobs.State(enchanting)?["machine_level"]?.GetValue<int>()!=6||
+   ExpertJobs.State(enchanting)?["durability"]?.GetValue<int>()!=100||ExpertJobs.Details(enchanting).Length!=20)
+    throw new InvalidDataException("Actual source ordinary enchanter fixture changed");
 var original=store.FindCharacter(owner.Id)!;
 if(ExpertJobs.Current(original)!=3||ExpertJobs.State(original)?["machine_level"]?.GetValue<int>()!=3||
    ExpertJobs.State(original)?["durability"]?.GetValue<int>()!=240||ExpertJobs.Details(original).Length!=10)
@@ -103,7 +121,7 @@ async Task Open(string label,int index,string id,string pw){
 }
 byte[] Area(byte area,ushort x,ushort y){var b=new byte[20];BitConverter.GetBytes(38u).CopyTo(b,0);b[4]=area;BitConverter.GetBytes(x).CopyTo(b,5);BitConverter.GetBytes(y).CopyTo(b,7);b[9]=5;return b;}
 byte[] Move(ushort x,ushort y){var b=new byte[7];BitConverter.GetBytes(x).CopyTo(b,0);BitConverter.GetBytes(y).CopyTo(b,2);b[4]=2;return b;}
-byte[] Stall(byte grade=3,ushort x=622,ushort y=196){var b=new byte[16];b[1]=1;b[5]=grade;BitConverter.GetBytes(x).CopyTo(b,10);BitConverter.GetBytes(y).CopyTo(b,12);b[14]=255;b[15]=255;return b;}
+byte[] Stall(byte grade=3,ushort x=622,ushort y=196,byte kind=0){var b=new byte[16];b[0]=kind;b[1]=1;b[5]=grade;BitConverter.GetBytes(x).CopyTo(b,10);BitConverter.GetBytes(y).CopyTo(b,12);b[14]=255;b[15]=255;return b;}
 byte[] Enter(int id)=>BitConverter.GetBytes(checked((ushort)id));
 async Task Step(string label,string name,ushort op,byte[] body,(byte Class,ushort Op)[] expected,string[]? viewers=null,bool setup=false){
     Console.WriteLine("STALL_CASE "+name);
@@ -191,11 +209,28 @@ try{
     await Step("reconnect","reconnect-select",4,[0,0],[],setup:true);
     await Step("reconnect","reconnect-public",36,Area(0,622,196),[],setup:true);
     await Step("reconnect","enter-after-reconnect-reject",591,Enter(owner.Id),Deny(591));
+    await Step("reconnect","kind3-wrong-job-reject",590,Stall(kind:3),Deny(590));
+    await Step("reconnect","kind3-return-roster",7,[],[],setup:true);
+    await Step("reconnect","kind3-owner-select",4,[2,0],[],setup:true);
+    await Step("reconnect","kind3-owner-public",36,Area(0,622,196),[],setup:true);
+    await Step("reconnect","kind3-wrong-grade-reject",590,Stall(5,kind:3),Deny(590));
+    await Step("reconnect","kind3-open",590,Stall(6,kind:3),Opened(),["peer","sibling"]);
+    await Step("reconnect","kind3-self-enter-reject",591,Enter(enchanter.Id),Deny(591));
+    await Step("peer","kind3-other-enter-reject",591,Enter(enchanter.Id),Deny(591));
+    await Step("peer","kind3-viewer-leave",36,Area(1,450,234),[],setup:true);
+    await Step("peer","kind3-public-replay",36,Area(0,630,200),[(0,525)],setup:true);
+    await Step("reconnect","kind3-normal-close",592,[0,0],[(0,526)],["peer","sibling"]);
+    await Step("reconnect","kind3-repeat-close-silent",592,[],[]);
+    await Step("reconnect","kind3-reopen",590,Stall(6,kind:3),Opened(),["peer","sibling"]);
+    await Step("reconnect","kind3-owner-leave",36,Area(1,450,234),[],setup:true);
+    await Step("reconnect","kind3-owner-return",36,Area(0,622,196),[],setup:true);
+    await Step("reconnect","kind3-close-after-leave-silent",592,[],[]);
+
 }finally{
     foreach(var c in clients.Values)c.Dispose();
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
 }
-if(cases.Count!=38)throw new InvalidDataException("Incomplete isolated stall source cases");
+if(cases.Count!=54)throw new InvalidDataException("Incomplete isolated stall source cases");
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_EXPERT_SELF_SHOP_PASS cases={cases.Count}");
 record PhysicalDocument(string Key,long Revision,string Raw);

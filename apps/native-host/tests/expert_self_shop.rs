@@ -274,7 +274,7 @@ fn actual_source_self_stall_tcp_sql() {
         source["SourceCommit"],
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 38);
+    assert_eq!(source["Cases"].as_array().unwrap().len(), 54);
     let database = required("RUST_STALL_DATABASE");
     let sql_user = required("RUST_STALL_SQL_USER");
     let sql_password = required("RUST_AUTH_TEST_PASSWORD");
@@ -431,5 +431,5 @@ fn actual_source_self_stall_tcp_sql() {
     }
     drop(clients);
     server.stop();
-    println!("NATIVE_EXPERT_SELF_SHOP_PASS cases=38 frames={compared}");
+    println!("NATIVE_EXPERT_SELF_SHOP_PASS cases=54 frames={compared}");
 }
