@@ -98,8 +98,24 @@ internal static class Controlled3147Story
         // or string formatting. A genuine change still fails; only a finite
         // known source field category is exposed for diagnosis.
         var priorGlobals = JsonNode.Parse(physical.Globals)!.AsObject();
+        var expectedGlobals = priorGlobals.DeepClone().AsObject();
         var savedGlobals = JsonNode.Parse(stored.Globals)!.AsObject();
-        if (!JsonNode.DeepEquals(priorGlobals, savedGlobals))
+        // Source CharStore.PrepareAccountCera(baseline) establishes a missing
+        // account wallet from *existing* character mirrors. Creating the
+        // first zero-Cera character earlier didn't produce a delta, so the
+        // next original CommitMySqlWorld's PrepareMissingAccountCera copies
+        // that newly canonical zero balance. Exactly one real isolated
+        // account/role is already proven above; there is no currency grant.
+        phase("controlled-prior-globals-cera-normalization");
+        Require(CharStore.GetCera(born) == 0 && CharStore.GetCera(saved) == 0
+            && expectedGlobals["AccountCera"] is JsonObject);
+        var expectedCera = expectedGlobals["AccountCera"]!.AsObject();
+        Require(expectedCera.All(pair => pair.Key == born.AccountId
+            && pair.Value?.GetValue<int>() == 0));
+        if (!expectedCera.ContainsKey(born.AccountId))
+            expectedCera[born.AccountId] = CharStore.GetCera(born);
+        phase("controlled-prior-readback-globals");
+        if (!JsonNode.DeepEquals(expectedGlobals, savedGlobals))
         {
             foreach (string field in new [] {
                 "AccountCera", "AccountFixedMaterials", "AccountFixedMaterialBlocks",
@@ -107,8 +123,8 @@ internal static class Controlled3147Story
                 "PremiumExpirations", "SocialAccounts", "NextCharId"
             })
             {
-                if (priorGlobals.ContainsKey(field) != savedGlobals.ContainsKey(field)
-                    || !JsonNode.DeepEquals(priorGlobals[field], savedGlobals[field]))
+                if (expectedGlobals.ContainsKey(field) != savedGlobals.ContainsKey(field)
+                    || !JsonNode.DeepEquals(expectedGlobals[field], savedGlobals[field]))
                 {
                     phase(field switch {
                         "AccountCera" => "controlled-prior-globals-cera",
