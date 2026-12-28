@@ -12,14 +12,20 @@ var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
-if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Missing isolated environment");
+bool RandomSuffix(string value,string prefix,int n)=>value.StartsWith(prefix)&&value.Length==prefix.Length+n&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+var sqlUser=Required("RUST_BAG_DELETE_SQL_USER");
+var owner=Required("RUST_BAG_DELETE_TEST_ACCOUNT");
+var loginPassword=Required("RUST_BAG_DELETE_LOGIN_PASSWORD");
+if(!RandomSuffix(sqlUser,"cn100_audit_",12)||!RandomSuffix(owner,"delete_",8)||!RandomSuffix(loginPassword,"",48)||!RandomSuffix(options.Password,"",48))
+    throw new InvalidOperationException("Invalid isolated credentials");
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=sqlUser||
     !Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$"))throw new InvalidOperationException("Dedicated source DB");
 var dir=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(dir);
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"source-log"));
 var store=new CharStore(config,log,Path.Combine(dir,"source-world"));
-const string owner="bag_delete_owner";
-if(store.Counts()!=(0,0)||!store.CreateAccount(owner,"economy-test-only"))throw new InvalidOperationException("Fresh source DB");
+if(store.Counts()!=(0,0)||!store.CreateAccount(owner,loginPassword))throw new InvalidOperationException("Fresh source DB");
 var role=store.CreateCharacter(owner,"丢弃主角色",0,0,0)!;
 var sibling=store.CreateCharacter(owner,"丢弃旁角色",0,1,0)!;
 var original=JsonNode.Parse(role.StateJson)!.AsObject();
@@ -68,6 +74,7 @@ async Task<byte[][]> Dispatch(GameServer host,GameSession session,MemoryStream s
 async Task<byte[][]> Prefix(MemoryStream stream){using var capture=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));return frames.ToArray();}
 var cases=new List<object>();int commits=0,faults=0,paidReceipts=0;
 async Task Case(string name,byte[] body,bool ok,Action<JsonObject>? edit=null,bool authed=true,int failAfter=-1,bool saveFault=false,bool stale=false,bool skill=false,string phase="Town",bool dead=false){
+    Console.WriteLine("BAG_DELETE_CASE "+name);
     var seed=Seed(edit);
     var host=new GameServer(config,store,log,new AuthPending());
     using var stream=new FaultStream(failAfter);
@@ -103,6 +110,23 @@ await Case("equipment-clear",One(9,20195),true,s=>{
     s["change_ability"]=new JsonObject{["9"]=new JsonObject(),["10"]=new JsonObject(),["11"]=new JsonObject()};
     s["equipment_craft"]=new JsonObject{["9"]=JsonSerializer.SerializeToNode(new CharStore.CraftState(20195)),["10"]=JsonSerializer.SerializeToNode(new CharStore.CraftState(20195))};
 });
+void Ordinary(JsonObject state,long item,int max){
+    if(!CharStore.IsKnownEquipment(item)||!CharStore.SeparateCopies(item)||CharStore.CategoryRange(item).Start!=9||
+        AccountCargoPolicy.Binding(item)!="[free]"||CharStore.VoucherDays(item)!=0||
+        EquipmentMetadata.Rarity(item) is <0 or >1||RepairCatalog.MaxDurability((int)item)!=max)
+        throw new InvalidOperationException("Original ordinary fixture classification");
+    var bag=state["inventory"]!.AsArray();
+    bag.Single(r=>r![0]!.GetValue<int>()==9)![1]=item;
+    bag.Single(r=>r![0]!.GetValue<int>()==10)![1]=item;
+    if(max>0)state["durability"]=new JsonObject{["9"]=max-1,["10"]=max-2};
+    state["equipment_craft"]=new JsonObject{["9"]=new JsonObject{["Item"]=item,["Upgrade"]=2},
+        ["10"]=new JsonObject{["Item"]=item,["Upgrade"]=1}};
+}
+await Case("ordinary-armor-single-copy",One(9,14000),true,s=>Ordinary(s,14000,21));
+await Case("ordinary-accessory-single-copy",One(9,20000),true,s=>Ordinary(s,20000,0));
+await Case("ordinary-weapon-single-copy",One(9,27000),true,s=>Ordinary(s,27000,45));
+await Case("ordinary-locked-single-copy",One(9,14000),false,s=>{Ordinary(s,14000,21);s["inventory_locks"]=new JsonObject{["9"]=true};});
+await Case("ordinary-save-fault-single-copy",One(9,27000),false,s=>Ordinary(s,27000,45),saveFault:true);
 await Case("shared-ordinary",One(367,3037,4),true);
 await Case("shared-two",Request(0,(0,363,3033,20),(0,367,3037,9),(0,177,1065,1)),true);
 await Case("shared-reason2-town",One(367,3037,5,2),true);
@@ -181,9 +205,9 @@ void FixedAll(JsonObject state){
 }
 await Case("all-twelve-fixed-one-revision",Request(0,fixedIds.Select((id,i)=>(0u,(uint)(363+i),(uint)id,1u)).ToArray()),true,FixedAll);
 await Case("all-twelve-fixed-zero-pool",Request(0,fixedIds.Select((id,i)=>(0u,(uint)(363+i),(uint)id,2u)).ToArray()),true,FixedAll);
-if(cases.Count!=61||commits!=24||faults!=2||paidReceipts!=2)throw new InvalidOperationException($"Unexpected matrix {cases.Count}/{commits}/{faults}/{paidReceipts}");
+if(cases.Count!=66||commits!=27||faults!=2||paidReceipts!=2)throw new InvalidOperationException($"Unexpected matrix {cases.Count}/{commits}/{faults}/{paidReceipts}");
 // Real source C4 / same-selected retirement / C7 and replacement sequence.
-var tcpSeed=Seed();
+var tcpSeed=Seed(s=>Ordinary(s,14000,21));
 // The original C4 samples three unrelated Arad campaign fields on a fresh
 // day. Materialize the actual source sample on the fixture before both
 // hosts enter the TCP comparison; never seed or normalize production RNG.
@@ -214,6 +238,8 @@ await Step("AfterC7",old,wire1,One(65,490703887,1));
 await Step("Active",active,wire2,One(65,490703887,2));
 await Step("Active",active,wire2,One(65,490703887,2));
 await Step("Active",active,wire2,One(177,1065,2));
+await Step("Active",active,wire2,One(9,14000));
+await Step("Active",active,wire2,One(9,14000));
 File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Cases=cases,Commits=commits,Faults=faults,PaidReceipts=paidReceipts,TcpInitial=tcpInitial,TcpNow=tcpNow,Tcp=tcp}));
 Console.WriteLine($"CSHARP_BAG_DELETE_PASS cases={cases.Count} commits={commits} faults={faults} paidSkill={paidReceipts} tcp={tcp.Count}");
 sealed class FaultStream(int failAfter):MemoryStream{
