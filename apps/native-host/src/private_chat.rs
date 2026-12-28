@@ -258,9 +258,10 @@ pub(crate) struct PublicChat {
     pub mode: u8,
     pub text: String,
     pub reserved_command: bool,
+    pub guild_message: Option<String>,
 }
 pub(crate) fn is_public(body: &[u8]) -> bool {
-    matches!(body.first(), Some(0 | 2 | 3))
+    matches!(body.first(), Some(0 | 2 | 3 | 6))
 }
 pub(crate) fn public_request(body: &[u8]) -> Result<Option<PublicChat>, StoreError> {
     if body.len() < 11 || !is_public(body) {
@@ -283,7 +284,8 @@ pub(crate) fn public_request(body: &[u8]) -> Result<Option<PublicChat>, StoreErr
     let reserved_command = if body[0] == 0 {
         matches!(command, "循环商店" | "兑换" | "回收")
     } else {
-        at == body.len()
+        matches!(body[0], 2 | 3)
+            && at == body.len()
             && at - 11 <= 154
             && matches!(
                 command,
@@ -310,10 +312,26 @@ pub(crate) fn public_request(body: &[u8]) -> Result<Option<PublicChat>, StoreErr
                     | "公会领奖"
             )
     };
+    let guild_message =
+        if matches!(body[0], 2 | 3) && at == body.len() && at - 11 <= 154 && command == "公会发言"
+        {
+            Some(
+                message
+                    .trim()
+                    .split_once(' ')
+                    .map(|(_, value)| value)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
     Ok(Some(PublicChat {
         mode: body[0],
         text: message,
         reserved_command,
+        guild_message,
     }))
 }
 pub(crate) fn public_packet(
@@ -322,7 +340,7 @@ pub(crate) fn public_packet(
     group: u8,
     origin: &str,
 ) -> Result<Option<EntryPacket>, StoreError> {
-    if !matches!(request.mode, 0 | 2 | 3) {
+    if !matches!(request.mode, 0 | 2 | 3 | 6) {
         return Ok(None);
     }
     let mut out = vec![request.mode];
