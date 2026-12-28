@@ -21,7 +21,7 @@ fn deposit_binding(item: i64) -> bool {
     matches!(
         item,
         1065 | 6002 | 6004 | 3027 | 3028 | 3030 | 3142 | 3151 | 3156
-    )
+    ) || crate::plain_material_catalog::lookup(item).is_some()
 }
 
 fn plain_range(item: i64) -> Option<i32> {
@@ -29,13 +29,14 @@ fn plain_range(item: i64) -> Option<i32> {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
-        _ => None,
+        _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
     }
 }
 fn redirect_material(item: i64) -> bool {
     // Source account-cargo policy has [free] for these six material templates.
     // 3610/3619 have no free/account binding and must not redirect.
     matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+        || crate::plain_material_catalog::lookup(item).is_some()
 }
 type ItemStack = (i32, i64, i64);
 fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
@@ -132,7 +133,9 @@ fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     let key = if cargo { 131072 + stack.0 } else { stack.0 };
     redirect_material(stack.1)
         && stack.2 > 0
-        && stack.2 <= i64::from(i32::MAX)
+        && stack.2
+            <= crate::plain_material_catalog::lookup(stack.1)
+                .map_or(i64::from(i32::MAX), |entry| entry.capacity)
         && (cargo || allowed_bag(state, stack.1, stack.0))
         && !unmapped(state, cargo)
         && !crate::tutorial_flags::locked(state, key)
@@ -348,7 +351,8 @@ fn plan(
         // warehouse, but deposit_binding remains false for these templates.
         1000
     } else {
-        i64::from(i32::MAX)
+        crate::plain_material_catalog::lookup(item)
+            .map_or(i64::from(i32::MAX), |entry| entry.capacity)
     };
     if !(1..=cap).contains(&count) || (deposit && !deposit_binding(item)) {
         return Ok(None);
@@ -388,6 +392,17 @@ fn plan(
     } else {
         131072 + source_slot
     };
+    let newly_cataloged = crate::plain_material_catalog::lookup(item).is_some()
+        && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156);
+    if newly_cataloged
+        && (from.2 > cap
+            || !exact_triple(&state, !deposit, from)
+            || unmapped(&state, !deposit)
+            || unmapped(&state, deposit)
+            || slot_evidence(&state, from_key))
+    {
+        return Ok(None);
+    }
     if from.1 != item
         || from.2 < count
         || (voucher && from.2 != 1)
@@ -457,6 +472,31 @@ fn plan(
     let old = target.iter().find(|r| r.0 == target_slot).copied();
     if old.is_some_and(|r| r.1 != item || r.2 > cap - count) {
         return Ok(None);
+    }
+    if newly_cataloged {
+        let to_key = if deposit {
+            131072 + target_slot
+        } else {
+            target_slot
+        };
+        let clean_target = old.map_or_else(
+            || match state.get(if deposit {
+                "personal_cargo_items"
+            } else {
+                "inventory"
+            }) {
+                None | Some(Value::Null) => true,
+                Some(value) => value.as_array().is_some_and(|rows| {
+                    !rows
+                        .iter()
+                        .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(target_slot)))
+                }),
+            },
+            |stack| exact_triple(&state, deposit, stack),
+        );
+        if !clean_target || slot_evidence(&state, to_key) {
+            return Ok(None);
+        }
     }
     source.retain(|r| r.0 != source_slot);
     if from.2 > count {

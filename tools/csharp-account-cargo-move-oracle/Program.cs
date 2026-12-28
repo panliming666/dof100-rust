@@ -35,6 +35,10 @@ foreach(long item in new long[]{10002610,10002617}){
     if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||AccountCargoPolicy.Allows(item,false)||AccountCargoPolicy.Allows(item,true))
         throw new InvalidOperationException("Source finite legacy material boundary changed "+item);
 }
+foreach(var (item,start,cap) in new (long Item,int Start,long Capacity)[]{(2680313,121,1000),(3019,121,int.MaxValue),(3227,233,int.MaxValue)}){
+    if((long)capacity.Invoke(null,[item])! !=cap||CharStore.CategoryRange(item).Start!=start||!CharStore.IsPlainMoveMaterial(item)||!AccountCargoPolicy.Allows(item,false))
+        throw new InvalidOperationException("Pinned catalog representative changed "+item);
+}
 if(AccountCargoPolicy.Allows(0,false)||AccountCargoPolicy.Allows(prototype,false)||(long)capacity.Invoke(null,[(long)prototype])! !=1)
     throw new InvalidOperationException("Source prototype boundary changed");
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -64,9 +68,9 @@ state["inventory_locks"]=new JsonObject{["125"]=true,["126"]=true,["131076"]=tru
 r["StateJson"]=state.ToJsonString();WriteRole(role.Id,r);
 foreach(var who in new[]{sibling,other}){
     var row=Physical(who.Id);var st=State(row);var inv=st["inventory"]!.AsArray();
-    for(int i=inv.Count-1;i>=0;i--)if((inv[i]![0]!.GetValue<int>() is 67 or 121 or 122 or 123) || (who.Id==other.Id && inv[i]![0]!.GetValue<int>() is >=125 and <=127))inv.RemoveAt(i);
+    for(int i=inv.Count-1;i>=0;i--)if((inv[i]![0]!.GetValue<int>() is 67 or 121 or 122 or 123) || (who.Id==other.Id && (inv[i]![0]!.GetValue<int>() is >=125 and <=132 or >=235 and <=236)))inv.RemoveAt(i);
     inv.Add(new JsonArray(121,3027,who.Id==sibling.Id?1:2));
-    if(who.Id==other.Id)inv.Add(new JsonArray(125,10002610,990));
+    if(who.Id==other.Id){inv.Add(new JsonArray(125,10002610,990));inv.Add(new JsonArray(128,2680313,1000));inv.Add(new JsonArray(129,2680313,5));inv.Add(new JsonArray(130,3019,7));inv.Add(new JsonArray(235,3227,12));}
     st["personal_cargo_items"]=new JsonArray(new JsonArray(1,3156,who.Id==sibling.Id?3:4));
     row["StateJson"]=st.ToJsonString();WriteRole(who.Id,row);
 }
@@ -233,6 +237,14 @@ await Check("finite-legacy-withdraw-over-cap",Move(12,1,10002610,1,0,125),accoun
 await Check("finite-legacy-withdraw-empty",Move(12,1,10002610,20,0,126),target:126,account:otherOwner);
 await Check("finite-second-legacy-withdraw",Move(12,2,10002617,10,0,127),target:127,account:otherOwner);
 await Check("finite-second-bound-redeposit-rejected",Move(0,127,10002617,1,12,2),account:otherOwner);
+await Check("catalog-finite-deposit-at-cap",Move(0,128,2680313,1000,12,3),target:3,account:otherOwner);
+await Check("catalog-finite-deposit-over-cap",Move(0,129,2680313,1,12,3),account:otherOwner);
+await Check("catalog-finite-withdraw-split",Move(12,3,2680313,990,0,128),target:128,account:otherOwner);
+await Check("catalog-finite-withdraw-at-cap",Move(12,3,2680313,10,0,128),target:128,account:otherOwner);
+await Check("catalog-material-deposit",Move(0,130,3019,3,12,3),target:3,account:otherOwner);
+await Check("catalog-material-withdraw-opaque-projection",Move(12,3,3019,1,0,131),target:131,account:otherOwner);
+await Check("catalog-expert-deposit",Move(0,235,3227,5,12,4),target:4,account:otherOwner);
+await Check("catalog-expert-withdraw-opaque-projection",Move(12,4,3227,2,0,236),target:236,account:otherOwner);
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Accounts=accounts,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_ACCOUNT_CARGO_MOVE_SOURCE_PASS cases={cases.Count}");
