@@ -73,8 +73,21 @@ impl RoomRuntime {
         }
     }
 
+    // Town polling runs after the real C16 publication, even while an
+    // ordinary dungeon waits for C37. Its unchanged location projection
+    // is not an exit and must not erase the privately retained live entry.
+    // An exact comparison cannot reconstruct any runtime witness.
+    fn unchanged_loading_location(&self, location: &TownExitRuntime) -> bool {
+        self.phase == "DungeonSelect"
+            && self.dungeon_id != 0
+            && self.dungeon_entered_at_ticks > 0
+            && *location == self.exit_view()
+    }
+
     pub fn apply_movement(&mut self, view: crate::town_movement::TownMovementRuntime) {
-        self.apply_exit(view.location);
+        if !self.unchanged_loading_location(&view.location) {
+            self.apply_exit(view.location);
+        }
         self.backpack_init_sent = view.backpack_init_sent;
         self.channel_entry_area_pending = view.channel_entry_area_pending;
         self.in_login_room = view.in_login_room;
@@ -356,6 +369,38 @@ mod synthetic_ordinary_session_projection_test {
             },
             ..RoomRuntime::default()
         }
+    }
+
+    #[test]
+    fn unchanged_loading_town_poll_is_not_an_exit_or_an_entry_authority() {
+        let mut runtime = RoomRuntime {
+            phase: "DungeonSelect".into(),
+            dungeon_id: 6,
+            map_id: 51,
+            dungeon_entered_at_ticks: 1,
+            room_load: true,
+            pending_room: Some([0, 0, 51]),
+            ..RoomRuntime::default()
+        };
+        let before = runtime.clone();
+        let view = runtime.movement_view();
+        assert!(runtime.unchanged_loading_location(&view.location));
+        runtime.apply_movement(view);
+        assert_eq!(runtime, before);
+        assert!(runtime.story3147_entry.is_none());
+        assert!(runtime.story3148_entry.is_none());
+        let mut altered = runtime.movement_view();
+        altered.location.dungeon_id = 9;
+        assert!(!runtime.unchanged_loading_location(&altered.location));
+        let mut actual_exit = runtime.movement_view();
+        actual_exit.location.phase = "Town".into();
+        actual_exit.location.dungeon_id = 0;
+        assert!(!runtime.unchanged_loading_location(&actual_exit.location));
+        runtime.apply_movement(actual_exit);
+        assert_eq!(runtime.phase, "Town");
+        assert_eq!(runtime.dungeon_id, 0);
+        assert!(runtime.story3147_entry.is_none());
+        assert!(runtime.story3148_entry.is_none());
     }
 
     #[test]
