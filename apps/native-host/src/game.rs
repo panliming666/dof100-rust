@@ -9457,9 +9457,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 490 => {
-                    let current = session.selected.as_ref().is_some_and(|row| {
-                        session.account.as_deref() == Some(row.account_id.as_str())
-                    });
+                    let current = current_town_owner(&session, services)?;
                     let fixed_revision = session
                         .selected
                         .as_ref()
