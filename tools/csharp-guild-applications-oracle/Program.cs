@@ -24,17 +24,32 @@ var store=new CharStore(cfg,log,root);
 const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var players=new Dictionary<string,CharRow>();
-foreach(var (account,name) in new[]{("guild_owner","GuildOwner"),("guild_other","GuildOther"),("guild_peer","GuildPeer"),("guild_third","GuildThird"),("guild_guest","GuildGuest")})
-{
-    if(!store.CreateAccount(account,(Environment.GetEnvironmentVariable("GAME_FIXTURE_PASSWORD")??throw new InvalidDataException("Fixture credential missing"))))throw new InvalidDataException("Source account creation rejected");
-    var row=store.CreateCharacter(account,name,0,0,0)??throw new InvalidDataException("Source role creation rejected");
+string gamePassword=Environment.GetEnvironmentVariable("GAME_FIXTURE_PASSWORD")??throw new InvalidDataException("Fixture credential missing");
+void AddAccount(string account){
+    if(!store.CreateAccount(account,gamePassword))throw new InvalidDataException("Source account creation rejected");
+}
+CharRow AddRole(string account,string name,int slot=0){
+    var row=store.CreateCharacter(account,name,0,slot,0)??throw new InvalidDataException("Source role creation rejected");
     var state=JsonNode.Parse(row.StateJson)!.AsObject();
     state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();
     state["gold"]=500000;state["level"]=20;state["exp"]=CharStore.TotalExpForLevel(20);
     state["created"]=DateTimeOffset.UtcNow.AddDays(-40).ToUnixTimeSeconds();
     row=(CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),20])??
         throw new InvalidDataException("Source role state rejected");
-    players[account]=row;
+    return row;
+}
+foreach(var (account,name) in new[]{("guild_owner","GuildOwner"),("guild_other","GuildOther"),("guild_peer","GuildPeer"),("guild_third","GuildThird"),("guild_guest","GuildGuest"),("guild_full","GuildFull")})
+{
+    AddAccount(account);players[account]=AddRole(account,name);
+}
+players["guild_alt"]=AddRole("guild_owner","GuildAlt",1);
+players["guild_cooldown"]=AddRole("guild_owner","GuildCool",2);
+players["guild_full_alt"]=AddRole("guild_full","GuildFullAlt",1);
+var fullMembers=new List<CharRow>();
+for(int i=0;i<299;i++){
+    string account="guild_fill_"+(i/16).ToString("00");
+    if(i%16==0)AddAccount(account);
+    fullMembers.Add(AddRole(account,"Fill"+i.ToString("000"),i%16));
 }
 Physical Capture()
 {
@@ -50,9 +65,23 @@ Physical Capture()
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 var now=DateTimeOffset.UtcNow;
 CharRow Row(string account)=>store.FindCharacter(players[account].Id)!;
-foreach(var (account,name) in new[]{("guild_owner","青云Guild1"),("guild_other","苍月Guild2")}){
+foreach(var (account,name) in new[]{("guild_owner","青云Guild1"),("guild_other","苍月Guild2"),("guild_full","FullGuild3")}){
     if(!store.GuildDo(Row(account),GuildAction.Create,now,name).Ok||!store.GuildDo(Row(account),GuildAction.Login,now).Ok)
         throw new InvalidDataException("Source guild setup rejected");
+}
+// Existing isolated guild state, prepared entirely with normal source
+// membership operations. The third independent guild really has 300 members.
+var fullId=store.GuildFor(Row("guild_full"),now)!.Group.Id;
+foreach(var filler in fullMembers)
+    if(!store.JoinGuildInvitation(Row("guild_full"),store.FindCharacter(filler.Id)!,fullId,now).Ok)
+        throw new InvalidDataException("Source full guild fixture rejected");
+if(store.GuildFor(Row("guild_full"),now)!.Members.Length!=300)throw new InvalidDataException("Source full guild count");
+if(!store.GuildDo(Row("guild_cooldown"),GuildAction.Join,now,"青云Guild1").Ok||
+   !store.GuildDo(Row("guild_cooldown"),GuildAction.Leave,now).Ok)
+    throw new InvalidDataException("Source cooldown fixture rejected");
+foreach(var name in new[]{"青云Guild1","苍月Guild2"}){
+    var result=store.SubmitGuildApplication(Row("guild_alt"),name,"分身正常申请",99,now);
+    if(!result.Ok||result.Joined)throw new InvalidDataException("Source pending fixture rejected");
 }
 var initial=Capture();
 var cases=new List<object>();
@@ -109,9 +138,44 @@ var beforeLogin=Capture();store.GuildDo(Row("guild_peer"),GuildAction.Login,now)
 Apply("same guild","guild_peer","青云Guild1","",true,"guild_owner",true);
 Apply("other guild rejected","guild_peer","苍月Guild2","",false,"guild_other");
 Apply("guest pending","guild_guest","青云Guild1","普通申请",true,"guild_owner");
-File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases,
+var directCases=new List<object>();
+void Direct(string label,string actor,string name,bool success,bool fault=false){
+    var prior=Capture();var row=Row(actor);
+    if(fault)Sql("CREATE TRIGGER guild_alt_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild account join fault'");
+    GuildReply result;
+    try{result=store.GuildDo(row,GuildAction.Join,now,name);}
+    finally{if(fault)Sql("DROP TRIGGER guild_alt_fault");}
+    if(result.Ok!=success)throw new InvalidDataException("Source direct join "+label);
+    var after=Capture();
+    if(!prior.Accounts.SequenceEqual(after.Accounts)||!prior.Characters.SequenceEqual(after.Characters))
+        throw new InvalidDataException("Direct join changed assets or role records");
+    var view=success?store.GuildFor(Row(actor),now):null;
+    (byte Group,byte Channel)? Presence(int id)=>id==Row("guild_alt").Id||id==Row("guild_peer").Id||id==Row("guild_third").Id?((byte)99,(byte)14):null;
+    directCases.Add(new{Label=label,Actor=actor,Name=name,Success=success,Fault=fault,Before=prior,After=after,
+        Feedback=System.Text.Encoding.GetEncoding(54936).GetBytes(result.Message),
+        Entered=view==null?null:Packets.GuildEntered(view.Group,row),
+        Info=view==null?null:Packets.GuildInfo(view,99,Presence),
+        PeerInfo=view==null?null:Packets.GuildInfo(store.GuildFor(Row("guild_peer"),now)!,99,Presence),
+        ThirdInfo=view==null?null:Packets.GuildInfo(store.GuildFor(Row("guild_third"),now)!,99,Presence),
+        Grade=view==null?(byte)0:GuildExtensionRules.Grade(view.Group,row.Id)});
+}
+Direct("cross-account pending","guild_guest","青云Guild1",false);
+Direct("existing guild","guild_owner","青云Guild1",false);
+Direct("invalid name","guild_alt","!",false);
+Direct("missing guild","guild_alt","MissingGuild",false);
+Direct("foreign guild","guild_alt","苍月Guild2",false);
+Direct("same-day cooldown","guild_cooldown","青云Guild1",false);
+Direct("full guild","guild_full_alt","FullGuild3",false);
+Direct("storage fault","guild_alt","青云Guild1",false,true);
+Direct("same-account join","guild_alt","青云Guild1",true);
+Direct("duplicate join","guild_alt","青云Guild1",false);
+// Existing re-login behavior is independently compared, not invoked by join.
+var beforeAltLogin=Capture();
+if(!store.GuildDo(Row("guild_alt"),GuildAction.Login,now).Ok)throw new InvalidDataException("Source relog rejected");
+var afterAltLogin=Capture();
+File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases,DirectCases=directCases,BeforeAltLogin=beforeAltLogin,AfterAltLogin=afterAltLogin,
     PeerId=Row("guild_peer").Id,GuestId=Row("guild_guest").Id,ThirdId=Row("guild_third").Id,BeforeLogin=beforeLogin,AfterLogin=afterLogin,
     InitialDirectory=GuildApplicationPackets.Check(store.FindGuild("苍月Guild2",now)!),
     Detail=GuildApplicationPackets.Details(store.FindGuild("苍月Guild2",now)!)},new JsonSerializerOptions{WriteIndented=true}));
-Console.WriteLine("GUILD_APP_SOURCE_PASS cases="+cases.Count);
+Console.WriteLine("GUILD_APP_SOURCE_PASS cases="+cases.Count+" direct_cases="+directCases.Count+" full=300");
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters);

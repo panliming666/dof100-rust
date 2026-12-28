@@ -1063,6 +1063,71 @@ pub(super) fn management_chat(
     }
 }
 
+pub(super) fn account_join_chat(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    name: &str,
+    now: u64,
+) -> io::Result<()> {
+    let Some(binding) = membership_town_binding(session, services)? else {
+        return Ok(());
+    };
+    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
+        return Ok(());
+    };
+    let now = (now / 1000) as i64;
+    let result = match app::account_join(&services.store, &snapshot, &row, &roster, name, now)
+        .map_err(db)?
+    {
+        Ok(result) => result,
+        Err(message) => return publish(writer, &feedback(message, true).map_err(db)?),
+    };
+    let id = result.guild;
+    let message = format!("已加入 {}。", result.name);
+    adopt(session, result.saved);
+    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
+        return Ok(());
+    };
+    let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else {
+        return Ok(());
+    };
+    if guild::n(&view.group, "Id").map_err(db)? != id {
+        return Ok(());
+    }
+    let identity = app::scene_identity(&view).map_err(db)?;
+    session.scene_guild = identity.0;
+    session.scene_circle = identity.1;
+    let all = peers(services)?;
+    let runtime = online_runtime(&all, session.guild_circles.clone());
+    publish(
+        writer,
+        &crate::guild_packets::account_join_show(&row, &view, now, &runtime).map_err(db)?,
+    )?;
+    session.guild_circles = view.group["Extension"]["Circles"].clone();
+    // Source refreshes only currently present Town members of this guild.
+    // The runtime projection still sees all legitimate online bindings.
+    for peer in &all {
+        if !town_peer(services, peer)? {
+            continue;
+        }
+        let Some((snapshot, row, roster)) = snapshot_for(services, &peer.binding)? else {
+            continue;
+        };
+        let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else {
+            continue;
+        };
+        if guild::n(&view.group, "Id").map_err(db)? != id {
+            continue;
+        }
+        let runtime = online_runtime(&all, view.group["Extension"]["Circles"].clone());
+        let packets =
+            crate::guild_packets::application_show(&row, &view, now, &runtime).map_err(db)?;
+        to_peer(services, peer, &packets, None)?;
+    }
+    publish(writer, &feedback(&message, true).map_err(db)?)
+}
+
 pub(super) fn readonly_chat(
     writer: &mut SharedWriter,
     session: &mut Session,
