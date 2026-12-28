@@ -45,6 +45,9 @@ void Seed(int variant){
         state["adventure_item_expiry"]=new JsonObject{["131076"]=new JsonArray(10302653,DateTimeOffset.UtcNow.ToUnixTimeSeconds()+36000)};
     }
     else if(variant==3)state["personal_cargo_items"]=new JsonArray(new JsonArray(8,3027,1));
+    else if(variant==5)state["personal_cargo_items"]=new JsonArray(new JsonArray(5,2680313,995),new JsonArray(6,2680313,10),new JsonArray(3,3227,4),new JsonArray(7,3227,6));
+    else if(variant==6)state["personal_cargo_items"]=new JsonArray(new JsonArray(5,10002610,6),new JsonArray(6,10002610,4));
+    else if(variant==7){state["personal_cargo_items"]=new JsonArray(new JsonArray(5,3019,2),new JsonArray(6,3019,3));state["unknown_slot_metadata"]=new JsonObject{["131077"]=true};}
     else state["personal_cargo_items"]=new JsonArray();
     row["StateJson"]=state.ToJsonString();Role(role.Id,row);Role(sibling.Id,baseSibling);Exec("DELETE FROM cn100_documents");
 }
@@ -53,7 +56,7 @@ var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
 var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
 var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
 var cases=new List<object>();
-for(int variant=0;variant<5;variant++){
+for(int variant=0;variant<8;variant++){
     Seed(variant);
     var source=new CharStore(config,log,dir);
     var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
@@ -78,7 +81,22 @@ for(int variant=0;variant<5;variant++){
         }else if(variant==1){await Check("bounded-stack-merge",Body(0));}
         else if(variant==2){await Check("metadata-write-failure",Body(0),fault:true);await Check("metadata-sort",Body(0));await Check("metadata-reselect",Body(0),reselect:true);}
         else if(variant==3){await Check("legacy-over-capacity",Body(0));}
-        else{await Check("empty-no-save",Body(0));}
+        else if(variant==4){await Check("empty-no-save",Body(0));}
+        else if(variant==5){
+            await Check("catalog-finite-and-expert-sort",Body(0));
+            var sorted=CharStore.GetPersonalCargo(source.FindCharacter(role.Id)!);
+            if(!sorted.Where(r=>r.ItemId==2680313).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{1000,5})||!sorted.Where(r=>r.ItemId==3227).Select(r=>r.Count).SequenceEqual(new long[]{10}))
+                throw new InvalidOperationException("Source catalog cargo conservation");
+            await Check("catalog-sorted-no-op",Body(0));
+        }else if(variant==6){
+            await Check("known-nonplain-finite-sort",Body(0));
+            if(!CharStore.GetPersonalCargo(source.FindCharacter(role.Id)!).Where(r=>r.ItemId==10002610).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{6,4}))
+                throw new InvalidOperationException("Source nonplain cargo merged unexpectedly");
+        }else{
+            await Check("catalog-opaque-no-compaction",Body(0));
+            if(!CharStore.GetPersonalCargo(source.FindCharacter(role.Id)!).Where(r=>r.ItemId==3019).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{2,3}))
+                throw new InvalidOperationException("Source opaque cargo merged unexpectedly");
+        }
     }finally{session.Stream=null;unregister.Invoke(game,[session]);}
 }
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Cases=cases}));

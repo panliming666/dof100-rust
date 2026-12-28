@@ -1,6 +1,9 @@
 //! C20 main bag, non-equipment categories. No account-cargo or talisman routing.
 use crate::{
-    personal_cargo_sort::{SortResult, exact_triple, redirect_material, slot_evidence, unmapped},
+    personal_cargo_sort::{
+        SortResult, exact_triple, material_stack_capacity, redirect_material, slot_evidence,
+        unmapped,
+    },
     store::{CharacterRecord, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
 };
@@ -203,9 +206,15 @@ fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreErro
     let mut merged = false;
     if matches!(cat, 3 | 10) && !unmapped(state, false) {
         let safe = |r: Row| {
-            r.0 <= last
+            // The pinned ordinary catalog records the actual source category
+            // and cap. Trade-bound wedding materials sort by slot, but do not
+            // join the ordinary material coalescing plan.
+            !matches!(r.1, 10002610 | 10002617)
+                && crate::plain_material_catalog::lookup(r.1)
+                    .is_none_or(|entry| entry.start == first)
+                && r.0 <= last
                 && r.2 > 0
-                && r.2 <= i64::from(i32::MAX)
+                && r.2 <= material_stack_capacity(r.1)
                 && exact_triple(state, false, r)
                 && !slot_evidence(state, r.0)
         };
@@ -223,12 +232,13 @@ fn plan(state: &Value, cat: u32, order: u32, now: i64) -> Result<Plan, StoreErro
                 && safe_slots.contains(&prev.0)
                 && safe_slots.contains(&item.0)
             {
-                // Six source-known ordinary materials only. Other plain material
-                // template families require their own source catalog coverage.
-                if !redirect_material(item.1) || cat != 3 {
+                // Preserve the pre-existing conservative rejection for unknown
+                // duplicate families. Verified ordinary material in either
+                // source tab can coalesce only up to its source cap.
+                if !redirect_material(item.1) {
                     return Ok(Plan::Reject);
                 }
-                let take = (i64::from(i32::MAX) - prev.2).min(item.2);
+                let take = (material_stack_capacity(item.1) - prev.2).min(item.2);
                 if take > 0 {
                     prev.2 += take;
                     item.2 -= take;

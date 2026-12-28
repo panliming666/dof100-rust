@@ -21,6 +21,10 @@ fn invalid() -> StoreError {
 }
 pub(crate) fn redirect_material(item: i64) -> bool {
     matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+        || crate::plain_material_catalog::lookup(item).is_some()
+}
+pub(crate) fn material_stack_capacity(item: i64) -> i64 {
+    crate::plain_material_catalog::lookup(item).map_or(i64::from(i32::MAX), |entry| entry.capacity)
 }
 pub(crate) fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     let name = if cargo {
@@ -108,7 +112,7 @@ fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     let key = if cargo { 131072 + stack.0 } else { stack.0 };
     redirect_material(stack.1)
         && stack.2 > 0
-        && stack.2 <= i64::from(i32::MAX)
+        && stack.2 <= material_stack_capacity(stack.1)
         && cargo
         && !unmapped(state, cargo)
         && !crate::tutorial_flags::locked(state, key)
@@ -126,7 +130,7 @@ fn supported(item: i64) -> bool {
     // excluded from PlainSortMaterial. Unknown ordinary IDs must not silently
     // use a generic stack rule that could change merge semantics.
     if redirect_material(item)
-        || matches!(item, 1065 | 3610 | 3619 | 6002 | 6004)
+        || matches!(item, 1065 | 3610 | 3619 | 6002 | 6004 | 10002610 | 10002617)
         || crate::period_inventory::classify(item) != 0
     {
         return true;
@@ -189,7 +193,7 @@ fn compact_plain(state: &Value, ordered: &[ItemStack]) -> (Vec<ItemStack>, bool)
             && safe.contains(&prev.0)
             && safe.contains(&item.0)
         {
-            let space = i64::from(i32::MAX) - prev.2;
+            let space = material_stack_capacity(item.1) - prev.2;
             if space > 0 {
                 let quantity = space.min(item.2);
                 prev.2 += quantity;
