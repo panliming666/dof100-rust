@@ -2958,6 +2958,15 @@ fn run_ordinary_card_dispatch(
     let clock = || ordinary_card_clock(services).unwrap_or(initial_clock);
     let publish = |publication: crate::ordinary3_card_dispatch::CardDispatchPublication| {
         adopt_ordinary(session, &publication.state.ordinary)?;
+        if opcode == 42
+            && publication.stage == crate::ordinary3_card_dispatch::CardDispatchStage::Exit
+        {
+            crate::ordinary_recovery::clear_after_ordinary_exit(
+                &mut session.ordinary_recovery_ready,
+                &publication.state.ordinary.runtime.phase,
+                &publication.packets,
+            );
+        }
         session.rest_cache = publication.state.rest;
         if let crate::ordinary3_card_dispatch::CardDispatchStage::Common(
             crate::ordinary3_session::OrdinaryStage::AdventureDay(stage),
@@ -7204,6 +7213,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             },
                         )
                         .map_err(db)?;
+                        if current_town_owner(&session, services)? {
+                            crate::ordinary_recovery::clear_after_ordinary_exit(
+                                &mut session.ordinary_recovery_ready,
+                                &step.runtime.phase,
+                                &step.packets,
+                            );
+                        }
                         session.room_runtime = step.runtime;
                         session.selected = Some(step.character);
                         session.adopt_roster_snapshot(&step.snapshot);
