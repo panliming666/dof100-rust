@@ -1,5 +1,5 @@
-//! Read-only owner Adventure view from two current related Town peers.
-//! No cache adoption, peer publication, award, persistence or selection.
+//! Current warm Adventure views and strictly bounded ordinary preferences.
+//! Only verified source skill/preset notices may be delivered to a current peer.
 use super::*;
 use crate::{
     adventure_session::AdventureSession,
@@ -53,27 +53,102 @@ fn both_town(
     Ok(town.current_town_binding(&caller.binding) && town.current_town_binding(&peer.binding))
 }
 
-pub(super) fn overview(
+struct DualWarm {
+    live: Vec<(u16, u32)>,
+    other_peer: u32,
+    other: Arc<PeerEndpoint>,
+    own: WarmAdventurePeer,
+    peer: WarmAdventurePeer,
+}
+
+impl DualWarm {
+    fn still_current(
+        &self,
+        session: &Session,
+        services: &Services,
+        snapshot: &NativeAccountSnapshot,
+    ) -> io::Result<bool> {
+        Ok(live_roles(services, snapshot)? == self.live
+            && endpoints_current(services, session, self.other_peer, &self.other)?
+            && both_town(services, &self.own, &self.peer)?
+            && session
+                .endpoint
+                .warm_adventure_peer()
+                .map_err(db)?
+                .is_some_and(|current| self.own.same_view(&current))
+            && self
+                .other
+                .warm_adventure_peer()
+                .map_err(db)?
+                .is_some_and(|current| self.peer.same_view(&current)))
+    }
+
+    fn publish_preference(
+        &self,
+        session: &Session,
+        services: &Services,
+        snapshot: &NativeAccountSnapshot,
+        notice: &EntryPacket,
+    ) -> io::Result<()> {
+        if notice.class != 0
+            || !matches!(notice.opcode, 1878 | 1879)
+            || notice.compressed
+            || !self.still_current(session, services, snapshot)?
+        {
+            return Ok(());
+        }
+        for proof in [&self.own, &self.peer] {
+            let Some(physical) = snapshot
+                .characters
+                .iter()
+                .find(|r| r.id == proof.binding.character && r.account_id == proof.binding.account)
+            else {
+                return Ok(());
+            };
+            let Ok(runtime) = crate::selection_switch::source_selected_runtime(snapshot, physical)
+            else {
+                return Ok(());
+            };
+            if !proof.matches_row(&runtime) {
+                return Ok(());
+            }
+        }
+        if !self.still_current(session, services, snapshot)? {
+            return Ok(());
+        }
+        // Source sends precisely this skill/preset notification to the current
+        // other account member; no profile cache is adopted or refreshed.
+        if self
+            .other
+            .writer
+            .write_packet(
+                MessageKey {
+                    class: 0,
+                    opcode: notice.opcode,
+                },
+                &notice.body,
+                false,
+            )
+            .is_err()
+        {
+            services
+                .peer_delivery_failures
+                .fetch_add(1, Ordering::AcqRel);
+            self.other.retire();
+        }
+        Ok(())
+    }
+}
+
+fn dual_plan(
     session: &Session,
     services: &Services,
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     cache: &AdventureSession,
     now: i64,
-) -> io::Result<Option<Vec<EntryPacket>>> {
-    let live = live_roles(services, snapshot)?;
-    if live.iter().all(|(_, peer)| *peer == session.peer) {
-        // Keep the existing solitary view unchanged.
-        return Ok(crate::adventure_day::warm_region_overview(
-            snapshot,
-            row,
-            cache,
-            now,
-            session.arad_region,
-        )
-        .ok()
-        .flatten());
-    }
+    live: Vec<(u16, u32)>,
+) -> io::Result<Option<(DualWarm, Vec<EntryPacket>)>> {
     if live.len() != 2
         || session.arad_region != 0
         || snapshot.account.id != row.account_id
@@ -141,23 +216,117 @@ pub(super) fn overview(
     else {
         return Ok(None);
     };
-    // Reading and planning the complete shared view must not silently rebind
-    // or consume a newer session generation. No other peer is written to:
-    // Source skips the shared challenge notification for an equal cache.
-    if live_roles(services, snapshot)? != live
-        || !endpoints_current(services, session, other_peer, &other)?
-        || !both_town(services, &own, &peer)?
-        || !session
-            .endpoint
-            .warm_adventure_peer()
-            .map_err(db)?
-            .is_some_and(|current| own.same_view(&current))
-        || !other
-            .warm_adventure_peer()
-            .map_err(db)?
-            .is_some_and(|current| peer.same_view(&current))
-    {
+    let dual = DualWarm {
+        live,
+        other_peer,
+        other,
+        own,
+        peer,
+    };
+    // Revalidate both transport generations after the pure warm plan.
+    if !dual.still_current(session, services, snapshot)? {
         return Ok(None);
     }
-    Ok(Some(packets))
+    Ok(Some((dual, packets)))
+}
+
+pub(super) fn overview(
+    session: &Session,
+    services: &Services,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    cache: &AdventureSession,
+    now: i64,
+) -> io::Result<Option<Vec<EntryPacket>>> {
+    let live = live_roles(services, snapshot)?;
+    if live.iter().all(|(_, peer)| *peer == session.peer) {
+        // Keep the existing solitary view unchanged.
+        return Ok(crate::adventure_day::warm_region_overview(
+            snapshot,
+            row,
+            cache,
+            now,
+            session.arad_region,
+        )
+        .ok()
+        .flatten());
+    }
+    Ok(dual_plan(session, services, snapshot, row, cache, now, live)?.map(|(_, packets)| packets))
+}
+
+pub(super) fn edit(
+    session: &mut Session,
+    services: &Services,
+    writer: &mut SharedWriter,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+) -> io::Result<()> {
+    let rejected = |writer: &mut SharedWriter| send(writer, 1, opcode, &[0, 1, 0]);
+    if !matches!(opcode, 1795 | 1798 | 1799)
+        || session.room_runtime.phase != "Town"
+        || !session.room_runtime.backpack_init_sent
+        || session.entry_quest_pending
+        || session.arad_refresh_at != 0
+        || !current_town_owner(session, services)?
+    {
+        return rejected(writer);
+    }
+    let (Some(row), Ok(Some(cache))) = (session.selected.as_ref(), session.endpoint.adventure())
+    else {
+        return rejected(writer);
+    };
+    let Ok(snapshot) = services.store.account_snapshot(&row.account_id) else {
+        return rejected(writer);
+    };
+    let live = live_roles(services, &snapshot)?;
+    let dual = if live.iter().all(|(_, peer)| *peer == session.peer) {
+        None
+    } else {
+        let Some((dual, _)) = dual_plan(session, services, &snapshot, row, &cache, now, live)?
+        else {
+            return rejected(writer);
+        };
+        if !crate::adventure_day::warm_shared_preference_safe(&snapshot, &cache, opcode, body, now)
+            .map_err(db)?
+            || !dual.still_current(session, services, &snapshot)?
+        {
+            return rejected(writer);
+        }
+        Some(dual)
+    };
+    let change = match opcode {
+        1795 => crate::adventure_day::warm_arad_skill_edit(
+            &services.store,
+            &snapshot,
+            row,
+            &cache,
+            body,
+            now,
+        )
+        .map_err(db)?
+        .map(|v| (v.snapshot, v.notification, v.acknowledgement)),
+        1798 | 1799 => crate::adventure_day::warm_arad_preset_edit(
+            &services.store,
+            &snapshot,
+            row,
+            &cache,
+            opcode,
+            body,
+            now,
+        )
+        .map_err(db)?
+        .map(|v| (v.snapshot, v.notification, v.acknowledgement)),
+        _ => None,
+    };
+    let Some((saved, notice, ack)) = change else {
+        return rejected(writer);
+    };
+    session.owner_snapshot = Some(saved.clone());
+    session.adopt_roster_snapshot(&saved);
+    send(writer, 0, notice.opcode, &notice.body)?;
+    if let Some(dual) = dual {
+        dual.publish_preference(session, services, &saved, &notice)?;
+    }
+    send(writer, 1, opcode, &ack.body)
 }

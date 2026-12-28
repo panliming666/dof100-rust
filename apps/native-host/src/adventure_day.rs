@@ -304,6 +304,47 @@ fn arad_skill_points(body: &[u8], saved: [i32; 4], team_level: i32) -> Option<[i
     (total <= team_level).then_some(next)
 }
 
+/// A dual warm preference edit may change only the exact Arad skill or
+/// preset state already supported by the solitary path. Validate the same
+/// deterministic candidate before SQL; refuse any normalization, challenge
+/// progress, reward, resource or account field difference.
+pub(crate) fn warm_shared_preference_safe(
+    snapshot: &NativeAccountSnapshot,
+    cache: &AdventureSession,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+) -> Result<bool, StoreError> {
+    let previous = account(snapshot).ok_or(StoreError::InvalidRecord)?;
+    let data = normalized_account(Some(previous), now)?;
+    let mut state = AradAccountState::read_native(data["AradState"].as_str())?;
+    match opcode {
+        1795 => {
+            let Some(points) =
+                arad_skill_points(body, state.skills, i32::from(cache.progress.level))
+            else {
+                return Ok(false);
+            };
+            state.skills = points;
+        }
+        1798 | 1799 => {
+            let Some(edited) =
+                crate::arad_roster::preset_edit(&state, opcode, body, AradCatalog::pinned()?)?
+            else {
+                return Ok(false);
+            };
+            state = edited;
+        }
+        _ => return Ok(false),
+    }
+    let updated = json!(state.write_native()?);
+    let mut proposed = data;
+    proposed["AradState"] = updated.clone();
+    let mut expected = previous.clone();
+    expected["AradState"] = updated;
+    Ok(account_challenges(Some(previous), &proposed, now)? == expected)
+}
+
 pub struct PreparedWarmAradSkillEdit {
     pub snapshot: NativeAccountSnapshot,
     pub notification: EntryPacket,

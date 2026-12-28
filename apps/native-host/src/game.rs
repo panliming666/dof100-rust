@@ -4552,101 +4552,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // additional Arad or adventure account mutations.
                     send(&mut writer, 1, packet.key.opcode, &[0, 1, 0])?;
                 }
-                1795 => {
-                    // Only an already verified warm, solitary account may edit
-                    // this account-scoped skill state. Commit precedes publication.
-                    let change = if session.room_runtime.phase == "Town"
-                        && session.room_runtime.backpack_init_sent
-                        && !session.entry_quest_pending
-                        && session.arad_refresh_at == 0
-                        && current_town_owner(&session, services)?
-                        && let (Some(row), Ok(Some(cache))) =
-                            (session.selected.as_ref(), session.endpoint.adventure())
-                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
-                    {
-                        let solitary = {
-                            let online = services
-                                .online
-                                .lock()
-                                .map_err(|_| io::Error::other("online session lock"))?;
-                            snapshot
-                                .characters
-                                .iter()
-                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
-                        };
-                        if solitary {
-                            crate::adventure_day::warm_arad_skill_edit(
-                                &services.store,
-                                &snapshot,
-                                row,
-                                &cache,
-                                &packet.body,
-                                (now / 1000) as i64,
-                            )
-                            .map_err(db)?
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(change) = change {
-                        session.owner_snapshot = Some(change.snapshot.clone());
-                        session.adopt_roster_snapshot(&change.snapshot);
-                        send(&mut writer, 0, 1878, &change.notification.body)?;
-                        send(&mut writer, 1, 1795, &change.acknowledgement.body)?;
-                    } else {
-                        send(&mut writer, 1, 1795, &[0, 1, 0])?;
-                    }
-                }
-                1798 | 1799 => {
-                    // Ordinary owner preset edit uses the same verified warm
-                    // account boundary; other owners cannot provide roster authority.
-                    let opcode = packet.key.opcode;
-                    let change = if session.room_runtime.phase == "Town"
-                        && session.room_runtime.backpack_init_sent
-                        && !session.entry_quest_pending
-                        && session.arad_refresh_at == 0
-                        && current_town_owner(&session, services)?
-                        && let (Some(row), Ok(Some(cache))) =
-                            (session.selected.as_ref(), session.endpoint.adventure())
-                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
-                    {
-                        let solitary = {
-                            let online = services
-                                .online
-                                .lock()
-                                .map_err(|_| io::Error::other("online session lock"))?;
-                            snapshot
-                                .characters
-                                .iter()
-                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
-                        };
-                        if solitary {
-                            crate::adventure_day::warm_arad_preset_edit(
-                                &services.store,
-                                &snapshot,
-                                row,
-                                &cache,
-                                opcode,
-                                &packet.body,
-                                (now / 1000) as i64,
-                            )
-                            .map_err(db)?
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(change) = change {
-                        session.owner_snapshot = Some(change.snapshot.clone());
-                        session.adopt_roster_snapshot(&change.snapshot);
-                        send(&mut writer, 0, 1879, &change.notification.body)?;
-                        send(&mut writer, 1, opcode, &change.acknowledgement.body)?;
-                    } else {
-                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
-                    }
+                1795 | 1798 | 1799 => {
+                    adventure_warm_peer::edit(
+                        &mut session,
+                        services,
+                        &mut writer,
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )?;
                 }
                 1800 if session.arad_region != 0
                     || packet.body.first().is_some_and(|region| *region != 0) =>
