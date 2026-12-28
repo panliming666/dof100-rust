@@ -1590,8 +1590,8 @@ fn handle_pc_reward(
     opcode: u16,
     now: u64,
 ) -> io::Result<()> {
-    use crate::pc_rewards::{self, PcRewardGrade};
-    let grade = PcRewardGrade::Epic;
+    use crate::pc_rewards;
+    let grade = pc_rewards::FACTORY_REWARD_GRADE;
     let packets = if !current_town_owner(session, services)? {
         pc_rewards::rejected_unowned(opcode)
     } else {
@@ -3555,7 +3555,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // owner. A retired selected socket receives no edit result.
                     continue;
                 }
-                let denial = if packet.key.opcode == 44 {
+                let denial = if packet.key.opcode == 485 && packet.body.first() == Some(&1) {
+                    vec![0, 1, 0]
+                } else if packet.key.opcode == 44 {
                     crate::pet_rename::item_use_rejection(&packet.body)
                 } else if packet.key.opcode == 510 {
                     vec![0, 4, 0]
@@ -5823,6 +5825,53 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         |ack| send(&mut writer, 1, packet.key.opcode, ack),
                     )?;
                 }
+                485 if packet.body.first() == Some(&1) => {
+                    let outcome = crate::pc_weapon::execute(
+                        &services.store,
+                        crate::pc_weapon::Scope {
+                            selected: session.selected.as_ref(),
+                            expected: session.owner_snapshot.as_ref(),
+                            current_owner: current_town_owner(&session, services)?,
+                            phase: &session.room_runtime.phase,
+                            grade: crate::pc_rewards::FACTORY_REWARD_GRADE,
+                            now: (now / 1000) as i64,
+                        },
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                .map_err(db)?;
+                        if let Some(row) = session
+                            .roster
+                            .iter_mut()
+                            .find(|r| r.id == saved.character.id)
+                        {
+                            *row = saved.character;
+                            session.roster_authority.insert(
+                                row.id,
+                                crate::selection_session::RequestedRoster::from_physical(
+                                    &saved.snapshot,
+                                    row,
+                                )
+                                .map_err(db)?,
+                            );
+                        }
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
                 485 if packet.body.first() != Some(&1) && session.selected.is_some() => {
                     let row = session.selected.as_ref().expect("selected skill panel");
                     let snapshot = services
@@ -7849,3 +7898,7 @@ mod game_role_delete_proof;
 #[cfg(test)]
 #[path = "game_name_check_proof.rs"]
 mod game_name_check_proof;
+
+#[cfg(test)]
+#[path = "game_pc_weapon_proof.rs"]
+mod game_pc_weapon_proof;

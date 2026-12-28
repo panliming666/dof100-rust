@@ -20,8 +20,9 @@ pub enum PcRewardGrade {
     Epic,
     RoomOnly,
 }
+pub(crate) const FACTORY_REWARD_GRADE: PcRewardGrade = PcRewardGrade::Epic;
 impl PcRewardGrade {
-    fn has_reward(self) -> bool {
+    pub(crate) fn has_reward(self) -> bool {
         matches!(self, Self::Legendary | Self::Epic)
     }
     fn epic(self) -> bool {
