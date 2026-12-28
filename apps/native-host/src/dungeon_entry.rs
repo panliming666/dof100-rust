@@ -96,7 +96,18 @@ mod tests {
         fixture_profile(state, 80)
     }
 
-    fn fixture_profile(state: Value, level: u8) -> Result<Vec<EntryPacket>, StoreError> {
+    fn fixture_profile(mut state: Value, level: u8) -> Result<Vec<EntryPacket>, StoreError> {
+        // The original ordinary job-zero initial career contains actual
+        // starter skills. The existing skin reader rejects an empty malformed
+        // skill archive. Reuse the same pure source shape as role creation.
+        let starter = dof100_domain::native_initial_career::initial_career(0, 0).unwrap();
+        state["skills"] = json!(
+            starter
+                .skills()
+                .iter()
+                .map(|s| json!([s.id, s.rank, s.slot]))
+                .collect::<Vec<_>>()
+        );
         let row = CharacterRecord {
             id: 1,
             account_id: "profile_fixture".into(),
