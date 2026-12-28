@@ -123,8 +123,7 @@ pub fn arad_globals(
         }
         None => crate::arad_progress::advance_campaign(&state.campaign, catalog, now, true),
     }?;
-    next["AradState"] =
-        json!(state.write_native()?);
+    next["AradState"] = json!(state.write_native()?);
     next = account_challenges(previous, &next, now)?;
     Ok(if previous != Some(&next) {
         globals(snapshot, next)
@@ -301,8 +300,7 @@ pub fn warm_arad_skill_edit(
     };
     state.skills = points;
     let mut next_data = data;
-    next_data["AradState"] =
-        json!(state.write_native()?);
+    next_data["AradState"] = json!(state.write_native()?);
     next_data = account_challenges(Some(previous), &next_data, now)?;
     let next = globals(snapshot, next_data);
     let physical = snapshot
@@ -402,8 +400,7 @@ pub fn warm_arad_preset_edit(
         return Ok(None);
     };
     let mut next_data = data;
-    next_data["AradState"] =
-        json!(state.write_native()?);
+    next_data["AradState"] = json!(state.write_native()?);
     next_data = account_challenges(Some(previous), &next_data, now)?;
     let next = globals(snapshot, next_data);
     let physical = snapshot
