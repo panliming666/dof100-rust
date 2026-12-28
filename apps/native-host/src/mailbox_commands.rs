@@ -854,6 +854,78 @@ fn place_raw_stone(state: &mut Value, raw: &[u8], count: i64) -> Result<(), Clai
     state["talisman_inventory"] = json!(inventory);
     Ok(())
 }
+// Only original, already-delivered plain pet food. No raw instance,
+// transfer metadata, online proof reconstruction or new mail creation.
+const PET_FOOD: i64 = 24;
+fn plain_pet_food(mail: &Value, i: usize) -> bool {
+    let a = &items(mail)[i];
+    items(mail).len() == 1
+        && number(a, "ItemId") == PET_FOOD
+        && a["RawItem"].is_null()
+        && a["Transfer"].is_null()
+        && a["GmGear"].is_null()
+        && !online_mail(mail)
+}
+fn place_pet_food(state: &mut Value, count: i64) -> Result<(), ClaimIssue> {
+    let fail = |reason| ClaimIssue {
+        item: PET_FOOD,
+        tab: 0,
+        reason,
+    };
+    let capacity = || fail("宠物消耗品栏没有足够空位或超过叠加上限");
+    if !(1..=i64::from(i32::MAX)).contains(&count) {
+        return Err(fail("请核对附件资料或数量"));
+    }
+    let mut pets = match state.get("pet_inventory").filter(|v| !v.is_null()) {
+        None => Vec::new(),
+        Some(v) => v
+            .as_array()
+            .cloned()
+            .ok_or_else(|| fail("请核对附件资料或数量"))?,
+    };
+    let mut slots = BTreeSet::new();
+    let mut creatures = BTreeSet::new();
+    for p in &pets {
+        let slot = p["Slot"]
+            .as_i64()
+            .filter(|s| matches!(*s,0..=271|1000|1001|1027..=1029))
+            .ok_or_else(|| fail("请核对附件资料或数量"))?;
+        let serial = p["Serial"]
+            .as_u64()
+            .filter(|&n| (1..=u64::from(u32::MAX)).contains(&n))
+            .ok_or_else(|| fail("请核对附件资料或数量"))?;
+        let valid_item = p["Item"]
+            .as_u64()
+            .is_some_and(|n| (1..=u64::from(u32::MAX)).contains(&n));
+        if !valid_item
+            || !slots.insert(slot)
+            || (matches!(slot, 0..=159 | 1000 | 1001) && !creatures.insert(serial))
+        {
+            return Err(fail("请核对附件资料或数量"));
+        }
+    }
+    if let Some(existing) = pets.iter_mut().find(|p| {
+        p["Slot"].as_i64().is_some_and(|v| (216..=271).contains(&v))
+            && number(p, "Item") == PET_FOOD
+    }) {
+        let quantity = number(existing, "Serial")
+            .checked_add(count)
+            .filter(|n| *n <= i64::from(i32::MAX))
+            .ok_or_else(capacity)?;
+        existing["Serial"] = json!(quantity);
+    } else {
+        if pets.len() >= 277 {
+            return Err(capacity());
+        }
+        let slot = (216..=271)
+            .find(|s| !slots.contains(s))
+            .ok_or_else(capacity)?;
+        pets.push(json!({"Slot":slot,"Item":PET_FOOD,"Serial":count,"Name":"",
+            "Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}));
+    }
+    state["pet_inventory"] = json!(pets);
+    Ok(())
+}
 fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
     let item = number(a, "ItemId");
@@ -990,6 +1062,13 @@ fn mail_candidate(
         }
         if let Some(raw) = raw_stone(mail, i) {
             if let Err(reason) = place_raw_stone(&mut state, &raw, count) {
+                return Ok(Err(reason));
+            }
+            receipts.insert(key, json!(expiry));
+            continue;
+        }
+        if plain_pet_food(mail, i) {
+            if let Err(reason) = place_pet_food(&mut state, count) {
                 return Ok(Err(reason));
             }
             receipts.insert(key, json!(expiry));
@@ -1208,7 +1287,8 @@ fn claim_mail_inner(
             let m = &mails[at];
             if selected_attachments(m, index).into_iter().any(|i| {
                 !(allowed_plain_attachment(m, i)
-                    || (string(m, "ToAccount") == row.account_id && raw_stone(m, i).is_some()))
+                    || (string(m, "ToAccount") == row.account_id
+                        && (raw_stone(m, i).is_some() || plain_pet_food(m, i))))
             }) {
                 return Ok(None);
             }
@@ -1229,6 +1309,7 @@ fn claim_mail_inner(
     let mut claimed = Vec::new();
     let mut coin_total = 0i64;
     let mut raw_stones_received = 0i64;
+    let mut pet_food_received = false;
     let mut deferred = Vec::new();
     let mut stale = 0;
     for claim in claims {
@@ -1253,6 +1334,19 @@ fn claim_mail_inner(
         };
         if indices.iter().any(|&i| raw_stone(m, i).is_some())
             && crate::medal_rune::talisman_inventory(&candidate).is_err()
+        {
+            deferred.push(issue("背包变动未能保存，请稍后重试"));
+            continue;
+        }
+        let food = indices.iter().any(|&i| plain_pet_food(m, i));
+        if food
+            && (crate::pet_inventory::read_pets(&candidate)
+                .and_then(|pets| {
+                    crate::pet_inventory::pet_details_body(&pets)
+                        .and_then(|_| crate::pet_inventory::pet_bag_body(&pets))
+                })
+                .is_err()
+                || crate::worn_inventory::ordinary_worn13_and_weapon14(&candidate, now).is_err())
         {
             deferred.push(issue("背包变动未能保存，请稍后重试"));
             continue;
@@ -1292,6 +1386,7 @@ fn claim_mail_inner(
         snapshot = saved.snapshot.clone();
         row = saved.character.clone();
         prepared = Some(saved);
+        pet_food_received |= food;
         raw_stones_received += indices
             .iter()
             .filter(|&&i| raw_stone(m, i).is_some())
@@ -1419,6 +1514,18 @@ fn claim_mail_inner(
             out.push(packet(0, 13, vec![c, 0, 0]));
         }
         out.push(packet(0, 13, crate::medal_rune::medal_inventory(&row)?));
+        if pet_food_received {
+            let pets = crate::pet_inventory::read_pets(&row)?;
+            out.push(packet(
+                0,
+                105,
+                crate::pet_inventory::pet_details_body(&pets)?,
+            ));
+            out.push(packet(0, 13, crate::pet_inventory::pet_bag_body(&pets)?));
+            let (worn, weapon) = crate::worn_inventory::ordinary_worn13_and_weapon14(&row, now)?;
+            out.push(packet(0, 13, worn));
+            out.push(packet(0, 14, weapon));
+        }
         if raw_stones_received > 0 {
             out.push(packet(0, 13, crate::medal_rune::talisman_inventory(&row)?));
         }
