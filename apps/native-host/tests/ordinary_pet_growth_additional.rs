@@ -386,7 +386,21 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         assert_eq!(original["Item"], 2747170);
         original
     };
+    let pair_owner = account.id.clone();
+    let exact_pair = |db: &mut Conn| {
+        let row = read_row(db, id);
+        assert!(row.id == id && row.account_id == pair_owner);
+        let state = row.state().unwrap();
+        let raw = state["pet_inventory"].as_array().unwrap();
+        assert_eq!(raw.len(), 2, "only the two original stored pet instances");
+        let mut actual: Vec<_> = raw.iter().map(|p| p["Serial"].as_u64().unwrap()).collect();
+        actual.sort_unstable();
+        let mut original = [serial, 713];
+        original.sort_unstable();
+        assert_eq!(actual.as_slice(), original.as_slice());
+    };
     let initial_artifact = if zero_artifact {
+        exact_pair(&mut db);
         let original = artifact(&mut db);
         assert_eq!(original["Slot"], 162);
         Some(original)
@@ -430,6 +444,7 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         let op = step["Opcode"].as_u64().unwrap() as u16;
         assert_eq!(pet(&mut db), step["Before"], "{name}: original pet before");
         if zero_artifact {
+            exact_pair(&mut db);
             assert_eq!(
                 artifact(&mut db),
                 step["ArtifactBefore"],
@@ -460,6 +475,7 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             "{name}: actual native pet instance and all original fields"
         );
         if zero_artifact {
+            exact_pair(&mut db);
             let original = artifact(&mut db);
             assert_eq!(
                 original, step["ArtifactAfter"],

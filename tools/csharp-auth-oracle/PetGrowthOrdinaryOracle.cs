@@ -147,7 +147,17 @@ internal static class NativeOrdinaryPetGrowthOracle
         CharRow Physical()=>JsonSerializer.Deserialize<CharRow>(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={role.Id}"))!;
         PetItem Owned()=>PetInventory.Read(Physical()).Single(p=>p.Serial==serial);
         PetItem? Artifact()=>zeroArtifact?PetInventory.Read(Physical()).Single(p=>p.Serial==artifactSerial):null;
-        if(zeroArtifact&&Artifact()!=artifactBeforeWear)throw new InvalidOperationException("Exact isolated preheld artifact");
+        void RequireExactPetPair(){
+            var current=Physical();
+            var raw=JsonNode.Parse(current.StateJson)?["pet_inventory"];
+            if(current.Id!=role.Id||current.AccountId!=owner||raw is not JsonArray{Count:2}||
+               !PetInventory.Read(current).Select(p=>p.Serial).Order().SequenceEqual(new[]{serial,artifactSerial}.Order()))
+                throw new InvalidOperationException("Original existing pet pair not retained");
+        }
+        if(zeroArtifact){
+            RequireExactPetPair();
+            if(Artifact()!=artifactBeforeWear)throw new InvalidOperationException("Exact isolated preheld artifact");
+        }
         var initial=Snapshot();
         var game=new GameServer(cfg,store,log,new AuthPending());
         using var stream=new MemoryStream();
@@ -156,6 +166,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         var steps=new List<object>();
         async Task<byte[][]> Step(string name,ushort op,byte[] body){
             phase=name+"-before";
+            if(zeroArtifact)RequireExactPetPair();
             var before=Owned();var artBefore=Artifact();int fatigue=CharStore.GetFatigue(Physical());
             stream.SetLength(0);stream.Position=0;
             phase=name+"-dispatch";
@@ -163,6 +174,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             using var capture=new MemoryStream(stream.ToArray(),writable:false);
             var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));
             phase=name+"-verify";
+            if(zeroArtifact)RequireExactPetPair();
             var after=Owned();var artAfter=Artifact();int remaining=CharStore.GetFatigue(Physical());
             if(zeroArtifact){
                 if(name=="existing-zero-artifact-wear"){
