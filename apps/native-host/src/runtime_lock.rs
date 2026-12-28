@@ -127,3 +127,14 @@ pub(crate) fn configured_status() -> Result<&'static str, &'static str> {
         Err("native runtime lock: unsupported platform")
     }
 }
+
+// The managed local controller uses the identical ownership boundary without
+// changing the existing configured status command or reading the lock contents.
+#[cfg(target_os = "linux")]
+pub(crate) fn acquire_at(path: &std::path::Path) -> Result<std::fs::File, &'static str> {
+    local::acquire(path)
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn is_held_at(path: &std::path::Path) -> Result<bool, &'static str> {
+    local::status(path).map(|status| status == "held (not a readiness check)")
+}

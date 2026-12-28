@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod managed_process;
 mod runtime_lock;
 
 use dof100_native_host::{
@@ -251,9 +253,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!(
             "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nExplicit local database initialization (existing empty selected schema only, no service started):\n  --initialize-db (alias: initialize-db; never overwrites or automatically cleans up)\nForeground local host (existing default or explicit run):\n  run\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal read-only factory operating profile (configured local database; no rule contents):\n  --read-operating-profile\nLocal storage target validation (no credentials or database connection):\n  --check-storage-config (alias: check-storage-config)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
+        println!(
+            "Local managed start | stop (Linux, existing private DNF100_RUNTIME_DIR; no forced termination)."
+        );
         return Ok(());
     }
     match args.as_slice() {
+        [command] if command == "start" => {
+            #[cfg(target_os = "linux")]
+            {
+                return managed_process::start().map_err(Into::into);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                return Err("native managed runtime: unsupported platform".into());
+            }
+        }
+        [command] if command == "stop" => {
+            #[cfg(target_os = "linux")]
+            {
+                return managed_process::stop().map_err(Into::into);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                return Err("native managed runtime: unsupported platform".into());
+            }
+        }
         [command] if command == "--read-operating-profile" => {
             return local_operating_profile_read();
         }
@@ -294,10 +319,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         _ => {}
     }
-    if !args.is_empty() && args != ["run"] {
+    // Only the fixed local start controller invokes this ordinary run mode.
+    // It must supply an exact private launch record through the child's pipe.
+    let managed_child = args == ["run", "--managed-local"];
+    if !args.is_empty() && args != ["run"] && !managed_child {
         return Err("use --help for native host configuration".into());
     }
-    let _runtime_lock = runtime_lock::acquire_configured()?;
+    #[cfg(not(target_os = "linux"))]
+    if managed_child {
+        return Err("native managed runtime: unsupported platform".into());
+    }
+    #[cfg(target_os = "linux")]
+    let managed = if managed_child {
+        Some(managed_process::enter_configured()?)
+    } else {
+        None
+    };
+    let _runtime_lock = if managed_child {
+        None
+    } else {
+        runtime_lock::acquire_configured()?
+    };
     let config = local_database_config()?;
     let store = Arc::new(NativeMysqlStore::open(config)?);
     let (auth_address, game_address, game_config) = local_game_config()?;
@@ -318,6 +360,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
 
     println!("native authentication and game listeners started on loopback");
+    #[cfg(target_os = "linux")]
+    if let Some(manager) = managed {
+        let readiness = manager.mark_ready();
+        if matches!(readiness, Ok(true)) {
+            while !manager.stop_requested() {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        // A readiness/record error must still stop the services before their
+        // manager releases the ownership lock.
+        let cleared = manager.clear_ready();
+        // Both existing listener shutdown methods signal and join their own
+        // workers. The managed ownership record and lock remain held until
+        // these cooperative joins have completed; there is no forced kill.
+        let shutdown = std::thread::scope(|scope| {
+            let auth = scope.spawn(move || _auth.stop());
+            _game.stop();
+            auth.join()
+                .map_err(|_| "native managed runtime: shutdown failed")
+        });
+        readiness?;
+        cleared?;
+        shutdown?;
+        return Ok(());
+    }
     loop {
         std::thread::park();
     }
