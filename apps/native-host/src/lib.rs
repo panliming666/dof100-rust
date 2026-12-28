@@ -116,6 +116,7 @@ mod ordinary_armor_catalog;
 pub mod ordinary_catalog;
 mod ordinary_gear_wear;
 mod ordinary_party;
+mod ordinary_recovery;
 pub mod pc_rewards;
 pub(crate) mod pc_weapon;
 pub mod period_inventory;

@@ -417,6 +417,7 @@ struct Session {
     owner_snapshot: Option<crate::store::NativeAccountSnapshot>,
     rest_cache: Option<crate::town_rest::TownRestCache>,
     purify_ready_at: BTreeMap<i64, i64>,
+    ordinary_recovery_ready: BTreeMap<i64, i64>,
     paid_skill_cubes: Option<crate::event_skill::Receipt>,
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
@@ -1805,6 +1806,7 @@ fn try_staged_selection(
                 session.rename_replay = None;
                 // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
                 session.purify_ready_at.clear();
+                session.ordinary_recovery_ready.clear();
                 guild_application_delivery::clear_invites(services, session)
                     .map_err(|_| StoreError::Unavailable)?;
                 session.endpoint.bind(None)?;
@@ -4015,6 +4017,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         owner_snapshot: None,
         rest_cache: None,
         purify_ready_at: BTreeMap::new(),
+        ordinary_recovery_ready: BTreeMap::new(),
         paid_skill_cubes: None,
         previous_event_skill: None,
         recent_emotes: Vec::new(),
@@ -6325,6 +6328,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.rename_replay = None;
                     session.selected = Some(selected);
                     session.purify_ready_at.clear();
+                    session.ordinary_recovery_ready.clear();
                     leave_rest_ids(&mut session, services, &old_ids)?;
                     let selected = session.selected.as_ref().expect("selected C4 row");
                     let guild_runtime = crate::guild::GuildRuntime {
@@ -8611,6 +8615,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
                     session.rename_replay = None;
                     session.purify_ready_at.clear();
+                    session.ordinary_recovery_ready.clear();
                     session.selected = None;
                     session.selected_resume_view = None;
                     session
@@ -8915,6 +8920,39 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 44 => {
+                    if let Some(request) = crate::ordinary_recovery::parse(&packet.body) {
+                        let context = crate::ordinary_recovery::Context {
+                            current: current_town_owner(&session, services)?,
+                            legal: session.room_runtime.phase == "Town"
+                                && session.room_runtime.active_dungeon_route.is_none()
+                                && session.room_runtime.pending_story_walk.is_none()
+                                && !session.room_runtime.player_dead,
+                            now: (now / 1000) as i64,
+                            tick: services.clock.monotonic_millis()?,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|r| session.roster_authority.get(&r.id))
+                                .and_then(|v| v.fixed_revision),
+                        };
+                        let outcome = crate::ordinary_recovery::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                            &mut session.ordinary_recovery_ready,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
