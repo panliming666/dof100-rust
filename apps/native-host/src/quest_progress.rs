@@ -883,6 +883,26 @@ impl NativeQuestProgressCatalog {
     pub(crate) fn is_npc_or_collection_objective(&self, id: u32) -> bool {
         self.npc.contains_key(&id) || self.collections.contains_key(&id)
     }
+    /// C409 reads only the original return-title record, not effective story
+    /// completion or any action inference. No quest facts are advanced.
+    pub(crate) fn return_title_remaining(&self, row: &CharacterRecord) -> Result<u16, StoreError> {
+        let state = row.state()?;
+        if state
+            .get("completed_quests")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id.as_u64() == Some(6539)))
+        {
+            return Ok(0);
+        }
+        let rule = self.title_rules.get(&6539).ok_or_else(invalid)?;
+        if rule.min_level != 10 || rule.count != 1 {
+            return Err(invalid());
+        }
+        let recorded = i32::try_from(count(&state, "title_actions", 6539))
+            .unwrap_or(0)
+            .max(0);
+        Ok((rule.count - recorded).max(0) as u16)
+    }
     pub(crate) fn is_npc_objective(&self, id: u32) -> bool {
         self.npc.contains_key(&id)
     }
