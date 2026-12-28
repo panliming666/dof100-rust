@@ -1143,3 +1143,134 @@ pub(crate) fn unread_mail(
         .min(usize::from(u16::MAX));
     Ok(packet(0, 99, (unread as u16).to_le_bytes().to_vec()))
 }
+
+#[cfg(test)]
+mod synthetic_receipt_state_test {
+    use super::receipt_state;
+    use serde_json::json;
+
+    #[test]
+    fn repeated_receipt_confirmation_preserves_unrelated_state() {
+        let initial = json!({
+            "unrelated": {"value": 42},
+            "dungeon_reward_receipts": {"synthetic-first": true}
+        });
+        let reserved = receipt_state(initial, "synthetic-second", true).unwrap();
+        let confirmed = receipt_state(reserved.clone(), "synthetic-second", false).unwrap();
+        assert_eq!(reserved, confirmed);
+        assert_eq!(
+            confirmed,
+            json!({
+                "unrelated": {"value": 42},
+                "dungeon_reward_receipts": {
+                    "synthetic-first": true,
+                    "synthetic-second": true
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn missing_or_null_receipt_container_starts_empty() {
+        for initial in [
+            json!({"unrelated": 3}),
+            json!({"unrelated": 3, "dungeon_reward_receipts": null}),
+        ] {
+            let reserved = receipt_state(initial, "synthetic-only", true).unwrap();
+            assert_eq!(
+                reserved,
+                json!({
+                    "unrelated": 3,
+                    "dungeon_reward_receipts": {"synthetic-only": true}
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_receipt_container_rejects_reservation() {
+        for malformed in [json!([]), json!("invalid"), json!(4), json!(false)] {
+            let initial = json!({
+                "unrelated": 9,
+                "dungeon_reward_receipts": malformed
+            });
+            assert!(receipt_state(initial.clone(), "synthetic-only", true).is_err());
+            assert_ne!(initial["dungeon_reward_receipts"], json!({}));
+        }
+    }
+}
+
+#[cfg(test)]
+mod synthetic_mail_boundary_test {
+    use super::{mail_entry, unread_mail};
+    use crate::store::{CharacterRecord, StoreError};
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    fn synthetic_character(state: Value) -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "synthetic-account".into(),
+            slot: 0,
+            name: "Synthetic".into(),
+            level: 1,
+            job: 0,
+            state_json: state.to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn unread_mail_excludes_other_recipients_and_expired_or_read_rows() {
+        let row = synthetic_character(json!({}));
+        let mail = json!({
+            "Mails": [
+                {"ToCharId": 1, "ToAccount": "synthetic-account", "Read": false, "ExpiresAt": 51},
+                {"ToCharId": 1, "ToAccount": "synthetic-account", "Read": false, "ExpiresAt": 49},
+                {"ToCharId": 1, "ToAccount": "synthetic-account", "Read": false, "ExpiresAt": 50},
+                {"ToCharId": 1, "ToAccount": "synthetic-account", "Read": true, "ExpiresAt": 51},
+                {"ToCharId": 2, "ToAccount": "synthetic-account", "Read": false, "ExpiresAt": 51},
+                {"ToCharId": 1, "ToAccount": "synthetic-other", "Read": false, "ExpiresAt": 51},
+                {"ToCharId": 1, "ToAccount": "synthetic-account", "Read": false}
+            ]
+        });
+        let prior = mail.clone();
+        let count = unread_mail(&mail, &row, 50).unwrap();
+        assert_eq!(count.body, 1u16.to_le_bytes());
+        assert_eq!(mail, prior);
+        let expired = unread_mail(&mail, &row, 51).unwrap();
+        assert_eq!(expired.body, 0u16.to_le_bytes());
+    }
+
+    #[test]
+    fn malformed_mail_container_is_not_silently_normalized() {
+        let row = synthetic_character(json!({}));
+        for doc in [json!({}), json!({"Mails": {}}), json!({"Mails": null})] {
+            assert!(matches!(
+                unread_mail(&doc, &row, 0),
+                Err(StoreError::InvalidRecord)
+            ));
+        }
+    }
+
+    #[test]
+    fn missing_or_invalid_reservation_cannot_create_mail() {
+        let document = json!({"Mails": [], "StoryCardDeliveries": [], "NextId": 1});
+        let previous = document.clone();
+        for state in [
+            json!({}),
+            json!({"dungeon_reward_receipts": {"card:synthetic": false}}),
+            json!({"dungeon_reward_receipts": {"card:synthetic": "true"}}),
+            json!({"dungeon_reward_receipts": {"card:other-synthetic": true}}),
+        ] {
+            let row = synthetic_character(state);
+            assert!(
+                mail_entry(&row, "card:synthetic", &Value::Null, &document, 0)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(document, previous);
+    }
+}

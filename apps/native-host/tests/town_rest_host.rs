@@ -1,3 +1,5 @@
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     auth::{AuthService, PendingLogins},
@@ -199,7 +201,7 @@ fn actual_csharp_town_rest_host_tcp_selection_payment_zero_and_failed_roster_lea
         assert_eq!(
             auth.login(
                 &serde_json::to_vec(
-                    &json!({"account":owner,"password":"tcp-test-only","mac":"aabbccddee77"})
+                    &json!({"account":owner,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee77"})
                 )
                 .unwrap(),
                 clock.unix.load(Ordering::SeqCst)

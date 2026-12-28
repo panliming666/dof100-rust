@@ -1,0 +1,31 @@
+name: Synthetic roster lifecycle focused regression
+on:
+  push:
+    branches: ['feat/prd-town-roster-lifecycle']
+    paths:
+      - 'apps/native-host/tests/town_roster_lifecycle_synthetic.rs'
+      - '.github/workflows/rust-native-town-roster-lifecycle.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-roster-lifecycle-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pure in-memory roster lifecycle only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/tests/town_roster_lifecycle_synthetic.rs
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test town_roster_lifecycle_synthetic -- --nocapture | tee lifecycle.log
+          grep -F 'test result: ok. 4 passed; 0 failed' lifecycle.log

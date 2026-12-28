@@ -635,10 +635,7 @@ where
     let completed = if !valid {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
     } else if context.opcode == 39 {
-        match crate::ordinary3_pickup::is_gate19_power_report(
-            &result.state.runtime,
-            context.body,
-        ) {
+        match crate::ordinary3_pickup::is_gate19_power_report(&result.state.runtime, context.body) {
             Ok(true) => scene_power(store, &mut result, context, &mut clock, &mut publisher),
             Ok(false) => combat(
                 store,
@@ -680,8 +677,10 @@ fn verify_scene_power_authority(
 ) -> Result<bool, StoreError> {
     let fixed_revision =
         crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?;
-    Ok(authority.is_some_and(|token| token.fixed_revision == fixed_revision)
-        && crate::ordinary3_card_session::selected_matches_current(snapshot, selected)?)
+    Ok(
+        authority.is_some_and(|token| token.fixed_revision == fixed_revision)
+            && crate::ordinary3_card_session::selected_matches_current(snapshot, selected)?,
+    )
 }
 
 /// A source scene material attempt belongs inside the authenticated ordinary
@@ -1581,20 +1580,23 @@ mod scene_power_authority_tests {
             },
             characters: vec![row.clone()],
         };
-        let roster = crate::selection_session::RequestedRoster::from_physical(&snapshot, &row)
-            .unwrap();
+        let roster =
+            crate::selection_session::RequestedRoster::from_physical(&snapshot, &row).unwrap();
         let token = ScenePowerAuthority {
             fixed_revision: roster.fixed_revision,
         };
         assert!(verify_scene_power_authority(&snapshot, &roster.row, Some(token)).unwrap());
         assert!(!verify_scene_power_authority(&snapshot, &roster.row, None).unwrap());
-        assert!(!verify_scene_power_authority(
-            &snapshot,
-            &roster.row,
-            Some(ScenePowerAuthority {
-                fixed_revision: Some(8),
-            }),
-        ).unwrap());
+        assert!(
+            !verify_scene_power_authority(
+                &snapshot,
+                &roster.row,
+                Some(ScenePowerAuthority {
+                    fixed_revision: Some(8),
+                }),
+            )
+            .unwrap()
+        );
         let mut stale = roster.row.clone();
         let mut state = stale.state().unwrap();
         state["gold"] = json!(101);

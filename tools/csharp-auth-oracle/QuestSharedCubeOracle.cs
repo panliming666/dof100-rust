@@ -45,7 +45,7 @@ internal static class NativeQuestSharedCubeOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"quest-shared-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"quest-shared-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account","quest-test-only"))throw new InvalidOperationException("Source seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         _=initial.CreateCharacter("quest_account","QuestA",9,0,0)??throw new InvalidOperationException("Source A");
         _=initial.CreateCharacter("quest_account","QuestB",9,1,0)??throw new InvalidOperationException("Source B");
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='quest_account'");

@@ -1,3 +1,5 @@
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     store::{
@@ -455,14 +457,14 @@ fn actual_native_host_town_resume_roster_and_reconnect() {
         let mut http = TcpStream::connect(auth).unwrap();
         http.set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let body = br#"{"account":"tcp_account","password":"tcp-test-only","mac":"aabbccddee10"}"#;
+        let body = serde_json::to_vec(&serde_json::json!({"account":"tcp_account","password":synthetic_fixture::login_secret(),"mac":"aabbccddee10"})).unwrap();
         write!(
             http,
             "POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .unwrap();
-        http.write_all(body).unwrap();
+        http.write_all(&body).unwrap();
         let mut reply = Vec::new();
         http.read_to_end(&mut reply).unwrap();
         assert!(

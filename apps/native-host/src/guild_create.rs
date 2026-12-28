@@ -65,6 +65,8 @@ pub(crate) fn chat(body: &[u8]) -> Result<Option<ChatCommand>, StoreError> {
 pub(crate) enum Action {
     Native,
     Chat,
+    LeaveChat,
+    DisbandChat,
 }
 #[derive(Default)]
 pub(crate) struct Intent(Option<PreparedIntent>);

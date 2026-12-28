@@ -72,6 +72,7 @@ struct Services {
     online: Mutex<BTreeMap<u16, u32>>,
     peer_endpoints: Mutex<BTreeMap<u32, Arc<PeerEndpoint>>>,
     town_presence: Mutex<crate::town_presence::TownPresence>,
+    guild_invitations: Mutex<guild_application_delivery::Invitations>,
     peer_delivery_failures: Arc<AtomicU32>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
@@ -252,6 +253,7 @@ impl NativeGameServer {
             online: Mutex::new(BTreeMap::new()),
             peer_endpoints: Mutex::new(BTreeMap::new()),
             town_presence: Mutex::new(crate::town_presence::TownPresence::default()),
+            guild_invitations: Mutex::new(guild_application_delivery::Invitations::default()),
             peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
@@ -1550,6 +1552,8 @@ fn try_staged_selection(
                 session.rename_replay = None;
                 // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
                 session.purify_ready_at.clear();
+                guild_application_delivery::clear_invites(services, session)
+                    .map_err(|_| StoreError::Unavailable)?;
                 session.endpoint.bind(None)?;
                 let logical = session.selected.clone();
                 let physical = if authority_current {
@@ -2490,14 +2494,16 @@ fn run_ordinary_card_dispatch(
     // receive the same active Journey authority as the narrow core route.
     command.journey_visible = services.journey_schedule.current().enabled;
     if opcode == 39
-        && crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body).map_err(db)?
+        && crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body)
+            .map_err(db)?
     {
-        command.scene_power_authority = session
-            .roster_authority
-            .get(&state.character.id)
-            .map(|view| crate::ordinary3_session::ScenePowerAuthority {
-                fixed_revision: view.fixed_revision,
-            });
+        command.scene_power_authority =
+            session
+                .roster_authority
+                .get(&state.character.id)
+                .map(|view| crate::ordinary3_session::ScenePowerAuthority {
+                    fixed_revision: view.fixed_revision,
+                });
     }
     let context = crate::ordinary3_card_dispatch::CardDispatchContext {
         command,
@@ -4343,6 +4349,201 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, opcode, &[0, 1, 0])?;
                     }
                 }
+                1800 | 1805 => {
+                    // The introductory and daily login receipts belong only
+                    // to this verified warm account and its default UI region.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_arad_reward(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure_day::WarmAradRewardScope {
+                                    row,
+                                    cache: &cache,
+                                    opcode,
+                                    body: &packet.body,
+                                    now: (now / 1000) as i64,
+                                    runtime: &session.room_runtime,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        session.owner_snapshot = Some(change.snapshot.clone());
+                        session.adopt_roster_snapshot(&change.snapshot);
+                        session
+                            .endpoint
+                            .set_adventure(Some(change.cache))
+                            .map_err(db)?;
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
+                1406 if crate::adventure_day::ordinary_gem_request(&packet.body) => {
+                    // The verified account gem purchase spends only already
+                    // available in-game coins. Other shop offers remain closed.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_gem_shop(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure_day::WarmGemShopScope {
+                                    row,
+                                    cache: &cache,
+                                    body: &packet.body,
+                                    now: (now / 1000) as i64,
+                                    runtime: &session.room_runtime,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        if let Some((snapshot, cache)) = change.saved {
+                            session.owner_snapshot = Some(snapshot.clone());
+                            session.adopt_roster_snapshot(&snapshot);
+                            session.endpoint.set_adventure(Some(cache)).map_err(db)?;
+                        }
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
+                1491 => {
+                    // Earned account growth capsule can be redeemed only
+                    // by the current verified eligible same-level owner.
+                    let opcode = packet.key.opcode;
+                    let change = if packet.body.is_empty()
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_growth_capsule(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure_day::WarmCapsuleScope {
+                                    row,
+                                    cache: &cache,
+                                    now: (now / 1000) as i64,
+                                    runtime: &session.room_runtime,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        if let Some((snapshot, character, cache)) = change.saved {
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(character);
+                            session.owner_snapshot = Some(snapshot.clone());
+                            session.adopt_roster_snapshot(&snapshot);
+                            session.endpoint.set_adventure(Some(cache)).map_err(db)?;
+                        }
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
                 1395 => {
                     // Ordinary C4-initialized warm owner overview. All other
                     // C1395 paths remain unimplemented rather than imply a
@@ -4458,6 +4659,69 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     crate::adventure::publish_candidates(&body, |body| {
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
+                }
+                1469 | 1470 => {
+                    // The collection selection can only name a valid member
+                    // of this already initialized current owner's roster.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            let group =
+                                crate::entry_static::channel1_body(99, 14, (now / 1000) as i64)
+                                    .map_err(db)?[7];
+                            crate::adventure::warm_display_edit(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure::DisplayScope {
+                                    row,
+                                    cache: &cache,
+                                    opcode,
+                                    body: &packet.body,
+                                    group,
+                                    now: (now / 1000) as i64,
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        session.owner_snapshot = Some(change.snapshot.clone());
+                        session.adopt_roster_snapshot(&change.snapshot);
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
                 }
                 409 => {
                     let body = crate::title_return_query::response(
@@ -4916,6 +5180,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         },
                     )?;
                 }
+                1632 | 1633 | 1769 => {
+                    // The existing contract projection is read-only. These
+                    // selected service actions remain explicitly closed.
+                    let reply = crate::privilege_view::denial(packet.key.opcode)
+                        .expect("closed privilege action");
+                    send(&mut writer, 1, packet.key.opcode, &reply)?;
+                }
+                64 if crate::privilege_view::protected_product(&packet.body) => {
+                    let reply =
+                        crate::privilege_view::denial(64).expect("closed privilege purchase");
+                    send(&mut writer, 1, 64, &reply)?;
+                }
                 64 => {
                     if let Some(result) = crate::personal_cargo_expansion::execute(
                         &services.store,
@@ -4970,6 +5246,60 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         for reply in outcome.packets {
                             send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
+                    if let Some(request) = crate::pet_moves::parse(&packet.body) {
+                        let events = crate::skin_slot_unlock::visible_configured_events(
+                            services.activity_file.as_deref(),
+                        )
+                        .map_err(db)?;
+                        let environment = crate::quests::QuestEnvironment {
+                            visible_events: &events,
+                            sanctuary_week: -1,
+                        };
+                        let context = crate::pet_moves::Context {
+                            current: session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            }),
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            guild: (session.scene_guild, session.scene_circle),
+                            environment: &environment,
+                        };
+                        let outcome = crate::pet_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        if outcome.worn {
+                            let failures = services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town presence lock"))?
+                                .refresh_actor(
+                                    &services.store,
+                                    peer,
+                                    ((now / 1000) as i64, services.clock.monotonic_millis()?),
+                                )?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failures, Ordering::AcqRel);
                         }
                         continue;
                     }
@@ -5528,6 +5858,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         Err(error) => return Err(db(error)),
                     };
+                    guild_application_delivery::clear_invites(services, &session)?;
                     session.endpoint.bind(None).map_err(db)?;
                     online.retain(|_, owner| *owner != peer);
                     online.insert(selected.id, peer);
@@ -7406,6 +7737,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                151 => {
+                    guild_application_delivery::invite(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
+                152 => {
+                    guild_application_delivery::answer(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
+                153 => {
+                    guild_application_delivery::membership_native(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
+                154 | 155 | 224 | 303 => {
+                    guild_application_delivery::management_native(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
                     guild_application_delivery::dispatch(
                         &mut writer,
@@ -7435,6 +7803,38 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(db)?
                         .expect("checked guild creation command");
                     guild_creation_delivery::chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        command,
+                        now,
+                    )?;
+                }
+                17 if current_town_owner(&session, services)?
+                    && crate::guild::application::membership_chat(&packet.body)
+                        .map_err(db)?
+                        .is_some() =>
+                {
+                    let command = crate::guild::application::membership_chat(&packet.body)
+                        .map_err(db)?
+                        .expect("checked guild membership command");
+                    guild_application_delivery::membership_chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        command,
+                        now,
+                    )?;
+                }
+                17 if current_town_owner(&session, services)?
+                    && crate::guild::application::management_chat(&packet.body)
+                        .map_err(db)?
+                        .is_some() =>
+                {
+                    let command = crate::guild::application::management_chat(&packet.body)
+                        .map_err(db)?
+                        .expect("checked guild management command");
+                    guild_application_delivery::management_chat(
                         &mut writer,
                         &mut session,
                         services,
@@ -7608,6 +8008,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .retain(|_, owner| *owner != peer);
                     session.purify_ready_at.clear();
                     session.selected = None;
+                    guild_application_delivery::clear_invites(services, &session)?;
                     session.endpoint.bind(None).map_err(db)?;
                     session.endpoint.set_adventure(None).map_err(db)?;
                     session.journey_shown = None;
@@ -7906,6 +8307,88 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &reply.body,
                                 reply.compressed,
                             )?;
+                        }
+                        continue;
+                    }
+                    if let Some(request) = crate::pet_feed::parse(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        let runtime = &session.room_runtime;
+                        let mut dungeon = runtime.phase == "Dungeon"
+                            && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+                            && runtime.active_dungeon_route.is_none()
+                            && runtime.siroco_chain_quest == 0
+                            && !runtime.player_dead
+                            && !runtime.settlement_started;
+                        if dungeon
+                            && let Some(binding) = session.endpoint.binding().map_err(db)?
+                            && services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?
+                                .has_multiple_current(&binding)
+                        {
+                            dungeon = false;
+                        }
+                        let context = crate::pet_feed::Context {
+                            current: owner,
+                            legal_phase: runtime.phase == "Town" || dungeon,
+                            now_ms: i64::try_from(now)
+                                .map_err(|_| db(StoreError::InvalidRecord))?,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        let outcome = crate::pet_feed::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            &packet.body,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
+                    if let Some(request) = crate::pet_hatch::parse(&packet.body).map_err(db)? {
+                        let context = crate::pet_hatch::Context {
+                            current: owner,
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        let outcome = crate::pet_hatch::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            &packet.body,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                         }
                         continue;
                     }
@@ -8635,6 +9118,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let invitation_cleanup = guild_application_delivery::clear_invites(services, &session);
     let _ = live_activity_delivery::refresh(&mut session, services);
     let _ = services
         .clock
@@ -8659,6 +9143,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .and(remembered)
         .and(cleanup)
         .and(friend_refresh)
+        .and(invitation_cleanup)
         .and(presence)
 }
 
@@ -8812,8 +9297,28 @@ fn publish_roster_snapshot(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
+    let schedule = services.journey_schedule.current();
+    // Read the durable owner-scoped document, not a client GUI hint. Failed
+    // or pending reads cannot advertise an entitlement. The existing mailbox
+    // cache / roster image pipeline below remains unchanged.
+    let privilege = if schedule.privilege_read_only && session.selected.is_none() {
+        services
+            .store
+            .load_journey_document()
+            .ok()
+            .and_then(|saved| {
+                crate::privilege_view::RosterPrivilege::read(
+                    saved.document.as_ref(),
+                    &snapshot,
+                    true,
+                    now,
+                )
+            })
+    } else {
+        None
+    };
     let display =
-        crate::live_activity_schedule::visibility_body(&services.journey_schedule.current())?;
+        crate::live_activity_schedule::roster_visibility_body(&schedule, privilege.is_some())?;
     writer.write_packet(
         MessageKey {
             class: 0,
@@ -8824,12 +9329,7 @@ fn publish_roster_snapshot(
     )?;
     session.live_activity.display_published(display);
     send(writer, 0, 1588, &[0, 0, 255, 255, 255, 255, 0, 0, 0])?;
-    send(
-        writer,
-        0,
-        1631,
-        &[255, 255, 255, 255, 2, 0, 0, 0, 0, 0, 0, 0],
-    )?;
+    send(writer, 0, 1631, &crate::privilege_view::body(privilege))?;
     if !primed {
         send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
     }
@@ -9046,6 +9546,15 @@ mod game_expert_recipe_proof;
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
 #[cfg(test)]
+#[path = "game_pet_feed_proof.rs"]
+mod game_pet_feed_proof;
+#[cfg(test)]
+#[path = "game_pet_hatch_proof.rs"]
+mod game_pet_hatch_proof;
+#[cfg(test)]
+#[path = "game_pet_moves_proof.rs"]
+mod game_pet_moves_proof;
+#[cfg(test)]
 #[path = "game_rune_moves_proof.rs"]
 mod game_rune_moves_proof;
 #[cfg(test)]
@@ -9126,3 +9635,7 @@ mod game_aura_travel_proof;
 #[cfg(test)]
 #[path = "game_role_create_proof.rs"]
 mod game_role_create_proof;
+
+#[cfg(test)]
+#[path = "game_privilege_view_proof.rs"]
+mod game_privilege_view_proof;

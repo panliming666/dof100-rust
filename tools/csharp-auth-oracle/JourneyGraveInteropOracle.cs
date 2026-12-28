@@ -57,7 +57,7 @@ internal static class NativeJourneyGraveInteropOracle
         var config=new AppConfig();CharStore.InitializeMySql(config);
         string sql=options.ConnectionString;
         var store=new CharStore(config,log,directory);
-        if(store.Counts()!=(0,0)||!store.CreateAccount("preview_account","preview-test-only"))throw new InvalidOperationException("Source fixture seed");
+        if(store.Counts()!=(0,0)||!store.CreateAccount("preview_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source fixture seed");
         var role=store.CreateCharacter("preview_account","MailJourney",0,0,0)!;
         var root=JsonNode.Parse(role.StateJson)!.AsObject();
         root["level"]=100;root["grow_type"]=0x11;root["tutorial_finished"]=true;

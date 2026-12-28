@@ -1,3 +1,5 @@
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
 // Reuse the exact isolated card SQL harness, including its foreign row and
 // unrelated document invariants. Existing ignored tests keep their own names;
 // Actions selects only full_dispatch::actual_csharp_ordinary_three_card_full_dispatch_sql_and_publications here.
@@ -978,7 +980,7 @@ mod host_tcp {
             let clock = Arc::new(Clock(AtomicU64::new(now)));
             let pending = Arc::new(PendingLogins::default());
             let auth = AuthService::new(store.clone(), pending.clone());
-            assert_eq!(auth.login(&serde_json::to_vec(&json!({"account":account.id,"password":"tcp-test-only","mac":"aabbccddee77"})).unwrap(), now).unwrap().status, 200);
+            assert_eq!(auth.login(&serde_json::to_vec(&json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee77"})).unwrap(), now).unwrap().status, 200);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             let host = NativeGameServer::start_with_clock(
@@ -1193,7 +1195,7 @@ mod host_tcp {
             let clock = Arc::new(Clock(AtomicU64::new(now)));
             let pending = Arc::new(PendingLogins::default());
             let auth = AuthService::new(store.clone(), pending.clone());
-            assert_eq!(auth.login(&serde_json::to_vec(&json!({"account":account.id,"password":"tcp-test-only","mac":"aabbccddee77"})).unwrap(),now).unwrap().status,200);
+            assert_eq!(auth.login(&serde_json::to_vec(&json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee77"})).unwrap(),now).unwrap().status,200);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             let host = NativeGameServer::start_with_clock(
@@ -1408,7 +1410,7 @@ mod host_tcp {
         assert_eq!(
             auth.login(
                 &serde_json::to_vec(
-                    &json!({"account":account.id,"password":"tcp-test-only","mac":"aabbccddee77"})
+                    &json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee77"})
                 )
                 .unwrap(),
                 now

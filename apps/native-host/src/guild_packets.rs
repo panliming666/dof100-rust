@@ -541,3 +541,16 @@ pub(crate) fn application_show(
         .filter(|packet| !matches!(packet.opcode, 308 | 58 | 127 | 488))
         .collect())
 }
+
+pub(crate) fn management_show(
+    row: &CharacterRecord,
+    view: &GuildView,
+    now: i64,
+    runtime: &GuildRuntime,
+    rank: bool,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    Ok(login(row, row, view, Vec::new(), "", now, runtime)?
+        .into_iter()
+        .filter(|p| !matches!(p.opcode, 308 | 58 | 488) && (rank || p.opcode != 127))
+        .collect())
+}

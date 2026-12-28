@@ -172,6 +172,8 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "avatar_expansion_stage",
         "pet_inventory",
         "pet_supply_until",
+        "pet_quest_serial", // validated persisted native pet task-instance bindings
+        "jade_inventory",   // existing known raw153 rows, read-only projection
         "unsealed",
         "durability",
         "equipment_craft",
@@ -210,6 +212,8 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "role_friends", // validated durable per-role friend IDs
     ];
     crate::character_rename::validate_archive(&state)?;
+    crate::pet_moves::validate_pet_quest_serial(&state)?;
+    let _ = crate::pet_moves::existing_jades(&state)?;
     crate::role_friends::ids(row)?;
     if !crate::skins::known_role_choices(&state) || !(1..=100).contains(&row.level) || row.job > 15
     {
@@ -708,9 +712,8 @@ fn guild_packets(
     for update in crate::medal_rune::worn_updates(row)? {
         out.push(packet(14, update));
     }
-    for container in [47, 48] {
-        out.push(packet(13, vec![container, 0, 0]));
-    }
+    out.push(packet(13, crate::pet_moves::existing_jades(&row.state()?)?));
+    out.push(packet(13, vec![48, 0, 0]));
     out.push(packet(
         13,
         crate::personal_cargo::personal_cargo_body(row, now)?,

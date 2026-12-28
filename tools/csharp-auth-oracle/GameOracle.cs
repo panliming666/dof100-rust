@@ -37,7 +37,7 @@ internal static class NativeGameOracle
         var cfg=new AppConfig();CharStore.InitializeMySql(cfg);
         var log=new FileLog(Path.Combine(output,"game-log"));
         var store=new CharStore(cfg,log,Path.Combine(output,"game-world"));
-        if(store.Counts()!=(0,0)||!store.CreateAccount("tcp_account","tcp-test-only"))throw new InvalidOperationException("Game source seed");
+        if(store.Counts()!=(0,0)||!store.CreateAccount("tcp_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Game source seed");
         JsonElement initial;
         using(var sql=new MySqlConnection(options.ConnectionString)){
             sql.Open();using var cmd=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id='tcp_account'",sql);
@@ -50,7 +50,7 @@ internal static class NativeGameOracle
         var operations=new List<object>();
         long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         async Task<HttpResult> Login(){
-            byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account="tcp_account",password="tcp-test-only",mac="aabbccddee10"});
+            byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account="tcp_account",password=FixtureCredentials.LoginSecret,mac="aabbccddee10"});
             using var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);
             using var stream=client.GetStream();byte[] head=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
             await stream.WriteAsync(head);await stream.WriteAsync(body);using var result=new MemoryStream();await stream.CopyToAsync(result);

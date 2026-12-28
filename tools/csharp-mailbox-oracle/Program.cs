@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -11,7 +12,14 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var connection = Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")
     ?? throw new InvalidOperationException("Isolated source schema required");
 var options = new MySqlConnectionStringBuilder(connection);
-if (options.Server != "127.0.0.1" || options.Port != 33360 || options.UserID != "cn100_audit" ||
+string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Missing isolated fixture environment");
+bool RandomSuffix(string value,string prefix,int n)=>value.StartsWith(prefix)&&value.Length==prefix.Length+n&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+var sqlUser=Required("RUST_MAILBOX_SQL_USER");
+var account=Required("RUST_MAILBOX_TEST_ACCOUNT");
+var loginPassword=Required("RUST_MAILBOX_LOGIN_PASSWORD");
+if (!RandomSuffix(sqlUser,"cn100_audit_",12)||!RandomSuffix(account,"mailbox_",8)||!RandomSuffix(loginPassword,"",48)||!RandomSuffix(options.Password,"",48))
+    throw new InvalidOperationException("Invalid isolated credentials");
+if (options.Server != "127.0.0.1" || options.Port != 33360 || options.UserID != sqlUser ||
     !options.Database.StartsWith("dnf100_mail_source_") || options.Database.Length <= "dnf100_mail_source_".Length ||
     !options.Database["dnf100_mail_source_".Length..].All(char.IsAsciiDigit))
     throw new InvalidOperationException("Dedicated mailbox fixture required");
@@ -21,8 +29,7 @@ var config = new AppConfig();
 CharStore.InitializeMySql(config);
 var log = new FileLog(Path.Combine(Path.GetDirectoryName(output)!, "source-log"));
 var store = new CharStore(config, log, Path.Combine(Path.GetDirectoryName(output)!, "source-world"));
-const string account = "mailbox_test";
-if (store.Counts() != (0, 0) || !store.CreateAccount(account, "mailbox-test-only"))
+if (store.Counts() != (0, 0) || !store.CreateAccount(account, loginPassword))
     throw new InvalidOperationException("Empty fixture required");
 var role = store.CreateCharacter(account, "邮箱测试", 0, 0, 0)!;
 if(role == null) throw new InvalidOperationException("Source create failed");
@@ -54,16 +61,23 @@ const long plainGear=10401;
 // categories (not only the four representative attachments below).
 int admittedGear=0;
 var tradeableGear=typeof(GameServer).GetMethod("IsTradeableItem",BindingFlags.Static|BindingFlags.NonPublic)!;
-for(long gear=10400;gear<=10425;gear++){
-    if(gear is 10416 or 10420){
-        if(AccountCargoPolicy.Binding(gear)!="[sealing]"||EquipmentMetadata.Rarity(gear)!=2)
-            throw new InvalidOperationException("Excluded sealing family changed");
-        continue;
-    }
-    if(!CharStore.IsKnownEquipment(gear)||!CharStore.SeparateCopies(gear)||
+using var compressed=File.OpenRead(Required("RUST_MAILBOX_GEAR_CATALOG"));
+using var catalogStream=new GZipStream(compressed,CompressionMode.Decompress);
+using var catalogReader=new StreamReader(catalogStream);
+if(catalogReader.ReadLine()!="schema=1"||catalogReader.ReadLine()!="source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||catalogReader.ReadLine()!="item\tinternal\tdurability")
+    throw new InvalidOperationException("Ordinary mail catalog header");
+long lastGear=0;
+var gearCounts=new Dictionary<int,int>();
+while(catalogReader.ReadLine() is string line){
+    var fields=line.Split('\t');
+    long gear=long.Parse(fields[0]);
+    int slot=int.Parse(fields[1]), durability=int.Parse(fields[2]);
+    if(fields.Length!=3||gear<=lastGear||gear<10000||gear>=1000000||
+       !CharStore.IsKnownEquipment(gear)||!CharStore.SeparateCopies(gear)||
        CharStore.CategoryRange(gear).Start!=9 || EquipmentMetadata.Rarity(gear) is <0 or >1 ||
-       EquipmentMetadata.WornSlot(gear)!=13 || AccountCargoPolicy.Binding(gear)!="[free]" ||
-       CharStore.VoucherDays(gear)!=0 || RepairCatalog.MaxDurability((int)gear)!=33 ||
+       EquipmentMetadata.WornSlot(gear)!=slot || AccountCargoPolicy.Binding(gear)!="[free]" ||
+       CharStore.VoucherDays(gear)!=0 || RepairCatalog.MaxDurability((int)gear)!=durability ||
+       (slot is >=21 and <=23?durability!=0:slot is <11 or >16||durability<=0) ||
        !(bool)tradeableGear.Invoke(null,new object[]{gear,""})! ||
        AdventureRules.Currency(gear)!=TeamCurrency.None||JadeInventory.IsJade(gear)||JadeInventory.IsCompass(gear)||
        CharStore.IsRune(gear)||CharStore.IsTalisman(gear)||PetProgress.Known(gear)||GiftCatalog.IsCreatureArtifact(gear)||
@@ -71,12 +85,14 @@ for(long gear=10400;gear<=10425;gear++){
        (string)stoneName.Invoke(null,[gear])! != $"物品 {gear}" ||
        (string)stoneFailureName.Invoke(null,[gear])! != $"物品 {gear}")
         throw new InvalidOperationException("Original ordinary equipment classification/name changed: "+gear);
-    admittedGear++;
+    admittedGear++;lastGear=gear;
+    gearCounts[slot]=gearCounts.GetValueOrDefault(slot)+1;
 }
-if(admittedGear!=24)throw new InvalidOperationException("Source ordinary gear group size changed");
-Console.WriteLine($"CSHARP_PLAIN_MAIL_GEAR_CATALOG_PASS templates={admittedGear}");
+if(admittedGear!=2834||gearCounts.Where(p=>p.Key is >=21 and <=23).Sum(p=>p.Value)!=195||gearCounts[11]!=1152)
+    throw new InvalidOperationException("Source ordinary gear group size changed");
+Console.WriteLine($"CSHARP_PLAIN_MAIL_GEAR_CATALOG_PASS templates={admittedGear} accessories=195 weapons=1152 armor=1487");
 for(int i=bag.Count-1;i>=0;i--){int slot=bag[i]![0]!.GetValue<int>();if(slot is >=9 and <=64)bag.RemoveAt(i);}
-for(int slot=9;slot<=32;slot++)bag.Add(new JsonArray(slot,plainGear,1));
+for(int slot=9;slot<=24;slot++)bag.Add(new JsonArray(slot,plainGear,1));
 long gearExpiry=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+604800;
 seed["inventory_locks"]=new JsonObject{["9"]=true,["38"]=true};
 seed["durability"]=new JsonObject{["9"]=10,["10"]=8};
@@ -166,7 +182,12 @@ foreach(var (id,gear,count) in new (ulong Id,long Gear,long Count)[]{(105,10400,
     message["Items"]![0]!["Count"]=count;
     mails.Add(message);
 }
-var state = new JsonObject {["NextId"]=110,["Mails"]=mails,["BotGoldPool"]=5000000000L};
+long[] representatives=[14000,16000,12000,18000,20000,22000,24000,27000];
+for(int j=0;j<representatives.Length;j++){
+    ulong id=(ulong)(110+j);
+    var message=Letter(id,role.Id,now-(long)id,now+100000,item:representatives[j]);message["Items"]![0]!["Count"]=1L;mails.Add(message);
+}
+var state = new JsonObject {["NextId"]=118,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 if (store.ReadNativeDocument("auction-mailbox") != null) throw new InvalidOperationException("Fresh source mailbox required");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(state));
 var game = new GameServer(config,store,log,new AuthPending());
@@ -281,6 +302,9 @@ await Check("pet-food26-world-retry",95,Extract(93001));
 await Check("pet-food26-existing-exact-cap",95,Extract(94001));
 await Check("pet-food26-overflow-retained",95,Extract(95001));
 await Check("pet-food25-26-reselect-foreign-expired",95,Extract(91001,93001,94001,96001,97001),reselect:true);
+await Check("ordinary-mail-armor-accessory-weapon-world-fault",95,Extract(110001,111001,112001,113001,114001,115001,116001,117001),worldFault:true);
+await Check("ordinary-mail-armor-accessory-weapon-retry",95,Extract(110001,111001,112001,113001,114001,115001,116001,117001));
+await Check("ordinary-mail-armor-accessory-weapon-stale",95,Extract(110001,111001,112001,113001,114001,115001,116001,117001),reselect:true);
 await Check("plain-gear-catalog-low-and-rarity1",95,Extract(105001,106001));
 await Check("plain-gear-catalog-rarity1-world-fault",95,Extract(107001),worldFault:true);
 await Check("plain-gear-catalog-rarity1-retry",95,Extract(107001));
@@ -301,7 +325,13 @@ foreach(var (slot,gear) in new (int Slot,long Gear)[]{(33,10400),(34,10403),(35,
        finalGearState["durability"]![slot.ToString()]!.GetValue<int>()!=33)
         throw new InvalidOperationException("Source ordinary equipment group instance placement changed");
 }
-if(finalGear.Length!=26||finalGear.Any(r=>r.Count!=1)||finalGear.Any(r=>r.Slot==38)||
+for(int j=0;j<representatives.Length;j++){
+    int slot=25+j;long gear=representatives[j];int max=RepairCatalog.MaxDurability((int)gear);
+    if(!CharStore.GetInventory(finalRole).Any(r=>r.Slot==slot&&r.ItemId==gear&&r.Count==1)||
+       (max==0?finalGearState["durability"]![slot.ToString()]!=null:finalGearState["durability"]![slot.ToString()]!.GetValue<int>()!=max))
+        throw new InvalidOperationException("Source broad ordinary mail placement/durability changed");
+}
+if(finalGear.Length!=18||finalGear.Any(r=>r.Count!=1)||finalGear.Any(r=>r.Slot==38)||
    !finalGear.Any(r=>r.Slot==39)||!finalGear.Any(r=>r.Slot==40)||
     finalGearState["durability"]!["39"]!.GetValue<int>()!=RepairCatalog.MaxDurability((int)plainGear)||
     finalGearState["durability"]!["40"]!.GetValue<int>()!=RepairCatalog.MaxDurability((int)plainGear)||

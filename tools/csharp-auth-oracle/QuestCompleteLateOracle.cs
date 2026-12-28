@@ -62,7 +62,7 @@ internal static class NativeQuestCompleteLateOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"quest-late-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"quest-late-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account","quest-test-only"))throw new InvalidOperationException("Source seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         // Job9 starts at roster index0 for the real TCP follow-up.
         int[] jobs=[9,..Enumerable.Range(0,16).Where(j=>j!=9)];
         for(int slot=0;slot<jobs.Length;slot++)

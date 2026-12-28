@@ -67,7 +67,7 @@ internal static class NativeSwitchSkillSyncOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"switch-skill-sync-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"switch-skill-sync-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("switchsync_account","switchsync-test-only"))throw new InvalidOperationException("Source account fixture");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("switchsync_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source account fixture");
         var prototype=initial.CreateCharacter("switchsync_account","SyncTest",0,0,0)!;
         var account=Json(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='switchsync_account'");
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;

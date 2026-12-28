@@ -748,3 +748,104 @@ pub fn plan46(
     out.packets.push(packet(0, 36, fatigue));
     Ok(out.synchronized())
 }
+
+#[cfg(test)]
+mod synthetic_card_viewer_state_test {
+    use super::{OrdinaryCardRound, OrdinaryCardState};
+    use crate::store::StoreError;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn synthetic_round() -> OrdinaryCardRound {
+        OrdinaryCardRound {
+            members: vec![1],
+            rewards: BTreeMap::from([(0, 777)]),
+            free_owners: BTreeMap::from([(0, 0)]),
+            published_free: BTreeMap::from([(1, BTreeSet::from([0]))]),
+            published_paid: BTreeMap::from([(1, BTreeSet::from([1]))]),
+            ..OrdinaryCardRound::default()
+        }
+    }
+
+    #[test]
+    fn initial_and_repeated_publication_only_prepare_viewer_buckets() {
+        let mut round = synthetic_round();
+        let prior = round.clone();
+        round.begin_owner_publication(2);
+        assert_eq!(round.published_free.get(&2), Some(&BTreeSet::new()));
+        assert_eq!(round.published_paid.get(&2), Some(&BTreeSet::new()));
+        assert_eq!(round.free_owners, prior.free_owners);
+        assert_eq!(round.paid_owners, prior.paid_owners);
+        assert_eq!(round.published_free.get(&1), prior.published_free.get(&1));
+        assert_eq!(round.published_paid.get(&1), prior.published_paid.get(&1));
+        let once = round.clone();
+        round.begin_owner_publication(2);
+        assert_eq!(round, once);
+    }
+
+    #[test]
+    fn existing_round_projection_preserves_frozen_state() {
+        let mut state = OrdinaryCardState {
+            round: Some(synthetic_round()),
+            free_card_claimed: true,
+            ..OrdinaryCardState::default()
+        };
+        let before = state.round.clone().unwrap();
+        state.selection_changed(Some(1), Some(2)).unwrap();
+        let after = state.round.as_ref().unwrap();
+        assert_eq!(after.members, vec![2]);
+        assert_eq!(after.rewards, before.rewards);
+        assert_eq!(after.free_owners, before.free_owners);
+        assert_eq!(after.paid_owners, before.paid_owners);
+        assert_eq!(after.published_free.get(&2), before.published_free.get(&1));
+        assert_eq!(after.published_paid.get(&2), before.published_paid.get(&1));
+        assert!(!after.published_free.contains_key(&1));
+        assert!(!after.published_paid.contains_key(&1));
+        assert!(state.free_card_claimed);
+        let once = state.clone();
+        state.selection_changed(Some(1), Some(2)).unwrap();
+        assert_eq!(state, once);
+    }
+
+    #[test]
+    fn stale_or_ambiguous_projection_is_rejected_without_mutation() {
+        let mut stale = OrdinaryCardState {
+            round: Some(synthetic_round()),
+            ..OrdinaryCardState::default()
+        };
+        let before = stale.clone();
+        assert!(matches!(
+            stale.selection_changed(Some(3), Some(2)),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(stale, before);
+
+        let mut members = synthetic_round();
+        members.members.push(2);
+        let mut ambiguous = OrdinaryCardState {
+            round: Some(members),
+            ..OrdinaryCardState::default()
+        };
+        let before = ambiguous.clone();
+        assert!(matches!(
+            ambiguous.selection_changed(Some(1), Some(2)),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(ambiguous, before);
+    }
+
+    #[test]
+    fn conflicting_viewer_bucket_does_not_partially_adopt_changes() {
+        let mut round = synthetic_round();
+        round.published_paid.insert(2, BTreeSet::from([3]));
+        let mut state = OrdinaryCardState {
+            round: Some(round),
+            ..OrdinaryCardState::default()
+        };
+        let before = state.clone();
+        assert!(matches!(
+            state.selection_changed(Some(1), Some(2)),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(state, before);
+    }
+}

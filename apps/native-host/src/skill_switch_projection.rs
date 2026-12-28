@@ -86,6 +86,18 @@ impl SkillSwitchCatalog {
         .map_err(|_| invalid())
     }
     /// Effective source bag range of an explicitly catalogued native equipment.
+    /// Pinned original worn type, level, bag range and skill prerequisite.
+    pub(crate) fn known_equipment_rule(&self, item: i64) -> Option<[i32; 5]> {
+        self.equipment.get(&item).copied()
+    }
+    /// Exact pinned original weapon family rule: range, usable jobs,
+    /// skill prerequisite flag and optional minimum-level override.
+    pub(crate) fn known_weapon_rule(&self, item: i64) -> Option<[i32; 5]> {
+        self.weapon_rules
+            .iter()
+            .find(|r| i64::from(r[0]) <= item && item <= i64::from(r[1]))
+            .copied()
+    }
     pub(crate) fn known_equipment_range(&self, item: i64) -> Option<(i32, i32)> {
         self.equipment.get(&item).map(|rule| (rule[2], rule[3]))
     }
@@ -274,6 +286,34 @@ pub(crate) fn relocate_worn_refs(
         } else if part.list == 3 && part.slot == actor {
             part.list = 0;
             part.slot = bag;
+        }
+    }
+    state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    Ok(())
+}
+/// Relocate an original pet registration by its two actual wire positions.
+/// Use only after the complete creature-copy exchange has been validated.
+pub(crate) fn relocate_pet_refs(
+    state: &mut Value,
+    before: &CharacterRecord,
+    from: u8,
+    first: u16,
+    to: u8,
+    second: u16,
+) -> Result<(), StoreError> {
+    if state.get("skill_switch_cn").is_none() {
+        return Ok(());
+    }
+    let Some(mut loadout) = stored(before, state) else {
+        return Ok(());
+    };
+    for part in &mut loadout.parts {
+        if part.list == from && part.slot == first {
+            part.list = to;
+            part.slot = second;
+        } else if part.list == to && part.slot == second {
+            part.list = from;
+            part.slot = first;
         }
     }
     state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;

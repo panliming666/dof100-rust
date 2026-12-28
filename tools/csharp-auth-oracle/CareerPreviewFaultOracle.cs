@@ -76,7 +76,7 @@ internal static class NativeCareerPreviewFaultOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"career-preview-fault-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var store=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview-fault-source"));
-        if(store.Counts()!=(0,0)||!store.CreateAccount("preview_account","preview-test-only"))throw new InvalidOperationException("Source seed");
+        if(store.Counts()!=(0,0)||!store.CreateAccount("preview_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         var prototype=store.CreateCharacter("preview_account","PreviewTest",0,0,0)!;
         var account=SqlJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='preview_account'");
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;

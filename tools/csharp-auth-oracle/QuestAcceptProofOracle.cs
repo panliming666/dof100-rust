@@ -59,7 +59,7 @@ internal static class NativeQuestAcceptProofOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"quest-accept-proof-source-log"));
         var config=new AppConfig(); CharStore.InitializeMySql(config);
         var initial = new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"quest-accept-proof-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account","quest-test-only"))throw new InvalidOperationException("Source fixture seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("quest_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source fixture seed");
         var seed=initial.CreateCharacter("quest_account","QuestTest",0,0,0)!;
         var sibling=initial.CreateCharacter("quest_account","QuestSibling",1,1,0)??throw new InvalidDataException("Sibling seed");
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='quest_account'");

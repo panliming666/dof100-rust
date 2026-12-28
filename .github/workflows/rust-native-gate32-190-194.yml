@@ -57,6 +57,8 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
+      - name: Initialize isolated synthetic fixture credential
+        run: bash tools/ci/init-synthetic-fixture.sh
       - name: Export only original Gate32 map and admission observations
         shell: bash
         run: |
@@ -266,3 +268,6 @@ jobs:
           echo "Affected Rust formatting passed."
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --test gate19_power --test ordinary3_combat --test ordinary3_card_dispatch_transaction --test ordinary3_guards --test ordinary3_session_transaction -- -D warnings >"$RUNNER_TEMP/gate32-local/clippy.log" 2>&1 || { echo "Focused clippy failed."; grep -E '^ *--> (src|tests)/[A-Za-z0-9_./]+:[0-9]+:[0-9]+' "$RUNNER_TEMP/gate32-local/clippy.log" | head -1 || true; exit 1; }
           echo "Affected Rust Clippy passed."
+      - name: Remove temporary private verification data
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/gate32-local"

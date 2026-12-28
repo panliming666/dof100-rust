@@ -1,3 +1,5 @@
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     auth::{AuthService, PendingLogins},
@@ -269,7 +271,7 @@ fn join(
     assert_eq!(
         auth.login(
             &serde_json::to_vec(
-                &json!({"account":account.id,"password":"preview-test-only","mac":mac})
+                &json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":mac})
             )
             .unwrap(),
             now

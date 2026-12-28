@@ -45,7 +45,7 @@ internal static class NativeSkillTrainingRetiredOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"training-retired-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var store=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"training-retired-source"));
-        if(store.Counts()!=(0,0)||!store.CreateAccount("training_retired","training-test-only"))throw new InvalidOperationException("Source seed");
+        if(store.Counts()!=(0,0)||!store.CreateAccount("training_retired",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         var actor=store.CreateCharacter("training_retired","TrainA",0,0,0)??throw new InvalidOperationException("Source actor");
         _=store.CreateCharacter("training_retired","TrainB",1,1,0)??throw new InvalidOperationException("Source sibling");
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;

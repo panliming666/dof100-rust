@@ -77,7 +77,7 @@ internal static class NativeRosterStatusOracle
             operations.Add(new{Kind="connect",Responses=await ReadFrames(stream,1),Now=Now(),Tick=Environment.TickCount64});return tcp;
         }
         async Task<TcpClient> Connect(string name){
-            byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password="tcp-test-only",mac=physicalMac});
+            byte[] body=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password=FixtureCredentials.LoginSecret,mac=physicalMac});
             using(var client=new TcpClient()){await client.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=client.GetStream();byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");long now=Now(),tick=Environment.TickCount64;await wire.WriteAsync(header);await wire.WriteAsync(body);using var response=new MemoryStream();await wire.CopyToAsync(response);operations.Add(new{Kind="http",Body=body,Response=response.ToArray(),Now=now,Tick=tick});}
             var tcp=await ConnectSocket();var stream=tcp.GetStream();
             await Probe(stream,name+"-pending-not-bound",false);

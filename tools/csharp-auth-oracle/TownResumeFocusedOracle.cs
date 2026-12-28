@@ -41,7 +41,7 @@ internal static class NativeTownResumeFocusedOracle
         CharStore.InitializeMySql(cfg);
         var log=new FileLog(Path.Combine(directory,"town-resume-focused-log"));
         var store=new CharStore(cfg,log,Path.Combine(directory,"town-resume-focused-world"));
-        if(store.Counts()!=(0,0)||!store.CreateAccount("tcp_account","tcp-test-only"))
+        if(store.Counts()!=(0,0)||!store.CreateAccount("tcp_account",FixtureCredentials.LoginSecret))
             throw new InvalidOperationException("Source schema must be empty and accept original account creation.");
         JsonElement initial;
         using(var db=new MySqlConnection(connection)){
