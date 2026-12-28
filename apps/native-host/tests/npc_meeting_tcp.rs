@@ -244,12 +244,15 @@ fn encode(frames: &[Vec<u8>]) -> Vec<String> {
     frames.iter().map(|f| STANDARD.encode(f)).collect()
 }
 fn scoped(opcode: u16, frames: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    frames.into_iter().filter(|frame| match opcode {
-        4 => matches!(op(frame), 4 | 561),
-        36 => matches!(op(frame), 23 | 24),
-        7 => op(frame) == 7,
-        _ => true,
-    }).collect()
+    frames
+        .into_iter()
+        .filter(|frame| match opcode {
+            4 => matches!(op(frame), 4 | 561),
+            36 => matches!(op(frame), 23 | 24),
+            7 => op(frame) == 7,
+            _ => true,
+        })
+        .collect()
 }
 fn role_state(p: &Value, id: u16) -> Value {
     p["Characters"]
@@ -317,9 +320,8 @@ fn source_npc_meeting() {
     let now = source["Now"].as_u64().unwrap() * 1000;
     let clock = Arc::new(Clock(AtomicU64::new(now)));
     clock.0.store(now, Ordering::SeqCst);
-    let config_path =
-        std::path::PathBuf::from(std::env::var("RUST_NPC_MEETING_EVIDENCE").unwrap())
-            .with_file_name("npc-meeting-settings.json");
+    let config_path = std::path::PathBuf::from(std::env::var("RUST_NPC_MEETING_EVIDENCE").unwrap())
+        .with_file_name("npc-meeting-settings.json");
     std::fs::write(&config_path, source["Settings"].to_string()).unwrap();
     let pending = Arc::new(PendingLogins::default());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -347,19 +349,88 @@ fn source_npc_meeting() {
     .unwrap();
     let mut cases = Vec::new();
     let sessions = source["Sessions"].as_array().unwrap();
-    let scope=std::env::var("NPC_MEET_WAVE").unwrap_or_default();
-    let (expected_cases, expected_sessions)=match scope.as_str() { "2" => (406,76), "3" => (139,26), _ => (720,136) };
+    let scope = std::env::var("NPC_MEET_WAVE").unwrap_or_default();
+    let (expected_cases, expected_sessions) = match scope.as_str() {
+        "2" => (406, 76),
+        "3" => (139, 26),
+        _ => (720, 136),
+    };
     assert_eq!(sessions.len(), expected_sessions);
     for session in sessions {
         let label = session["Label"].as_str().unwrap();
         let mut client = connect(auth_addr, game_addr, session);
-        for e in source["Cases"].as_array().unwrap().iter().filter(|e| e["Label"] == label) {
+        for e in source["Cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["Label"] == label)
+        {
             let name = e["Name"].as_str().unwrap();
             let opcode = e["Opcode"].as_u64().unwrap() as u16;
             assert!(matches!(opcode, 4 | 7 | 33 | 36));
             let id = e["Role"].as_u64().unwrap() as u16;
             let quest = e["Quest"].as_u64().unwrap() as u32;
-            assert!(matches!(quest, 3159 | 3181 | 3221 | 3222 | 3330 | 3161 | 3165 | 3167 | 3176 | 3166 | 3184 | 3186 | 3289 | 3329 | 3172 | 3180 | 3195 | 3174 | 3175 | 3219 | 3220 | 3253 | 3288 | 3192 | 3217 | 3225 | 3252 | 3279 | 3280 | 3194 | 3196 | 3207 | 3208 | 3216 | 3226 | 3234 | 3235 | 3251 | 3254 | 3227 | 3231 | 3250 | 3268 | 3255 | 3267 | 3277 | 3266 | 3276 | 3282 | 3290 | 3294 | 3298 | 3324 | 3328 | 3331 | 3173 | 3193 | 3269 | 3345));
+            assert!(matches!(
+                quest,
+                3159 | 3181
+                    | 3221
+                    | 3222
+                    | 3330
+                    | 3161
+                    | 3165
+                    | 3167
+                    | 3176
+                    | 3166
+                    | 3184
+                    | 3186
+                    | 3289
+                    | 3329
+                    | 3172
+                    | 3180
+                    | 3195
+                    | 3174
+                    | 3175
+                    | 3219
+                    | 3220
+                    | 3253
+                    | 3288
+                    | 3192
+                    | 3217
+                    | 3225
+                    | 3252
+                    | 3279
+                    | 3280
+                    | 3194
+                    | 3196
+                    | 3207
+                    | 3208
+                    | 3216
+                    | 3226
+                    | 3234
+                    | 3235
+                    | 3251
+                    | 3254
+                    | 3227
+                    | 3231
+                    | 3250
+                    | 3268
+                    | 3255
+                    | 3267
+                    | 3277
+                    | 3266
+                    | 3276
+                    | 3282
+                    | 3290
+                    | 3294
+                    | 3298
+                    | 3324
+                    | 3328
+                    | 3331
+                    | 3173
+                    | 3193
+                    | 3269
+                    | 3345
+            ));
             let key = quest.to_string();
             let before = snapshot(&mut sql);
             if e["Fault"] == true {
@@ -373,8 +444,10 @@ fn source_npc_meeting() {
             let after = snapshot(&mut sql);
             if opcode == 33 {
                 compare_list(&frames, &e["Frames"], name);
-                let actual_delta = after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap();
-                let source_delta = e["After"]["Revision"].as_i64().unwrap() - e["Before"]["Revision"].as_i64().unwrap();
+                let actual_delta =
+                    after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap();
+                let source_delta = e["After"]["Revision"].as_i64().unwrap()
+                    - e["Before"]["Revision"].as_i64().unwrap();
                 assert_eq!(actual_delta, source_delta, "{label} {name} revision");
                 let rejected = matches!(name, "before-exit" | "wrong-flag" | "save-fault");
                 if rejected || name == "repeat" {
@@ -396,12 +469,24 @@ fn source_npc_meeting() {
                 assert!(frames.iter().any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1));
                 if name == "reselect" {
                     let actual = frames.iter().rfind(|f| f[0] == 0 && op(f) == 561).unwrap();
-                    let expected = e["Frames"].as_array().unwrap().iter().rfind(|f| {
-                        let f = decode(f); f[0] == 0 && op(&f) == 561
-                    }).unwrap();
+                    let expected = e["Frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .rfind(|f| {
+                            let f = decode(f);
+                            f[0] == 0 && op(&f) == 561
+                        })
+                        .unwrap();
                     compare_frame(actual, expected);
-                    assert_eq!(role_state(&before, id)["npc_quest_ready"][key.as_str()], true);
-                    assert_eq!(role_state(&after, id)["npc_quest_ready"][key.as_str()], true);
+                    assert_eq!(
+                        role_state(&before, id)["npc_quest_ready"][key.as_str()],
+                        true
+                    );
+                    assert_eq!(
+                        role_state(&after, id)["npc_quest_ready"][key.as_str()],
+                        true
+                    );
                 }
             } else if opcode == 36 {
                 assert!(frames.iter().any(|f| op(f) == 23));
@@ -424,6 +509,11 @@ fn source_npc_meeting() {
     std::fs::write(
         std::env::var("RUST_NPC_MEETING_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
-    ).unwrap();
-    println!("NATIVE_NPC_MEETING_TCP_PASS cases={} sessions={}",cases.len(),sessions.len());
+    )
+    .unwrap();
+    println!(
+        "NATIVE_NPC_MEETING_TCP_PASS cases={} sessions={}",
+        cases.len(),
+        sessions.len()
+    );
 }
