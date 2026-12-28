@@ -21,6 +21,22 @@ pub(crate) struct Request {
     instance: u32,
     item: u32,
 }
+/// The original accepted C42 clears PotionReadyAt when returning to Town.
+/// This map holds only the original ordinary potion groups and perfume key.
+/// No rejected response or unrelated phase transition may reset it.
+pub(crate) fn clear_after_ordinary_exit(
+    ready: &mut BTreeMap<i64, i64>,
+    phase: &str,
+    packets: &[EntryPacket],
+) {
+    if phase == "Town"
+        && packets
+            .iter()
+            .any(|p| p.class == 1 && p.opcode == 42 && p.body.first() == Some(&1))
+    {
+        ready.clear();
+    }
+}
 fn rule(item: u32) -> Option<(u8, i64)> {
     match item {
         8474 => Some((1, 0)),
@@ -949,5 +965,28 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn actual_ordinary_exit_ack_resets_original_recovery_and_perfume_groups_only() {
+        let timers = BTreeMap::from([
+            (0, 10000),
+            (1, 10001),
+            (2, 10002),
+            (-i64::from(ALICE_PERFUME), 1500),
+        ]);
+        let mut ready = timers.clone();
+        for (phase, frames) in [
+            ("Dungeon", vec![packet(1, 42, vec![1])]),
+            ("Town", vec![packet(1, 42, vec![0, 20, 0])]),
+            ("Town", vec![packet(1, 16, vec![1])]),
+            ("Town", vec![packet(0, 42, vec![1])]),
+            ("Town", vec![]),
+        ] {
+            clear_after_ordinary_exit(&mut ready, phase, &frames);
+            assert_eq!(ready, timers);
+        }
+        clear_after_ordinary_exit(&mut ready, "Town", &[packet(1, 42, vec![1])]);
+        assert!(ready.is_empty());
     }
 }
