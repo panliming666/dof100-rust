@@ -78,7 +78,7 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_MAILBOX_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 58);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 65);
     let prototype: CharacterRecord = serde_json::from_value(fixture["Role"].clone()).unwrap();
     let name = std::env::var("RUST_MAILBOX_TEST_DATABASE").unwrap();
     assert!(
@@ -286,6 +286,11 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
             "mail_receipts",
             "talisman_inventory",
             "pet_inventory",
+            "durability",
+            "equipment_craft",
+            "unsealed",
+            "change_ability",
+            "inventory_locks",
         ] {
             assert_eq!(
                 row.state().unwrap()[key],

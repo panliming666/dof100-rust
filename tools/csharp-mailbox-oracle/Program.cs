@@ -49,6 +49,22 @@ foreach(long food in new long[]{24,25,26})
     if(!GiftCatalog.IsCreatureConsumable(food)||PetProgress.Known(food)||GiftCatalog.IsCreatureArtifact(food) ||
        (string)stoneFailureName.Invoke(null,[food])! != $"物品 {food}")
         throw new InvalidOperationException("Original plain pet food classification/name changed");
+const long plainGear=10401;
+if(!CharStore.IsKnownEquipment(plainGear)||!CharStore.SeparateCopies(plainGear)||
+   CharStore.CategoryRange(plainGear).Start!=9 || EquipmentMetadata.Rarity(plainGear)==7 ||
+   CharStore.VoucherDays(plainGear)!=0 || RepairCatalog.MaxDurability((int)plainGear)!=33 ||
+   (string)stoneName.Invoke(null,[plainGear])! != $"物品 {plainGear}" ||
+   (string)stoneFailureName.Invoke(null,[plainGear])! != $"物品 {plainGear}")
+    throw new InvalidOperationException("Original ordinary equipment classification/name changed");
+for(int i=bag.Count-1;i>=0;i--){int slot=bag[i]![0]!.GetValue<int>();if(slot is >=9 and <=64)bag.RemoveAt(i);}
+for(int slot=9;slot<=37;slot++)bag.Add(new JsonArray(slot,plainGear,1));
+long gearExpiry=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+604800;
+seed["inventory_locks"]=new JsonObject{["9"]=true,["38"]=true};
+seed["durability"]=new JsonObject{["9"]=10,["10"]=8};
+seed["equipment_craft"]=new JsonObject{["9"]=new JsonObject{["Item"]=plainGear,["Upgrade"]=3},
+    ["10"]=new JsonObject{["Item"]=plainGear,["GrowthUntil"]=gearExpiry}};
+seed["unsealed"]=new JsonObject{["9"]=new JsonObject{["count"]=1,["ids"]=new JsonArray(1),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)}};
+seed["change_ability"]=new JsonObject{["9"]=new JsonArray(plainGear,65537)};
 var foodInventory=new JsonArray();
 for(int slot=216;slot<271;slot++){
     if(!PetInventory.IsFoodSlot(slot))throw new InvalidOperationException("Source food slot changed");
@@ -121,7 +137,12 @@ foreach(var (id,food,count) in new (ulong Id,long Food,long Count)[]{(91,25,int.
     message["Items"]![0]!["Count"]=count;
     mails.Add(message);
 }
-var state = new JsonObject {["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
+foreach(var (id,count) in new (ulong Id,long Count)[]{(98,3),(99,1),(100,2),(101,1),(102,1),(103,1),(104,1)}){
+    var message=Letter(id,id==104?sibling.Id:role.Id,now-(long)id,id==103?now-1:now+100000,item:plainGear);
+    message["Items"]![0]!["Count"]=count;
+    mails.Add(message);
+}
+var state = new JsonObject {["NextId"]=110,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 if (store.ReadNativeDocument("auction-mailbox") != null) throw new InvalidOperationException("Fresh source mailbox required");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(state));
 var game = new GameServer(config,store,log,new AuthPending());
@@ -236,7 +257,26 @@ await Check("pet-food26-world-retry",95,Extract(93001));
 await Check("pet-food26-existing-exact-cap",95,Extract(94001));
 await Check("pet-food26-overflow-retained",95,Extract(95001));
 await Check("pet-food25-26-reselect-foreign-expired",95,Extract(91001,93001,94001,96001,97001),reselect:true);
+await Check("plain-gear-three-copies-no-partial",95,Extract(98001));
+await Check("plain-gear-world-fault",95,Extract(99001),worldFault:true);
+await Check("plain-gear-first-copy-retry",95,Extract(99001));
+await Check("plain-gear-two-copies-no-partial",95,Extract(100001));
+await Check("plain-gear-last-copy",95,Extract(101001));
+await Check("plain-gear-full-retained",95,Extract(102001));
+await Check("plain-gear-reselect-expired-foreign",95,Extract(99001,101001,103001,104001),reselect:true);
 var finalRole=store.FindCharacter(role.Id)!;
+var finalGear=CharStore.GetInventory(finalRole).Where(r=>r.ItemId==plainGear).ToArray();
+var finalGearState=JsonNode.Parse(finalRole.StateJson)!;
+if(finalGear.Length!=31||finalGear.Any(r=>r.Count!=1)||finalGear.Any(r=>r.Slot==38)||
+   !finalGear.Any(r=>r.Slot==39)||!finalGear.Any(r=>r.Slot==40)||
+    finalGearState["durability"]!["39"]!.GetValue<int>()!=RepairCatalog.MaxDurability((int)plainGear)||
+    finalGearState["durability"]!["40"]!.GetValue<int>()!=RepairCatalog.MaxDurability((int)plainGear)||
+    finalGearState["durability"]!["9"]!.GetValue<int>()!=10||
+    finalGearState["durability"]!["10"]!.GetValue<int>()!=8||
+    finalGearState["equipment_craft"]!["9"]!["Upgrade"]!.GetValue<int>()!=3||
+    finalGearState["equipment_craft"]!["10"]!["GrowthUntil"]!.GetValue<long>()!=gearExpiry||
+    !finalGearState["inventory_locks"]!["38"]!.GetValue<bool>())
+    throw new InvalidOperationException("Source equipment attachments changed original instance state");
 var finalPets=PetInventory.Read(finalRole);
 if(finalPets.Count!=56||finalPets.Single(p=>p.Slot==271).Item!=petFood||
     finalPets.Single(p=>p.Slot==271).Serial!=int.MaxValue||
@@ -257,7 +297,7 @@ if(CharStore.GetInventory(finalRole).Where(r=>r.ItemId==10002610).Sum(r=>r.Count
    CharStore.GetInventory(finalRole).Where(r=>r.ItemId==3227).Sum(r=>r.Count)!=8)
     throw new InvalidOperationException("Source finite attachment conservation changed");
 var finalMails=JsonNode.Parse(Document().GetRawText())!["Mails"]!.AsArray();
-foreach(ulong id in new ulong[]{70,72,74,75,80,82,84,87,89,90,92,95,97})
+foreach(ulong id in new ulong[]{70,72,74,75,80,82,84,87,89,90,92,95,97,98,100,102,104})
     if(finalMails.Single(m=>m!["Id"]!.GetValue<ulong>()==id)!["Items"]![0]!["Claimed"]!.GetValue<bool>())
         throw new InvalidOperationException("Source failed finite attachment became claimed");
 
