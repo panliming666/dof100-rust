@@ -139,6 +139,10 @@ pub(crate) fn confirm_plan(
     planned_delta(before,row,original,current_owner,key,candidate,planned).map(|_| ())
 }
 
+fn is_adjacent_revision(before: i64, after: i64) -> bool {
+    before.checked_add(1) == Some(after)
+}
+
 /// Reconcile only the real original store result, after the existing
 /// independent physical pickup save succeeds. No failed or replayed save
 /// can add to this live set; no reward is created by this helper.
@@ -148,7 +152,7 @@ pub(crate) fn confirm_saved(
     current_owner: bool, key: u32, saved: &NativeAccountSnapshot,
     candidate: &CharacterRecord, planned: &RoomRuntime,
 ) -> Result<Story3146PickupLedger, StoreError> {
-    if saved.revision <= before.revision
+    if !is_adjacent_revision(before.revision, saved.revision)
         || saved.account.id != row.account_id
         || !saved.characters.iter().any(|actual| actual == candidate)
     {
@@ -197,6 +201,15 @@ mod tests {
         assert!(confirm_saved(&snapshot,&row,&runtime,true,7,&snapshot,&row,&runtime).is_err());
         assert!(runtime.story3146_pickup_ledger.is_none());
         assert!(runtime.ground_drops.is_empty());
+    }
+
+    #[test]
+    fn physical_pickup_cas_revision_is_exactly_adjacent() {
+        assert!(is_adjacent_revision(1, 2));
+        assert!(!is_adjacent_revision(1, 1));
+        assert!(!is_adjacent_revision(1, 3));
+        assert!(!is_adjacent_revision(2, 1));
+        assert!(!is_adjacent_revision(i64::MAX, i64::MIN));
     }
 
     #[test]
