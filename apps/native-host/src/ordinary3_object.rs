@@ -185,6 +185,20 @@ fn add_next(active: &mut Vec<u32>, done: &[u32]) -> Result<(), StoreError> {
     }
     Ok(())
 }
+// Source FinishObjectStep revalidates CharacterEligible and CanUseStep
+// against the current physical row before accepting the verified event.
+fn eligible_toby_step(
+    row: &CharacterRecord,
+    active: &[u32],
+    done: &[u32],
+) -> Result<bool, StoreError> {
+    let catalog = crate::quests::NativeQuestCatalog::pinned()?;
+    let active_ids = active.iter().copied().collect::<BTreeSet<_>>();
+    let done_ids = done.iter().copied().collect::<BTreeSet<_>>();
+    Ok(catalog.acceptance_character_eligible(row, 3157)?
+        && catalog.finish_step_allowed(3157, &active_ids, &done_ids)
+        && catalog.next_accept_step(3146, &done_ids) == Some(3157))
+}
 fn finish(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -198,6 +212,7 @@ fn finish(
         || done.contains(&3146)
         || !active.contains(&3157)
         || !active.contains(&3146)
+        || !eligible_toby_step(row, &active, &done)?
     {
         return Ok(out);
     }
@@ -426,4 +441,36 @@ pub fn resume(
     let mut resumed = plan39(snapshot, row, &body, &next)?;
     resumed.handled = true;
     Ok(resumed)
+}
+#[cfg(test)]
+mod eligibility_tests {
+    use super::*;
+
+    #[test]
+    fn toby_step_rejects_unreadable_stored_growth() {
+        // Fixed source CharStore.GetGrowType uses GetByte when the field
+        // exists. Malformed stored values must not validate a completion.
+        // These are pure guard inputs, never an admitted event or SQL row.
+        for grow in [json!("bad"), json!(null), json!(-1), json!(256), json!(1.5)] {
+            let row = CharacterRecord {
+                id: 7,
+                account_id: "guard-test".to_owned(),
+                slot: 0,
+                name: "role".to_owned(),
+                level: 3,
+                job: 9,
+                state_json: json!({
+                    "accepted_quests": [3146, 3157],
+                    "completed_quests": [3145, 4873],
+                    "grow_type": grow,
+                })
+                .to_string(),
+                favorite_slot: 0,
+                other: Default::default(),
+            };
+            let prior = row.state_json.clone();
+            assert!(eligible_toby_step(&row, &[3146, 3157], &[3145, 4873]).is_err());
+            assert!(row.state_json == prior);
+        }
+    }
 }
