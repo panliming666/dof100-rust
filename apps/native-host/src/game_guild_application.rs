@@ -1279,3 +1279,70 @@ pub(super) fn grade(
     send(writer, 1, opcode, &response)?;
     refresh_grade_views(writer, session, services, &result, now)
 }
+
+pub(super) fn extension_readonly(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let fail = |writer: &mut SharedWriter| {
+        send(
+            writer,
+            1,
+            opcode,
+            if matches!(opcode, 1294 | 1296) {
+                &[0, 34, 0, 0, 0, 0, 0]
+            } else {
+                &[0, 34, 0]
+            },
+        )
+    };
+    if !current_town_owner(session, services)? {
+        return fail(writer);
+    }
+    let row = session.selected.as_ref().expect("current guild reader");
+    let (snapshot, roster) = services
+        .store
+        .account_snapshot_with_all_characters(&row.account_id)
+        .map_err(db)?;
+    let now = (now / 1000) as i64;
+    if opcode == 1294 {
+        if body.iter().any(|&byte| byte != 0) {
+            return fail(writer);
+        }
+        let Some(panel) = app::envelope_view(&snapshot, row, &roster, now).map_err(db)? else {
+            return fail(writer);
+        };
+        return send(
+            writer,
+            1,
+            opcode,
+            &crate::guild_packets::envelope_list(&panel, now).map_err(db)?,
+        );
+    }
+    if body.len() < 17 || body[17..].iter().any(|&byte| byte != 0) {
+        return fail(writer);
+    }
+    let id = u32::from_le_bytes(body[13..17].try_into().expect("validated length"));
+    let Some(view) = app::view_for(&snapshot, row, &roster, now).map_err(db)? else {
+        return fail(writer);
+    };
+    match opcode {
+        1775 => send(
+            writer,
+            1,
+            opcode,
+            &crate::guild_packets::circle_info(&view, id).map_err(db)?,
+        ),
+        1296 => send(
+            writer,
+            1,
+            opcode,
+            &crate::guild_packets::envelope_history(&view, id).map_err(db)?,
+        ),
+        _ => fail(writer),
+    }
+}

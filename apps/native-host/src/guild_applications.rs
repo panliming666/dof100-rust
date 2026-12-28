@@ -1278,3 +1278,63 @@ pub(crate) fn scene_identity(view: &GuildView) -> Result<(u32, u32), StoreError>
         u32::try_from(circle).map_err(|_| invalid())?,
     ))
 }
+
+pub(crate) struct EnvelopeView {
+    pub view: GuildView,
+    pub taken: u32,
+    pub spent: u32,
+}
+pub(crate) fn envelope_view(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    now: i64,
+) -> Result<Option<EnvelopeView>, StoreError> {
+    if !current(snapshot, row) {
+        return Ok(None);
+    }
+    let Some(book) = book(snapshot)? else {
+        return Ok(None);
+    };
+    let Some(view) = view(&book, row, roster, &snapshot.globals, now)? else {
+        return Ok(None);
+    };
+    let (day, _, _) = period(now)?;
+    let start = dof100_domain::FatigueDay::from_unix_seconds(now)
+        .ordinal()
+        .checked_mul(86_400)
+        .and_then(|value| value.checked_sub(7_200))
+        .ok_or_else(invalid)?;
+    let mut historical = 0u32;
+    for group in map(&book["Groups"])?.values() {
+        for envelope in super::list(&group["Extension"]["Envelopes"])? {
+            for take in super::list(&envelope["Takes"])? {
+                if s(take, "Account")? == row.account_id && n(take, "At")? >= start {
+                    historical = historical.checked_add(1).ok_or_else(invalid)?;
+                }
+            }
+        }
+    }
+    let (taken, spent) = if let Some(daily) = book["EnvelopeAccounts"].get(row.account_id.as_str()) {
+        let saved_day = daily.get("Day").map_or(Some(0), Value::as_i64).ok_or_else(invalid)?;
+        if saved_day == day {
+            let counter = |key: &str| {
+                daily
+                    .get(key)
+                    .map_or(Some(0), Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or_else(invalid)
+            };
+            (counter("Taken")?, counter("Spent")?)
+        } else {
+            (0, 0)
+        }
+    } else {
+        (0, 0)
+    };
+    Ok(Some(EnvelopeView {
+        view,
+        taken: historical.max(taken),
+        spent,
+    }))
+}
