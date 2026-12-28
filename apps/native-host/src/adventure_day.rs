@@ -182,6 +182,16 @@ pub fn warm_owned_hero_power_change(
     cache: &AdventureSession,
     now: i64,
 ) -> Result<Option<Value>, StoreError> {
+    warm_owned_hero_projection(before, after, cache, now, false)
+}
+
+fn warm_owned_hero_projection(
+    before: &NativeAccountSnapshot,
+    after: &NativeAccountSnapshot,
+    cache: &AdventureSession,
+    now: i64,
+    allow_unchanged: bool,
+) -> Result<Option<Value>, StoreError> {
     let id = cache.owner;
     let Some((prior, current)) = consecutive_owner_rows(before, after, id) else {
         return Ok(None);
@@ -216,8 +226,13 @@ pub fn warm_owned_hero_power_change(
     // for the new character row, without drawing, crediting or publishing.
     let synchronized =
         crate::arad_roster::synchronize_owned(&saved, &after.characters, catalog, now)?;
-    let Some(next_state) = exact_existing_hero_power(&saved, &synchronized, id) else {
-        return Ok(None);
+    let next_state = if allow_unchanged && unchanged_existing_hero(&saved, &synchronized, id) {
+        saved
+    } else {
+        let Some(next_state) = exact_existing_hero_power(&saved, &synchronized, id) else {
+            return Ok(None);
+        };
+        next_state
     };
     let mut next = previous.clone();
     next["AradState"] = json!(next_state.write_native()?);
@@ -225,6 +240,71 @@ pub fn warm_owned_hero_power_change(
         return Ok(None);
     }
     Ok(Some(globals(after, next)))
+}
+
+/// A source C19 collection member weapon change requires an additional
+/// owner profile refresh even when the existing hero's power is unchanged.
+/// This describes a pure post-save projection only: no host dispatch,
+/// notification, account initialization, equipment authorization or save.
+#[derive(Debug, PartialEq)]
+pub enum CollectibleWeaponProjection {
+    ProfileOnly,
+    HeroPowerAndProfile(Value),
+}
+
+pub fn warm_owned_collectible_weapon_change(
+    before: &NativeAccountSnapshot,
+    after: &NativeAccountSnapshot,
+    cache: &AdventureSession,
+    now: i64,
+) -> Result<Option<CollectibleWeaponProjection>, StoreError> {
+    let Some((prior, current)) = consecutive_owner_rows(before, after, cache.owner) else {
+        return Ok(None);
+    };
+    if !collectible_weapon_changed(prior, current, now)? {
+        return Ok(None);
+    }
+    let Some(globals) = warm_owned_hero_projection(before, after, cache, now, true)? else {
+        return Ok(None);
+    };
+    let mut projected = after.clone();
+    projected.globals = globals;
+    // Publication also refreshes source challenges; this component only
+    // describes the fully warm case where there is nothing else to update.
+    if warm_owner_overview(&projected, current, cache, now)?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(if projected.globals == after.globals {
+        CollectibleWeaponProjection::ProfileOnly
+    } else {
+        CollectibleWeaponProjection::HeroPowerAndProfile(projected.globals)
+    }))
+}
+
+fn collectible_weapon_changed(
+    prior: &CharacterRecord,
+    current: &CharacterRecord,
+    now: i64,
+) -> Result<bool, StoreError> {
+    Ok(crate::adventure::collectible(current)?
+        && crate::adventure::collection_weapon(prior, now)?
+            != crate::adventure::collection_weapon(current, now)?)
+}
+
+fn unchanged_existing_hero(
+    old: &AradAccountState,
+    synchronized: &AradAccountState,
+    owner: u16,
+) -> bool {
+    owner != 0
+        && old
+            .roster
+            .heroes
+            .iter()
+            .filter(|hero| hero.id == i32::from(owner))
+            .count()
+            == 1
+        && old == synchronized
 }
 
 fn consecutive_owner_rows<'a>(
@@ -377,6 +457,59 @@ mod warm_hero_power_tests {
     }
 
     #[test]
+    fn collectible_weapon_projection_requires_the_actual_effective_member_weapon() {
+        use std::collections::BTreeMap;
+        let now = 1_800_000_000i64;
+        // Pure historical display records only; no actual role, grant or
+        // specialization transaction is constructed.
+        let make = |level, job, grow, item, end| CharacterRecord {
+            id: 1,
+            account_id: "collection-projection-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level,
+            job,
+            state_json: json!({
+                "grow_type": grow,
+                "equipment": [[11, item]],
+                "equipment_craft": {"65547": {"Item": item, "GrowthUntil": end}}
+            })
+            .to_string(),
+            other: BTreeMap::new(),
+        };
+        let prior = make(90, 0, 0x21, 10, now + 1);
+        let current = make(90, 0, 0x21, 11, now + 1);
+        assert!(collectible_weapon_changed(&prior, &current, now).unwrap());
+        assert!(!collectible_weapon_changed(&prior, &prior, now).unwrap());
+        assert!(collectible_weapon_changed(&prior, &make(90, 0, 0x21, 10, now), now).unwrap());
+        assert!(
+            !collectible_weapon_changed(
+                &make(90, 0, 0x21, 10, now),
+                &make(90, 0, 0x21, 11, now),
+                now
+            )
+            .unwrap()
+        );
+        for rejected in [
+            make(89, 0, 0x21, 11, now + 1),
+            make(90, 0, 0x11, 11, now + 1),
+            make(90, 1, 0x25, 11, now + 1),
+            make(90, 0, 0x20, 11, now + 1),
+        ] {
+            assert!(!collectible_weapon_changed(&prior, &rejected, now).unwrap());
+        }
+        assert!(
+            collectible_weapon_changed(
+                &make(90, 9, 0x20, 10, now + 1),
+                &make(90, 9, 0x20, 11, now + 1),
+                now
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
     fn existing_hero_power_only() {
         let mut old = AradAccountState::default();
         old.roster.heroes = vec![
@@ -400,6 +533,10 @@ mod warm_hero_power_tests {
             Some(changed.clone())
         );
         assert_eq!(exact_existing_hero_power(&old, &old, 1), None);
+        assert!(unchanged_existing_hero(&old, &old, 1));
+        assert!(!unchanged_existing_hero(&old, &old, 0));
+        assert!(!unchanged_existing_hero(&old, &old, 3));
+        assert!(!unchanged_existing_hero(&old, &changed, 1));
         assert_eq!(exact_existing_hero_power(&old, &changed, 2), None);
         let mut other = changed.clone();
         other.roster.heroes[1].base_power += 1;
@@ -413,6 +550,7 @@ mod warm_hero_power_tests {
             .heroes
             .push(changed.roster.heroes[0].clone());
         assert_eq!(exact_existing_hero_power(&old, &duplicate, 1), None);
+        assert!(!unchanged_existing_hero(&duplicate, &duplicate, 1));
         let mut missing = old.clone();
         missing.roster.heroes.remove(0);
         assert_eq!(exact_existing_hero_power(&missing, &changed, 1), None);

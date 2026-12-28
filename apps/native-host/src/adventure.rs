@@ -157,7 +157,19 @@ fn candidate_rows<'a>(
     Ok(found)
 }
 
-fn collection_weapon(row: &CharacterRecord, now: i64) -> Result<u32, StoreError> {
+pub(crate) fn collectible(row: &CharacterRecord) -> Result<bool, StoreError> {
+    const FLAGS: [u8; 16] = [62, 30, 62, 62, 30, 30, 30, 30, 62, 2, 2, 62, 30, 30, 30, 30];
+    let b = branch(row)?;
+    let s = stage(row)?;
+    Ok(row.level >= 90
+        && matches!(s, 2 | 3)
+        && b < 8
+        && FLAGS
+            .get(usize::from(row.job))
+            .is_some_and(|&v| v & (1 << b) != 0))
+}
+
+pub(crate) fn collection_weapon(row: &CharacterRecord, now: i64) -> Result<u32, StoreError> {
     let state = row.state()?;
     // Source GetEquipment ignores expired growth instances and only
     // projects the first actual equipped weapon, not a bag copy.
@@ -392,18 +404,9 @@ impl NativeAdventureProfile {
             }
         }
         let mut members = Vec::new();
-        const FLAGS: [u8; 16] = [62, 30, 62, 62, 30, 30, 30, 30, 62, 2, 2, 62, 30, 30, 30, 30];
         for row in &snapshot.characters {
-            let b = branch(row)?;
-            let s = stage(row)?;
-            if row.level >= 90
-                && matches!(s, 2 | 3)
-                && b < 8
-                && FLAGS
-                    .get(usize::from(row.job))
-                    .is_some_and(|&v| v & (1 << b) != 0)
-            {
-                members.push((row, s));
+            if collectible(row)? {
+                members.push((row, stage(row)?));
             }
         }
         members.sort_by(|(a, sa), (b, sb)| {
