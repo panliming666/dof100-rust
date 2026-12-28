@@ -305,8 +305,19 @@ try
             var cleared=Role(Capture())!;
             Need(storyKills==28&&storyClears==1&&storyReady==1&&current.Kills==storyKills&&
                 current.SettlementStarted&&!current.SettlementPublished&&Ready(cleared));
+            // Normal C4 loads the source launcher defaults. Verify the
+            // actual naturally selected role has only the legacy reward grade,
+            // with no active timed/service/consumable bonus, then apply the
+            // exact original ClearExperience same-base integer premium term.
+            phase="story-clear-bonus-context";
+            Need(current.Perks==SoloPerks.Legacy&&current.ElfRing==null&&
+                current.AssaultPotionClears==0&&current.JoannPotion==0&&current.JoannPotionClears==0&&
+                !SummerFruit.HasClearElixir(cleared,DateTimeOffset.UtcNow)&&!StoryEntry.NoCombatExp(storyDungeon)&&cleared.Level<100);
             uint basis=checked(Packets.ClearExpFor(storyDungeon,1.0,current.DungeonDifficulty)*3u);
             uint clearExp=AdventureRules.ClearReward(basis,current.Adventure.Level);
+            int premiumRate=(current.Perks.HasRewardGrade?20:0)+(current.Perks.BlackDiamond?5:0);
+            if(clearExp>0&&premiumRate!=0)
+                clearExp=(uint)Math.Min(uint.MaxValue,(ulong)clearExp*(uint)(100+premiumRate)/100);
             var settlement=await Step("story-settlement",46,new byte[16]);
             phase="story-settlement-role";
             var settled=Role(Capture())!;
