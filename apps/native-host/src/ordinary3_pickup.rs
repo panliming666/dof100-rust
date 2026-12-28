@@ -126,6 +126,75 @@ fn story3146_pickup_catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|error| *error)
 }
+/// Independently generated exact third-visit source placement/period rules.
+fn story3147_pickup_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        crate::story3147_catalog::validate_story3147_source_catalog()?;
+        let raw = include_bytes!("../resources/native-entry/story3147-pickup-catalog.json");
+        use sha2::{Digest, Sha256};
+        if raw.len() != 50480
+            || format!("{:x}", Sha256::digest(raw))
+                != "fea66a1da0a54888f4bbdbaba06c5d36374867cd1572c9989bc8f0c12df2e233"
+        {
+            return Err(invalid());
+        }
+        let header: Value = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        if header["Schema"].as_u64() != Some(1)
+            || header["SourceCommit"].as_str() != Some("68d38fbd5e2a26e6cbef6a500325a27299ddac1f")
+            || header["Dungeon"].as_u64() != Some(6)
+            || header["Quest"].as_u64() != Some(3147)
+            || header["Level"].as_u64() != Some(8)
+            || header["CombatCatalogSha256"].as_str()
+                != Some("cb82a2138d8ba1885fc6952329947cb4b7a81daf97ef7549ddb6d553816f1ee7")
+        {
+            return Err(invalid());
+        }
+        let data: Catalog = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        let combat: Value = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/story3147-combat-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        let original = combat["Levels"][0]["Items"]
+            .as_array()
+            .ok_or_else(invalid)?;
+        let mut ids = BTreeSet::new();
+        if data.items.len() != 279
+            || original.len() != 279
+            || !data.power_objects.is_empty()
+            || data.power_reward.is_some()
+            || data
+                .items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .count()
+                != 8
+            || data.items.iter().any(|rule| {
+                !ids.insert(rule.item)
+                    || rule.item <= 0
+                    || rule.stack_capacity <= 0
+                    || !matches!(rule.voucher_days, 0 | 14)
+                    || rule.voucher_days != crate::period_inventory::voucher_days(rule.item)
+                    || (rule.voucher_days != 0 && !rule.separate_copies)
+                    || rule.shared_stone
+                    || rule.rarity == 7
+                    || !matches!(
+                        (rule.start, rule.end),
+                        (9, 64) | (65, 120) | (121, 176) | (233, 288)
+                    )
+                    || !original.iter().any(|item| {
+                        item["Item"].as_i64() == Some(rule.item)
+                            && item["Durability"].as_u64() == Some(u64::from(rule.durability))
+                    })
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
 pub struct OrdinaryPickupContext<'a> {
     pub runtime: &'a RoomRuntime,
     pub current_owner: bool,
@@ -455,7 +524,7 @@ pub fn plan43(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, false, false)
+    plan43_inner(snapshot, row, body, context, false, false, false)
 }
 /// Role/world/drop grant stage with an explicit later Journey document intent.
 /// The caller commits and adopts the drop before attempting that independent
@@ -466,7 +535,7 @@ pub fn plan43_grant(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, true, false)
+    plan43_inner(snapshot, row, body, context, true, false, false)
 }
 
 /// Current-owner ordinary 3146 only, with verified live receipt/room authority.
@@ -476,7 +545,16 @@ pub(crate) fn plan43_story3146_grant(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, false, true)
+    plan43_inner(snapshot, row, body, context, false, true, false)
+}
+/// Current-owner ordinary 3147 only, with its own actual source item rules.
+pub(crate) fn plan43_story3147_grant(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+) -> Result<OrdinaryPickupPlan, StoreError> {
+    plan43_inner(snapshot, row, body, context, false, false, true)
 }
 fn plan43_inner(
     snapshot: &NativeAccountSnapshot,
@@ -485,6 +563,7 @@ fn plan43_inner(
     context: &OrdinaryPickupContext<'_>,
     separate_journey: bool,
     story3146: bool,
+    story3147: bool,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     let mut out = OrdinaryPickupPlan {
         globals: snapshot.globals.clone(),
@@ -531,6 +610,24 @@ fn plan43_inner(
                     row.state()
                         .is_ok_and(|state| state.get(*key).is_none_or(Value::is_null))
                 })
+    } else if story3147 {
+        !context.journey_visible
+            && context
+                .pickup_rules
+                .as_array()
+                .is_some_and(|rules| rules.is_empty())
+            && crate::story3147_combat::pickup_route_supported(
+                snapshot,
+                row,
+                context.runtime,
+                context.current_owner,
+            )?
+            && ["pending_operating_mail", "pending_pickup_announcements"]
+                .iter()
+                .all(|key| {
+                    row.state()
+                        .is_ok_and(|state| state.get(*key).is_none_or(Value::is_null))
+                })
     } else {
         grant_supported(snapshot, row, context, separate_journey)?
     };
@@ -544,12 +641,14 @@ fn plan43_inner(
         .and_then(Value::as_object)
         .is_some_and(|r| r.contains_key(&receipt));
     // Never infer a live ground pickup from raw saved receipt names.
-    if story3146 && drop.picked != replay {
+    if (story3146 || story3147) && drop.picked != replay {
         return Err(invalid());
     }
     let pickup_data = || {
         if story3146 {
             story3146_pickup_catalog()
+        } else if story3147 {
+            story3147_pickup_catalog()
         } else {
             catalog(context.runtime.dungeon_id)
         }
@@ -903,5 +1002,127 @@ mod story3146_pickup_catalog_tests {
         assert_eq!(story_ids.intersection(&base_ids).count(), 201);
         assert_eq!(story_ids.difference(&base_ids).count(), 1);
         assert!(catalog(0).is_err());
+    }
+}
+
+#[cfg(test)]
+mod story3147_pickup_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn actual_timed_rule_observes_elapsed_expiry_and_retained_slot() {
+        // Detached source-rule writer observation, not a real player,
+        // actual pickup, ground drop, store or qualifying entry.
+        let rules = story3147_pickup_catalog().unwrap();
+        let rule = rules
+            .items
+            .iter()
+            .find(|rule| rule.voucher_days == 14)
+            .unwrap();
+        let slot = rule.start;
+        let now = 1_000_000i64;
+        let expiry = now + 14 * 86_400;
+        let items = [(slot, rule.item, 1)];
+        let retained_end = now + 500;
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "detached-period".into(),
+            slot: 0,
+            name: "detached".into(),
+            level: 1,
+            job: 9,
+            favorite_slot: 0,
+            state_json: json!({"inventory":[]}).to_string(),
+            other: std::collections::BTreeMap::new(),
+        };
+        let observe = |row: &CharacterRecord| {
+            crate::tutorial_flags::write_received_items(
+                row,
+                row.state().unwrap(),
+                &items,
+                now,
+                |item| (item == rule.item).then_some(rule.durability),
+            )
+            .unwrap()
+            .unwrap()
+            .state()
+            .unwrap()
+        };
+        let new = observe(&row);
+        assert_eq!(
+            new["adventure_item_expiry"][slot.to_string()],
+            json!([rule.item, expiry])
+        );
+        assert_eq!(crate::tutorial_flags::inventory(&new, now), items);
+        assert!(crate::tutorial_flags::inventory(&new, expiry).is_empty());
+
+        row.state_json = json!({
+            "inventory":[[slot,rule.item,1]],
+            "adventure_item_expiry":{(slot.to_string()):[rule.item,retained_end]}
+        })
+        .to_string();
+        let retained = observe(&row);
+        assert_eq!(
+            retained["adventure_item_expiry"][slot.to_string()],
+            json!([rule.item, retained_end])
+        );
+
+        row.state_json = json!({
+            "inventory":[[slot,rule.item,1]],
+            "adventure_item_expiry":{(slot.to_string()):[rule.item,now-1]}
+        })
+        .to_string();
+        let previous = row.state().unwrap();
+        assert!(crate::tutorial_flags::inventory(&previous, now).is_empty());
+        let renewed = observe(&row);
+        assert_eq!(
+            renewed["adventure_item_expiry"][slot.to_string()],
+            json!([rule.item, expiry])
+        );
+
+        row.state_json = json!({"inventory":[[slot,rule.item,1]]}).to_string();
+        let legacy = observe(&row);
+        assert!(legacy.get("adventure_item_expiry").is_none());
+    }
+
+    #[test]
+    fn source_timed_separate_copy_never_uses_a_full_group() {
+        let rules = story3147_pickup_catalog().unwrap();
+        let rule = rules
+            .items
+            .iter()
+            .find(|rule| rule.voucher_days == 14)
+            .unwrap();
+        assert!(rule.separate_copies);
+        let state = json!({});
+        let mut occupied = (rule.start..=rule.end)
+            .map(|slot| (slot, rule.item, 1))
+            .collect::<Vec<_>>();
+        assert_eq!((rule.start, rule.end), (65, 120));
+        // Source PlaceInBag permits original quickbar fallback when the
+        // normal consumable group is full. Only both full groups deny.
+        assert!(place(&state, &mut occupied, rule, 1));
+        assert_eq!(occupied.last(), Some(&(3, rule.item, 1)));
+        occupied.extend((4..=8).map(|slot| (slot, rule.item, 1)));
+        let before = occupied.clone();
+        assert!(!place(&state, &mut occupied, rule, 1));
+        assert_eq!(occupied, before);
+    }
+
+    #[test]
+    fn actual_source_item_and_elapsed_duration_rules_match_existing_writer() {
+        let catalog = story3147_pickup_catalog().unwrap();
+        assert_eq!(catalog.items.len(), 279);
+        assert_eq!(
+            catalog
+                .items
+                .iter()
+                .filter(|item| item.voucher_days == 14)
+                .count(),
+            8
+        );
+        assert!(catalog.items.iter().all(|item| item.voucher_days
+            == crate::period_inventory::voucher_days(item.item)
+            && (item.voucher_days == 0 || item.separate_copies)));
     }
 }

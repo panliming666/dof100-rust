@@ -150,7 +150,7 @@ pub fn clear_experience(
 ) -> Result<ClearAward, StoreError> {
     clear_experience_for_dungeon(3, level, difficulty, adventure_level, boosts)
 }
-fn clear_experience_for_dungeon(
+pub(super) fn clear_experience_for_dungeon(
     dungeon: u32,
     level: u8,
     difficulty: u8,

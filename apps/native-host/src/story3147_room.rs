@@ -61,6 +61,7 @@ struct VerifiedRoom {
     map: u32,
     body: Vec<u8>,
     enemies: BTreeSet<u32>,
+    neighbors: BTreeSet<u32>,
 }
 struct VerifiedResource {
     layout: Ordinary3Layout,
@@ -159,10 +160,13 @@ fn load() -> Result<&'static VerifiedResource, StoreError> {
                 {
                     return Err(invalid());
                 }
+                let neighbors = serde_json::from_value(observation["Neighbors"].clone())
+                    .map_err(|_| invalid())?;
                 rooms.push(VerifiedRoom {
                     map: map.map,
                     body,
                     enemies,
+                    neighbors,
                 });
             }
             Ok(VerifiedResource {
@@ -178,6 +182,25 @@ fn load() -> Result<&'static VerifiedResource, StoreError> {
 /// authorize a real entry before using any of these static facts.
 pub(crate) fn layout() -> Result<&'static Ordinary3Layout, StoreError> {
     Ok(&load()?.layout)
+}
+
+/// Original fixed source enemy IDs, for comparison with live confirmed events.
+pub(crate) fn enemy_ids(map: u32) -> Result<&'static BTreeSet<u32>, StoreError> {
+    load()?
+        .rooms
+        .iter()
+        .find(|room| room.map == map)
+        .map(|room| &room.enemies)
+        .ok_or_else(invalid)
+}
+
+/// Read-only reciprocal normal door links from the actual source observation.
+pub(crate) fn source_linked(from: u32, to: u32) -> Result<bool, StoreError> {
+    Ok(load()?
+        .rooms
+        .iter()
+        .find(|room| room.map == from)
+        .is_some_and(|room| room.neighbors.contains(&to)))
 }
 
 /// Static display lookup with the same filtering as the existing ordinary

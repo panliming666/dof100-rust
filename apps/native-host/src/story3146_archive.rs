@@ -220,12 +220,26 @@ pub(super) fn return_archive_observed(
 }
 
 fn consumed_archive_shape(state: &Value, prior: i64, current: i64, parent_completed: bool) -> bool {
+    task_lists(state, parent_completed) && closed_marker_shape(state, prior, current)
+}
+
+fn closed_marker_shape(state: &Value, prior: i64, current: i64) -> bool {
     prior > 0
         && current > prior
-        && task_lists(state, parent_completed)
         && state.get("story_clear_entry").and_then(Value::as_i64) == Some(current)
         && no_pending(state, "pending_story_cards")
         && no_pending(state, "pending_story_card_mail")
+}
+
+/// Original C31 for 3147 persists only its ordinary accepted-list entry.
+/// This observes the selected physical role after that actual save; it
+/// creates no next quest, eligibility, route, readiness, or reward.
+fn next_accepted_archive_shape(state: &Value, prior: i64, current: i64) -> bool {
+    state.get("accepted_quests") == Some(&json!([3147]))
+        && state.get("completed_quests") == Some(&json!([3145, 4873, 3157, 3054, 3146]))
+        && state.get("wisdom_map_ready") == Some(&json!({}))
+        && state.get("npc_quest_ready") == Some(&json!({}))
+        && closed_marker_shape(state, prior, current)
 }
 
 /// Read-only re-selection shape for the already consumed second ordinary
@@ -264,11 +278,14 @@ pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bo
     };
     // Original C34 appends the completed parent and removes its active
     // entry; the next campaign quest is offered, not automatically accepted.
-    // Only re-selection observes that already-persisted shape. The live
-    // C42 witness continues to require the still-active parent.
+    // A subsequent legitimate C31 may persist just that next active entry,
+    // before any entry or target readiness. Re-selection only reads these
+    // already-persisted states. The live C42 witness still requires 3146.
     closed_receipts_observed(state, prior, current)
         && (consumed_archive_shape(state, prior, current, false)
-            || level >= 5 && consumed_archive_shape(state, prior, current, true))
+            || level >= 5
+                && (consumed_archive_shape(state, prior, current, true)
+                    || next_accepted_archive_shape(state, prior, current)))
 }
 
 /// Observe the already successful ordinary current-entry card claim. A
@@ -435,7 +452,7 @@ mod tests {
         ));
         assert!(!reselect_archive_observed(&observed, 9, 4));
         for (field, value) in [
-            ("accepted_quests", json!([3147])),
+            ("accepted_quests", json!([3146, 3147])),
             ("accepted_quests", json!([3146])),
             ("completed_quests", json!([3145, 4873, 3157, 3054])),
             (
@@ -464,6 +481,65 @@ mod tests {
         ] {
             let mut wrong = observed.clone();
             wrong[field] = value;
+            assert!(!reselect_archive_observed(&wrong, 9, 5));
+        }
+    }
+
+    #[test]
+    fn detached_next_accepted_archive_requires_completed_parent_and_no_new_run() {
+        // The two consumed visits and their receipts remain unchanged by
+        // normal C31. Detached raw shape only, not an admitted role or proof
+        // that a particular quest, entry, pickup, or card occurred.
+        let observed = json!({
+            "tutorial_finished": true,
+            "accepted_quests": [3147],
+            "completed_quests": [3145, 4873, 3157, 3054, 3146],
+            "wisdom_map_ready": {},
+            "npc_quest_ready": {},
+            "story_clear_entry": 20,
+            "dungeon_reward_receipts": {"card:10":true,"card:20":true,"pickup:20:7":true}
+        });
+        assert!(reselect_archive_observed(&observed, 9, 5));
+        assert!(!return_archive_observed(
+            &observed,
+            10,
+            20,
+            &BTreeSet::new()
+        ));
+        assert!(!reselect_archive_observed(&observed, 9, 4));
+        assert!(!reselect_archive_observed(&observed, 0, 5));
+        for (key, value) in [
+            ("tutorial_finished", json!(false)),
+            ("accepted_quests", json!([3147, 3148])),
+            ("completed_quests", json!([3145, 4873, 3157, 3054])),
+            (
+                "completed_quests",
+                json!([3145, 4873, 3157, 3054, 3146, 3147]),
+            ),
+            ("wisdom_map_ready", json!({"3147":true})),
+            ("npc_quest_ready", json!({"3147":true})),
+            ("story_clear_entry", json!(30)),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":true,"card:30":true}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":true,"pickup:30:7":true}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":true,"pickup:20:07":true}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":false,"pickup:20:7":true}),
+            ),
+            ("pending_story_cards", json!({"card:30":{}})),
+            ("pending_story_card_mail", json!({"card:30":{}})),
+        ] {
+            let mut wrong = observed.clone();
+            wrong[key] = value;
             assert!(!reselect_archive_observed(&wrong, 9, 5));
         }
     }

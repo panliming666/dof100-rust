@@ -16,7 +16,9 @@ use std::collections::BTreeSet;
 /// Immutable observation of a valid closed two-visit receipt map. The
 /// private canonical set is only historical data, never a live proof,
 /// account credential or way to build a pickup ledger.
-#[derive(Debug, PartialEq, Eq)]
+// Clone only the historical immutable canonical data when a live session
+// copies its private entry witness; this does not construct an authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosedTwoVisitBaseline {
     current: ReceiptVisit,
     entries: BTreeSet<ReceiptKey>,
@@ -84,6 +86,58 @@ pub fn third_visit_receipts_match<'a>(
         }
     }
     actual == expected
+}
+
+/// A completed third-visit archive observation, intentionally distinct
+/// from a retained live baseline or a confirmed ground set.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClosedThirdVisitObservation {
+    current_pickup_count: usize,
+}
+
+impl ClosedThirdVisitObservation {
+    pub fn current_pickup_count(&self) -> usize {
+        self.current_pickup_count
+    }
+}
+
+/// Read a historical three-visit archive. This checks canonical truth and
+/// exact card-visit membership, preserving the second visit's old pickups.
+/// It never returns raw pickup keys, a baseline or live entry authority.
+pub fn observe_closed_third_archive<'a>(
+    first: ReceiptVisit,
+    second: ReceiptVisit,
+    current: ReceiptVisit,
+    entries: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+) -> Option<ClosedThirdVisitObservation> {
+    if current <= second {
+        return None;
+    }
+    let mut previous_entries = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut current_card = false;
+    let mut current_pickup_count = 0usize;
+    for (name, value) in entries {
+        let key = parse_key(name)?;
+        if value != Some(true) || !seen.insert(key) {
+            return None;
+        }
+        match key {
+            ReceiptKey::Card(visit) if visit == current => current_card = true,
+            ReceiptKey::Pickup(visit, _) if visit == current => current_pickup_count += 1,
+            ReceiptKey::Card(visit) if visit == first || visit == second => {
+                previous_entries.push((name, value));
+            }
+            ReceiptKey::Pickup(visit, _) if visit == second => {
+                previous_entries.push((name, value));
+            }
+            _ => return None,
+        }
+    }
+    observe_closed_archive(first, second, previous_entries)?;
+    current_card.then_some(ClosedThirdVisitObservation {
+        current_pickup_count,
+    })
 }
 
 #[cfg(test)]
@@ -198,6 +252,43 @@ mod tests {
                 invalid,
                 &empty,
             ));
+        }
+    }
+
+    #[test]
+    fn historical_third_observer_returns_only_the_closed_pickup_count() {
+        let closed = [
+            ("card:10", Some(true)),
+            ("card:20", Some(true)),
+            ("pickup:20:7", Some(true)),
+            ("pickup:30:7", Some(true)),
+            ("card:30", Some(true)),
+        ];
+        assert_eq!(
+            observe_closed_third_archive(visit(10), visit(20), visit(30), closed)
+                .unwrap()
+                .current_pickup_count(),
+            1,
+        );
+        assert!(
+            observe_closed_third_archive(
+                visit(10),
+                visit(20),
+                visit(30),
+                closed[..4].iter().copied(),
+            )
+            .is_none()
+        );
+        for invalid in [
+            ("pickup:10:7", Some(true)),
+            ("pickup:40:7", Some(true)),
+            ("pickup:30:07", Some(true)),
+            ("card:40", Some(true)),
+            ("card:30", Some(true)),
+        ] {
+            let mut wrong = closed.to_vec();
+            wrong.push(invalid);
+            assert!(observe_closed_third_archive(visit(10), visit(20), visit(30), wrong).is_none());
         }
     }
 
