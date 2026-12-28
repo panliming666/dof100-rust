@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_expert_shop.rs"]
+mod expert_shop_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -4202,7 +4204,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // The source outer dispatch rejects a retired selected owner
                 // before C393 and skin handlers. Their unselected shapes
                 // remain the responsibility of the command handlers.
-                if matches!(packet.key.opcode, 118 | 119 | 1530)
+                if matches!(packet.key.opcode, 118 | 119 | 1530 | 592)
                     || (packet.key.opcode == 17 && crate::private_chat::is_named(&packet.body))
                 {
                     // Account privacy edits are authorized only for the active
@@ -9500,6 +9502,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     for reply in outcome.packets {
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
+                }
+                590..=592 => {
+                    expert_shop_delivery::handle(
+                        &mut writer,
+                        &session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                    )?;
                 }
                 236 | 240 | 603 => {
                     let context = crate::expert_machine::Context {
