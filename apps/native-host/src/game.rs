@@ -7752,6 +7752,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                67 | 74 | 139 | 140 | 141 | 339 | 1447 | 1448 => {
+                    guild_application_delivery::member_panel(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 154 | 155 | 224 | 303 => {
                     guild_application_delivery::management_native(
                         &mut writer,
