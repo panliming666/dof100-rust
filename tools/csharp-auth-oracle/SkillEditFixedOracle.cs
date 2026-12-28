@@ -42,7 +42,7 @@ internal static class NativeSkillEditFixedOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"skill-fixed-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"skill-fixed-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("skill_fixed","skill-test-only"))throw new InvalidOperationException("Source seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("skill_fixed",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source seed");
         _=initial.CreateCharacter("skill_fixed","SkillA",0,0,0)??throw new InvalidOperationException("Source A");
         _=initial.CreateCharacter("skill_fixed","SkillB",0,1,0)??throw new InvalidOperationException("Source B");
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='skill_fixed'");

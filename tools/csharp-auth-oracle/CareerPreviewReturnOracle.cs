@@ -49,7 +49,7 @@ internal static class NativeCareerPreviewReturnOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"career-preview-return-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"career-preview-return-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("preview_account","preview-test-only"))throw new InvalidOperationException("Source account fixture");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("preview_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source account fixture");
         var prototype=initial.CreateCharacter("preview_account","PreviewTest",0,0,0)!;
         var account=Json(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='preview_account'");
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;

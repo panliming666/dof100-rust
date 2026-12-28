@@ -53,6 +53,9 @@ jobs:
           ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
           path: .csharp-reference
           persist-credentials: false
+      - name: Initialize temporary synthetic fixture secret
+        shell: bash
+        run: bash tools/ci/init-synthetic-fixture.sh
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
@@ -73,6 +76,11 @@ jobs:
       - name: Generate this profile from pinned CSharp and run exact Rust targets
         shell: bash
         run: |
+          set +e
+          umask 077
+          private_fixture_log="$(mktemp "$RUNNER_TEMP/synthetic-fixture.XXXXXXXX")" || exit 1
+          (
+          set -euo pipefail
           set -euo pipefail
           evidence="$GITHUB_WORKSPACE/artifacts/focus/$PROFILE"
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
@@ -527,10 +535,23 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           printf 'NATIVE_FOCUSED_%s_PASS tests=%s rust=%s source=%s\n' "${PROFILE^^}" "$parity_count" "$RUST_COMMIT" "$SOURCE_COMMIT" | tee "$evidence/result.txt"
+          ) >"$private_fixture_log" 2>&1
+          fixture_result=$?
+          python3 tools/ci/report-synthetic-fixture.py "$private_fixture_log" "$fixture_result"
+          report_result=$?
+          rm -f -- "$private_fixture_log"
+          if [[ "$report_result" != 0 ]]; then exit "$report_result"; fi
+          exit "$fixture_result"
+      - name: Produce only safe fixture integrity summary and remove private data
+        if: always()
+        env:
+          FIXTURE_JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: python3 tools/ci/finalize-synthetic-fixture.py
       - name: Save this profile's actual source and Rust evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-focus-${{ matrix.profile }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/focus/${{ matrix.profile }}/
+          path: safe-fixture-evidence/summary.txt
           if-no-files-found: error

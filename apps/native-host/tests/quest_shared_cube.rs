@@ -1,3 +1,5 @@
+#[path = "support/synthetic_fixture.rs"]
+mod synthetic_fixture;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     auth::{AuthService, PendingLogins},
@@ -195,8 +197,10 @@ fn open_selected(
 ) -> (TcpStream, u16, Vec<Vec<u8>>) {
     assert_eq!(
         auth.login(
-            &serde_json::to_vec(&json!({"account":owner,"password":"quest-test-only","mac":mac}))
-                .unwrap(),
+            &serde_json::to_vec(
+                &json!({"account":owner,"password":synthetic_fixture::login_secret(),"mac":mac})
+            )
+            .unwrap(),
             now
         )
         .unwrap()

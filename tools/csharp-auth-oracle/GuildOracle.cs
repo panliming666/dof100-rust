@@ -26,7 +26,7 @@ internal static class NativeGuildOracle
         state["inventory"]=new JsonArray(new JsonArray(177,1065,5));
         var rows=new List<CharRow>();row=row with{StateJson=state.ToJsonString()};rows.Add(row);
         if(peers){
-            store.CreateAccount("guild_peer","guild-fixture-only");
+            store.CreateAccount("guild_peer",FixtureCredentials.LoginSecret);
             rows.Add(row with{Id=2,AccountId="guild_peer",Slot=0,Name="跨账号会长"});
             rows.Add(row with{Id=3,AccountId="guild_peer",Slot=1,Name="同行会员"});
         }

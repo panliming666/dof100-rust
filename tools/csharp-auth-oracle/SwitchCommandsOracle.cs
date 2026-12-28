@@ -67,7 +67,7 @@ internal static class NativeSwitchCommandsOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"switch-commands-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"switch-commands-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("switch_account","switch-test-only"))throw new InvalidOperationException("Source account fixture");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("switch_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Source account fixture");
         var prototype=initial.CreateCharacter("switch_account","SwitchTest",0,0,0)!;
         var account=Json(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='switch_account'");
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;

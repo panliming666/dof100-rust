@@ -79,7 +79,7 @@ internal static class NativeSkillTrainingProofOracle
         var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"skill-training-proof-source-log"));
         var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(Path.GetDirectoryName(output)!,"skill-training-proof-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("training_account","training-test-only"))throw new InvalidOperationException("Training seed");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("training_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Training seed");
         for(int job=0;job<16;job++)
             _=initial.CreateCharacter("training_account","Train"+job,job,job,0)??throw new InvalidOperationException("Training career "+job);
         var account=ReadJson(options.ConnectionString,"SELECT snapshot_json FROM cn100_accounts WHERE account_id='training_account'");

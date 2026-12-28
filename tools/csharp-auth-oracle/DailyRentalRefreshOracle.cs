@@ -62,7 +62,7 @@ internal static class NativeDailyRentalRefreshOracle
         output=Path.GetFullPath(output);var directory=Path.GetDirectoryName(output)!;Directory.CreateDirectory(directory);
         var log=new FileLog(Path.Combine(directory,"daily-rental-source-log"));var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(directory,"daily-rental-source"));
-        if(initial.Counts()!=(0,0)||!initial.CreateAccount("dailyrental_account","dailyrental-test-only"))throw new InvalidOperationException("Isolated source role");
+        if(initial.Counts()!=(0,0)||!initial.CreateAccount("dailyrental_account",FixtureCredentials.LoginSecret))throw new InvalidOperationException("Isolated source role");
         var prototype=initial.CreateCharacter("dailyrental_account","DailyRental",0,0,0)!;
         var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;

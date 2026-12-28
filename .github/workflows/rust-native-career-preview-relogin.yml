@@ -41,6 +41,9 @@ jobs:
           ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
           path: .csharp-reference
           persist-credentials: false
+      - name: Initialize temporary synthetic fixture secret
+        shell: bash
+        run: bash tools/ci/init-synthetic-fixture.sh
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
@@ -59,6 +62,11 @@ jobs:
       - name: Actual source career preview and Rust SQL/TCP parity
         shell: bash
         run: |
+          set +e
+          umask 077
+          private_fixture_log="$(mktemp "$RUNNER_TEMP/synthetic-fixture.XXXXXXXX")" || exit 1
+          (
+          set -euo pipefail
           set -euo pipefail
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="native-career-preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -108,9 +116,22 @@ jobs:
             "$TEST_NAME" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/preview/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/preview/rust.log
           grep -F 'NATIVE_CAREER_PREVIEW_PASS commands=' artifacts/preview/rust.log
+          ) >"$private_fixture_log" 2>&1
+          fixture_result=$?
+          python3 tools/ci/report-synthetic-fixture.py "$private_fixture_log" "$fixture_result"
+          report_result=$?
+          rm -f -- "$private_fixture_log"
+          if [[ "$report_result" != 0 ]]; then exit "$report_result"; fi
+          exit "$fixture_result"
+      - name: Produce only safe fixture integrity summary and remove private data
+        if: always()
+        env:
+          FIXTURE_JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: python3 tools/ci/finalize-synthetic-fixture.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: native-career-preview-relogin-${{ matrix.mode }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/preview
+          path: safe-fixture-evidence/summary.txt
           retention-days: 7
