@@ -6703,6 +6703,57 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                254 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let fixed_revision = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id))
+                        .and_then(|view| view.fixed_revision);
+                    if let Some(outcome) = crate::mood::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        current,
+                        &session.room_runtime.phase,
+                        &packet.body,
+                        (now / 1000) as i64,
+                        fixed_revision,
+                    )
+                    .map_err(db)?
+                    {
+                        if outcome.saved {
+                            session.selected = Some(outcome.row.clone());
+                            session.owner_snapshot = Some(outcome.snapshot.clone());
+                            session.adopt_roster_snapshot(&outcome.snapshot);
+                        }
+                        let mut ack = vec![1];
+                        ack.extend(outcome.id.to_le_bytes());
+                        send(&mut writer, 1, 254, &ack)?;
+                        for body in crate::mood::actor_views(
+                            &outcome,
+                            (now / 1000) as i64,
+                            (session.scene_guild, session.scene_circle),
+                        )
+                        .map_err(db)?
+                        {
+                            send(&mut writer, 0, 2, &body)?;
+                        }
+                        let failures = services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town presence lock"))?
+                            .refresh_actor(
+                                &services.store,
+                                peer,
+                                ((now / 1000) as i64, services.clock.monotonic_millis()?),
+                            )?;
+                        services
+                            .peer_delivery_failures
+                            .fetch_add(failures, Ordering::AcqRel);
+                    }
+                }
                 272 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
@@ -7303,6 +7354,9 @@ mod game_equipment_repair_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
+#[cfg(test)]
+#[path = "game_town_mood_proof.rs"]
+mod game_town_mood_proof;
 
 #[cfg(test)]
 #[path = "game_native_sale_proof.rs"]
