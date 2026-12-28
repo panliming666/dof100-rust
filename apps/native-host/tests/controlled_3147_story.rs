@@ -446,6 +446,10 @@ fn actual_source_controlled_3147_story() {
                 let repeat = client.exchange(39, &action);
                 if last {
                     println!("NATIVE_CONTROLLED_3147_CASE final-kill-duplicate-end");
+                    // Original confirmed current-room replay: the exact
+                    // existing zero-ground N38 body, no XP or ready signal.
+                    assert!(controlled_ground(&repeat, actor).is_empty());
+                    assert!(!controlled_notice(&repeat, 37) && !controlled_notice(&repeat, 561));
                 }
                 assert!(!controlled_notice(&repeat, 31) && snapshot(&mut sql) == after);
                 observed.rejected_or_duplicate(&story_role(&after));

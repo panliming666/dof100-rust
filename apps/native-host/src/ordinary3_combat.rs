@@ -1019,6 +1019,11 @@ fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
+fn confirmed_death_replay(actor: u16) -> EntryPacket {
+    let mut replay = actor.to_le_bytes().to_vec();
+    replay.extend([0, 0, 0, 0, 255, 0, 0]);
+    entry_packet(0, 38, replay)
+}
 fn ground_death(
     data: &Catalog,
     actor: u16,
@@ -1105,6 +1110,25 @@ fn plan39_core(
         }
     };
     if !story_scope {
+        // Original C39 confirms a current map's already processed actor
+        // before rejecting a new death in settlement. Only the legitimate
+        // retained 3147 terminal witness can use this separate zero-loot
+        // replay path; the normal combat scope and other stories stay closed.
+        if route == CombatRoute::Story3147 {
+            let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+            if crate::story3147_combat::terminal_replay_supported(
+                snapshot,
+                row,
+                runtime,
+                context.current_owner,
+                actor,
+            )? {
+                out.packets.push(confirmed_death_replay(
+                    u16::try_from(actor).map_err(|_| invalid())?,
+                ));
+                return Ok(out);
+            }
+        }
         return Err(invalid());
     }
     let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
@@ -1116,9 +1140,7 @@ fn plan39_core(
         .get(&runtime.map_id)
         .is_some_and(|dead| dead.contains(&actor))
     {
-        let mut replay = (actor as u16).to_le_bytes().to_vec();
-        replay.extend([0, 0, 0, 0, 255, 0, 0]);
-        out.packets.push(entry_packet(0, 38, replay));
+        out.packets.push(confirmed_death_replay(actor as u16));
         return Ok(out);
     }
     if !story && !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)? {
@@ -1508,6 +1530,23 @@ mod story3146_catalog_tests {
 #[cfg(test)]
 mod story3147_combat_catalog_tests {
     use super::*;
+    #[test]
+    fn confirmed_replay_packet_is_original_zero_loot_only() {
+        let layout = crate::story3147_room::layout().unwrap();
+        let actor = *crate::story3147_room::enemy_ids(layout.target)
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap();
+        let actor = u16::try_from(actor).unwrap();
+        let packet = confirmed_death_replay(actor);
+        let mut expected = actor.to_le_bytes().to_vec();
+        expected.extend([0, 0, 0, 0, 255, 0, 0]);
+        assert_eq!((packet.class, packet.opcode), (0, 38));
+        assert_eq!(packet.body, expected);
+        assert!(!packet.compressed);
+    }
+
     #[test]
     fn exact_original_story_level_eight_provider_and_room_metadata() {
         assert!(story3147_loot_catalog(8).is_ok());
