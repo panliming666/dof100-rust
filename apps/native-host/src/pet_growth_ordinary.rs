@@ -52,6 +52,42 @@ const LEGACY_BATCH: [[u32; 5]; 27] = [
     [63114, 63113, 67, 1, 50],
 ];
 
+// Additional exact later ordinary old forms. Their original egg spellings
+// are explicit, including the reverse and non-adjacent pairs. No numeric
+// extrapolation, reward, quest, event, expiry or evolution is enabled.
+const LEGACY_LATER_BATCH: [[u32; 5]; 30] = [
+    [63144, 63143, 107, 1, 50],
+    [63146, 63145, 108, 1, 50],
+    [63148, 63147, 116, 1, 50],
+    [63150, 63149, 117, 1, 50],
+    [63152, 63151, 118, 1, 50],
+    [63154, 63153, 119, 1, 50],
+    [63156, 63155, 120, 1, 50],
+    [63164, 63163, 124, 1, 50],
+    [63166, 63165, 125, 1, 50],
+    [63168, 63167, 127, 1, 50],
+    [63170, 63169, 128, 1, 50],
+    [63172, 63171, 129, 1, 50],
+    [63174, 63173, 130, 1, 50],
+    [63176, 63175, 131, 1, 50],
+    [63178, 63177, 132, 1, 50],
+    [63198, 63209, 161, 1, 50],
+    [63199, 63210, 162, 1, 50],
+    [63245, 63244, 191, 1, 50],
+    [63246, 63247, 194, 1, 50],
+    [63248, 63249, 195, 1, 50],
+    [63270, 63271, 208, 1, 50],
+    [63272, 63273, 209, 1, 50],
+    [63274, 63275, 210, 1, 50],
+    [63276, 63277, 211, 1, 50],
+    [63278, 63279, 212, 1, 50],
+    [63280, 63281, 213, 1, 50],
+    [63282, 63283, 214, 1, 50],
+    [63284, 63285, 215, 1, 50],
+    [63286, 63287, 216, 1, 50],
+    [63288, 63289, 217, 1, 50],
+];
+
 fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -68,6 +104,7 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
                     .map(|i| [63008 + i, 63013 + i, 15 + i, 1, 50])
                     .chain((0..5).map(|i| [63040 + 2 * i, 63039 + 2 * i, 25 + i, 1, 50]))
                     .chain(LEGACY_BATCH)
+                    .chain(LEGACY_LATER_BATCH)
                     .collect::<Vec<_>>()
         {
             return Err(invalid());
@@ -484,10 +521,11 @@ mod tests {
     }
     #[test]
     fn additional_ordinary_old_forms_keep_same_growth_and_rejections() {
-        assert_eq!(catalog().unwrap().forms.len(), 37);
+        assert_eq!(catalog().unwrap().forms.len(), 67);
         for item in [63040, 63042, 63044, 63046, 63048]
             .into_iter()
             .chain(LEGACY_BATCH.into_iter().map(|v| v[0]))
+            .chain(LEGACY_LATER_BATCH.into_iter().map(|v| v[0]))
         {
             let row=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":item,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
             let first = plan_change(&row, 101).unwrap().unwrap().row;

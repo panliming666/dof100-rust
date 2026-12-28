@@ -2,7 +2,7 @@ name: Native ordinary additional old pet settlement growth source parity
 
 on:
   push:
-    branches: ['feat/prd-ordinary-pet-growth-additional', 'feat/prd-ordinary-pet-growth-batch']
+    branches: ['feat/prd-ordinary-pet-growth-additional', 'feat/prd-ordinary-pet-growth-batch', 'feat/prd-ordinary-pet-growth-batch-two']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
@@ -115,17 +115,21 @@ jobs:
           dotnet run --no-build --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --ordinary-pet-growth-pure apps/native-host/resources/native-entry/ordinary-pet-growth.json > "$work/csharp-pure.log" 2>&1
-          grep -Fx 'CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=37 thresholds=55' "$work/csharp-pure.log" | tee -a "$diagnostic"
+          grep -Fx 'CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=67 thresholds=55' "$work/csharp-pure.log" | tee -a "$diagnostic"
           forms=0
           if [[ "$GITHUB_REF_NAME" == feat/prd-ordinary-pet-growth-additional ]]; then
-            target_forms=(63040 63042 63044 63046 63048)
+            target_pairs=(63040:63039 63042:63041 63044:63043 63046:63045 63048:63047)
             expected_forms=5
-          else
-            target_forms=(63052 63054 63056 63062 63064 63066 63068 63072 63074 63076 63078 63080 63082 63088 63090 63092 63094 63096 63098 63100 63102 63104 63106 63108 63110 63112 63114)
+          elif [[ "$GITHUB_REF_NAME" == feat/prd-ordinary-pet-growth-batch ]]; then
+            target_pairs=(63052:63051 63054:63053 63056:63055 63062:63061 63064:63063 63066:63065 63068:63067 63072:63071 63074:63073 63076:63075 63078:63077 63080:63079 63082:63081 63088:63087 63090:63089 63092:63091 63094:63093 63096:63095 63098:63097 63100:63099 63102:63101 63104:63103 63106:63105 63108:63107 63110:63109 63112:63111 63114:63113)
             expected_forms=27
+          else
+            target_pairs=(63144:63143 63146:63145 63148:63147 63150:63149 63152:63151 63154:63153 63156:63155 63164:63163 63166:63165 63168:63167 63170:63169 63172:63171 63174:63173 63176:63175 63178:63177 63198:63209 63199:63210 63245:63244 63246:63247 63248:63249 63270:63271 63272:63273 63274:63275 63276:63277 63278:63279 63280:63281 63282:63283 63284:63285 63286:63287 63288:63289)
+            expected_forms=30
           fi
-          test "${#target_forms[@]}" = "$expected_forms"
-          for adult in "${target_forms[@]}"; do
+          test "${#target_pairs[@]}" = "$expected_forms"
+          for pair in "${target_pairs[@]}"; do
+            IFS=: read -r adult egg <<< "$pair"
             phase=database-initialize
             suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT$adult"
             source_db="dnf100_game_source_$suffix"
@@ -150,7 +154,7 @@ jobs:
             grep -Ex 'CSHARP_ORDINARY_PET_GROWTH_(DIAGNOSTIC phase=[a-z0-9-]{1,80} category=(mysql|reflection|invalid-operation|argument|io|json|other) line=[0-9]{1,7}|PASS paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1|FORM_PASS adult=[0-9]{5} egg=[0-9]{5})' "$work/source-$adult.log" | tee -a "$diagnostic" || true
             test "$source_status" = 0
             grep -Fx 'CSHARP_ORDINARY_PET_GROWTH_PASS paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1' "$work/source-$adult.log"
-            grep -Fx "CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult=$adult egg=$((adult-1))" "$work/source-$adult.log"
+            grep -Fx "CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult=$adult egg=$egg" "$work/source-$adult.log"
             phase=source-evidence-hash
             python3 - <<'PY'
           import hashlib
@@ -189,8 +193,10 @@ jobs:
           grep -F 'test result: ok. 3 passed; 0 failed; 0 ignored;' "$work/guard.log" > /dev/null
           if [[ "$expected_forms" == 5 ]]; then
             printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_ALL_PASS forms=5 paid=15 kills=480 pet-exp-per-copy=2 rollbacks=5\n' | tee -a "$diagnostic"
-          else
+          elif [[ "$expected_forms" == 27 ]]; then
             printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_BATCH_PASS forms=27 paid=81 kills=2592 pet-exp-per-copy=2 rollbacks=27\n' | tee -a "$diagnostic"
+          else
+            printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_BATCH_TWO_PASS forms=30 paid=90 kills=2880 pet-exp-per-copy=2 rollbacks=30\n' | tee -a "$diagnostic"
           fi
           phase=complete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
