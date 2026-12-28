@@ -6172,15 +6172,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 191 => {
                     let runtime = &session.room_runtime;
-                    let ordinary_phase = runtime.phase == "Town" && runtime.dungeon_id == 0
-                        || matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
-                            && runtime.active_dungeon_route.is_none()
-                            && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
-                            && crate::ordinary_catalog::base_map(
-                                runtime.dungeon_id,
-                                runtime.map_id,
-                            )
+                    // C42 retains the last ordinary dungeon/map in Town.
+                    // Only the same verified base route may accompany that return.
+                    let ordinary_base = runtime.active_dungeon_route.is_none()
+                        && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+                        && crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)
                             .map_err(db)?;
+                    let ordinary_phase = runtime.phase == "Town"
+                        && (runtime.dungeon_id == 0 || ordinary_base)
+                        || matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+                            && ordinary_base;
                     if ordinary_phase
                         && packet.body.len() >= 2
                         && current_town_owner(&session, services)?
