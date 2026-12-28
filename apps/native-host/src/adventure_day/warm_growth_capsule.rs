@@ -18,9 +18,7 @@ enum CapsulePlan {
 
 fn plan(row: &CharacterRecord, data: &Value) -> Result<CapsulePlan, StoreError> {
     if !(50..=94).contains(&row.level) {
-        return Ok(CapsulePlan::Rejected(
-            "成长胶囊仅供 50 至 94 级角色领取。",
-        ));
+        return Ok(CapsulePlan::Rejected("成长胶囊仅供 50 至 94 级角色领取。"));
     }
     let capsule = data["Capsule"].as_u64().ok_or(StoreError::InvalidRecord)?;
     if capsule > CAPSULE_CAP {
@@ -42,14 +40,11 @@ fn plan(row: &CharacterRecord, data: &Value) -> Result<CapsulePlan, StoreError> 
             "本次未能领取成长胶囊，请重新打开冒险团。",
         ));
     }
-    let redeemed = data["Redeemed"]
-        .as_u64()
-        .ok_or(StoreError::InvalidRecord)?;
+    let redeemed = data["Redeemed"].as_u64().ok_or(StoreError::InvalidRecord)?;
     let mut next = data.clone();
     next["Capsule"] = json!(capsule - units * CAPSULE_UNIT);
     next["Redeemed"] = json!(redeemed.saturating_add(award));
-    let next_row =
-        crate::premium_reconcile::grant_growth_experience(row, total, row.level)?;
+    let next_row = crate::premium_reconcile::grant_growth_experience(row, total, row.level)?;
     Ok(CapsulePlan::Redeem {
         row: next_row,
         data: next,
@@ -144,8 +139,7 @@ pub fn warm_growth_capsule(
     if post.globals != next || post.cache.progress != expected_progress {
         return Ok(None);
     }
-    let premium =
-        crate::premium_state::PremiumView::read(&planned.globals, &candidate.account_id)?;
+    let premium = crate::premium_state::PremiumView::read(&planned.globals, &candidate.account_id)?;
     let mut packets = vec![
         crate::tutorial_combat::experience_packet(&candidate, &planned.globals)?,
         packet(
@@ -198,9 +192,7 @@ pub fn warm_growth_capsule(
     let saved = match store.save_native_world_stage(snapshot, &candidate, &next, true) {
         Ok(saved) => saved,
         Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
-            return Ok(Some(declined(
-                "本次未能领取成长胶囊，请重新打开冒险团。",
-            )?));
+            return Ok(Some(declined("本次未能领取成长胶囊，请重新打开冒险团。")?));
         }
         Err(error) => return Err(error),
     };

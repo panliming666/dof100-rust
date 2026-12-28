@@ -318,7 +318,12 @@ fn source_adventure_growth_capsule() {
     assert_eq!(owner, std::env::var("CN100_TEST_GAME_OWNER").unwrap());
     let clock = Arc::new(Clock(AtomicU64::new(0)));
     let mut evidence = Vec::new();
-    for (label, start, end) in [("invalid", 0, 1), ("fault", 1, 3), ("success", 3, 5), ("fresh", 5, 6)] {
+    for (label, start, end) in [
+        ("invalid", 0, 1),
+        ("fault", 1, 3),
+        ("success", 3, 5),
+        ("fresh", 5, 6),
+    ] {
         let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
         let login = entries.iter().find(|e| e["Label"] == label).unwrap();
         let entered = entries
@@ -423,7 +428,10 @@ fn source_adventure_growth_capsule() {
             verify_characters(&before, &case["Before"], name);
             verify_characters(&after, &case["After"], name);
             if case["Success"] != true {
-                assert_eq!(before, after, "rejected capsule must preserve physical state");
+                assert_eq!(
+                    before, after,
+                    "rejected capsule must preserve physical state"
+                );
             }
             for field in ["Accounts", "Documents"] {
                 assert_eq!(
