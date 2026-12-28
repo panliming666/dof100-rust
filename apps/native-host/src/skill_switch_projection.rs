@@ -254,6 +254,34 @@ pub(crate) fn relocate_bag_refs(
     state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
     Ok(())
 }
+/// Relocate an original pet registration by its two actual wire positions.
+/// Use only after the complete creature-copy exchange has been validated.
+pub(crate) fn relocate_pet_refs(
+    state: &mut Value,
+    before: &CharacterRecord,
+    from: u8,
+    first: u16,
+    to: u8,
+    second: u16,
+) -> Result<(), StoreError> {
+    if state.get("skill_switch_cn").is_none() {
+        return Ok(());
+    }
+    let Some(mut loadout) = stored(before, state) else {
+        return Ok(());
+    };
+    for part in &mut loadout.parts {
+        if part.list == from && part.slot == first {
+            part.list = to;
+            part.slot = second;
+        } else if part.list == to && part.slot == second {
+            part.list = from;
+            part.slot = first;
+        }
+    }
+    state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    Ok(())
+}
 fn int32(value: Option<&Value>, default: i32) -> i32 {
     value
         .and_then(Value::as_i64)
