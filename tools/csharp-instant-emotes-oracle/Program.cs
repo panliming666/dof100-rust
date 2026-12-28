@@ -46,6 +46,7 @@ long Revision()=>long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singl
 byte[] Ticket(int slot,byte list=0,uint metadata=0){
     var body=new byte[19];BitConverter.GetBytes((ushort)slot).CopyTo(body,0);body[2]=list;BitConverter.GetBytes(metadata).CopyTo(body,3);BitConverter.GetBytes(203u).CopyTo(body,7);return body;
 }
+byte[] SkinChoice(int kind,params int[] ids){var b=new byte[44];BitConverter.GetBytes(kind).CopyTo(b,0);for(int i=0;i<ids.Length;i++)BitConverter.GetBytes(ids[i]).CopyTo(b,4+i*4);return b;}
 byte[] Choice(int face,bool trailing=false){var b=new byte[44];BitConverter.GetBytes(3).CopyTo(b,0);BitConverter.GetBytes(face).CopyTo(b,4);if(trailing)b[^1]=1;return b;}
 GameSession Session(Stream stream,CharRow? selected,bool authed=true,string phase="Town")=>new(){Authed=authed,Account=authed?owner:null,Selected=selected,Roster=authed?store.ListCharacters(owner):[],Phase=phase,Town=38,Area=1,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
 async Task<byte[][]> Dispatch(GameServer host,GameSession session,MemoryStream stream,ushort op,byte[] body){
@@ -98,6 +99,21 @@ await Step("second-copy",507,Ticket(71),5);
 await Step("choose-invalid-face",1565,Choice(999999999),4);
 await Step("choose-invalid-tail",1565,Choice(410000054,true),4);
 await Step("choose-voucher",1565,Choice(410000054),2,true);
+await Step("skin-invalid-kind",1565,SkinChoice(5),3);
+await Step("skin-short-body",1565,SkinChoice(0,20000,50000)[..^1],4);
+await Step("skin-wrong-frame-order",1565,SkinChoice(0,50000,20000),4);
+await Step("skin-frame-pair",1565,SkinChoice(0,20000,50000),2,true);
+await Step("skin-repeat-same-pair",1565,SkinChoice(0,20000,50000),2);
+await Step("skin-wrong-job-cut",1565,SkinChoice(1,430000162),4);
+await Step("skin-cut-style-array",1565,SkinChoice(1,30000,0,30001),2,true);
+await Step("skin-font-invalid",1565,SkinChoice(2,-1),4);
+await Step("skin-font-db-fault",1565,SkinChoice(2,1),4,sqlFault:true);
+await Step("skin-font",1565,SkinChoice(2,1),2,true);
+var weapon=WeaponRules.AppearanceIds(actor.Selected!.Job,WeaponRules.HasWeaponSkill(actor.Selected!)).First(id=>WeaponRules.AppearanceAllowed(actor.Selected!,id));
+await Step("skin-weapon",1565,SkinChoice(4,weapon),3,true);
+await Step("skin-weapon-repeat",1565,SkinChoice(4,weapon),3);
+await Step("skin-weapon-invalid",1565,SkinChoice(4,-1),4);
+
 await Step("chosen-display",1551,BitConverter.GetBytes(410000054),1);
 await Step("chosen-repeat",1551,BitConverter.GetBytes(410000054),1);
 await Step("bad-length-display",1551,[1,2,3],0);
@@ -105,8 +121,8 @@ for(int i=0;i<5;i++)await Step("voucher-"+i,507,Ticket(65+i),7,true);
 await Step("expanded-voucher",507,Ticket(120),7,true);
 await Step("already-empty",507,Ticket(120),5);
 await Dispatch(game,actor,wire,7,[]);
-var roster=Snapshot();var relogSkin=(await Select()).Where(f=>f[0]==0&&(BitConverter.ToUInt16(f,1) is 1545 or 1546)&&f[16]==3).ToArray();
-if(relogSkin.Length!=2)throw new InvalidOperationException("Actual source relog type3 views");
+var roster=Snapshot();var relogSkin=(await Select()).Where(f=>f[0]==0&&(BitConverter.ToUInt16(f,1) is 1545 or 1546)).ToArray();
+if(relogSkin.Length!=10)throw new InvalidOperationException("Actual source relog skin views");
 await Step("relogin-display",1551,BitConverter.GetBytes(410000054),1);
 await Step("relogin-duplicate",507,Ticket(3),5);
 // A real second role enters its own private room, then the public area.

@@ -29,15 +29,15 @@ pub struct InstantEmotes {
     pub account: Option<Vec<i32>>,
     pub selected: Option<BTreeMap<i32, Option<Vec<i32>>>>,
 }
-/// Native type3 choices do not project into actor equipment bytes. Other
-/// nonempty categories still require their own mutation/appearance coverage.
-pub(crate) fn emote_only_role_choices(state: &Value) -> bool {
+/// Known source skin categories; category 4 also projects the equipped appearance.
+pub(crate) fn known_role_choices(state: &Value) -> bool {
     state.get("skin_choices_cn").is_none_or(|value| {
         value.is_null()
             || value.as_array().is_some_and(|v| v.is_empty())
-            || value
-                .as_object()
-                .is_some_and(|v| v.keys().all(|k| k == "3"))
+            || value.as_object().is_some_and(|v| {
+                v.keys()
+                    .all(|k| matches!(k.as_str(), "0" | "1" | "2" | "3" | "4"))
+            })
     })
 }
 pub struct SkinPacket {
@@ -109,6 +109,107 @@ fn weapon_trained(row: &CharacterRecord, state: &Value) -> Result<bool, StoreErr
 }
 fn allowed(kind: u8, id: i32, ids: &[i32]) -> bool {
     id == 0 || id > 0 && ids.contains(&id) && (kind <= 4)
+}
+fn weapon_quest_skill_allowed(row: &CharacterRecord, item: i32) -> Result<bool, StoreError> {
+    let required = match item {
+        102030225 | 402030091 | 102030227 => 34,
+        106040148 | 106040494 | 106040150 => 91,
+        109040035 | 409040106 | 109040037 => 83,
+        _ => return Ok(true),
+    };
+    Ok(crate::skills::learned_skills(row)?
+        .iter()
+        .any(|&(id, rank, _)| id == required && rank > 0))
+}
+pub(crate) fn request_kind(body: &[u8]) -> Option<u8> {
+    let kind = i32::from_le_bytes(body.get(..4)?.try_into().ok()?);
+    u8::try_from(kind).ok().filter(|kind| width(*kind) > 0)
+}
+pub(crate) fn validated_choice(
+    row: &CharacterRecord,
+    catalog: &AradCatalog,
+    body: &[u8],
+) -> Result<Option<(u8, Vec<i32>)>, StoreError> {
+    let Some(kind) = request_kind(body) else {
+        return Ok(None);
+    };
+    let end = 4 + width(kind) * 4;
+    if body.len() != 44 || body[end..].iter().any(|&byte| byte != 0) {
+        return Ok(None);
+    }
+    let trained = kind == 4 && weapon_trained(row, &row.state()?)?;
+    let list = catalog
+        .skins
+        .iter()
+        .find(|v| {
+            v.kind == kind
+                && v.job == if matches!(kind, 1 | 4) { row.job } else { 0 }
+                && v.trained == trained
+        })
+        .ok_or_else(invalid)?;
+    let ids: Vec<i32> = body[4..end]
+        .chunks_exact(4)
+        .map(|bytes| i32::from_le_bytes(bytes.try_into().unwrap()))
+        .collect();
+    if !ids.iter().all(|&id| allowed(kind, id, &list.ids))
+        || kind == 0 && (request_frame(ids[0]) || ids[1] != 0 && !request_frame(ids[1]))
+        || kind == 4 && !weapon_quest_skill_allowed(row, ids[0])?
+    {
+        return Ok(None);
+    }
+    Ok(Some((kind, ids)))
+}
+pub(crate) fn selection_view(
+    row: &CharacterRecord,
+    catalog: &AradCatalog,
+    old: Option<&InstantEmotes>,
+    kind: u8,
+) -> Result<Vec<u8>, StoreError> {
+    Ok(skin_packets_for(row, catalog, old, kind..=kind)?
+        .remove(1)
+        .body)
+}
+pub(crate) fn weapon_choice(row: &CharacterRecord, state: &Value) -> Result<i32, StoreError> {
+    if state
+        .get("skin_choices_cn")
+        .and_then(Value::as_object)
+        .and_then(|all| all.get("4"))
+        .is_none()
+    {
+        return Ok(0);
+    }
+    let selected = selection_view(row, AradCatalog::pinned()?, None, 4)?;
+    Ok(i32::from_le_bytes(
+        selected[1..5].try_into().map_err(|_| invalid())?,
+    ))
+}
+/// Full actor view for an accepted weapon appearance change: original scene
+/// fields continue to use the current persisted role and account.
+pub(crate) fn weapon_scene(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    guild: (u32, u32),
+) -> Result<Vec<u8>, StoreError> {
+    let profile = crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now)?;
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
+    let context = crate::entry_actor::ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &profile.name,
+        adventure_level: profile.level,
+        has_room: true,
+        black_diamond: false,
+        skill_contract: premium.skill_contract(now),
+        speech_standing: crate::social_state::standing(
+            &snapshot.globals,
+            &row.account_id,
+            i32::from(row.id),
+        )?,
+        guild_id: guild.0,
+        guild_group: guild.1,
+    };
+    crate::entry_actor::scene_actor(row, &context, now)
 }
 pub fn skin_packets(
     row: &CharacterRecord,
@@ -215,6 +316,7 @@ fn skin_packets_for(
                     || kind == 0
                         && (request_frame(selected[0])
                             || selected[1] != 0 && !request_frame(selected[1]))
+                    || kind == 4 && !weapon_quest_skill_allowed(row, selected[0])?
                 {
                     valid = false;
                 }
