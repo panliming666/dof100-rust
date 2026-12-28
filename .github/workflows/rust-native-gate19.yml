@@ -6,6 +6,7 @@ on:
     paths:
       - 'tools/csharp-auth-oracle/Gate19CatalogOracle.cs'
       - 'tools/csharp-auth-oracle/Program.cs'
+      - 'tools/csharp-auth-oracle/OrdinaryCatalogOracle.cs'
       - '.github/workflows/rust-native-gate19.yml'
 
 permissions:
@@ -60,8 +61,17 @@ jobs:
               assert [c['Denial'] for c in m['Checks'][:4]] == ['character','gate','level','area-quest']
               assert all(c['Denial'] is None for c in m['Checks'][4:])
               assert m['Rooms'] and len(m['Checks']) == 9
+          for dungeon, power in ((101,5),(102,23)):
+              d=json.loads(Path(f'artifacts/gate19/ordinary{dungeon}-source-catalog.json').read_bytes())
+              assert d['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              assert (d['Dungeon'],d['Level'],d['OriginTown'],d['OriginArea']) == (dungeon,82,14,2)
+              assert d['Door']['Gate']==19 and d['Door']['FixedDifficulty']==-1
+              assert [row['Difficulty'] for row in d['DifficultyBodies']]==list(range(5))
+              assert sum(row['Count'] for row in d['PowerObjects'])==power
+              assert d['PowerReward']=={'Item':3341,'Weight':1500}
+              assert any(item['Item']==3341 for item in d['Items'])
           PY
-          sha256sum artifacts/gate19/catalog.json > artifacts/gate19/catalog.sha256
+          sha256sum artifacts/gate19/catalog.json artifacts/gate19/ordinary101-source-catalog.json artifacts/gate19/ordinary102-source-catalog.json > artifacts/gate19/catalog.sha256
           printf '%s\n' "$SOURCE_COMMIT" > artifacts/gate19/source-commit.txt
           printf '%s\n' "$RUST_COMMIT" > artifacts/gate19/rust-commit.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -2,6 +2,7 @@ using System.Collections;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FreshRoot;
 
 // Read-only immutable source authority. This directory is not an admission
@@ -46,7 +47,7 @@ internal static class NativeOrdinaryCatalogOracle
     internal static object MapEight()=>Map(8,15);
     internal static object MapNine()=>Map(9,11);
     internal static object MapThousand()=>Map(1000,16);
-    private static object Map(uint dungeon,int level){
+    private static object Map(uint dungeon,int level,uint town=38,uint area=2){
         var rooms=Packets.DungeonRooms(dungeon);
         var layouts=SirocoQuestChain.Layouts.Value.Where(l=>l.Dungeon==dungeon).ToArray();
         var maps=rooms.Select(map=>new{Map=map,Body29=Packets.StartMap(map,523124044),RoomMonsterCount=Packets.RoomMonsterCount(map),BossRoom=Packets.IsBossRoom(map),Actors=Packets.BaseRoomMonsters(map).Select(m=>new{Id=m.Item1,Code=m.Item2,Level=m.Item3,Kind=m.Item4,Special=m.Item5,Friend=Packets.IsExtendedFriend(map,m.Item1),Boss=Packets.RoomBossPlacement(map,m.Item1,m.Item2,m.Item4)}).ToArray()}).ToArray();
@@ -69,13 +70,50 @@ internal static class NativeOrdinaryCatalogOracle
         var weight=typeof(DungeonRewards).GetMethod("CommonStackWeight",StaticPrivate)!;var capacity=typeof(CharStore).GetMethod("StackCapacity",StaticPrivate)!;var voucher=typeof(CharStore).GetMethod("VoucherDays",StaticPrivate)!;var shared=typeof(CharStore).GetMethod("SharedStone",StaticPrivate)!;
         var items=ids.Select(item=>{var category=CharStore.CategoryRange(item);return new{Item=item,Equipment=DungeonRewards.IsEquipment(item),Start=category.Start,End=category.End,Rarity=EquipmentMetadata.Rarity(item),WornSlot=EquipmentMetadata.WornSlot(item),Durability=RepairCatalog.MaxDurability(checked((int)item)),StackCapacity=(long)capacity.Invoke(null,[item])!,SeparateCopies=CharStore.SeparateCopies(item),VoucherDays=(int)voucher.Invoke(null,[item])!,SharedStone=(bool)shared.Invoke(null,[item])!};}).ToArray();
         var clearBasis=typeof(GameServer).GetMethod("OrdinaryClearBasis",StaticPrivate)!;var clear=Enumerable.Range(0,5).Select(i=>{var basis=(uint)clearBasis.Invoke(null,[new GameSession{DungeonId=dungeon,DungeonDifficulty=(byte)i}])!;return new{Difficulty=i,Base=Packets.ClearExpFor(dungeon,1,i),Basis=basis,Adventure=Enumerable.Range(0,101).Select(l=>new{Level=l,Experience=AdventureRules.ClearReward(basis,l)}).ToArray()};}).ToArray();
-        var door=StoryEntry.ForSelection(null,dungeon);var gate=StoryEntry.At(38,2);
+        var door=StoryEntry.ForSelection(null,dungeon);var gate=StoryEntry.At(town,area);
         if(door==null||gate==null||door.Gate!=gate.Id||rooms.Length==0||maps.Any(m=>m.Actors.Any(a=>a.Level!=level)))throw new InvalidDataException($"Source dungeon{dungeon} scope changed");
         Console.WriteLine($"CSHARP_ORDINARY_DUNGEON{dungeon}_METADATA_PASS rooms={rooms.Length} actors={maps.Sum(m=>m.Actors.Length)} level={level} gear={gear.Length} stacks={stacks.Length} independent={cards.Length} books={books.Length}");
         return new{Schema=1,SourceCommit,Dungeon=dungeon,Level=level,Door=door,Gate=gate,EntryRule=EpicQuests.DungeonEntry(dungeon),FirstMap=Packets.DungeonFirstRoom(dungeon),Body28=Packets.DungeonInfo(dungeon,0),Rooms=rooms,
             Ordinary=rooms.Select((id,index)=>{Packets.TryOrdinaryRoomCoordinates(dungeon,index,id,out var x,out var y);return new{Id=id,X=x,Y=y,Layer=false};}).ToArray(),Layouts=layouts,Maps=maps,
             StoryDropWithoutAccepted=(bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[new GameSession{DungeonId=dungeon}])!,Rules=new{Rates=rates,Rarity=data.GetProperty("Rarity").Deserialize<int[]>(),Type=data.GetProperty("Type").Deserialize<double[]>(),Difficulty=data.GetProperty("Difficulty").Deserialize<double[]>(),Party=data.GetProperty("Party").Deserialize<double[]>(),Gold=Matrix("Gold")[level-1],Range=range,Gear=gear,Stacks=stacks},StackWeights=stacks.Select(r=>new{Item=r[0],Weight=(int)weight.Invoke(null,[r[0]])!}).ToArray(),WorldMaterials=world,Independent=cards,Books=new{Sources=books,Pools=pools},AdditionalProviderChecks=extras,Items=items,Clear=clear};
     }
+    // Gate 19 uses the original no-active-quest base room variants. The
+    // probe proved both complete base maps have uniform level 82 and no
+    // special/friend actors; preserve all five source difficulty bodies.
+    internal static object MapGate19(uint dungeon)
+    {
+        uint[] codes = dungeon switch {
+            101 => [11230u, 11231u],
+            102 => [16111u, 16112u],
+            _ => throw new ArgumentOutOfRangeException(nameof(dungeon))
+        };
+        var result = JsonSerializer.SerializeToNode(Map(dungeon,82,14,2))!.AsObject();
+        result["OriginTown"] = 14;
+        result["OriginArea"] = 2;
+        result["DifficultyBodies"] = JsonSerializer.SerializeToNode(Enumerable.Range(0,5)
+            .Select(i => new { Difficulty = i, Body28 = Packets.DungeonInfo(dungeon,(byte)i) }).ToArray());
+        var count = typeof(GameServer).GetMethod("PowerObjectCount",StaticPrivate)
+            ?? throw new InvalidDataException("Source power object count missing.");
+        result["PowerObjects"] = JsonSerializer.SerializeToNode(
+            Packets.DungeonRooms(dungeon).SelectMany(map => codes.Select(code => new {
+                Map = map, Code = code, Count = (int)count.Invoke(null,[dungeon,map,code])!
+            })).Where(row => row.Count>0).ToArray());
+        const long item=3341;
+        var category=CharStore.CategoryRange(item);
+        var capacity=typeof(CharStore).GetMethod("StackCapacity",StaticPrivate)!;
+        var voucher=typeof(CharStore).GetMethod("VoucherDays",StaticPrivate)!;
+        var shared=typeof(CharStore).GetMethod("SharedStone",StaticPrivate)!;
+        var items=result["Items"]!.AsArray();
+        if(!items.Any(row => row!["Item"]!.GetValue<long>()==item))
+            items.Add(JsonSerializer.SerializeToNode(new { Item=item, Equipment=DungeonRewards.IsEquipment(item),
+                Start=category.Start, End=category.End, Rarity=EquipmentMetadata.Rarity(item),
+                WornSlot=EquipmentMetadata.WornSlot(item), Durability=RepairCatalog.MaxDurability((int)item),
+                StackCapacity=(long)capacity.Invoke(null,[item])!, SeparateCopies=CharStore.SeparateCopies(item),
+                VoucherDays=(int)voucher.Invoke(null,[item])!, SharedStone=(bool)shared.Invoke(null,[item])! }));
+        result["PowerReward"] = JsonSerializer.SerializeToNode(new { Item=item, Weight=1500 });
+        return result;
+    }
+
     internal static void Export(string directory){
         System.IO.Directory.CreateDirectory(directory);
         File.WriteAllBytes(Path.Combine(directory,"ordinary-source-directory.json"),JsonSerializer.SerializeToUtf8Bytes(Directory()));

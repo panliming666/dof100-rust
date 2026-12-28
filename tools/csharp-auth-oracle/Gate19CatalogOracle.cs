@@ -17,7 +17,11 @@ internal static class NativeGate19CatalogOracle
         var session = new GameSession { Selected = row, Account = owner ? row.AccountId : "other-owner", Town = town, Area = area };
         var door = StoryEntry.ForSelection(row, dungeon) ?? throw new InvalidDataException("Gate 19 door missing.");
         string? denial = StoryEntry.Check(session, door, 1, difficulty);
-        return new { Dungeon = dungeon, Level = level, Completed = completed, Town = town, Area = area, Difficulty = difficulty, Owner = owner, Denial = denial };
+        string? feedback = denial == null ? null : (string?)typeof(GameServer)
+            .GetMethod("ExplainStoryGate", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null,[session,door,denial]);
+        return new { Dungeon = dungeon, Level = level, Completed = completed, Town = town, Area = area,
+            Difficulty = difficulty, Owner = owner, Denial = denial, Feedback = feedback };
     }
 
     private static object Read(uint dungeon, uint[] powerCodes)
@@ -75,6 +79,10 @@ internal static class NativeGate19CatalogOracle
             Read(101, [11230u, 11231u]), Read(102, [16111u, 16112u])
         }};
         File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(data));
+        string directory = Path.GetDirectoryName(Path.GetFullPath(output))!;
+        foreach(uint dungeon in new uint[]{101,102})
+            File.WriteAllBytes(Path.Combine(directory,$"ordinary{dungeon}-source-catalog.json"),
+                JsonSerializer.SerializeToUtf8Bytes(NativeOrdinaryCatalogOracle.MapGate19(dungeon)));
         Console.WriteLine("CSHARP_GATE19_CATALOG_PASS maps=2 admission-checks=18 original-source=true read-only=true");
     }
 }
