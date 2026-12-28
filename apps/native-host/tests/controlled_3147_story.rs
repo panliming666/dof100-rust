@@ -199,9 +199,46 @@ fn actual_source_controlled_3147_story() {
     state["story_clear_entry"] = json!(20);
     state["dungeon_reward_receipts"] = json!({"card:10":true,"card:20":true,"pickup:20:7":true});
     initialized.state_json = state.to_string();
-    let saved = store
-        .save_native_world_stage(&prior, &initialized, &prior.globals, true)
+    // Match the actual source's CommitCharacterState preparation: the
+    // first zero-Cera role creates no wallet delta; the next normal save
+    // reconciles its absent owner mirror into the durable zero ledger.
+    // Use the production Cera-preserving normalizer, not an invented
+    // account write or the lower-level Preserve-only stage.
+    println!("NATIVE_CONTROLLED_3147_CASE controlled-prior-normalized-cera");
+    assert!(
+        prior.characters.len() == 1
+            && prior.characters[0] == fresh
+            && controlled_wallet(&fresh, "cera") == 0
+            && controlled_wallet(&initialized, "cera") == 0
+    );
+    let mut expected_globals = prior.globals.clone();
+    let wallets = expected_globals
+        .as_object_mut()
+        .unwrap()
+        .entry("AccountCera")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
         .unwrap();
+    assert!(
+        wallets
+            .iter()
+            .all(|(owner, value)| owner == &fresh.account_id && value.as_i64() == Some(0))
+    );
+    wallets
+        .entry(fresh.account_id.clone())
+        .or_insert_with(|| json!(0));
+    let saved = store
+        .save_native_character_no_cera_delta_stage(&prior, &initialized)
+        .unwrap();
+    // The sole allowed source normalisation is that owner's actual zero
+    // mapping. All other durable global values/roles remain exact.
+    assert!(
+        saved.snapshot.revision == prior.revision + 1
+            && saved.snapshot.globals == expected_globals
+            && saved.snapshot.characters == vec![initialized.clone()]
+            && serde_json::to_value(&saved.snapshot.account).unwrap()
+                == serde_json::to_value(&prior.account).unwrap()
+    );
     assert!(
         saved.character.id == fresh.id && story_assets(&saved.character) == story_assets(&fresh)
     );
