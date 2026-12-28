@@ -34,8 +34,6 @@ struct Source {
 }
 
 struct Directory {
-    layout: Ordinary3Layout,
-    enemies: BTreeMap<u32, BTreeSet<u32>>,
     monsters: BTreeSet<u32>,
 }
 
@@ -80,11 +78,7 @@ fn directory() -> Result<&'static Directory, StoreError> {
         {
             return Err(invalid());
         }
-        Ok(Directory {
-            layout: source.layout,
-            enemies,
-            monsters,
-        })
+        Ok(Directory { monsters })
     })
     .as_ref()
     .map_err(|error| *error)
@@ -313,12 +307,21 @@ mod tests {
     use super::*;
     #[test]
     fn exact_source_friend_cannot_become_a_combat_actor() {
-        let source = directory().unwrap();
-        assert!(source.enemies[&source.layout.first].is_empty());
-        assert_eq!(source.enemies[&source.layout.target].len(), 1);
+        let source = crate::story3148_room::layout().unwrap();
+        assert!(
+            crate::story3148_room::enemy_ids(source.first)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            crate::story3148_room::enemy_ids(source.target)
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(monster_codes(11).unwrap().len(), 7);
         assert!(monster_codes(8).is_err());
-        let room = &source.layout.rooms[0];
+        let room = &source.rooms[0];
         let mut detached = RoomRuntime {
             loaded_rooms: vec![[u32::from(room.x), u32::from(room.y), room.id]],
             ..RoomRuntime::default()
