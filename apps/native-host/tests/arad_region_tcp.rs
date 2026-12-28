@@ -238,13 +238,23 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
     client
 }
 
-
 fn scope(frame: &[u8], opcode: u16) -> bool {
     (frame[0] == 1 && op(frame) == opcode)
         || (frame[0] == 0
             && matches!(
                 op(frame),
-                707 | 708 | 13 | 1878 | 1879 | 1880 | 1882 | 1881 | 1883 | 1884 | 1970 | 1969 | 1763
+                707 | 708
+                    | 13
+                    | 1878
+                    | 1879
+                    | 1880
+                    | 1882
+                    | 1881
+                    | 1883
+                    | 1884
+                    | 1970
+                    | 1969
+                    | 1763
             ))
 }
 
