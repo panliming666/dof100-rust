@@ -180,6 +180,8 @@ pub mod skins;
 pub mod social_state;
 pub mod store;
 pub(crate) mod story3145_combat;
+pub(crate) mod story3146_combat;
+pub(crate) mod story3146_map_step;
 pub(crate) mod story3145_exit;
 pub(crate) mod story3145_ready;
 pub(crate) mod story3145_settlement;
