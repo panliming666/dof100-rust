@@ -45,16 +45,26 @@ internal static class Controlled3147Story
     // history fields, not a claim of naturally playing the earlier chapters.
     static void SeedPriorArchive(
         CharStore store, CharRow born, Func<Physical> capture, Func<Physical,CharRow?> role,
-        Func<Physical,GameSession?> current)
+        Func<Physical,GameSession?> current, Action<string> phase)
     {
+        phase("controlled-prior-initial");
         var physical = capture();
         Require(physical.Accounts.Length == 1 && physical.Characters.Length == 1
             && current(physical) == null && role(physical) == born
             && born.Level == 1 && born.Job == 9 && !CharStore.IsTutorialFinished(born));
+        phase("controlled-prior-runtime-row");
+        // The physical readback deliberately drops the source's transient
+        // FixedMaterialRevision. Obtain its actual runtime row instead of
+        // constructing or modifying that revision.
+        var currentBorn = store.FindCharacter(born.Id);
+        Require(currentBorn != null && currentBorn.Id == born.Id
+            && currentBorn.AccountId == born.AccountId
+            && JsonSerializer.Serialize(currentBorn) == JsonSerializer.Serialize(born));
+        phase("controlled-prior-level");
         var level = typeof(CharStore).GetMethod("WithExpAndLevel", BindingFlags.Static | BindingFlags.NonPublic,
             null, [typeof(string), typeof(ulong), typeof(int)], null)!;
         var leveled = (string)level.Invoke(null,
-            [born.StateJson, CharStore.TotalExpForLevel(InitialLevel), InitialLevel])!;
+            [currentBorn!.StateJson, CharStore.TotalExpForLevel(InitialLevel), InitialLevel])!;
         var state = JsonNode.Parse(leveled)!.AsObject();
         state["tutorial_finished"] = true;
         state["accepted_quests"] = new JsonArray();
@@ -70,9 +80,13 @@ internal static class Controlled3147Story
         var commit = typeof(CharStore).GetMethod("CommitCharacterState",
             BindingFlags.Instance | BindingFlags.NonPublic, null,
             [typeof(CharRow), typeof(string), typeof(int)], null)!;
-        var seeded = (CharRow?)commit.Invoke(store, [born, state.ToJsonString(), InitialLevel]);
+        phase("controlled-prior-save");
+        var seeded = (CharRow?)commit.Invoke(store, [currentBorn, state.ToJsonString(), InitialLevel]);
+        phase("controlled-prior-readback");
         var stored = capture();
-        Require(seeded != null && role(stored) == seeded && stored.Revision == physical.Revision + 1
+        Require(seeded != null
+            && JsonSerializer.Serialize(role(stored)) == JsonSerializer.Serialize(seeded)
+            && stored.Revision == physical.Revision + 1
             && stored.Accounts.SequenceEqual(physical.Accounts) && stored.Globals == physical.Globals
             && stored.Documents.SequenceEqual(physical.Documents)
             && seeded.Level == InitialLevel && CharStore.GetExp(seeded) == CharStore.TotalExpForLevel(InitialLevel)
@@ -80,6 +94,7 @@ internal static class Controlled3147Story
             && CharStore.GetGold(seeded) == CharStore.GetGold(born)
             && CharStore.GetCera(seeded) == CharStore.GetCera(born)
             && SameBag(Bag(born), seeded));
+        phase("controlled-prior-observe");
         _ = new Controlled3147Observation(seeded!);
     }
 
@@ -90,7 +105,7 @@ internal static class Controlled3147Story
         Action<string> phase, string sourceCommit, string rustCommit)
     {
         phase("controlled-prior-archive");
-        SeedPriorArchive(store, born, capture, role, current);
+        SeedPriorArchive(store, born, capture, role, current, phase);
         CharRow Row() => role(capture()) ?? throw new InvalidDataException();
         GameSession Live() => current(capture()) ?? throw new InvalidDataException();
 
