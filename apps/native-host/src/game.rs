@@ -4518,6 +4518,69 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
                 }
+                1469 | 1470 => {
+                    // The collection selection can only name a valid member
+                    // of this already initialized current owner's roster.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            let group =
+                                crate::entry_static::channel1_body(99, 14, (now / 1000) as i64)
+                                    .map_err(db)?[7];
+                            crate::adventure::warm_display_edit(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure::DisplayScope {
+                                    row,
+                                    cache: &cache,
+                                    opcode,
+                                    body: &packet.body,
+                                    group,
+                                    now: (now / 1000) as i64,
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        session.owner_snapshot = Some(change.snapshot.clone());
+                        session.adopt_roster_snapshot(&change.snapshot);
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
                 409 => {
                     let body = crate::title_return_query::response(
                         session.selected.as_ref(),

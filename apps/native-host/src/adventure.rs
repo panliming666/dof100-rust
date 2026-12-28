@@ -11,6 +11,9 @@ use dof100_domain::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod display_edit;
+pub use display_edit::{DisplayScope, warm_display_edit};
+
 pub struct NativeAdventureProfile {
     pub name: String,
     pub level: u8,
@@ -110,13 +113,11 @@ pub(crate) fn candidate_request(body: &[u8]) -> bool {
     body.len() == 2 && body[0] < 16
 }
 
-pub(crate) fn candidates_body(
-    rows: &[CharacterRecord],
+fn candidate_rows<'a>(
+    rows: &'a [CharacterRecord],
     owner: &str,
-    group: u8,
     body: &[u8],
-    now: i64,
-) -> Result<Vec<u8>, StoreError> {
+) -> Result<Vec<(&'a CharacterRecord, u8)>, StoreError> {
     if !candidate_request(body) || owner.is_empty() {
         return Err(StoreError::InvalidRecord);
     }
@@ -153,6 +154,50 @@ pub(crate) fn candidates_body(
             .then(a.slot.cmp(&b.slot))
             .then(a.id.cmp(&b.id))
     });
+    Ok(found)
+}
+
+fn collection_weapon(row: &CharacterRecord, now: i64) -> Result<u32, StoreError> {
+    let state = row.state()?;
+    // Source GetEquipment ignores expired growth instances and only
+    // projects the first actual equipped weapon, not a bag copy.
+    Ok(state
+        .get("equipment")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|v| {
+            let numbers = v
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_i64)
+                .collect::<Vec<_>>();
+            if numbers.len() != 2
+                || numbers[0] != 11
+                || numbers[1] <= 0
+                || crate::craft::growth_expired(&state, 65547, numbers[1], now)
+            {
+                return None;
+            }
+            Some(numbers[1] as u32)
+        })
+        .unwrap_or(0))
+}
+
+pub(crate) fn candidates_body(
+    rows: &[CharacterRecord],
+    owner: &str,
+    group: u8,
+    body: &[u8],
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    let found = candidate_rows(rows, owner, body)?;
+    let job = body[0];
+    let wanted_branch = if matches!(job, 9 | 10) {
+        1
+    } else {
+        body[1] & 15
+    };
     let count = found.len().min(usize::from(u8::MAX));
     if count == 0 {
         return Ok(vec![1, 0]);
@@ -162,30 +207,7 @@ pub(crate) fn candidates_body(
         let mut entry = [0u8; 52];
         entry[0] = job;
         entry[1] = wanted_branch;
-        let state = row.state()?;
-        // Source GetEquipment ignores expired growth instances and only
-        // projects the first actual equipped weapon, not a bag copy.
-        let weapon = state
-            .get("equipment")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find_map(|v| {
-                let numbers = v
-                    .as_array()?
-                    .iter()
-                    .filter_map(Value::as_i64)
-                    .collect::<Vec<_>>();
-                if numbers.len() != 2
-                    || numbers[0] != 11
-                    || numbers[1] <= 0
-                    || crate::craft::growth_expired(&state, 65547, numbers[1], now)
-                {
-                    return None;
-                }
-                Some(numbers[1] as u32)
-            })
-            .unwrap_or(0);
+        let weapon = collection_weapon(row, now)?;
         u32_at(&mut entry, 4, weapon);
         i32_at(&mut entry, 8, i32::from(row.level));
         i32_at(&mut entry, 12, i32::from(row.id));
