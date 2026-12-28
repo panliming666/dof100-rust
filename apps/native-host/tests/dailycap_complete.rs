@@ -627,7 +627,11 @@ fn verify_rollover(
                     .cloned()
                     .collect::<Vec<_>>()
             };
-            assert_eq!(others(&before), others(&after), "unselected character writes");
+            assert_eq!(
+                others(&before),
+                others(&after),
+                "unselected character writes"
+            );
             assert_eq!(
                 adventure_earned(&before, owner),
                 adventure_earned(&after, owner)
