@@ -17,6 +17,7 @@ mod role_order;
 mod roles;
 mod selection;
 mod session;
+mod validation;
 pub use arad::PreparedAradOverview;
 pub use entry::PreparedTownEntry;
 pub use journey::{JourneyDocument, PreparedJourney, PreparedJourneyProjection};
@@ -27,6 +28,7 @@ pub use roles::CharacterRecord;
 pub(crate) use roles::fatigue_day;
 pub use selection::PreparedSelectionStage;
 pub use session::{PreparedSessionCommand, TownRestOperation};
+pub use validation::{NativeDatabaseValidationError, NativeDatabaseValidationReport};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum StoreError {
