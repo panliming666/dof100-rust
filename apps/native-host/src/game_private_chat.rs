@@ -187,13 +187,25 @@ pub(super) fn public(
     let Some(binding) = session.endpoint.chat_binding().map_err(db)? else {
         return Ok(());
     };
-    let Some(request) = private_chat::public_request(body).map_err(db)? else {
+    let Some(mut request) = private_chat::public_request(body).map_err(db)? else {
         return Ok(());
     };
-    if !private_chat::rate_allowed(
-        &mut session.last_chat_tick,
-        services.clock.monotonic_millis()?,
-    ) {
+    let alias = if session.room_runtime.phase == "Town" {
+        request.guild_message.take()
+    } else {
+        None
+    };
+    let guild_alias = alias.is_some();
+    if let Some(text) = alias {
+        if text.is_empty() {
+            return Ok(());
+        }
+        request.mode = 6;
+        request.text = text;
+        request.reserved_command = false;
+    }
+    let tick = services.clock.monotonic_millis()?;
+    if !guild_alias && !private_chat::rate_allowed(&mut session.last_chat_tick, tick) {
         return Ok(());
     }
     // The ordinary route does not interpret or forward unimplemented local
@@ -223,6 +235,9 @@ pub(super) fn public(
         .map_err(db)?
         >= 300
     {
+        if guild_alias {
+            return Ok(());
+        }
         let mut packets = Vec::new();
         crate::mailbox_commands::activity(&mut packets, "当前角色的发言受到限制。", true)
             .map_err(db)?;
@@ -230,6 +245,12 @@ pub(super) fn public(
             send(writer, packet.class, packet.opcode, &packet.body)?;
         }
         return Ok(());
+    }
+    if guild_alias && !private_chat::rate_allowed(&mut session.last_chat_tick, tick) {
+        return Ok(());
+    }
+    if request.mode == 6 {
+        return super::guild_application_delivery::speech(writer, session, services, &request, now);
     }
     let Some(message) =
         private_chat::public_packet(&request, sender.id, group, &sender.name).map_err(db)?
