@@ -504,3 +504,6 @@ fn live_rollover(store: Arc<NativeMysqlStore>, case: &Value) {
 
 #[path = "epic_catalog_tcp.rs"]
 mod epic_catalog_tcp;
+
+#[path = "epic_liquid_tcp.rs"]
+mod epic_liquid_tcp;
