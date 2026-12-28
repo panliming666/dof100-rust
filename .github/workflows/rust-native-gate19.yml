@@ -103,6 +103,7 @@ jobs:
           printf '%s\n' "$SOURCE_COMMIT" > artifacts/gate19/source-commit.txt
           printf '%s\n' "$RUST_COMMIT" > artifacts/gate19/rust-commit.txt
       - name: Gate19 admission, loot provider and scene material regression only
+        id: module-check
         shell: bash
         run: |
           set -euo pipefail
@@ -208,6 +209,7 @@ jobs:
           grep -F 'NATIVE_GATE19_HUNT_TCP_PASS dungeon=101' "$evidence/actual_source_gate19_101_complete_tcp.log"
           grep -F 'NATIVE_GATE19_HUNT_TCP_PASS dungeon=102' "$evidence/actual_source_gate19_102_complete_tcp.log"
       - name: Check affected Rust source formatting only
+        if: ${{ !cancelled() && steps.module-check.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

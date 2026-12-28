@@ -4889,7 +4889,10 @@ mod host_tcp {
             102 => "DungeonGate19Two",
             _ => panic!("unexpected source base route"),
         }];
-        assert_eq!(family["OnEntryCandidates"], json!([]));
+        assert_eq!(
+            family["OnEntryCandidates"],
+            if gate19 { json!([13050]) } else { json!([]) }
+        );
         let metadata: Value = serde_json::from_slice(
             dof100_native_host::ordinary_catalog::additional(dungeon)
                 .unwrap()
