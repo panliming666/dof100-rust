@@ -396,9 +396,21 @@ mod synthetic_fixed_projection_defense_test {
         for (durability, bag_expected, worn_expected) in [
             (json!({"9": 7, "65547": 6}), 7, 6),
             (json!({"9": 7, " 0009 ": 4, "+65547": 3}), 4, 3),
-            (json!({"9": 7, "65547": 6, "10": 1.5, "0009": 2, "065547": 1}), 7, 6),
-            (json!({"10": 2147483648i64, "9": 2, "65547": 3}), maximum, maximum),
-            (json!({"9": 0, "65547": 0, "0009": -1, "+65547": null}), 0, 0),
+            (
+                json!({"9": 7, "65547": 6, "10": 1.5, "0009": 2, "065547": 1}),
+                7,
+                6,
+            ),
+            (
+                json!({"10": 2147483648i64, "9": 2, "65547": 3}),
+                maximum,
+                maximum,
+            ),
+            (
+                json!({"9": 0, "65547": 0, "0009": -1, "+65547": null}),
+                0,
+                0,
+            ),
             (json!({}), maximum, maximum),
         ] {
             let mut snapshot = synthetic_snapshot();
@@ -411,9 +423,10 @@ mod synthetic_fixed_projection_defense_test {
             let before = snapshot.characters[0].clone();
             let globals = snapshot.globals.clone();
             let bag = super::main_bag_body(&snapshot, &before, 0).unwrap();
-            let bag_row = bag[5..].chunks_exact(153).find(|row| {
-                u16::from_le_bytes([row[0], row[1]]) == 9
-            }).unwrap();
+            let bag_row = bag[5..]
+                .chunks_exact(153)
+                .find(|row| u16::from_le_bytes([row[0], row[1]]) == 9)
+                .unwrap();
             assert_eq!(u16::from_le_bytes([bag_row[11], bag_row[12]]), bag_expected);
             let worn = crate::worn_inventory::worn_update(&state, 12, 11, item).unwrap();
             assert_eq!(u16::from_le_bytes([worn[14], worn[15]]), worn_expected);

@@ -135,8 +135,13 @@ fn worn_avatar_slots(state: &Value, now: i64) -> BTreeSet<i32> {
         // at the ordinary nonnegative service time. Do not credit that row
         // or discard the other valid avatars.
         let expired = avatar.period != 3
-            && avatar.started
-                .checked_add(if avatar.period == 1 { 7 * 86400 } else { 30 * 86400 })
+            && avatar
+                .started
+                .checked_add(if avatar.period == 1 {
+                    7 * 86400
+                } else {
+                    30 * 86400
+                })
                 .is_none_or(|end| end <= now);
         if !expired {
             slots.insert(avatar.slot);
@@ -368,8 +373,12 @@ mod worn_avatar_power_tests {
         // A pure read-only projection fixture. The gear identifier is from
         // the pinned power table; the avatar rows exercise only source
         // typed serialization and time calculations, never qualification.
-        let gear = catalog.arad_roster.gear_power.chunks_exact(3)
-            .find(|range| range[0] > 0 && range[2] > 0).unwrap()[0];
+        let gear = catalog
+            .arad_roster
+            .gear_power
+            .chunks_exact(3)
+            .find(|range| range[0] > 0 && range[2] > 0)
+            .unwrap()[0];
         let mut state = json!({"equipment": [[12, gear]]});
         let mut character = CharacterRecord {
             id: 1,
@@ -398,20 +407,27 @@ mod worn_avatar_power_tests {
         character.state_json = state.to_string();
         let before = character.state_json.clone();
         assert_eq!(worn_avatar_slots(&state, now), BTreeSet::from([0, 1, 4]));
-        assert_eq!(character_power(&character, catalog, now).unwrap(),
-            base + 3 * catalog.arad_roster.avatar_power);
+        assert_eq!(
+            character_power(&character, catalog, now).unwrap(),
+            base + 3 * catalog.arad_roster.avatar_power
+        );
         assert_eq!(character.state_json, before);
 
         // Source SDK explicitly disables checked overflow. The timed
         // row's wrapped deadline is past, but the valid rows remain.
         let mut overflow = valid.clone();
-        overflow.as_array_mut().unwrap().push(json!([6, 1, 1, i64::MAX, 0]));
+        overflow
+            .as_array_mut()
+            .unwrap()
+            .push(json!([6, 1, 1, i64::MAX, 0]));
         state["worn_avatars"] = overflow;
         character.state_json = state.to_string();
         let before = character.state_json.clone();
         assert_eq!(worn_avatar_slots(&state, now), BTreeSet::from([0, 1, 4]));
-        assert_eq!(character_power(&character, catalog, now).unwrap(),
-            base + 3 * catalog.arad_roster.avatar_power);
+        assert_eq!(
+            character_power(&character, catalog, now).unwrap(),
+            base + 3 * catalog.arad_roster.avatar_power
+        );
         assert_eq!(character.state_json, before);
 
         for bad in [
