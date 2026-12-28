@@ -106,6 +106,9 @@ pub struct RoomRuntime {
     pub story3146_terminal: Option<crate::story3146_combat::VerifiedStory3146PostTerminal>,
     #[serde(skip)]
     pub story3146_settled: Option<crate::story3146_combat::VerifiedStory3146Settled>,
+    /// Actual same-visit pickup commits; never deserialized from a room view.
+    #[serde(skip)]
+    pub story3146_pickup_ledger: Option<crate::story3146_pickup::Story3146PickupLedger>,
     /// Original session card state; selection changes retain the same round.
     #[serde(default)]
     pub cards: crate::ordinary3_settlement::OrdinaryCardState,

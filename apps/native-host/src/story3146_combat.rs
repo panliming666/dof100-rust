@@ -5,6 +5,7 @@ use crate::{
     room_loading::RoomRuntime,
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
 };
+use dof100_domain::native_ordinary_pickup_receipt::{CardReceiptPhase, GroundReceiptKey};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -25,23 +26,23 @@ fn no_pending(state: &Value, key: &str) -> bool {
 
 /// Keep the previously completed natural 3145 archive as an independent
 /// prior receipt. It must never be adopted as a receipt for this current run.
-fn original_archive(state: &Value, entry_ticks: i64) -> bool {
+fn original_archive(
+    state: &Value,
+    entry_ticks: i64,
+    confirmed: &BTreeSet<GroundReceiptKey>,
+) -> bool {
     let Some(previous) = state.get("story_clear_entry").and_then(Value::as_i64) else {
-        return false;
-    };
-    let Some(receipts) = state
-        .get("dungeon_reward_receipts")
-        .and_then(Value::as_object)
-    else {
         return false;
     };
     previous > 0
         && previous < entry_ticks
-        && receipts.len() == 1
-        && receipts
-            .get(&format!("card:{previous}"))
-            .and_then(Value::as_bool)
-            == Some(true)
+        && crate::story3146_archive::live_receipts(
+            state,
+            previous,
+            entry_ticks,
+            CardReceiptPhase::BeforeCurrentClaim,
+            confirmed,
+        )
         && no_pending(state, "pending_story_cards")
         && no_pending(state, "pending_story_card_mail")
 }
@@ -86,6 +87,11 @@ pub(crate) fn route_supported(
     {
         return Ok(false);
     }
+    let Some(confirmed) =
+        crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+    else {
+        return Ok(false);
+    };
     let state = row.state()?;
     let done = crate::quests::ids(&state, "completed_quests")?;
     let active = crate::quests::accepted_ids(&state)?;
@@ -95,7 +101,7 @@ pub(crate) fn route_supported(
         || active.as_slice() != [QUEST, MAP_STEP]
         || done.len() != 3
         || done.iter().copied().collect::<BTreeSet<_>>() != BTreeSet::from([3145, 4873, SCENE_STEP])
-        || !original_archive(&state, runtime.dungeon_entered_at_ticks)
+        || !original_archive(&state, runtime.dungeon_entered_at_ticks, &confirmed)
     {
         return Ok(false);
     }
@@ -158,6 +164,41 @@ pub(crate) fn route_supported(
         killed = killed.checked_add(dead.len()).ok_or_else(invalid)?;
     }
     Ok(i32::try_from(killed).map_err(|_| invalid())? == runtime.kills)
+}
+
+/// Preserve the existing live route/terminal/settled authority. Pickup may
+/// consume only original tracked ground in the current run, before its
+/// current free card is claimed; a closed archive is never an entry proof.
+pub(crate) fn pickup_route_supported(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+) -> Result<bool, StoreError> {
+    if runtime.cards.free_card_claimed {
+        return Ok(false);
+    }
+    if runtime.settlement_published {
+        let Some(settled) = runtime.story3146_settled.as_ref() else {
+            return Ok(false);
+        };
+        return Ok(settled
+            .archive_entries(snapshot, row, runtime, current_owner)?
+            .is_some());
+    }
+    if runtime.story3146_settled.is_some() {
+        return Ok(false);
+    }
+    if runtime.settlement_started {
+        let Some(terminal) = runtime.story3146_terminal.as_ref() else {
+            return Ok(false);
+        };
+        return terminal.matches_current(snapshot, row, runtime, current_owner);
+    }
+    if runtime.story3146_terminal.is_some() {
+        return Ok(false);
+    }
+    route_supported(snapshot, row, runtime, current_owner)
 }
 
 /// The ordinary combat planner selects only an existing eligible enemy from
@@ -281,10 +322,15 @@ impl VerifiedStory3146PostTerminal {
         {
             return Ok(false);
         }
+        let Some(confirmed) =
+            crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
+            return Ok(false);
+        };
         let state = row.state()?;
         Ok(
             state["story_clear_entry"].as_i64() == Some(self.prior_entry_ticks)
-                && original_archive(&state, self.entry_ticks),
+                && original_archive(&state, self.entry_ticks, &confirmed),
         )
     }
 
@@ -350,7 +396,24 @@ impl VerifiedStory3146PostTerminal {
         candidate: &CharacterRecord,
         draw: crate::ordinary3_settlement::CardDraw,
     ) -> Result<Option<VerifiedStory3146Settled>, StoreError> {
+        let Some(confirmed) = crate::story3146_pickup::confirmed_keys(
+            before_snapshot,
+            before,
+            runtime,
+            current_owner,
+        )?
+        else {
+            return Ok(None);
+        };
         if !self.matches_current(before_snapshot, before, runtime, current_owner)?
+            || crate::story3146_pickup::confirmed_keys(
+                saved_snapshot,
+                candidate,
+                runtime,
+                current_owner,
+            )?
+            .as_ref()
+                != Some(&confirmed)
             || runtime.story3146_settled.is_some()
             || saved_snapshot.revision <= before_snapshot.revision
             || !self.same_current_terminal(saved_snapshot, candidate, runtime, current_owner)?
@@ -360,6 +423,7 @@ impl VerifiedStory3146PostTerminal {
                 self.prior_entry_ticks,
                 self.entry_ticks,
                 Some(&draw),
+                &confirmed,
             )
         {
             return Ok(None);
@@ -427,6 +491,11 @@ impl VerifiedStory3146Settled {
         runtime: &RoomRuntime,
         current_owner: bool,
     ) -> Result<Option<(i64, i64)>, StoreError> {
+        let Some(confirmed) =
+            crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
+            return Ok(None);
+        };
         let cards = &runtime.cards;
         if !self.same_current(snapshot, row, runtime, current_owner)?
             || cards.free_card_claimed
@@ -440,6 +509,7 @@ impl VerifiedStory3146Settled {
                 self.terminal.prior_entry_ticks,
                 self.terminal.entry_ticks,
                 Some(self.draw()),
+                &confirmed,
             )
         {
             return Ok(None);
@@ -457,6 +527,11 @@ impl VerifiedStory3146Settled {
         runtime: &RoomRuntime,
         current_owner: bool,
     ) -> Result<Option<(i64, i64)>, StoreError> {
+        let Some(confirmed) =
+            crate::story3146_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
+            return Ok(None);
+        };
         let cards = &runtime.cards;
         if !self.same_current(snapshot, row, runtime, current_owner)?
             || snapshot.revision <= self.revision
@@ -470,6 +545,7 @@ impl VerifiedStory3146Settled {
                 &row.state()?,
                 self.terminal.prior_entry_ticks,
                 self.terminal.entry_ticks,
+                &confirmed,
             )
         {
             return Ok(None);
@@ -670,6 +746,16 @@ mod scope_tests {
     }
 
     #[test]
+    fn detached_end_flags_do_not_create_pickup_authority() {
+        let layout = story3146_layout().unwrap();
+        let (snapshot, row, mut runtime) = detached_scope(layout.boss);
+        runtime.settlement_started = true;
+        assert!(!pickup_route_supported(&snapshot, &row, &runtime, true).unwrap());
+        runtime.settlement_published = true;
+        assert!(!pickup_route_supported(&snapshot, &row, &runtime, true).unwrap());
+    }
+
+    #[test]
     fn prior_archive_requires_one_actual_previous_receipt_and_no_pending_records() {
         for invalid in [
             json!({}),
@@ -682,7 +768,7 @@ mod scope_tests {
             json!({"story_clear_entry": 1, "dungeon_reward_receipts": {"card:1": true}, "pending_story_cards": {"old": true}}),
             json!({"story_clear_entry": 1, "dungeon_reward_receipts": {"card:1": true}, "pending_story_card_mail": {"old": true}}),
         ] {
-            assert!(!original_archive(&invalid, 2));
+            assert!(!original_archive(&invalid, 2, &BTreeSet::new()));
         }
     }
 

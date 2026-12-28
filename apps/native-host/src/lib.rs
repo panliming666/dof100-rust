@@ -186,6 +186,7 @@ pub(crate) mod story3145_settlement;
 mod story3146_archive;
 pub(crate) mod story3146_combat;
 pub(crate) mod story3146_map_step;
+mod story3146_pickup;
 pub mod switch_commands;
 mod texture_ordinary;
 pub(crate) mod town_beast;

@@ -5,7 +5,11 @@
 //! settle a dungeon or complete/authorize a quest.
 
 use crate::ordinary3_settlement::CardDraw;
+use dof100_domain::native_ordinary_pickup_receipt::{
+    CardReceiptPhase, GroundReceiptKey, ReceiptVisit, live_receipts_match, observe_closed_archive,
+};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 fn no_pending(state: &Value, field: &str) -> bool {
     state
@@ -34,6 +38,7 @@ fn key(ticks: i64) -> String {
     format!("card:{ticks}")
 }
 
+#[cfg(test)]
 fn exact_receipts(state: &Value, prior: i64, current: Option<i64>) -> bool {
     let Some(receipts) = state
         .get("dungeon_reward_receipts")
@@ -50,6 +55,56 @@ fn exact_receipts(state: &Value, prior: i64, current: Option<i64>) -> bool {
             receipts.len() == 2 && receipts.get(&key(ticks)).and_then(Value::as_bool) == Some(true)
         }
     }
+}
+
+/// A live predicate consumes only the connection-local confirmed set from
+/// real successful current-entry pickup commits. No raw receipt can create
+/// a live key or an owner credential.
+pub(super) fn live_receipts(
+    state: &Value,
+    prior: i64,
+    current: i64,
+    phase: CardReceiptPhase,
+    confirmed: &BTreeSet<GroundReceiptKey>,
+) -> bool {
+    let (Some(prior), Some(current), Some(receipts)) = (
+        ReceiptVisit::from_ticks(prior),
+        ReceiptVisit::from_ticks(current),
+        state
+            .get("dungeon_reward_receipts")
+            .and_then(Value::as_object),
+    ) else {
+        return false;
+    };
+    live_receipts_match(
+        prior,
+        current,
+        phase,
+        receipts
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bool())),
+        confirmed,
+    )
+}
+
+fn closed_receipts_observed(state: &Value, prior: i64, current: i64) -> bool {
+    let (Some(prior), Some(current), Some(receipts)) = (
+        ReceiptVisit::from_ticks(prior),
+        ReceiptVisit::from_ticks(current),
+        state
+            .get("dungeon_reward_receipts")
+            .and_then(Value::as_object),
+    ) else {
+        return false;
+    };
+    observe_closed_archive(
+        prior,
+        current,
+        receipts
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bool())),
+    )
+    .is_some()
 }
 
 fn exact_reservation(state: &Value, current: i64, item: u32, gold: u32) -> bool {
@@ -82,12 +137,23 @@ fn exact_observed_reservation(state: &Value, current: i64, actual_draw: Option<&
 
 /// Pre-C46 archive observation. Requires the actual prior consumed 3145
 /// receipt and a distinct current 3146 entry. Does not establish a clear.
-pub(super) fn before_clear_save(state: &Value, prior: i64, current: i64) -> bool {
+pub(super) fn before_clear_save(
+    state: &Value,
+    prior: i64,
+    current: i64,
+    confirmed: &BTreeSet<GroundReceiptKey>,
+) -> bool {
     prior > 0
         && current > prior
         && task_lists(state, false)
         && state.get("story_clear_entry").and_then(Value::as_i64) == Some(prior)
-        && exact_receipts(state, prior, None)
+        && live_receipts(
+            state,
+            prior,
+            current,
+            CardReceiptPhase::BeforeCurrentClaim,
+            confirmed,
+        )
         && no_pending(state, "pending_story_cards")
         && no_pending(state, "pending_story_card_mail")
 }
@@ -101,9 +167,10 @@ pub(super) fn after_clear_save(
     prior: i64,
     current: i64,
     actual_draw: Option<&CardDraw>,
+    confirmed: &BTreeSet<GroundReceiptKey>,
 ) -> bool {
-    before_clear_save(before, prior, current)
-        && pending_current_card_observed(after, prior, current, actual_draw)
+    before_clear_save(before, prior, current, confirmed)
+        && pending_current_card_observed(after, prior, current, actual_draw, confirmed)
         && before.get("dungeon_reward_receipts") == after.get("dungeon_reward_receipts")
 }
 
@@ -117,33 +184,46 @@ pub(super) fn pending_current_card_observed(
     prior: i64,
     current: i64,
     actual_draw: Option<&CardDraw>,
+    confirmed: &BTreeSet<GroundReceiptKey>,
 ) -> bool {
     prior > 0
         && current > prior
         && task_lists(state, false)
         && state.get("story_clear_entry").and_then(Value::as_i64) == Some(current)
-        && exact_receipts(state, prior, None)
+        && live_receipts(
+            state,
+            prior,
+            current,
+            CardReceiptPhase::BeforeCurrentClaim,
+            confirmed,
+        )
         && exact_observed_reservation(state, current, actual_draw)
         && no_pending(state, "pending_story_card_mail")
 }
 
 /// The ordinary no-mail return/re-selection shape after the actual current
 /// card has been claimed. It proves neither entry nor claim authority.
-pub(super) fn return_archive_observed(state: &Value, prior: i64, current: i64) -> bool {
-    consumed_archive_observed(state, prior, current, false)
-}
-
-fn consumed_archive_observed(
+pub(super) fn return_archive_observed(
     state: &Value,
     prior: i64,
     current: i64,
-    parent_completed: bool,
+    confirmed: &BTreeSet<GroundReceiptKey>,
 ) -> bool {
+    consumed_archive_shape(state, prior, current, false)
+        && live_receipts(
+            state,
+            prior,
+            current,
+            CardReceiptPhase::AfterCurrentClaim,
+            confirmed,
+        )
+}
+
+fn consumed_archive_shape(state: &Value, prior: i64, current: i64, parent_completed: bool) -> bool {
     prior > 0
         && current > prior
         && task_lists(state, parent_completed)
         && state.get("story_clear_entry").and_then(Value::as_i64) == Some(current)
-        && exact_receipts(state, prior, Some(current))
         && no_pending(state, "pending_story_cards")
         && no_pending(state, "pending_story_card_mail")
 }
@@ -168,13 +248,13 @@ pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bo
     else {
         return false;
     };
-    if current <= 0 || receipts.len() != 2 {
+    if current <= 0 || receipts.len() < 2 {
         return false;
     }
     let current_key = key(current);
     let Some(prior) = receipts
         .keys()
-        .find(|entry| entry.as_str() != current_key.as_str())
+        .find(|entry| entry.starts_with("card:") && entry.as_str() != current_key.as_str())
         .and_then(|entry| {
             let ticks = entry.strip_prefix("card:")?.parse::<i64>().ok()?;
             (ticks > 0 && ticks < current && key(ticks).as_str() == entry.as_str()).then_some(ticks)
@@ -186,8 +266,9 @@ pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bo
     // entry; the next campaign quest is offered, not automatically accepted.
     // Only re-selection observes that already-persisted shape. The live
     // C42 witness continues to require the still-active parent.
-    return_archive_observed(state, prior, current)
-        || (level >= 5 && consumed_archive_observed(state, prior, current, true))
+    closed_receipts_observed(state, prior, current)
+        && (consumed_archive_shape(state, prior, current, false)
+            || level >= 5 && consumed_archive_shape(state, prior, current, true))
 }
 
 /// Observe the already successful ordinary current-entry card claim. A
@@ -199,15 +280,22 @@ pub(super) fn after_card_claim(
     prior: i64,
     current: i64,
     actual_draw: Option<&CardDraw>,
+    confirmed: &BTreeSet<GroundReceiptKey>,
 ) -> bool {
     prior > 0
         && current > prior
         && task_lists(before, false)
         && before.get("story_clear_entry").and_then(Value::as_i64) == Some(current)
-        && exact_receipts(before, prior, None)
+        && live_receipts(
+            before,
+            prior,
+            current,
+            CardReceiptPhase::BeforeCurrentClaim,
+            confirmed,
+        )
         && exact_observed_reservation(before, current, actual_draw)
         && no_pending(before, "pending_story_card_mail")
-        && return_archive_observed(after, prior, current)
+        && return_archive_observed(after, prior, current, confirmed)
 }
 
 /// The normal subsequent C34 is independent of settlement/claim. It may
@@ -273,6 +361,20 @@ mod tests {
             "dungeon_reward_receipts": {"card:10":true,"card:20":true}
         });
         assert!(reselect_archive_observed(&observed, 9, 3));
+        let mut collected = observed.clone();
+        collected["dungeon_reward_receipts"]["pickup:20:7"] = json!(true);
+        assert!(reselect_archive_observed(&collected, 9, 3));
+        assert!(!return_archive_observed(
+            &collected,
+            10,
+            20,
+            &BTreeSet::new()
+        ));
+        for key in ["pickup:10:7", "pickup:20:07", "pickup:21:7"] {
+            let mut wrong = collected.clone();
+            wrong["dungeon_reward_receipts"][key] = json!(true);
+            assert!(!reselect_archive_observed(&wrong, 9, 3));
+        }
         assert!(!reselect_archive_observed(&observed, 0, 3));
         assert!(!reselect_archive_observed(&observed, 9, 2));
         assert!(!reselect_archive_observed(&observed, 9, 70));
@@ -325,7 +427,12 @@ mod tests {
             "dungeon_reward_receipts": {"card:10":true,"card:20":true}
         });
         assert!(reselect_archive_observed(&observed, 9, 5));
-        assert!(!return_archive_observed(&observed, 10, 20));
+        assert!(!return_archive_observed(
+            &observed,
+            10,
+            20,
+            &BTreeSet::new()
+        ));
         assert!(!reselect_archive_observed(&observed, 9, 4));
         for (field, value) in [
             ("accepted_quests", json!([3147])),
@@ -362,11 +469,73 @@ mod tests {
     }
 
     #[test]
+    fn detached_current_pickup_receipt_needs_the_independent_confirmed_set() {
+        // Pure structural evidence only. Neither these keys nor this map
+        // constitute a live runtime, a pickup, a card claim or a saved role.
+        let confirmed = BTreeSet::from([GroundReceiptKey::from_key(7).unwrap()]);
+        let before = json!({
+            "dungeon_reward_receipts": {"card:10":true,"pickup:20:7":true}
+        });
+        assert!(live_receipts(
+            &before,
+            10,
+            20,
+            CardReceiptPhase::BeforeCurrentClaim,
+            &confirmed
+        ));
+        assert!(!live_receipts(
+            &before,
+            10,
+            20,
+            CardReceiptPhase::BeforeCurrentClaim,
+            &BTreeSet::new()
+        ));
+        let mut after = before.clone();
+        after["dungeon_reward_receipts"]["card:20"] = json!(true);
+        assert!(live_receipts(
+            &after,
+            10,
+            20,
+            CardReceiptPhase::AfterCurrentClaim,
+            &confirmed
+        ));
+        assert!(!live_receipts(
+            &after,
+            10,
+            20,
+            CardReceiptPhase::BeforeCurrentClaim,
+            &confirmed
+        ));
+        assert!(closed_receipts_observed(&after, 10, 20));
+        for (name, value) in [
+            ("pickup:10:7", json!(true)),
+            ("pickup:20:8", json!(true)),
+            ("pickup:20:07", json!(true)),
+            ("pickup:20:7", json!(false)),
+        ] {
+            let mut wrong = after.clone();
+            wrong["dungeon_reward_receipts"][name] = value;
+            assert!(!live_receipts(
+                &wrong,
+                10,
+                20,
+                CardReceiptPhase::AfterCurrentClaim,
+                &confirmed
+            ));
+        }
+    }
+
+    #[test]
     fn incomplete_observation_and_wrong_receipt_are_not_a_clear() {
         // Detached archive field values only; no character, admitted entry,
         // combat proof, card draw, completed task or saved row is constructed.
-        assert!(!before_clear_save(&json!({}), 10, 20));
-        assert!(!before_clear_save(&json!({"story_clear_entry":10}), 10, 10));
+        assert!(!before_clear_save(&json!({}), 10, 20, &BTreeSet::new()));
+        assert!(!before_clear_save(
+            &json!({"story_clear_entry":10}),
+            10,
+            10,
+            &BTreeSet::new()
+        ));
         assert!(!exact_receipts(
             &json!({"dungeon_reward_receipts":{}}),
             10,
@@ -387,11 +556,36 @@ mod tests {
             10,
             Some(20)
         ));
-        assert!(!return_archive_observed(&json!({}), 10, 20));
+        assert!(!return_archive_observed(
+            &json!({}),
+            10,
+            20,
+            &BTreeSet::new()
+        ));
         assert!(!after_parent_hand_in(&json!({}), &json!({}), 10, 20));
         // Missing independently observed draw cannot make a valid stage.
-        assert!(!pending_current_card_observed(&json!({}), 10, 20, None));
-        assert!(!after_clear_save(&json!({}), &json!({}), 10, 20, None));
-        assert!(!after_card_claim(&json!({}), &json!({}), 10, 20, None));
+        assert!(!pending_current_card_observed(
+            &json!({}),
+            10,
+            20,
+            None,
+            &BTreeSet::new()
+        ));
+        assert!(!after_clear_save(
+            &json!({}),
+            &json!({}),
+            10,
+            20,
+            None,
+            &BTreeSet::new()
+        ));
+        assert!(!after_card_claim(
+            &json!({}),
+            &json!({}),
+            10,
+            20,
+            None,
+            &BTreeSet::new()
+        ));
     }
 }

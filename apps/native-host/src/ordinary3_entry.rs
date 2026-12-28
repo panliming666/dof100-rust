@@ -618,6 +618,7 @@ pub fn plan(
     runtime.settlement_started = false;
     runtime.story3146_terminal = None;
     runtime.story3146_settled = None;
+    runtime.story3146_pickup_ledger = None;
     runtime.settlement_published = false;
     runtime.cards = crate::ordinary3_settlement::OrdinaryCardState::default();
     runtime.entry_pet_serial = pet_serial(&character)?;
