@@ -117,6 +117,7 @@ pub mod ordinary3_session;
 pub mod ordinary3_settlement;
 pub mod ordinary3_settlement_session;
 mod ordinary_armor_catalog;
+mod ordinary_cargo_tool;
 pub mod ordinary_catalog;
 mod ordinary_gear_wear;
 mod ordinary_party;

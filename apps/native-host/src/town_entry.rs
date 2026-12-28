@@ -205,6 +205,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "pending_story_card_mail",
         "collect_box",
         "mood_id",
+        "name_tag",         // validated existing timed decoration; display only
         "skin_choices_cn",  // source categories 0–4, checked below
         "character_rename", // ordinary validated, durable C135 state
         "earring_trade_day",
@@ -217,6 +218,9 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
     ];
     crate::epic_liquid::validate_row(row)?;
     crate::character_rename::validate_archive(&state)?;
+    if !crate::entry_actor::valid_name_tag_archive(&state) {
+        return Err(invalid());
+    }
     crate::pet_moves::validate_pet_quest_serial(&state)?;
     let _ = crate::pet_moves::existing_jades(&state)?;
     let _ = crate::compass_display::body(&state)?;
