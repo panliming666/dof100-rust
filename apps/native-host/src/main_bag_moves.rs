@@ -201,6 +201,23 @@ fn stack_cap(item: i64) -> i64 {
     }
 }
 
+// Source quest-reward category 2 (consumable throw), retained as a plain
+// existing holding only. This does not admit perfume to move/merge/cargo or
+// consumption catalogs and never writes an item.
+pub(crate) fn ordinary_perfume_holding_safe(state: &Value, stack: ItemStack) -> bool {
+    let item = i64::from(dof100_domain::native_alice_perfume_rule::ALICE_PERFUME);
+    stack.1 == item
+        && ((3..=8).contains(&stack.0)
+            || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&stack.0))
+        && !crate::tutorial_flags::locked(state, stack.0)
+        && crate::period_inventory::classify(item) == 0
+        && stack.2 > 0
+        && stack.2 <= stack_cap(item)
+        && exact_triple(state, false, stack)
+        && !unmapped(state, false)
+        && !slot_evidence(state, stack.0)
+}
+
 fn move_dates(
     state: &Value,
     next: &mut Value,

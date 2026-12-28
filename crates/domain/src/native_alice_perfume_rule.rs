@@ -12,14 +12,14 @@ pub const ALICE_PERFUME_TIMER_KEY: i64 = -(ALICE_PERFUME as i64);
 pub const ALICE_PERFUME_DELAY_MS: i64 = 1_500;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PerfumeRole {
-    pub account: AccountId,
-    pub character: CharacterId,
+pub struct PerfumeRole<A = AccountId, C = CharacterId> {
+    pub account: A,
+    pub character: C,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ObservedPerfumeHolding {
-    pub role: PerfumeRole,
+pub struct ObservedPerfumeHolding<A = AccountId, C = CharacterId> {
+    pub role: PerfumeRole<A, C>,
     pub item: u32,
     pub count: i64,
     /// Original AllowedBagPosition result, not merely a numerical slot.
@@ -28,16 +28,16 @@ pub struct ObservedPerfumeHolding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PerfumeObservation {
-    pub selected: Option<PerfumeRole>,
+pub struct PerfumeObservation<A = AccountId, C = CharacterId> {
+    pub selected: Option<PerfumeRole<A, C>>,
     pub current_owner: Option<bool>,
-    pub dungeon_role: Option<PerfumeRole>,
+    pub dungeon_role: Option<PerfumeRole<A, C>>,
     /// A trusted current ordinary Dungeon observation, not a selection or
     /// an arbitrary activity/encounter claim.
     pub ordinary_dungeon: Option<bool>,
     pub alive: Option<bool>,
     pub settlement_started: Option<bool>,
-    pub held: Option<ObservedPerfumeHolding>,
+    pub held: Option<ObservedPerfumeHolding<A, C>>,
     pub monotonic_tick: Option<i64>,
 }
 
@@ -51,8 +51,8 @@ pub struct PerfumeWindow {
 
 /// Evaluate the existing owner/holding/scene and the individual timer within
 /// the caller's already existing shared potion cooldown map. Never modify it.
-pub fn observe_alice_perfume(
-    observed: PerfumeObservation,
+pub fn observe_alice_perfume<A: Copy + Eq, C: Copy + Eq>(
+    observed: PerfumeObservation<A, C>,
     potion_ready_at: &BTreeMap<i64, i64>,
 ) -> Option<PerfumeWindow> {
     let selected = observed.selected?;
