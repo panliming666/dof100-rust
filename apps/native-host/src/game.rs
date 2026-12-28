@@ -3837,7 +3837,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .account
                             .as_deref()
                             .ok_or_else(|| db(StoreError::InvalidRecord))?;
-                        let rows = services.store.adventure_candidate_roles(owner).map_err(db)?;
+                        let rows = services
+                            .store
+                            .adventure_candidate_roles(owner)
+                            .map_err(db)?;
                         // Current native ordinary N1 uses group 99/channel 14.
                         let group = crate::entry_static::channel1_body(99, 14, (now / 1000) as i64)
                             .map_err(db)?[7];

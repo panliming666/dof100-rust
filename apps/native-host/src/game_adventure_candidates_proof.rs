@@ -178,7 +178,7 @@ fn actual_csharp_adventure_candidates_tcp() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 230);
+    assert_eq!(source["Cases"].as_array().unwrap().len(), 246);
     assert_eq!(source["Positive"], 181);
     assert_eq!(source["Empty"], 109);
     assert_eq!(source["Nonempty"], 72);
@@ -299,6 +299,24 @@ fn actual_csharp_adventure_candidates_tcp() {
     );
     run(&mut old, &mut old_seq, "Retired", &mut sql);
     run(&mut active, &mut active_seq, "Replacement", &mut sql);
+    let preview_body = [7142u32.to_le_bytes().as_slice(), &[0]].concat();
+    request(&mut active, &mut active_seq, 16, &preview_body);
+    let entered = barrier(&mut active, &mut active_seq);
+    assert!(entered.iter().any(|f| f[..3] == [1, 16, 0] && f[16] == 1));
+    run(&mut active, &mut active_seq, "PreviewSelect", &mut sql);
+    request(&mut active, &mut active_seq, 37, &[]);
+    assert!(
+        barrier(&mut active, &mut active_seq)
+            .iter()
+            .any(|f| f[..3] == [1, 37, 0] && f[16] == 1)
+    );
+    run(&mut active, &mut active_seq, "PreviewDungeon", &mut sql);
+    request(&mut active, &mut active_seq, 42, &[]);
+    assert!(
+        barrier(&mut active, &mut active_seq)
+            .iter()
+            .any(|f| f[..3] == [1, 42, 0] && f[16] == 1)
+    );
     for (op, body) in [
         (1715, &[][..]),
         (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5][..]),
@@ -318,7 +336,7 @@ fn actual_csharp_adventure_candidates_tcp() {
     assert_eq!(&load_ack[..7], &expected[..7]);
     assert_eq!(&load_ack[13..], &expected[13..]);
     run(&mut active, &mut active_seq, "Dungeon", &mut sql);
-    assert_eq!((count, good, empty, nonempty), (230, 181, 109, 72));
+    assert_eq!((count, good, empty, nonempty), (246, 181, 109, 72));
     let before = raw_snapshot(&mut sql);
     for body in [&[0, 0x21][..], &[0, 0x71][..], &[16, 0][..]] {
         let response = if crate::adventure::candidate_request(body) {
@@ -340,6 +358,6 @@ fn actual_csharp_adventure_candidates_tcp() {
     drop(active);
     game.stop();
     println!(
-        "NATIVE_ADVENTURE_CANDIDATES_PASS cases=230 positive=181 empty=109 nonempty=72 members=22 sendFaults=3 dungeon=1 retired=1 writeBlocked=1"
+        "NATIVE_ADVENTURE_CANDIDATES_PASS cases=246 positive=181 empty=109 nonempty=72 members=22 sendFaults=3 dungeon=1 retired=1 writeBlocked=1 previewRejects=16"
     );
 }

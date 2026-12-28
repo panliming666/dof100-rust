@@ -97,12 +97,12 @@ jobs:
           dotnet run --project tools/csharp-adventure-candidates-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$ADVENTURE_CANDIDATES_SOURCE_JSON" 2>&1 | tee artifacts/adventure-candidates/source.log
-          grep -F 'CSHARP_ADVENTURE_CANDIDATES_PASS cases=230 positive=181 empty=109 nonempty=72 members=22 sendFaults=3 dungeon=1 retired=1 writeBlocked=1' artifacts/adventure-candidates/source.log
+          grep -F 'CSHARP_ADVENTURE_CANDIDATES_PASS cases=246 positive=181 empty=109 nonempty=72 members=22 sendFaults=3 dungeon=1 retired=1 writeBlocked=1 previewRejects=16' artifacts/adventure-candidates/source.log
           sha256sum artifacts/adventure-candidates/source.json > artifacts/adventure-candidates/source.sha256
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
             game::game_adventure_candidates_proof::actual_csharp_adventure_candidates_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/adventure-candidates/rust.log
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/adventure-candidates/rust.log
-          grep -F 'NATIVE_ADVENTURE_CANDIDATES_PASS cases=230 positive=181 empty=109 nonempty=72 members=22 sendFaults=3 dungeon=1 retired=1 writeBlocked=1' artifacts/adventure-candidates/rust.log
+          grep -F 'NATIVE_ADVENTURE_CANDIDATES_PASS cases=246 positive=181 empty=109 nonempty=72 members=22 sendFaults=3 dungeon=1 retired=1 writeBlocked=1 previewRejects=16' artifacts/adventure-candidates/rust.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

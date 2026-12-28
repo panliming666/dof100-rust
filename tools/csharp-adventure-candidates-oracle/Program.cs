@@ -22,6 +22,7 @@ const string owner="adventure_candidates_owner", otherOwner="adventure_candidate
 if(store.Counts()!=(0,0)||!store.CreateAccount(owner,"economy-test-only")||!store.CreateAccount(otherOwner,"economy-test-only"))throw new InvalidOperationException("Fresh synthetic source DB");
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var core=typeof(GameServer).GetMethod("DispatchCoreAsync",Private)!;
+var fullDispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
 var register=typeof(GameServer).GetMethod("RegisterOnline",Private)!;
 var sync=typeof(GameServer).GetMethod("SyncTownPresenceAsync",Private)!;
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -73,6 +74,13 @@ async Task<byte[][]> Dispatch(GameServer host,GameSession session,MemoryStream s
     while(stream.Position<stream.Length)result.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
     Clear(stream);return result.ToArray();
 }
+// The original career preview is an earlier production wrapper, not DispatchCore.
+async Task<byte[][]> PreviewDispatch(GameServer host,GameSession actor,MemoryStream stream,ushort op,byte[] body){
+    Clear(stream);await(Task)fullDispatch.Invoke(host,[stream,actor,"adventure-candidates-preview",op,body])!;
+    stream.Position=0;var result=new List<byte[]>();
+    while(stream.Position<stream.Length)result.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
+    Clear(stream);return result.ToArray();
+}
 async Task Select(GameServer host,GameSession session,MemoryStream stream){
     var frames=await Dispatch(host,session,stream,4,[0,0]);
     if(session.Selected?.Id!=current.Id||!frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidOperationException("Actual original C4");
@@ -90,12 +98,12 @@ for(byte job=0;job<16;job++)foreach(byte b in new byte[]{1,0x21,0x31,0x41,0x71,0
 List<byte[]> subset=[[0,0x21],[0,0x31],[9,0x2f],[10,0x32],[1,0x25],[],[16,0],[0,0,0]];
 if(requests.Count!=166||subset.Count!=8)throw new InvalidOperationException("Request coverage");
 var cases=new List<object>();int positive=0,emptyCount=0,nonempty=0;
-async Task Cases(GameServer host,GameSession a,MemoryStream w,string phase,bool admitted,bool retired=false,bool all=false){
+async Task Cases(GameServer host,GameSession a,MemoryStream w,string phase,bool admitted,bool retired=false,bool all=false,bool preview=false){
     foreach(var body in all?requests:subset){
-        var before=Physical();var frames=await Dispatch(host,a,w,1468,body);
+        var before=Physical();var frames=preview?await PreviewDispatch(host,a,w,1468,body):await Dispatch(host,a,w,1468,body);
         bool valid=admitted&&body.Length==2&&body[0]<16;
         byte[] expected;
-        if(retired)expected=[0,20,0];
+        if(retired||preview)expected=[0,20,0];
         else if(!valid)expected=[0,1,0];
         else{
             int job=body[0],stage=(body[1]>>4)&7,branch=job is 9 or 10?1:body[1]&15;
@@ -134,6 +142,15 @@ using var freshWire=new MemoryStream();var fresh=Session(freshWire,"CharacterLis
 await Select(game,fresh,freshWire);
 await Cases(game,active,wire,"Retired",false,retired:true);
 await Cases(game,fresh,freshWire,"Replacement",true);
+// A lawful original preview uses its default rejection instead of the C1468 query.
+var pv=await PreviewDispatch(game,fresh,freshWire,16,[..BitConverter.GetBytes(7142u),0]);
+if(fresh.Phase!="DungeonSelect"||!pv.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==16&&f[16]==1))throw new InvalidOperationException("Actual original preview C16");
+await Cases(game,fresh,freshWire,"PreviewSelect",false,preview:true);
+var pvLoad=await PreviewDispatch(game,fresh,freshWire,37,[]);
+if(fresh.Phase!="Dungeon"||!pvLoad.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==37&&f[16]==1))throw new InvalidOperationException("Actual original preview C37");
+await Cases(game,fresh,freshWire,"PreviewDungeon",false,preview:true);
+var pvExit=await PreviewDispatch(game,fresh,freshWire,42,[]);
+if(fresh.Phase!="Town"||!pvExit.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==42&&f[16]==1))throw new InvalidOperationException("Actual original preview C42");
 fresh.Area=2;fresh.X=300;fresh.Y=250;fresh.Dir=5;
 var entry=await Dispatch(game,fresh,freshWire,16,[3,0,0,0,0]);
 if(!entry.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==16&&f[16]==1))throw new InvalidOperationException("Source real C16");
@@ -152,7 +169,7 @@ foreach(byte[] body in new byte[][]{[0,0x21],[0,0x71],[16,0]}){
     faults++;
 }
 File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Now=now,Cases=cases,Positive=positive,Empty=emptyCount,Nonempty=nonempty,Faults=faults,DungeonLoadAck=loadAck,Owner=owner,Other=unrelated.Id,Members=members.Select(r=>new{r.Id,r.Job,r.Slot,r.Level,Branch=AdventureRules.Branch(r),Stage=AdventureRules.Stage(r),Weapon=CharStore.GetEquipment(r).FirstOrDefault(e=>e.EquipSlot==11).ItemId}).ToArray()}));
-Console.WriteLine($"CSHARP_ADVENTURE_CANDIDATES_PASS cases={cases.Count} positive={positive} empty={emptyCount} nonempty={nonempty} members={members.Length} sendFaults={faults} dungeon=1 retired=1 writeBlocked=1");
+Console.WriteLine($"CSHARP_ADVENTURE_CANDIDATES_PASS cases={cases.Count} positive={positive} empty={emptyCount} nonempty={nonempty} members={members.Length} sendFaults={faults} dungeon=1 retired=1 writeBlocked=1 previewRejects=16");
 sealed class FaultStream:MemoryStream{
     public int Attempts;
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){Attempts++;throw new IOException("Adventure candidates source send fault");}
