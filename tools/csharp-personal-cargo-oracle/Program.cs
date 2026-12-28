@@ -27,14 +27,19 @@ foreach(long item in new long[]{10002610,10002617}){
     if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||CharStore.SeparateCopies(item))
         throw new InvalidOperationException("Source finite bound material contract changed "+item);
 }
+foreach(var (item,start,cap) in new (long Item,int Start,long Capacity)[]{(2680313,121,1000),(3019,121,int.MaxValue),(3227,233,int.MaxValue)}){
+    if((long)capacity.Invoke(null,[item])! !=cap||CharStore.CategoryRange(item).Start!=start||!CharStore.IsPlainMoveMaterial(item)||!AccountCargoPolicy.Allows(item,false))
+        throw new InvalidOperationException("Pinned catalog representative changed "+item);
+}
 var seed=JsonNode.Parse(role.StateJson)!.AsObject();
 var bag=seed["inventory"]!.AsArray();
 for(int i=bag.Count-1;i>=0;i--){
     int slot=bag[i]![0]!.GetValue<int>();
-    if(slot is 12 or 13 or 14 or 15 or 16 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or >=121 and <=129)bag.RemoveAt(i);
+    if(slot is 12 or 13 or 14 or 15 or 16 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or >=121 and <=134 or >=235 and <=236)bag.RemoveAt(i);
 }
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));
 bag.Add(new JsonArray(125,10002610,1000));bag.Add(new JsonArray(126,10002610,10));bag.Add(new JsonArray(128,10002617,30));
+bag.Add(new JsonArray(130,2680313,1000));bag.Add(new JsonArray(131,2680313,5));bag.Add(new JsonArray(132,3019,7));bag.Add(new JsonArray(235,3227,12));
 seed["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,5),new JsonArray(2,3142,7));
 bag.Add(new JsonArray(12,10401,1));bag.Add(new JsonArray(13,10401,1));
 bag.Add(new JsonArray(14,10401,1));bag.Add(new JsonArray(15,10401,1));
@@ -180,6 +185,25 @@ await Check("finite-second-material-deposit",Move(0,128,10002617,20,2,7),success
 await Check("finite-second-material-withdraw-no-redirect",Move(2,7,10002617,10,0,129),success:true);
 if(BagCount(128,10002617)!=10||BagCount(129,10002617)!=10||CargoCount(7,10002617)!=10)
     throw new InvalidOperationException("Source second finite material conservation");
+await Check("catalog-drain-fixture",Move(2,7,10002617,10,0,129),success:true);
+await Check("catalog-finite-deposit-at-cap",Move(0,130,2680313,1000,2,7),success:true);
+await Check("catalog-finite-deposit-over-cap",Move(0,131,2680313,1,2,7),success:false);
+await Check("catalog-finite-withdraw-redirect",Move(2,7,2680313,990,0,130),success:true);
+if(BagCount(130,2680313)!=0||BagCount(131,2680313)!=995||CargoCount(7,2680313)!=10)
+    throw new InvalidOperationException("Source catalog finite redirect conservation");
+await Check("catalog-finite-fill-existing",Move(2,7,2680313,5,0,131),success:true);
+await Check("catalog-finite-empty-fallback",Move(2,7,2680313,5,0,130),success:true);
+if(BagCount(130,2680313)!=5||BagCount(131,2680313)!=1000||CargoCount(7,2680313)!=0)
+    throw new InvalidOperationException("Source catalog finite fallback conservation");
+await Check("catalog-material-deposit",Move(0,132,3019,3,2,7),success:true);
+await Check("catalog-material-redirect",Move(2,7,3019,2,0,133),success:true);
+await Check("catalog-material-drain",Move(2,7,3019,1,0,132),success:true);
+if(BagCount(132,3019)!=7||BagCount(133,3019)!=0||CargoCount(7,3019)!=0)
+    throw new InvalidOperationException("Source catalog material conservation");
+await Check("catalog-expert-deposit",Move(0,235,3227,5,2,7),success:true);
+await Check("catalog-expert-redirect",Move(2,7,3227,2,0,236),success:true);
+if(BagCount(235,3227)!=9||BagCount(236,3227)!=0||CargoCount(7,3227)!=3)
+    throw new InvalidOperationException("Source catalog expert material conservation");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_PERSONAL_CARGO_SOURCE_PASS cases={cases.Count}");
