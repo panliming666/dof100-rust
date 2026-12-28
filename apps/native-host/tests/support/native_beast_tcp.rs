@@ -96,7 +96,7 @@ fn normal_native_visual_set_and_relogin() {
     );
     let name = NativeEncodedRoleName::from_decoded(
         VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap(),
-        "VisualFixture",
+        "BeastA",
     )
     .unwrap();
     let mut row = store
