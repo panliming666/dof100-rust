@@ -34,6 +34,7 @@ fn op(frame: &[u8]) -> u16 {
 struct Client {
     stream: TcpStream,
     outbound: u16,
+    account: String,
 }
 impl Client {
     fn frame(&mut self) -> Vec<u8> {
@@ -115,6 +116,7 @@ fn open(
     let mut c = Client {
         stream,
         outbound: 0,
+        account: account.to_owned(),
     };
     assert_eq!(&c.frame()[..3], &[1, 1, 0]);
     c.send(585, &[vec![0; 8], mac.as_bytes().to_vec()].concat());
@@ -282,6 +284,12 @@ fn direct_case(
     let (snapshot, roster) = store
         .account_snapshot_with_all_characters(&client.account)
         .unwrap();
+    let accounts: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id")
+        .unwrap();
+    let characters: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+        .unwrap();
     if case["Fault"].as_bool().unwrap() {
         sql.query_drop("CREATE TRIGGER guild_alt_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild account join fault'").unwrap();
     }
@@ -300,7 +308,18 @@ fn direct_case(
     let (after, roles) = store
         .account_snapshot_with_all_characters(&client.account)
         .unwrap();
-    assert!(snapshot.account == after.account && roster == roles);
+    assert!(
+        serde_json::to_vec(&snapshot.account).unwrap()
+            == serde_json::to_vec(&after.account).unwrap()
+            && roster == roles
+    );
+    let after_accounts: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id")
+        .unwrap();
+    let after_characters: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+        .unwrap();
+    assert!(accounts == after_accounts && characters == after_characters);
     let mut current = store.world_globals().unwrap();
     if case["Success"].as_bool().unwrap() {
         assert_eq!(body(&frames, 0, 58).unwrap(), decode(&case["Entered"]));
@@ -320,7 +339,7 @@ fn direct_case(
 fn blocked_direct(client: &mut Client, store: &NativeMysqlStore) {
     let before = store.world_revision().unwrap();
     let globals = store.world_globals().unwrap();
-    let (_, roles) = store
+    let (snapshot, roles) = store
         .account_snapshot_with_all_characters(&client.account)
         .unwrap();
     let frames = client.exchange(17, &join_chat(2, "青云Guild1"));
@@ -331,10 +350,14 @@ fn blocked_direct(client: &mut Client, store: &NativeMysqlStore) {
     );
     assert_eq!(store.world_revision().unwrap(), before);
     assert!(store.world_globals().unwrap() == globals);
-    let (_, after) = store
+    let (after_snapshot, after) = store
         .account_snapshot_with_all_characters(&client.account)
         .unwrap();
-    assert!(roles == after);
+    assert!(
+        roles == after
+            && serde_json::to_vec(&snapshot.account).unwrap()
+                == serde_json::to_vec(&after_snapshot.account).unwrap()
+    );
 }
 fn no_direct_notice(client: &mut Client) {
     let frames = client.probe();
