@@ -668,34 +668,64 @@ mod map_3054_projection_tests {
         ];
         let mut original = BTreeMap::new();
         for key in keys.into_iter().take(5) {
-            original.insert(key.to_string(), BTreeMap::from([
-                ("3054".to_string(), 1),
-                ("3157".to_string(), 2),
-                ("3146".to_string(), 3),
-                ("other".to_string(), 4),
-            ]));
+            original.insert(
+                key.to_string(),
+                BTreeMap::from([
+                    ("3054".to_string(), 1),
+                    ("3157".to_string(), 2),
+                    ("3146".to_string(), 3),
+                    ("other".to_string(), 4),
+                ]),
+            );
         }
-        original.insert("unrelated".to_string(), BTreeMap::from([("3054".to_string(), 5)]));
+        original.insert(
+            "unrelated".to_string(),
+            BTreeMap::from([("3054".to_string(), 5)]),
+        );
         let before = original.clone();
-        let result = candidate.project_progress_sections(&active, &completed, &original).unwrap();
+        let result = candidate
+            .project_progress_sections(&active, &completed, &original)
+            .unwrap();
         assert_eq!(original, before);
         assert_eq!(result.len(), original.len());
         for key in keys.into_iter().take(5) {
-            assert_eq!(result[key], BTreeMap::from([
-                ("3157".to_string(), 2),
-                ("3146".to_string(), 3),
-                ("other".to_string(), 4),
-            ]));
+            assert_eq!(
+                result[key],
+                BTreeMap::from([
+                    ("3157".to_string(), 2),
+                    ("3146".to_string(), 3),
+                    ("other".to_string(), 4),
+                ])
+            );
         }
         assert!(!result.contains_key(keys[5]));
         assert_eq!(result["unrelated"], original["unrelated"]);
-        assert!(candidate.project_progress_sections(&[3146], &completed, &original).is_none());
-        assert!(candidate.project_progress_sections(&active, &[3145, 4873], &original).is_none());
         assert!(
-            candidate.project_progress_sections(candidate.next_active(), candidate.next_completed(), &original).is_none()
+            candidate
+                .project_progress_sections(&[3146], &completed, &original)
+                .is_none()
         );
-        let all_present = BTreeMap::from([(keys[5].to_string(), BTreeMap::from([("3054".to_string(), 1)]))]);
-        let result = candidate.project_progress_sections(&active, &completed, &all_present).unwrap();
+        assert!(
+            candidate
+                .project_progress_sections(&active, &[3145, 4873], &original)
+                .is_none()
+        );
+        assert!(
+            candidate
+                .project_progress_sections(
+                    candidate.next_active(),
+                    candidate.next_completed(),
+                    &original
+                )
+                .is_none()
+        );
+        let all_present = BTreeMap::from([(
+            keys[5].to_string(),
+            BTreeMap::from([("3054".to_string(), 1)]),
+        )]);
+        let result = candidate
+            .project_progress_sections(&active, &completed, &all_present)
+            .unwrap();
         assert!(result[keys[5]].is_empty());
         assert_eq!(result.len(), 1);
     }

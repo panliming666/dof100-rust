@@ -359,8 +359,13 @@ fn verified_story_loot_catalog(
                 .world_materials
                 .iter()
                 .any(|row| !ids.contains(&row.item))
-            || entry.independent.iter().map(|provider| provider.monster)
-                .collect::<std::collections::BTreeSet<_>>().len() != entry.independent.len()
+            || entry
+                .independent
+                .iter()
+                .map(|provider| provider.monster)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != entry.independent.len()
             || entry.independent.iter().any(|source| {
                 !monster_set.contains(&source.monster)
                     || source.rows.is_empty()
@@ -1248,7 +1253,10 @@ mod story3146_catalog_tests {
     #[test]
     fn actual_fixed_source_catalog_matches_original_story_placement_scope() {
         assert!(validate_story3146_combat_catalog().is_ok());
-        assert_eq!(story3146_loot_monsters(5).map(|monsters| monsters.len()), Ok(8));
+        assert_eq!(
+            story3146_loot_monsters(5).map(|monsters| monsters.len()),
+            Ok(8)
+        );
         assert!(story3146_loot_catalog(3).is_err());
         assert!(story3146_loot_catalog(4).is_err());
         assert!(story3146_loot_monsters(4).is_err());

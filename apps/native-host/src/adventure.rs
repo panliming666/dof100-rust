@@ -608,7 +608,8 @@ mod public_profile_tests {
                 "equipment_craft": {
                     "65547": {"Item": item, "GrowthUntil": now + 1}
                 }
-            }).to_string(),
+            })
+            .to_string(),
             other: BTreeMap::new(),
         };
         let snapshot = NativeAccountSnapshot {
@@ -625,7 +626,10 @@ mod public_profile_tests {
         let before = snapshot.characters[0].state_json.clone();
         let valid = NativeAdventureProfile::from_snapshot(&snapshot, now).unwrap();
         assert_eq!(&valid.block[0x4c..0x50], &item.to_le_bytes());
-        assert_eq!(collection_weapon(&snapshot.characters[0], now).unwrap(), item);
+        assert_eq!(
+            collection_weapon(&snapshot.characters[0], now).unwrap(),
+            item
+        );
 
         let mut expired = snapshot.clone();
         let mut state = expired.characters[0].state().unwrap();
