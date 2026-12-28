@@ -15,7 +15,11 @@ fn no_pending(state: &Value, field: &str) -> bool {
 
 fn task_lists(state: &Value, parent_completed: bool) -> bool {
     state.get("accepted_quests")
-        == Some(&if parent_completed { json!([]) } else { json!([3146]) })
+        == Some(&if parent_completed {
+            json!([])
+        } else {
+            json!([3146])
+        })
         && state.get("completed_quests")
             == Some(&if parent_completed {
                 json!([3145, 4873, 3157, 3054, 3146])
@@ -31,7 +35,10 @@ fn key(ticks: i64) -> String {
 }
 
 fn exact_receipts(state: &Value, prior: i64, current: Option<i64>) -> bool {
-    let Some(receipts) = state.get("dungeon_reward_receipts").and_then(Value::as_object) else {
+    let Some(receipts) = state
+        .get("dungeon_reward_receipts")
+        .and_then(Value::as_object)
+    else {
         return false;
     };
     if receipts.get(&key(prior)).and_then(Value::as_bool) != Some(true) {
@@ -52,16 +59,21 @@ fn exact_reservation(state: &Value, current: i64, item: u32, gold: u32) -> bool 
     (170..=23000).contains(&gold)
         && item > 0
         && state
-        .get("pending_story_cards")
-        .and_then(Value::as_object)
-        .is_some_and(|pending| {
-            pending.len() == 1
-                && pending.get(&key(current)).and_then(Value::as_object).is_some_and(|entry| {
-                    entry.len() == 2
-                        && entry.get("item").and_then(Value::as_u64) == Some(u64::from(item))
-                        && entry.get("gold").and_then(Value::as_u64) == Some(u64::from(gold))
-                })
-        })
+            .get("pending_story_cards")
+            .and_then(Value::as_object)
+            .is_some_and(|pending| {
+                pending.len() == 1
+                    && pending
+                        .get(&key(current))
+                        .and_then(Value::as_object)
+                        .is_some_and(|entry| {
+                            entry.len() == 2
+                                && entry.get("item").and_then(Value::as_u64)
+                                    == Some(u64::from(item))
+                                && entry.get("gold").and_then(Value::as_u64)
+                                    == Some(u64::from(gold))
+                        })
+            })
 }
 
 fn exact_observed_reservation(state: &Value, current: i64, actual_draw: Option<&CardDraw>) -> bool {
@@ -150,17 +162,24 @@ pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bo
     let Some(current) = state.get("story_clear_entry").and_then(Value::as_i64) else {
         return false;
     };
-    let Some(receipts) = state.get("dungeon_reward_receipts").and_then(Value::as_object) else {
+    let Some(receipts) = state
+        .get("dungeon_reward_receipts")
+        .and_then(Value::as_object)
+    else {
         return false;
     };
     if current <= 0 || receipts.len() != 2 {
         return false;
     }
     let current_key = key(current);
-    let Some(prior) = receipts.keys().find(|entry| entry.as_str() != current_key.as_str()).and_then(|entry| {
-        let ticks = entry.strip_prefix("card:")?.parse::<i64>().ok()?;
-        (ticks > 0 && ticks < current && key(ticks).as_str() == entry.as_str()).then_some(ticks)
-    }) else {
+    let Some(prior) = receipts
+        .keys()
+        .find(|entry| entry.as_str() != current_key.as_str())
+        .and_then(|entry| {
+            let ticks = entry.strip_prefix("card:")?.parse::<i64>().ok()?;
+            (ticks > 0 && ticks < current && key(ticks).as_str() == entry.as_str()).then_some(ticks)
+        })
+    else {
         return false;
     };
     // Original C34 appends the completed parent and removes its active
@@ -195,12 +214,7 @@ pub(super) fn after_card_claim(
 /// not change the already consumed receipts. This is not a C34 predicate or
 /// an authorization to award any item/experience, advance level or offer 3147.
 #[cfg(test)]
-fn after_parent_hand_in(
-    before: &Value,
-    after: &Value,
-    prior: i64,
-    current: i64,
-) -> bool {
+fn after_parent_hand_in(before: &Value, after: &Value, prior: i64, current: i64) -> bool {
     prior > 0
         && current > prior
         && task_lists(before, false)
@@ -272,10 +286,22 @@ mod tests {
             ("npc_quest_ready", json!({"4873":true})),
             ("story_clear_entry", json!(10)),
             ("dungeon_reward_receipts", json!({"card:20":true})),
-            ("dungeon_reward_receipts", json!({"card:010":true,"card:20":true})),
-            ("dungeon_reward_receipts", json!({"card:30":true,"card:20":true})),
-            ("dungeon_reward_receipts", json!({"card:10":true,"card:20":false})),
-            ("dungeon_reward_receipts", json!({"card:10":true,"card:20":true,"other":true})),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:010":true,"card:20":true}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:30":true,"card:20":true}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":false}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":true,"other":true}),
+            ),
             ("pending_story_cards", json!({"card:20":{}})),
             ("pending_story_card_mail", json!({"card:20":{}})),
         ] {
@@ -305,15 +331,27 @@ mod tests {
             ("accepted_quests", json!([3147])),
             ("accepted_quests", json!([3146])),
             ("completed_quests", json!([3145, 4873, 3157, 3054])),
-            ("completed_quests", json!([3145, 4873, 3157, 3054, 3146, 3147])),
+            (
+                "completed_quests",
+                json!([3145, 4873, 3157, 3054, 3146, 3147]),
+            ),
             ("completed_quests", json!([3145, 4873, 3054, 3157, 3146])),
             ("wisdom_map_ready", json!({"3146": true})),
             ("npc_quest_ready", json!({"3147": true})),
             ("story_clear_entry", json!(10)),
             ("dungeon_reward_receipts", json!({"card:20":true})),
-            ("dungeon_reward_receipts", json!({"card:010":true,"card:20":true})),
-            ("dungeon_reward_receipts", json!({"card:10":true,"card:20":false})),
-            ("dungeon_reward_receipts", json!({"card:10":true,"card:20":true,"card:30":true})),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:010":true,"card:20":true}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":false}),
+            ),
+            (
+                "dungeon_reward_receipts",
+                json!({"card:10":true,"card:20":true,"card:30":true}),
+            ),
             ("pending_story_cards", json!({"card:20":{}})),
             ("pending_story_card_mail", json!({"card:20":{}})),
         ] {
@@ -329,18 +367,25 @@ mod tests {
         // combat proof, card draw, completed task or saved row is constructed.
         assert!(!before_clear_save(&json!({}), 10, 20));
         assert!(!before_clear_save(&json!({"story_clear_entry":10}), 10, 10));
-        assert!(!exact_receipts(&json!({"dungeon_reward_receipts":{}}), 10, None));
+        assert!(!exact_receipts(
+            &json!({"dungeon_reward_receipts":{}}),
+            10,
+            None
+        ));
         assert!(!exact_receipts(
             &json!({"dungeon_reward_receipts":{"card:20":true}}),
-            10, Some(20)
+            10,
+            Some(20)
         ));
         assert!(!exact_receipts(
             &json!({"dungeon_reward_receipts":{"card:10":true,"card:20":false}}),
-            10, Some(20)
+            10,
+            Some(20)
         ));
         assert!(!exact_receipts(
             &json!({"dungeon_reward_receipts":{"card:10":true,"card:20":true,"other":true}}),
-            10, Some(20)
+            10,
+            Some(20)
         ));
         assert!(!return_archive_observed(&json!({}), 10, 20));
         assert!(!after_parent_hand_in(&json!({}), &json!({}), 10, 20));

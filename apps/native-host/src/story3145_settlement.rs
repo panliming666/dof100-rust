@@ -144,14 +144,24 @@ pub(crate) fn plan46_story3146(
     random: &mut impl LootRandom,
 ) -> Result<OrdinarySettlementPlan, StoreError> {
     let row = persisted(snapshot, selected)?;
-    let (prior, current) = context.runtime.story3146_terminal.as_ref()
+    let (prior, current) = context
+        .runtime
+        .story3146_terminal
+        .as_ref()
         .ok_or_else(invalid)?
         .archive_entries(snapshot, row, context.runtime, context.current_owner)?
         .ok_or_else(invalid)?;
     if !crate::story3146_archive::before_clear_save(&row.state()?, prior, current) {
         return Err(invalid());
     }
-    plan46_inner(snapshot, selected, body, context, random, Some((prior, current)))
+    plan46_inner(
+        snapshot,
+        selected,
+        body,
+        context,
+        random,
+        Some((prior, current)),
+    )
 }
 
 fn plan46_inner(
@@ -181,12 +191,14 @@ fn plan46_inner(
         return Ok(out);
     }
     let row = persisted(snapshot, selected)?;
-    if (story3146.is_none() && !crate::story3145_combat::settlement_ready(
-        snapshot,
-        row,
-        context.runtime,
-        context.current_owner,
-    )?) || body.len() != 16
+    if (story3146.is_none()
+        && !crate::story3145_combat::settlement_ready(
+            snapshot,
+            row,
+            context.runtime,
+            context.current_owner,
+        )?)
+        || body.len() != 16
         || context.runtime.player_dead
         || context.runtime.entry_pet_serial != 0
         || row.level >= 100
@@ -208,7 +220,8 @@ fn plan46_inner(
     let key = card_key(ticks)?;
     let state = row.state()?;
     if let Some((prior, current)) = story3146 {
-        if current != ticks || !crate::story3146_archive::before_clear_save(&state, prior, current) {
+        if current != ticks || !crate::story3146_archive::before_clear_save(&state, prior, current)
+        {
             return Err(invalid());
         }
     } else if state.get("story_clear_entry").is_some()
@@ -334,11 +347,22 @@ pub(crate) fn verify_story3146_saved(
     cards: &OrdinaryCardState,
 ) -> Result<Option<crate::story3146_combat::VerifiedStory3146Settled>, StoreError> {
     let witness = runtime.story3146_terminal.as_ref().ok_or_else(invalid)?;
-    if witness.archive_entries(before_snapshot,before,runtime,current_owner)?.is_none() {
+    if witness
+        .archive_entries(before_snapshot, before, runtime, current_owner)?
+        .is_none()
+    {
         return Ok(None);
     }
     let draw = round_draw(cards, before)?;
-    witness.after_clear_save(before_snapshot,before,runtime,current_owner,saved_snapshot,candidate,draw)
+    witness.after_clear_save(
+        before_snapshot,
+        before,
+        runtime,
+        current_owner,
+        saved_snapshot,
+        candidate,
+        draw,
+    )
 }
 
 /// Only the current original completed visit's already-persisted free card.
@@ -394,15 +418,25 @@ fn plan_exit_free_core(
         if !crate::story3145_exit::ordinary_story_return_location(row, context.runtime) {
             return Err(invalid());
         }
-        let witness = context.runtime.story3146_settled.as_ref().ok_or_else(invalid)?;
-        let entries = witness.archive_entries(snapshot, row, context.runtime, context.current_owner)?
+        let witness = context
+            .runtime
+            .story3146_settled
+            .as_ref()
+            .ok_or_else(invalid)?;
+        let entries = witness
+            .archive_entries(snapshot, row, context.runtime, context.current_owner)?
             .ok_or_else(invalid)?;
         if &round_draw(context.cards, row)? != witness.draw() {
             return Err(invalid());
         }
         Some(entries)
     } else {
-        if !crate::story3145_combat::exit_ready(snapshot, row, context.runtime, context.current_owner)? {
+        if !crate::story3145_combat::exit_ready(
+            snapshot,
+            row,
+            context.runtime,
+            context.current_owner,
+        )? {
             return Err(invalid());
         }
         None
@@ -446,9 +480,7 @@ fn plan_exit_free_core(
     }
     next["gold"] = json!(balance);
     if let Some((prior, current)) = archive {
-        if !crate::story3146_archive::after_card_claim(
-            &state, &next, prior, current, Some(&draw),
-        ) {
+        if !crate::story3146_archive::after_card_claim(&state, &next, prior, current, Some(&draw)) {
             return Err(invalid());
         }
     }
@@ -631,7 +663,10 @@ mod tests {
         exit_runtime.pre_dungeon_area = 2;
         exit_runtime.pre_dungeon_x = 1;
         exit_runtime.pre_dungeon_y = 1;
-        assert!(crate::story3145_exit::ordinary_story_return_location(&row, &exit_runtime));
+        assert!(crate::story3145_exit::ordinary_story_return_location(
+            &row,
+            &exit_runtime
+        ));
 
         let mut encoded = serde_json::to_value(&exit_runtime).unwrap();
         assert!(encoded.get("Story3146Settled").is_none());

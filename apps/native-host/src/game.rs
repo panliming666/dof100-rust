@@ -2853,8 +2853,7 @@ fn run_ordinary_card_dispatch(
         && session.room_runtime.siroco_chain_quest == 3146
         && session.room_runtime.story3146_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
-        && (opcode == 46
-            || opcode == 42 && session.room_runtime.story3146_settled.is_some());
+        && (opcode == 46 || opcode == 42 && session.room_runtime.story3146_settled.is_some());
     if (!ordinary_card_scope(session) && !story3145 && !story3146)
         || !matches!(opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
         || matches!(opcode, 39 | 43) && session.room_runtime.phase != "Dungeon"

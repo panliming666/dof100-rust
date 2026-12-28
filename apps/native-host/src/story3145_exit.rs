@@ -208,8 +208,12 @@ fn prepare_exit_after_card_core(
     }
     if story3146 {
         if !ordinary_story_return_location(row, runtime)
-            || runtime.story3146_settled.as_ref().ok_or_else(invalid)?
-                .claimed_entries(&live, row, runtime, context.current_owner)?.is_none()
+            || runtime
+                .story3146_settled
+                .as_ref()
+                .ok_or_else(invalid)?
+                .claimed_entries(&live, row, runtime, context.current_owner)?
+                .is_none()
         {
             return Err(invalid());
         }
@@ -283,7 +287,10 @@ mod tests {
             other: Default::default(),
         };
         // No current role ownership, settlement, card or dungeon proof.
-        assert!(!ordinary_story_return_location(&row, &RoomRuntime::default()));
+        assert!(!ordinary_story_return_location(
+            &row,
+            &RoomRuntime::default()
+        ));
     }
 
     #[test]
