@@ -307,7 +307,9 @@ fn mv(c: &mut Client, sql: &mut Conn, e: &Value) -> Value {
     if e["Fault"] == true {
         trigger(sql, id, false);
     }
-    let f = scope(&c.exchange(36, &decode(&e["Body"])));
+    let opcode = e.get("Opcode").and_then(Value::as_u64).unwrap_or(36) as u16;
+    assert!(matches!(opcode, 35 | 36));
+    let f = scope(&c.exchange(opcode, &decode(&e["Body"])));
     if e["Fault"] == true {
         sql.query_drop("DROP TRIGGER fixed_resume_fault").unwrap();
     }
@@ -490,15 +492,35 @@ fn source_town_resume_fixed() {
     back.exchange(7, &[]);
     let reset = json!({"Role":id,"Body":e["Body"],"Before":before,"After":after,"Reconnect":reconnect,"Frames":enc(&frames),"Blocked":blocked});
     drop(back);
+
+    // Each direct-door request starts from an independently authenticated, selected connection.
+    let entries = source["Direct"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let mut direct = Vec::new();
+    for (label, e) in ["direct", "direct-reconnect"].into_iter().zip(entries) {
+        assert_eq!(e["Name"], label);
+        assert_eq!(e["Opcode"], 35);
+        assert_eq!(e["Saved"], label == "direct");
+        let mut c = connect(auth_addr, game_addr, session(&source, label));
+        select(&mut c, 0);
+        let mut proof = mv(&mut c, &mut sql, e);
+        assert_eq!(
+            pool(&proof["Before"], "direct"),
+            pool(&proof["After"], "direct")
+        );
+        proof["Opcode"] = json!(35);
+        direct.push(proof);
+        c.exchange(7, &[]);
+    }
     drop(game);
     drop(auth);
     assert_eq!(cases.len(), 8);
     assert_eq!(mutations.len(), 6);
-    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"Reset":reset});
+    let evidence = json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":cases,"Mutations":mutations,"Reset":reset,"Direct":direct});
     std::fs::write(
         std::env::var("RUST_TOWN_RESUME_FIXED_EVIDENCE").unwrap(),
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1");
+    println!("NATIVE_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1 direct=2");
 }

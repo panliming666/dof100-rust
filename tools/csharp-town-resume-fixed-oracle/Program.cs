@@ -31,7 +31,7 @@ int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|Bind
 
 
 var roles=new Dictionary<string,List<CharRow>>();
-foreach(string owner in new[]{"current","changed","aba","fault","reset"})
+foreach(string owner in new[]{"current","changed","aba","fault","reset","direct"})
 {
     if(!store.CreateAccount(owner,"tcp-test-only"))throw new InvalidDataException("Source account");
     var list=roles[owner]=new List<CharRow>();
@@ -65,7 +65,7 @@ var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
-var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();object? reset=null;
+var sessions=new List<object>();var cases=new List<object>();var mutations=new List<object>();var direct=new List<object>();object? reset=null;
 static ushort Opcode(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 void Sql(string statement){using var conn=new MySqlConnection(connection);conn.Open();using var cmd=new MySqlCommand(statement,conn);cmd.ExecuteNonQuery();}
 async Task<NativeClient> Open(string account,string label)
@@ -163,11 +163,20 @@ try{
     var logs=File.ReadAllText(Path.Combine(dir,"town-resume-fixed-source-log","log","server.log"));if(!logs.Contains("native-send-disconnected opcode=23 account=reset"))throw new InvalidDataException("Source actual N23 RST missing");
     using var back=await Open("reset","reconnect");await Select(back,"reset");var reconnect=Capture();var f2=Scene(await back.Exchange(36,req));
     reset=new{Role=rid,Body=req,Before=beforeReset,After=afterReset,Reconnect=reconnect,Frames=f2,Blocked=true};await back.Exchange(7,[]);
+    // Original direct Seria door, using a normally selected character with a positive fixed pool.
+    byte[] door=Convert.FromBase64String("wgFKAQIAAA==");
+    foreach(var (label,saved) in new[]{("direct",true),("direct-reconnect",false)}){
+        using var c=await Open("direct",label);await Select(c,"direct");int id=roles["direct"][0].Id;var s=online[id];var before=Capture();var prior=Runtime(s);
+        var frames=Scene(await c.Exchange(35,door));var after=Capture();
+        if(!frames.Select(Opcode).SequenceEqual(new ushort[]{23,24})||s.Town!=54||s.Area!=1||s.X!=1050||s.Y!=494||s.InLoginRoom||after.Revision-before.Revision!=(saved?1:0)||State(after,id)["last_public_town"]!["Area"]!.GetValue<int>()!=1||!JsonNode.DeepEquals(Pool(before,"direct"),Pool(after,"direct")))throw new InvalidDataException("Source direct positive-pool exit "+label);
+        direct.Add(new{Account="direct",Name=label,Role=id,Opcode=35,Body=door,Saved=saved,Fault=false,Before=before,After=after,BeforeRuntime=prior,AfterRuntime=Runtime(s),Frames=frames,SelectedRevision=s.Selected!.FixedMaterialRevision});
+        await c.Exchange(7,[]);
+    }
 }
 finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
-if(cases.Count!=8||mutations.Count!=6||reset==null)throw new InvalidDataException("Incomplete fixed resume fixture");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,Reset=reset,Complete=true}));
-Console.WriteLine("CSHARP_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1");
+if(cases.Count!=8||mutations.Count!=6||reset==null||direct.Count!=2)throw new InvalidDataException("Incomplete fixed resume fixture");
+File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Day=day,Sessions=sessions,Cases=cases,Mutations=mutations,Reset=reset,Direct=direct,Complete=true}));
+Console.WriteLine("CSHARP_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1 direct=2");
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable

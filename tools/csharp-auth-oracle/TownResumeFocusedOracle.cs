@@ -58,7 +58,7 @@ internal static class NativeTownResumeFocusedOracle
             if(component.GetProperty(family.Item1).GetArrayLength()!=family.Item2)
                 throw new InvalidDataException($"Incomplete TownResume Source result: {family.Item1}.");
         var movement=JsonSerializer.SerializeToElement(await NativeTownResumeMovementOracle.Read(connection,log,directory,prototype));
-        if(movement.GetProperty("SourceCommit").GetString()!=SourceCommit||movement.GetProperty("Cases").GetArrayLength()!=17||movement.GetProperty("AdmissionCases").GetArrayLength()!=7)
+        if(movement.GetProperty("SourceCommit").GetString()!=SourceCommit||movement.GetProperty("Cases").GetArrayLength()!=18||movement.GetProperty("AdmissionCases").GetArrayLength()!=7)
             throw new InvalidDataException("Incomplete TownResume movement Source result.");
         var catalog=component.GetProperty("Metadata");
         if(catalog.GetProperty("Schema").GetInt32()!=1||catalog.GetProperty("SourceCommit").GetString()!=SourceCommit||

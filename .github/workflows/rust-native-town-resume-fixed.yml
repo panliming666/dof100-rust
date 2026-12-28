@@ -97,9 +97,9 @@ jobs:
           export CSHARP_TOWN_RESUME_FIXED_JSON="$evidence/source.json"
           export RUST_TOWN_RESUME_FIXED_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-town-resume-fixed-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_TOWN_RESUME_FIXED_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1' "$evidence/source.log"
+          grep -F 'CSHARP_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1 direct=2' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test town_resume_fixed --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1' "$evidence/rust.log"
+          grep -F 'NATIVE_TOWN_RESUME_FIXED_PASS cases=8 mutations=6 reset=1 direct=2' "$evidence/rust.log"
 
 
 
@@ -141,6 +141,14 @@ jobs:
               assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT'] and len(d['Cases'])==8 and len(d['Mutations'])==6
               for e in d['Cases']:move(e)
               move(d['Reset'],True)
+              assert len(d['Direct'])==2
+              for i,e in enumerate(d['Direct']):
+                  assert e['Account']=='direct' and e['Opcode']==35 and e['Saved']==(i==0)
+                  assert e['Name']==('direct' if i==0 else 'direct-reconnect')
+                  move(e)
+                  assert pool(e['Before'],'direct')==pool(e['After'],'direct')=={'Version':1,'Revision':3,'Counts':[20,0,0,0,30,0,0,0,0,0,0,0]}
+                  assert state(e['After'],e['Role'])['last_public_town']==home
+              assert d['Direct'][0]['Role']==d['Direct'][1]['Role'] and state(d['Direct'][1]['Before'],d['Direct'][1]['Role'])['last_public_town']==home
               for e in d['Mutations']:
                   a,b=e['Before'],e['After'];owner=e['Account'];id=ownerid(a,owner)
                   if e.get('C7'):
@@ -158,7 +166,10 @@ jobs:
               assert payloads(a['Frames'])==payloads(b['Frames'])
               assert pool(a['After'],a['Account'])==pool(b['After'],b['Account'])
           assert payloads(src['Reset']['Frames'])==payloads(rust['Reset']['Frames'])
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':8,'mutations':6,'reset':1,'scope':'original 54/0 to 54/1 C36 with positive fixed pool; independent selected revision, C8 and ABA rejection','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          for a,b in zip(src['Direct'],rust['Direct']):
+              assert (a['Account'],a['Name'],a['Role'],a['Opcode'],a['Body'],a['Saved'])==(b['Account'],b['Name'],b['Role'],b['Opcode'],b['Body'],b['Saved'])
+              assert payloads(a['Frames'])==payloads(b['Frames'])
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':8,'mutations':6,'reset':1,'direct':2,'scope':'original 54/0 to 54/1 C36 and direct C35 with positive fixed pool, re-login; independent selected revision, C8 and ABA rejection','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_TOWN_RESUME_FIXED_INDEPENDENT_PASS',proof)
           PY

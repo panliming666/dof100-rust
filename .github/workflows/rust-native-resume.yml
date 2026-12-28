@@ -184,18 +184,22 @@ jobs:
           for key, count in counts.items():
               assert len(town[key]) == count
           assert set(movement) == {'SourceCommit', 'Metadata', 'Cases', 'AdmissionCases'}
-          assert len(movement['Cases']) == 17 and len(movement['AdmissionCases']) == 7
-          assert {case['Variant'] for case in movement['Cases']} == set(range(17))
+          assert len(movement['Cases']) == 18 and len(movement['AdmissionCases']) == 7
+          assert {case['Variant'] for case in movement['Cases']} == set(range(18))
           frames = sum(len(case['Published']) for case in movement['Cases'])
           transport = [case for case in movement['Cases'] if case['FailedPublishOpcode'] is not None]
-          assert frames == 21 and len(transport) == 3
+          assert frames == 22 and len(transport) == 4
+          assert sum(len(case['Published']) for case in movement['Cases'] if case['Variant']<17)==21
+          assert {(c['Variant'],c['Opcode'],c['FailedPublishOpcode']) for c in transport}=={(14,35,23),(15,35,24),(16,36,23),(17,36,24)}
+          extra=next(c for c in movement['Cases'] if c['Variant']==17)
+          assert len(extra['Frames'])==1 and extra['AfterRevision']==extra['BeforeRevision']+1
           for case in movement['Cases']:
               assert case['Frames'] == [item['Frame'] for item in case['Published']]
               if case['FailedPublishOpcode'] is None:
                   assert case['TransportException'] is None and case['FailedWrites'] == 0
               else:
                   assert case['TransportException'] == 'System.IO.IOException' and case['FailedWrites'] == 1
-          coverage = {'source_commit': pin, 'rust_commit': rust, 'town': counts, 'movement_cases': 17, 'admission_cases': 7, 'published_frames': frames, 'transport_cases': len(transport), 'public_regions': 82, 'privilege_regions': 10, 'exits': 20}
+          coverage = {'source_commit': pin, 'rust_commit': rust, 'town': counts, 'movement_cases': 18, 'admission_cases': 7, 'published_frames': frames, 'transport_cases': len(transport), 'public_regions': 82, 'privilege_regions': 10, 'exits': 20}
           provenance = {'source_commit': pin, 'rust_commit': rust, 'files': {source_path.name: {'bytes': len(source_bytes), 'sha256': hashlib.sha256(source_bytes).hexdigest()}, metadata_name: {'bytes': len(metadata_bytes), 'sha256': hashlib.sha256(metadata_bytes).hexdigest()}, catalog_name: {'bytes': len(catalog_bytes), 'sha256': hashlib.sha256(catalog_bytes).hexdigest()}}}
           source_path.with_name('source-coverage.json').write_text(json.dumps(coverage, indent=2) + '\n', encoding='utf-8')
           source_path.with_name('source-provenance.json').write_text(json.dumps(provenance, indent=2) + '\n', encoding='utf-8')
