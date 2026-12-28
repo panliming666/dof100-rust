@@ -78,7 +78,7 @@ impl NativeMysqlStore {
             .map_err(|_| invalid())?;
         rollover_gabriel(&mut state, today);
         state.campaign = advance_campaign(&state.campaign, catalog, now, was_online)?;
-        data["AradState"] = json!(serde_json::to_string(&state).map_err(|_| invalid())?);
+        data["AradState"] = json!(state.write_native()?);
         let data = account_challenges(previous.as_ref(), &data, now)?;
         let coins = data["Coins"]
             .as_i64()

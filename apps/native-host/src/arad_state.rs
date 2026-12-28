@@ -45,6 +45,54 @@ impl AradAccountState {
             Some(value) => serde_json::from_str(value).map_err(|_| StoreError::InvalidRecord),
         }
     }
+    /// The source uses System.Text.Json's default encoder for this nested JSON
+    /// string. Preserve its escaped UTF-16 representation on physical writes.
+    pub fn write_native(&self) -> Result<String, StoreError> {
+        let json = serde_json::to_string(self).map_err(|_| StoreError::InvalidRecord)?;
+        let mut escaped = String::with_capacity(json.len());
+        let mut chars = json.chars();
+        let mut in_string = false;
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' => {
+                    in_string = !in_string;
+                    escaped.push(ch);
+                }
+                '\\' if in_string => {
+                    let next = chars.next().ok_or(StoreError::InvalidRecord)?;
+                    if next == '"' {
+                        escaped.push_str("\\u0022");
+                    } else {
+                        escaped.push(ch);
+                        escaped.push(next);
+                        if next == 'u' {
+                            for _ in 0..4 {
+                                escaped.push(
+                                    chars
+                                        .next()
+                                        .ok_or(StoreError::InvalidRecord)?
+                                        .to_ascii_uppercase(),
+                                );
+                            }
+                        }
+                    }
+                }
+                c if in_string
+                    && (!c.is_ascii()
+                        || c == '\u{7f}'
+                        || matches!(c, '<' | '>' | '&' | '\'' | '+' | '\x60')) =>
+                {
+                    use std::fmt::Write;
+                    for unit in c.encode_utf16(&mut [0; 2]) {
+                        write!(&mut escaped, "\\u{unit:04X}")
+                            .map_err(|_| StoreError::InvalidRecord)?;
+                    }
+                }
+                c => escaped.push(c),
+            }
+        }
+        Ok(escaped)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]

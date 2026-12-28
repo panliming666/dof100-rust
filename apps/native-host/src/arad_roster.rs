@@ -28,6 +28,103 @@ fn valid_seat(roster: &AradRosterState, seat: &AradSeat, catalog: &AradCatalog) 
         .find(|u| u.id as u32 == id)
         .is_some_and(|u| (u.grade == 5) == own && catalog.template(u).is_some())
 }
+
+/// Source warm-account preset editing. Unowned, ambiguous and duplicate
+/// seats are rejected before the caller has any opportunity to persist them.
+pub fn preset_edit(
+    saved: &AradAccountState,
+    opcode: u16,
+    body: &[u8],
+    catalog: &AradCatalog,
+) -> Result<Option<AradAccountState>, StoreError> {
+    use crate::arad_state::AradPreset;
+    use dof100_domain::native_encoded_name::{
+        VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+    };
+    if body.len() < 8 {
+        return Ok(None);
+    }
+    let index = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+    if index > 10 {
+        return Ok(None);
+    }
+    let existing = if index == 0 {
+        saved.current.as_ref()
+    } else {
+        saved.roster.presets.iter().find(|p| p.index == index)
+    };
+    let mut name = existing.map_or_else(String::new, |p| p.name.clone());
+    let mut seats = existing
+        .map(|p| p.seats.clone())
+        .unwrap_or_else(|| vec![AradSeat::default(); 4]);
+    match opcode {
+        1798 if body.len() == 73 => {
+            seats = body[25..]
+                .chunks_exact(12)
+                .map(|seat| AradSeat {
+                    mercenary: u32::from_le_bytes(seat[..4].try_into().expect("exact seat")),
+                    region: u32::from_le_bytes(seat[4..8].try_into().expect("exact seat")),
+                    character: u32::from_le_bytes(seat[8..12].try_into().expect("exact seat")),
+                    ..AradSeat::default()
+                })
+                .collect();
+        }
+        1799 => {
+            let length = i32::from_le_bytes(body[4..8].try_into().map_err(|_| invalid())?);
+            if index == 0 || !(1..=20).contains(&length) || body.len() != 8 + length as usize {
+                return Ok(None);
+            }
+            let codec = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+                .map_err(|_| invalid())?;
+            let Ok(decoded) = codec.decode_nonblank_text(&body[8..], 20) else {
+                return Ok(None);
+            };
+            if codec.encode_text(&decoded).map_err(|_| invalid())? != body[8..] {
+                return Ok(None);
+            }
+            name = decoded;
+        }
+        _ => return Ok(None),
+    }
+    if seats.len() != 4
+        || index != 0 && (name.encode_utf16().count() > 9 || name.chars().any(char::is_control))
+    {
+        return Ok(None);
+    }
+    let mut occupied = BTreeSet::new();
+    for seat in &seats {
+        if !(active(seat.character) || active(seat.mercenary)) {
+            continue;
+        }
+        if !valid_seat(&saved.roster, seat, catalog) {
+            return Ok(None);
+        }
+        let own = active(seat.character);
+        let key = (own, if own { seat.character } else { seat.mercenary });
+        if !occupied.insert(key) {
+            return Ok(None);
+        }
+    }
+    let mut next = saved.clone();
+    let preset = AradPreset {
+        index,
+        name,
+        seats,
+        ..AradPreset::default()
+    };
+    if index == 0 {
+        next.current = Some(preset);
+    } else if let Some(position) = next.roster.presets.iter().position(|p| p.index == index) {
+        next.roster.presets[position] = preset;
+    } else {
+        if next.roster.presets.len() >= 10 {
+            return Ok(None);
+        }
+        next.roster.presets.push(preset);
+    }
+    Ok(Some(next))
+}
+
 fn character_power(
     row: &CharacterRecord,
     catalog: &AradCatalog,
@@ -182,4 +279,78 @@ pub fn synchronize_owned(
         }
     }
     Ok(state)
+}
+
+#[cfg(test)]
+mod preset_edit_tests {
+    use super::*;
+    fn seats(index: u32, members: &[u32]) -> [u8; 73] {
+        let mut body = [0; 73];
+        body[..4].copy_from_slice(&index.to_le_bytes());
+        for (i, id) in members.iter().enumerate() {
+            let at = 25 + i * 12;
+            body[at + 4..at + 8].copy_from_slice(&1u32.to_le_bytes());
+            body[at + 8..at + 12].copy_from_slice(&id.to_le_bytes());
+        }
+        body
+    }
+    fn rename(index: u32, text: &[u8]) -> Vec<u8> {
+        let mut body = index.to_le_bytes().to_vec();
+        body.extend((text.len() as i32).to_le_bytes());
+        body.extend(text);
+        body
+    }
+    #[test]
+    fn normal_preset_owner_and_name_validation() {
+        let catalog = AradCatalog::pinned().unwrap();
+        let template = &catalog.arad_roster.normal[0];
+        let mut state = AradAccountState::default();
+        state.roster.heroes.push(AradUnit {
+            id: 22,
+            job: template.job,
+            grow: template.grow,
+            grade: 5,
+            ..AradUnit::default()
+        });
+        let named = preset_edit(&state, 1799, &rename(1, b"team"), catalog)
+            .unwrap()
+            .unwrap();
+        assert_eq!(named.roster.presets[0].name, "team");
+        let saved = preset_edit(&named, 1798, &seats(1, &[22]), catalog)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.roster.presets[0].name, "team");
+        assert_eq!(saved.roster.presets[0].seats[0].character, 22);
+        assert!(
+            preset_edit(&saved, 1798, &seats(1, &[22, 22]), catalog)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            preset_edit(&saved, 1798, &seats(1, &[99]), catalog)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            preset_edit(&saved, 1798, &seats(11, &[]), catalog)
+                .unwrap()
+                .is_none()
+        );
+        for (index, name) in [
+            (0, b"invalid".as_slice()),
+            (1, b" ".as_slice()),
+            (1, b"abcdefghij".as_slice()),
+        ] {
+            assert!(
+                preset_edit(&saved, 1799, &rename(index, name), catalog)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let current = preset_edit(&saved, 1798, &seats(0, &[22]), catalog)
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.current.unwrap().seats[0].character, 22);
+        assert_eq!(saved.roster.presets.len(), 1);
+    }
 }

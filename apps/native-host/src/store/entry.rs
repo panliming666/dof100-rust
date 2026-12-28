@@ -186,7 +186,7 @@ impl NativeMysqlStore {
             .map_err(|_| invalid())?;
         rollover_gabriel(&mut arad, today);
         arad.campaign = advance_campaign(&arad.campaign, catalog, now, false)?;
-        data["AradState"] = json!(serde_json::to_string(&arad).map_err(|_| invalid())?);
+        data["AradState"] = json!(arad.write_native()?);
         for r in &mut all_characters {
             if r.id == character.id {
                 *r = character.clone();
