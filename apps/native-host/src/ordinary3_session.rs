@@ -1607,3 +1607,130 @@ mod scene_power_authority_tests {
         assert!(!verify_scene_power_authority(&snapshot, &other, Some(token)).unwrap());
     }
 }
+
+#[cfg(test)]
+mod synthetic_journey_restore_test {
+    use super::{JourneyBook, restore_journey_kills};
+    use crate::store::StoreError;
+    use serde_json::{Value, json};
+
+    fn synthetic_book(version: i64, today: i32, total: i64) -> Value {
+        let mut progress = vec![0; 12];
+        progress[1] = total;
+        serde_json::to_value(JourneyBook {
+            version,
+            day: 4,
+            week: 2,
+            today_monsters: today,
+            progress: Some(progress),
+            ..JourneyBook::default()
+        })
+        .unwrap()
+    }
+
+    fn synthetic_run() -> Value {
+        json!({
+            "Day": 4,
+            "Week": 2,
+            "FromVersion": 5,
+            "Version": 7,
+            "Today": 12,
+            "Total": 22
+        })
+    }
+
+    fn synthetic_document() -> Value {
+        json!({
+            "Festivals": {
+                "synthetic-a": {"Journey": synthetic_book(5, 10, 20)},
+                "synthetic-b": {"Journey": synthetic_book(8, 30, 50)}
+            },
+            "SyntheticMetadata": "unchanged"
+        })
+    }
+
+    #[test]
+    fn recovery_matches_existing_owner_and_replays_once() {
+        let mut document = synthetic_document();
+        let other_before = document["Festivals"]["synthetic-b"].clone();
+        let globals = json!({
+            "JourneyKills": {
+                "synthetic-a": synthetic_run(),
+                "synthetic-missing": synthetic_run()
+            }
+        });
+
+        restore_journey_kills(&globals, &mut document).unwrap();
+        let restored = &document["Festivals"]["synthetic-a"]["Journey"];
+        assert_eq!(restored["Version"], json!(7));
+        assert_eq!(restored["TodayMonsters"], json!(12));
+        assert_eq!(restored["Progress"][1], json!(22));
+        assert_eq!(document["Festivals"]["synthetic-b"], other_before);
+        assert!(
+            !document["Festivals"]
+                .as_object()
+                .unwrap()
+                .contains_key("synthetic-missing")
+        );
+        assert_eq!(document["SyntheticMetadata"], json!("unchanged"));
+
+        let once = document.clone();
+        restore_journey_kills(&globals, &mut document).unwrap();
+        assert_eq!(document, once);
+    }
+
+    #[test]
+    fn recovery_rejects_period_version_and_count_discontinuity() {
+        let initial = synthetic_document();
+        for (field, replacement) in [
+            ("Day", json!(3)),
+            ("Week", json!(1)),
+            ("FromVersion", json!(6)),
+            ("FromVersion", json!(-1)),
+            ("Version", json!(5)),
+            ("Version", json!(8)),
+            ("Today", json!(11)),
+            ("Today", json!(-1)),
+            ("Total", json!(21)),
+            ("Total", json!(-1)),
+        ] {
+            let mut run = synthetic_run();
+            run[field] = replacement;
+            let globals = json!({"JourneyKills": {"synthetic-a": run}});
+            let mut document = initial.clone();
+            restore_journey_kills(&globals, &mut document).unwrap();
+            assert_eq!(document, initial, "rejected {field}");
+        }
+    }
+
+    #[test]
+    fn recovery_does_not_create_missing_books_or_normalize_invalid_input() {
+        let globals = json!({"JourneyKills": {"synthetic-a": synthetic_run()}});
+        for mut document in [
+            json!({"Festivals": {}}),
+            json!({"Festivals": {"synthetic-a": {"Journey": null}}}),
+            json!({"Festivals": {"synthetic-a": {}}}),
+        ] {
+            let before = document.clone();
+            restore_journey_kills(&globals, &mut document).unwrap();
+            assert_eq!(document, before);
+        }
+
+        let mut document = synthetic_document();
+        document["Festivals"]["synthetic-a"]["Journey"]["Progress"] = json!([0, 20]);
+        let before = document.clone();
+        restore_journey_kills(&globals, &mut document).unwrap();
+        assert_eq!(document, before);
+
+        let mut malformed = synthetic_run();
+        malformed["Version"] = json!("invalid");
+        let globals = json!({"JourneyKills": {"synthetic-a": malformed}});
+        let mut document = synthetic_document();
+        let before = document.clone();
+        assert!(matches!(
+            restore_journey_kills(&globals, &mut document),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(document, before);
+    }
+}
