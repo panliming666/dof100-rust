@@ -1,7 +1,7 @@
 name: Native mailbox source parity
 on:
   push:
-    branches: ['feat/prd-inventory-capped-mail', 'feat/prd-m2-assets', 'feat/prd-m2-mail-wallet', 'feat/prd-m2-cera-modes', 'feat/prd-m2-mail-plain', 'integration/prd-*-candidate-*', 'ci/journey-mail-wave3-*']
+    branches: ['feat/prd-inventory-material-mail', 'feat/prd-inventory-capped-mail', 'feat/prd-m2-assets', 'feat/prd-m2-mail-wallet', 'feat/prd-m2-cera-modes', 'feat/prd-m2-mail-plain', 'integration/prd-*-candidate-*', 'ci/journey-mail-wave3-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-mailbox-oracle/**'
@@ -35,9 +35,10 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/mailbox_commands.rs apps/native-host/tests/mailbox_commands.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/mailbox_commands.rs apps/native-host/src/plain_material_catalog.rs apps/native-host/tests/mailbox_commands.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test mailbox_commands --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib plain_material_catalog::tests
       - name: Actual CSharp and native TCP mailbox against separate schemas
         shell: bash
         run: |
@@ -69,7 +70,7 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_MAILBOX_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/mailbox/source.json"
           dotnet run --project tools/csharp-mailbox-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAILBOX_SOURCE_JSON" 2>&1 | tee artifacts/mailbox/source.log
-          grep -q 'CSHARP_MAILBOX_SOURCE_PASS cases=31' artifacts/mailbox/source.log
+          grep -q 'CSHARP_MAILBOX_SOURCE_PASS cases=39' artifacts/mailbox/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test mailbox_commands actual_csharp_mailbox_open_state_and_failure_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/mailbox/rust.log
           grep -q 'NATIVE_MAILBOX_TCP_CSHARP_PASS' artifacts/mailbox/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/mailbox/rust.log

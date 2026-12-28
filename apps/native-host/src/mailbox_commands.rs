@@ -728,15 +728,15 @@ pub struct MailClaim {
     pub packets: Vec<EntryPacket>,
 }
 
-// Verified ordinary-source families from ordinary3-combat-catalog, not a
-// fallback for arbitrary item IDs or specialized inventory types. These are
-// untimed, non-gear, non-account-currency, int.MaxValue stackable goods.
+// Verified untimed ordinary-source families and the separately screened
+// ordinary-mail material catalog. Arbitrary item IDs, specialized inventory
+// and unverified receipt-name families remain outside this path.
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | 490022652..=490022658 | 490022661 | 490022662 => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
-        _ => None,
+        _ => crate::plain_material_catalog::mail_lookup(item).map(|entry| entry.start),
     }
 }
 fn selected_attachments(mail: &Value, index: Option<usize>) -> Vec<usize> {
@@ -848,7 +848,8 @@ fn plain_place(
     let capacity = if matches!(item, 10002610 | 10002617) {
         1000
     } else {
-        i64::from(i32::MAX)
+        crate::plain_material_catalog::mail_lookup(item)
+            .map_or(i64::from(i32::MAX), |entry| entry.capacity)
     };
     if !(1..=capacity).contains(&count) {
         return false;
