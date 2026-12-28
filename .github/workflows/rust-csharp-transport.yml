@@ -2,7 +2,8 @@ name: CSharp dev transport parity
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    # Explicit module checks or final integration; ordinary dev merges do not rerun.
+    branches: ['ci/csharp-transport-*', 'integration/prd-final-*']
     paths:
       - 'crates/wire/**'
       - 'tools/csharp-wire-oracle/**'

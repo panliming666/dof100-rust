@@ -2,7 +2,8 @@ name: CSharp dev entry baseline
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    # Explicit module checks or final integration; ordinary dev merges do not rerun.
+    branches: ['ci/csharp-entry-*', 'integration/prd-final-*']
     paths:
       - '.github/workflows/rust-csharp-entry.yml'
   workflow_dispatch:
