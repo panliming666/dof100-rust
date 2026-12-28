@@ -254,6 +254,31 @@ pub(crate) fn relocate_bag_refs(
     state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
     Ok(())
 }
+/// Original SkillSwitchCN.Move for one existing bag/worn equipment exchange.
+pub(crate) fn relocate_worn_refs(
+    state: &mut Value,
+    before: &CharacterRecord,
+    bag: u16,
+    actor: u16,
+) -> Result<(), StoreError> {
+    if state.get("skill_switch_cn").is_none() {
+        return Ok(());
+    }
+    let Some(mut loadout) = stored(before, state) else {
+        return Ok(());
+    };
+    for part in &mut loadout.parts {
+        if part.list == 0 && part.slot == bag {
+            part.list = 3;
+            part.slot = actor;
+        } else if part.list == 3 && part.slot == actor {
+            part.list = 0;
+            part.slot = bag;
+        }
+    }
+    state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    Ok(())
+}
 /// Relocate an original pet registration by its two actual wire positions.
 /// Use only after the complete creature-copy exchange has been validated.
 pub(crate) fn relocate_pet_refs(

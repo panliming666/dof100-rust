@@ -70,17 +70,17 @@ Add(142,2680313,995);Add(143,2680313,10);Add(145,3019,4);Add(146,3019,7);Add(235
 Add(65,6002,6);Add(66,6004,2);Add(233,3610,4);Add(234,3610,2);
 Add(68,prototype,2);Add(70,prototype,1);Add(71,prototype,1);Add(73,prototype,1);
 Add(9,10401,1);Add(10,10401,1);Add(11,10403,1);Add(12,10419,1);
-Add(15,10425,1);Add(16,10400,1);
+Add(15,10425,1);Add(16,10400,1);Add(19,10400,1);
 var worn=state["equipment"]!.AsArray();
 for(int i=worn.Count-1;i>=0;i--)if(worn[i]![0]!.GetValue<int>()==13)worn.RemoveAt(i);
 worn.Add(new JsonArray(13,10400));
 state["inventory_expansion_stage"]=1;
-state["inventory_locks"]=new JsonObject{["132"]=true,["15"]=true,["14"]=true};
+state["inventory_locks"]=new JsonObject{["132"]=true,["15"]=true,["14"]=true,["19"]=true};
 state["equipment_lock"]=new JsonObject{["130"]=false};
 state["sort_lock"]=new JsonObject{["131"]=true};
 JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)};
 state["unsealed"]=new JsonObject{["125"]=Seal(1),["9"]=Seal(2),["10"]=Seal(3),["13"]=Seal(4)};
-state["durability"]=new JsonObject{["9"]=10,["10"]=20,["11"]=12,["13"]=8,["12"]=16};
+state["durability"]=new JsonObject{["9"]=10,["10"]=20,["11"]=12,["13"]=8,["12"]=16,["16"]=11};
 state["equipment_craft"]=new JsonObject{["9"]=new JsonObject{["Item"]=10401,["Upgrade"]=3,["OriginalNote"]=new JsonObject{["keep"]=7}},
   ["10"]=new JsonObject{["Item"]=10401,["Upgrade"]=2,["GrowthUntil"]=deadlineA},
   ["11"]=new JsonObject{["Item"]=10403,["Upgrade"]=1}};
@@ -91,6 +91,10 @@ state["adventure_item_expiry"]=new JsonObject{["68"]=new JsonArray(prototype,dea
 state["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,1));
 row["StateJson"]=state.ToJsonString();WriteRole(role.Id,row);
 var root=World().AsObject();
+// Explicit actual source account growth contract for this isolated fixture,
+// never provided by the client. Level 1 can wear up to level 11, not level 20.
+root["PremiumExpirations"]??=new JsonObject();
+root["PremiumExpirations"]![owner]=new JsonObject{["22"]=deadlineA};
 root["AccountFixedMaterials"]??=new JsonObject();
 root["AccountFixedMaterials"]![owner]=new JsonObject{["Version"]=1,["Revision"]=1,["Counts"]=new JsonArray(0,0,0,0,10,0,0,0,0,0,0,0)};
 using(var write=new MySqlCommand("UPDATE cn100_world SET globals_json=@root WHERE singleton=1",sql)){
@@ -114,10 +118,17 @@ byte[] Move(ushort first,uint item,ushort second,uint target,uint count=0){
     var b=new byte[28];BitConverter.GetBytes(first).CopyTo(b,1);BitConverter.GetBytes(item).CopyTo(b,3);
     BitConverter.GetBytes(count).CopyTo(b,7);BitConverter.GetBytes(second).CopyTo(b,12);BitConverter.GetBytes(target).CopyTo(b,14);return b;
 }
+byte[] Wear(byte firstList,ushort first,uint item,byte secondList,ushort second,uint target,uint count=0){
+    var b=Move(first,item,second,target,count);b[0]=firstList;b[11]=secondList;return b;
+}
 bool Frame(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
-(long Item,long Count)[] Totals(JsonNode physical)=>CharStore.GetInventory(physical.Deserialize<CharRow>()!).GroupBy(r=>r.ItemId)
-    .Select(g=>(g.Key,g.Sum(r=>r.Count))).OrderBy(r=>r.Key).ToArray();
-async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false,bool aba=false,bool reconnect=false){
+(long Item,long Count)[] Totals(JsonNode physical,bool includeWorn=false){
+    var r=physical.Deserialize<CharRow>()!;
+    var items=CharStore.GetInventory(r).Select(i=>(Item:i.ItemId,Count:i.Count));
+    if(includeWorn)items=items.Concat(CharStore.GetEquipment(r).Select(i=>(Item:(long)i.ItemId,Count:1L)));
+    return items.GroupBy(i=>i.Item).Select(g=>(g.Key,g.Sum(i=>i.Count))).OrderBy(i=>i.Key).ToArray();
+}
+async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool fault=false,bool resync=false,bool silent=false,bool aba=false,bool reconnect=false,ushort? destination=null){
     byte[][] selection=[];
     if(reconnect){
         session.Stream=null;unregister.Invoke(game,[session]);
@@ -146,6 +157,23 @@ async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool
     try{frames=await Call(19,body);}finally{if(fault)Exec("DROP TRIGGER bag_move_fault");}
     var after=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
     bool success=moved.HasValue;
+    // The original source publishes active saved buff-switch deltas after
+    // the ordinary move packets. A real growth contract can activate a
+    // previously retained/inactive equipment reference.
+    int regularFrames=frames.Length;
+    if(success&&SkillSwitchCN.Has(before.Role.Deserialize<CharRow>()!)){
+        var priorSwitch=source.ActiveSwitch(before.Role.Deserialize<CharRow>()!);
+        var nextSwitch=source.ActiveSwitch(after.Role.Deserialize<CharRow>()!);
+        bool fullSwitch=priorSwitch.Skill!=nextSwitch.Skill;
+        var builder=typeof(GameServer).GetMethod("SwitchPacket",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var delta=(byte[])builder.Invoke(null,new object?[]{nextSwitch,fullSwitch?null:priorSwitch})!;
+        if(fullSwitch||delta[0]!=0){
+            if(regularFrames<1||!Frame(frames[^1],0,fullSwitch?(ushort)1361:(ushort)1360)||!frames[^1][16..].SequenceEqual(delta))
+                throw new InvalidOperationException("Source active switch delta mismatch "+name);
+            regularFrames--;
+        }
+    }
+    bool wornMove=body.Length==28&&((body[0] is 3 or 17)||(body[11] is 3 or 17));
     if(after.Revision!=before.Revision+(success?1:0)||!JsonNode.DeepEquals(before.Sibling,after.Sibling)||
         !JsonNode.DeepEquals(before.Globals,after.Globals)||(!success&&!JsonNode.DeepEquals(before.Role,after.Role)))
         throw new InvalidOperationException("Source world/role commit contract "+name);
@@ -153,17 +181,28 @@ async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool
     else{
         ushort from=BitConverter.ToUInt16(body,1),to=BitConverter.ToUInt16(body,12);
         uint item=BitConverter.ToUInt32(body,3);
-        var expected=success?Packets.MoveItemspaceAck(0,from,moved!.Value,0,to):Packets.MoveItemspaceFail(2,0,0,item);
-        if(frames.Length!=(success?2:resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
+        byte firstList=body.Length==28?body[0]:(byte)0,secondList=body.Length==28?body[11]:(byte)0;
+        var expected=success?Packets.MoveItemspaceAck(firstList,from,moved!.Value,secondList,destination??to):Packets.MoveItemspaceFail(2,firstList,secondList,item);
+        if(wornMove&&success){
+            ushort bag=firstList==0?from:destination??to;
+            bool emptied=!CharStore.GetInventory(after.Role.Deserialize<CharRow>()!).Any(i=>i.Slot==bag);
+            int at=2;
+            if(regularFrames!=(emptied?6:5)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
+                !Frame(frames[1],0,13)||frames[1][16]!=0||
+                (emptied&&!Frame(frames[at++],0,14))||
+                !Frame(frames[at++],0,2)||!Frame(frames[at++],0,14)||!Frame(frames[at],0,19))
+                throw new InvalidOperationException("Source equipped armor refresh contract "+name);
+        }else if(regularFrames!=(success?2:resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
             ((success||resync)&&(!Frame(frames[1],0,13)||frames[1][16]!=0))||
             (resync&&(!Frame(frames[2],0,13)||frames[2][16]!=3)))
             throw new InvalidOperationException("Source C19/N13 contract "+name);
     }
     if(success){
-        if(!Totals(before.Role).SequenceEqual(Totals(after.Role)))throw new InvalidOperationException("Source total items not conserved "+name);
+        if(!Totals(before.Role,wornMove).SequenceEqual(Totals(after.Role,wornMove)))throw new InvalidOperationException("Source total items not conserved "+name);
         var a=State(before.Role);var b=State(after.Role);
         a.Remove("inventory");b.Remove("inventory");a.Remove("adventure_item_expiry");b.Remove("adventure_item_expiry");
         bool gearMove=body.Length==28&&(BitConverter.ToUInt32(body,3) is >=10400 and <=10425||BitConverter.ToUInt32(body,14) is >=10400 and <=10425);
+        if(wornMove){a.Remove("equipment");b.Remove("equipment");}
         if(gearMove)foreach(string key in new[]{"unsealed","durability","equipment_craft","change_ability","skill_switch_cn"}){a.Remove(key);b.Remove(key);}
         if(!JsonNode.DeepEquals(a,b))throw new InvalidOperationException("Source unrelated slot metadata changed "+name);
     }
@@ -276,6 +315,38 @@ if(gearState["equipment_craft"]!["17"]!["OriginalNote"]!["keep"]!.GetValue<int>(
     gearState["skill_switch_cn"]!["Parts"]![0]!["Slot"]!.GetValue<int>()!=17||
     !JsonNode.DeepEquals(gearState["adventure_item_expiry"]?["13"],new JsonArray(10419,deadlineB)))
     throw new InvalidOperationException("Source final instance, ref or deadline mismatch");
+// Actual source ordinary armor wear/unequip, both exchange directions.
+// Test contract stored in this isolated world, never a client-supplied grant.
+await Check("wear-quantity-two-rejected",Wear(0,17,10401,3,14,10400,2));
+await Check("wear-invalid-slot",Wear(0,17,10401,3,999,0,1));
+await Check("wear-above-actual-contract-level",Wear(0,13,10419,3,14,10400,1));
+await Check("wear-locked-existing-bag",Wear(0,19,10400,3,14,10400,1),resync:true);
+await Check("wear-eligible-existing-contract",Wear(0,17,10401,3,14,10400,1),moved:1);
+var wearState=State(Physical(role.Id));
+if(wearState["equipment_craft"]!["65549"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=7||
+   wearState["skill_switch_cn"]!["Parts"]![0]!["List"]!.GetValue<int>()!=3||
+   wearState["skill_switch_cn"]!["Parts"]![0]!["Slot"]!.GetValue<int>()!=14||
+   wearState["durability"]!["17"]!.GetValue<int>()!=8)
+    throw new InvalidOperationException("Source equipped original metadata/ref/worn return differs");
+await Check("wear-same-id-distinct-instance",Wear(0,9,10401,3,14,10401,1),moved:1);
+wearState=State(Physical(role.Id));
+if(wearState["equipment_craft"]!["65549"]!["GrowthUntil"]!.GetValue<long>()!=deadlineA||
+   wearState["equipment_craft"]!["9"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=7||
+   wearState["skill_switch_cn"]!["Parts"]![0]!["List"]!.GetValue<int>()!=0||
+   wearState["skill_switch_cn"]!["Parts"]![0]!["Slot"]!.GetValue<int>()!=9)
+    throw new InvalidOperationException("Source equipped identical ID copy/ref corrupted");
+await Check("wear-auto-unequip",Wear(3,14,10401,0,ushort.MaxValue,0),moved:1,destination:10);
+await Check("wear-auto-re-equip",Wear(0,10,10401,3,ushort.MaxValue,0),moved:1,destination:14);
+await Check("wear-reverse-empty-bag-unequip",Wear(0,20,0,3,14,10401),moved:1);
+await Check("wear-original-list17",Wear(0,20,10401,17,14,0),moved:1);
+await Check("wear-mysql-rollback",Wear(3,14,10401,0,21,0),fault:true,resync:true);
+await Check("wear-mysql-retry",Wear(3,14,10401,0,21,0),moved:1);
+await Check("wear-duplicate-stale-after-reselect",Wear(3,14,10401,0,21,0),select:true,resync:true);
+wearState=State(Physical(role.Id));
+if(wearState["equipment_craft"]!["21"]!["GrowthUntil"]!.GetValue<long>()!=deadlineA||
+   wearState["equipment_craft"]!["9"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=7||
+   wearState["skill_switch_cn"]!["Parts"]![0]!["Slot"]!.GetValue<int>()!=9)
+    throw new InvalidOperationException("Source final wear physical state differs");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");
