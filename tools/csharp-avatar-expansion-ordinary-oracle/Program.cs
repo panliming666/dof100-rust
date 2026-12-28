@@ -5,6 +5,9 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+string sourcePhase="metadata";
+try
+{
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 var stackCapacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
@@ -29,6 +32,7 @@ if(args.Length==1&&args[0]=="--metadata"){
     return;
 }
 if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
+sourcePhase="environment";
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
@@ -38,16 +42,20 @@ var dbUser=Environment.GetEnvironmentVariable("CN100_DB_USER")??throw new Invali
 if(!Regex.IsMatch(dbUser,"^audit_[a-f0-9]{12}$")||options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=dbUser||
     !Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$"))throw new InvalidOperationException("Dedicated source DB");
 var dir=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(dir);
+sourcePhase="source-database-initialize";
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"source-log"));
 var store=new CharStore(config,log,Path.Combine(dir,"source-world"));
+sourcePhase="source-account";
 var owner=Environment.GetEnvironmentVariable("AVATAR_EXPANSION_ORDINARY_TEST_OWNER")??throw new InvalidOperationException("Temporary game identity required");
 var gamePassword=Environment.GetEnvironmentVariable("AVATAR_EXPANSION_ORDINARY_TEST_PASSWORD")??throw new InvalidOperationException("Temporary game credential required");
 if(!Regex.IsMatch(owner,"^axo_[a-f0-9]{12}$")||!Regex.IsMatch(gamePassword,"^[a-f0-9]{48}$")||store.Counts()!=(0,0)||!store.CreateAccount(owner,gamePassword))throw new InvalidOperationException("Fresh source DB or temporary credential rejected");
+sourcePhase="source-role-create";
 var roles=new[]{store.CreateCharacter(owner,"扩栏主角",0,0,0)!,store.CreateCharacter(owner,"扩栏旁角",0,1,0)!};
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
 
 
+sourcePhase="source-database-open";
 using var sql=new MySqlConnection(connection);sql.Open();
 string Scalar(string command){using var q=new MySqlCommand(command,sql);return Convert.ToString(q.ExecuteScalar())!;}
 void Sql(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
@@ -67,6 +75,7 @@ string Physical()=>JsonSerializer.Serialize(new{
 long Revision()=>long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"));
 
 
+sourcePhase="source-existing-assets";
 var seed=store.SetLevel(owner,roles[0].Id,17)!;
 var state=JsonNode.Parse(seed.StateJson)!.AsObject();
 state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();
@@ -90,11 +99,13 @@ async Task<byte[][]> Dispatch(GameServer host,GameSession session,MemoryStream s
     using var capture=new MemoryStream(stream.ToArray(),writable:false);
     var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));return frames.ToArray();
 }
+sourcePhase="source-warm-role";
 var warmGame=new GameServer(config,store,log,new AuthPending());
 using(var warmWire=new MemoryStream()){
     var warm=Session(warmWire);
     for(byte i=0;i<2;i++){var frames=await Dispatch(warmGame,warm,warmWire,4,[i,0]);if(!frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidOperationException("Source warm role");await Dispatch(warmGame,warm,warmWire,7,[]);}
 }
+sourcePhase="source-initial-snapshot";
 var initial=Snapshot();long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 var game=new GameServer(config,store,log,new AuthPending());using var wire=new MemoryStream();var actor=Session(wire);
 var steps=new List<object>();int commits=0,redeems=0;
@@ -105,14 +116,18 @@ byte[] Move(byte from,ushort first,uint item,byte to,ushort second,uint other,ui
     body[11]=to;BitConverter.GetBytes(second).CopyTo(body,12);BitConverter.GetBytes(other).CopyTo(body,14);return body;
 }
 async Task Step(string name,ushort op,byte[] body,bool? saved=null,bool sqlFault=false){
+    sourcePhase=name+"-before";
     var before=Snapshot();var physical=Physical();long rev=Revision();
     var prior=actor.Selected==null?null:store.FindCharacter(actor.Selected.Id);
     int oldWallet=prior==null?0:CharStore.GetCera(prior);
     int oldGold=prior==null?0:CharStore.GetGold(prior);
     ushort oldExtra=prior==null?(ushort)0:CharStore.AvatarExtraSlots(prior);
+    sourcePhase=name+"-fault-setup";
     if(sqlFault)Sql("CREATE TRIGGER ordinary_avatar_expand_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated old avatar expansion failure'");
     byte[][] frames;
+    sourcePhase=name+"-dispatch";
     try{frames=await Dispatch(game,actor,wire,op,body);}finally{if(sqlFault)Sql("DROP TRIGGER ordinary_avatar_expand_fault");}
+    sourcePhase=name+"-verify";
     if(saved==true){
         if(Revision()!=rev+1||actor.Selected==null||CharStore.GetCera(actor.Selected)!=oldWallet||CharStore.GetGold(actor.Selected)!=oldGold)
             throw new InvalidOperationException("Source original zero fee/commit "+name);
@@ -128,6 +143,7 @@ async Task Step(string name,ushort op,byte[] body,bool? saved=null,bool sqlFault
         }
     }else if(saved==false&&Physical()!=physical)throw new InvalidOperationException("Source rejection mutated "+name);
     if(saved.HasValue&&!frames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==op&&f[16]==(saved.Value?1:0)))throw new InvalidOperationException("Actual source result ACK "+name);
+    sourcePhase=name+"-snapshot";
     steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=Snapshot(),Saved=saved,SqlFault=sqlFault});
 }
 await Step("select-main",4,[0,0]);await Step("town-ready",1715,[]);
@@ -151,6 +167,30 @@ if(CharStore.AvatarExtraSlots(actor.Selected!)!=0)throw new InvalidOperationExce
 await Step("roster",7,[]);await Step("reselect-main",4,[0,0]);await Step("town-ready",1715,[]);
 if(CharStore.AvatarExtraSlots(actor.Selected!)!=120||CharStore.GetAvatarInventory(actor.Selected!).Count!=2||commits!=17||redeems!=15)
     throw new InvalidOperationException("Source old full sequential expansion did not persist");
+sourcePhase="source-final-snapshot";
 var final=Snapshot();
 File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Now=now,Steps=steps,Commits=commits,Redeems=redeems,Final=final,Metadata=metadata}));
 Console.WriteLine($"CSHARP_AVATAR_EXPANSION_ORDINARY_PASS redeems={redeems} commits={commits} slots=120");
+
+}
+catch(Exception error)
+{
+    // Never print exception messages, query text, source records, or credentials.
+    // Only fixed local phase, allowlisted exception family, and our source line.
+    string category=error switch
+    {
+        MySqlException=>"mysql",
+        System.Reflection.TargetInvocationException=>"reflection",
+        InvalidOperationException=>"invalid-operation",
+        ArgumentException=>"argument",
+        IOException=>"io",
+        JsonException=>"json",
+        _=>"other"
+    };
+    var frame=new System.Diagnostics.StackTrace(error,true).GetFrames()
+        .FirstOrDefault(f=>Path.GetFileName(f.GetFileName())=="Program.cs"&&f.GetFileLineNumber()>0);
+    int line=frame?.GetFileLineNumber()??0;
+    if(!Regex.IsMatch(sourcePhase,"^[a-z0-9-]{1,80}$"))sourcePhase="unknown";
+    Console.WriteLine($"CSHARP_AVATAR_EXPANSION_DIAGNOSTIC phase={sourcePhase} category={category} line={line}");
+    Environment.ExitCode=1;
+}

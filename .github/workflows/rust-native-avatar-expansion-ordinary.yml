@@ -69,15 +69,30 @@ jobs:
           echo "::add-mask::$game_password"
           export MYSQL_ROOT_PASSWORD="$root_password"
           cid=''
+          phase=database-pull
+          diagnostic=artifacts/avatar-expansion-ordinary/diagnostic.txt
           cleanup() {
             if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
               docker rm -f "$cid" >/dev/null
             fi
           }
-          trap cleanup EXIT
-          docker pull "$image"
+          finish() {
+            local status=$?
+            trap - EXIT
+            printf 'phase=%s exit=%d\n' "$phase" "$status" >> "$diagnostic"
+            if ! cleanup >/dev/null 2>&1; then
+              printf 'phase=database-cleanup exit=1\n' >> "$diagnostic"
+              status=1
+            fi
+            rm -f "$RUNNER_TEMP"/avatar-expansion-{docker,docker-start,sql,source,rust,guard}.log
+            exit "$status"
+          }
+          trap finish EXIT
+          docker pull "$image" > "$RUNNER_TEMP/avatar-expansion-docker.log" 2>&1
+          phase=database-start
           cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
-            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$RUNNER_TEMP/avatar-expansion-docker-start.log")"
+          phase=database-ready
           sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
           ready=0
           for _ in $(seq 1 90); do
@@ -89,12 +104,13 @@ jobs:
           source_db="dnf100_game_source_$suffix"
           preview_db="dnf100_game_preview_$suffix"
           rust_db="dnf100_avatar_expansion_ordinary_rust_$suffix"
+          phase=database-initialize
           {
             printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
             for database in "$source_db" "$preview_db" "$rust_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
             done
-          } | sql
+          } | sql > "$RUNNER_TEMP/avatar-expansion-sql.log" 2>&1
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
           export AVATAR_EXPANSION_ORDINARY_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/avatar-expansion-ordinary/source.json"
@@ -103,18 +119,37 @@ jobs:
           export CN100_DB_USER="$db_user"
           export AVATAR_EXPANSION_ORDINARY_TEST_OWNER="$game_owner"
           export AVATAR_EXPANSION_ORDINARY_TEST_PASSWORD="$game_password"
+          phase=csharp-source
+          source_log="$RUNNER_TEMP/avatar-expansion-source.log"
+          source_status=0
           dotnet run --project tools/csharp-avatar-expansion-ordinary-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- "$AVATAR_EXPANSION_ORDINARY_SOURCE_JSON" 2>&1 | tee artifacts/avatar-expansion-ordinary/source.log
-          grep -F 'CSHARP_AVATAR_EXPANSION_ORDINARY_PASS redeems=15 commits=17 slots=120' artifacts/avatar-expansion-ordinary/source.log
+            -- "$AVATAR_EXPANSION_ORDINARY_SOURCE_JSON" > "$source_log" 2>&1 || source_status=$?
+          grep -Ex 'CSHARP_AVATAR_EXPANSION_DIAGNOSTIC phase=[a-z0-9-]{1,80} category=(mysql|reflection|invalid-operation|argument|io|json|other) line=[0-9]{1,7}|CSHARP_AVATAR_EXPANSION_ORDINARY_PASS redeems=15 commits=17 slots=120' "$source_log" | tee -a "$diagnostic" > artifacts/avatar-expansion-ordinary/source.log || true
+          test "$source_status" = 0
+          grep -Fx 'CSHARP_AVATAR_EXPANSION_ORDINARY_PASS redeems=15 commits=17 slots=120' artifacts/avatar-expansion-ordinary/source.log
+          phase=source-evidence-hash
           sha256sum artifacts/avatar-expansion-ordinary/source.json > artifacts/avatar-expansion-ordinary/source.sha256
+          phase=rust-host
+          rust_status=0
+          rust_log="$RUNNER_TEMP/avatar-expansion-rust.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
-            game_avatar_expansion_ordinary_proof::actual_csharp_avatar_expansion_ordinary_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/avatar-expansion-ordinary/rust.log
+            game_avatar_expansion_ordinary_proof::actual_csharp_avatar_expansion_ordinary_tcp -- --ignored --exact --nocapture --test-threads=1 > "$rust_log" 2>&1 || rust_status=$?
+          grep -E '^(NATIVE_AVATAR_EXPANSION_ORDINARY_TCP_PASS redeems=15 commits=17 slots=120|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s)$' "$rust_log" | tee -a "$diagnostic" > artifacts/avatar-expansion-ordinary/rust.log || true
+          grep -oE 'src/game_avatar_expansion_ordinary_proof\.rs:[0-9]+:[0-9]+' "$rust_log" | head -n 1 >> "$diagnostic" || true
+          test "$rust_status" = 0
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/avatar-expansion-ordinary/rust.log
           grep -F 'NATIVE_AVATAR_EXPANSION_ORDINARY_TCP_PASS redeems=15 commits=17 slots=120' artifacts/avatar-expansion-ordinary/rust.log
+          phase=rust-pure
+          guard_status=0
+          guard_log="$RUNNER_TEMP/avatar-expansion-guard.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib \
-            avatar_expansion_ordinary::tests:: -- --nocapture 2>&1 | tee artifacts/avatar-expansion-ordinary/guard.log
+            avatar_expansion_ordinary::tests:: -- --nocapture > "$guard_log" 2>&1 || guard_status=$?
+          grep -E '^test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$guard_log" | tee -a "$diagnostic" > artifacts/avatar-expansion-ordinary/guard.log || true
+          grep -oE 'src/avatar_expansion_ordinary\.rs:[0-9]+:[0-9]+' "$guard_log" | head -n 1 >> "$diagnostic" || true
+          test "$guard_status" = 0
           grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' artifacts/avatar-expansion-ordinary/guard.log
+          phase=source-redaction
           python3 - <<'PY'
           import json
           import os
@@ -147,11 +182,13 @@ jobs:
           for name in ("source", "rust", "guard"):
               (root / f"{name}-redacted.log").write_text(scrub_text((root / f"{name}.log").read_text(encoding="utf-8")), encoding="utf-8")
           PY
+          phase=complete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: native-avatar-expansion-ordinary-${{ github.sha }}-${{ github.run_attempt }}
           path: |
+            artifacts/avatar-expansion-ordinary/diagnostic.txt
             artifacts/avatar-expansion-ordinary/source-redacted.json
             artifacts/avatar-expansion-ordinary/source.sha256
             artifacts/avatar-expansion-ordinary/source-redacted.log
