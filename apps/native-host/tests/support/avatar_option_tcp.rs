@@ -303,3 +303,6 @@ fn native_costume_option_open_commit_repeat_relogin() {
         "NATIVE_AVATAR_OPTION_LOCAL_PASS commits=12 denied=5 relogins=1 retained_other_copy=true"
     );
 }
+
+#[path = "absolute_avatar_four_tcp.rs"]
+mod absolute_avatar_four_tcp;
