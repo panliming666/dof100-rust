@@ -347,9 +347,9 @@ fn source_npc_meeting() {
     .unwrap();
     let mut cases = Vec::new();
     let sessions = source["Sessions"].as_array().unwrap();
-    let wave2=std::env::var("NPC_MEET_WAVE").ok().as_deref()==Some("2");
-    let expected_cases=if wave2 { 406 } else { 581 };
-    assert_eq!(sessions.len(), if wave2 { 76 } else { 110 });
+    let scope=std::env::var("NPC_MEET_WAVE").unwrap_or_default();
+    let (expected_cases, expected_sessions)=match scope.as_str() { "2" => (406,76), "3" => (139,26), _ => (720,136) };
+    assert_eq!(sessions.len(), expected_sessions);
     for session in sessions {
         let label = session["Label"].as_str().unwrap();
         let mut client = connect(auth_addr, game_addr, session);
@@ -359,7 +359,7 @@ fn source_npc_meeting() {
             assert!(matches!(opcode, 4 | 7 | 33 | 36));
             let id = e["Role"].as_u64().unwrap() as u16;
             let quest = e["Quest"].as_u64().unwrap() as u32;
-            assert!(matches!(quest, 3159 | 3181 | 3221 | 3222 | 3330 | 3161 | 3165 | 3167 | 3176 | 3166 | 3184 | 3186 | 3289 | 3329 | 3172 | 3180 | 3195 | 3174 | 3175 | 3219 | 3220 | 3253 | 3288 | 3192 | 3217 | 3225 | 3252 | 3279 | 3280 | 3194 | 3196 | 3207 | 3208 | 3216 | 3226 | 3234 | 3235 | 3251 | 3254 | 3227 | 3231 | 3250 | 3268 | 3255 | 3267 | 3277 | 3266 | 3276 | 3282 | 3290 | 3294 | 3298 | 3324 | 3328 | 3331));
+            assert!(matches!(quest, 3159 | 3181 | 3221 | 3222 | 3330 | 3161 | 3165 | 3167 | 3176 | 3166 | 3184 | 3186 | 3289 | 3329 | 3172 | 3180 | 3195 | 3174 | 3175 | 3219 | 3220 | 3253 | 3288 | 3192 | 3217 | 3225 | 3252 | 3279 | 3280 | 3194 | 3196 | 3207 | 3208 | 3216 | 3226 | 3234 | 3235 | 3251 | 3254 | 3227 | 3231 | 3250 | 3268 | 3255 | 3267 | 3277 | 3266 | 3276 | 3282 | 3290 | 3294 | 3298 | 3324 | 3328 | 3331 | 3173 | 3193 | 3269 | 3345));
             let key = quest.to_string();
             let before = snapshot(&mut sql);
             if e["Fault"] == true {
