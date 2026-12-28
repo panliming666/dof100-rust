@@ -218,9 +218,9 @@ fn actual_csharp_main_sort_through_tcp() {
                 println!("MAIN_SORT_PHASE frame-read");
                 let got = frame(&mut stream).unwrap();
                 println!("MAIN_SORT_PHASE frame-key");
-                assert!(&got[..7] == &exp[..7], "frame key/length");
+                assert!(got[..7] == exp[..7], "frame key/length");
                 println!("MAIN_SORT_PHASE frame-body");
-                assert!(&got[13..] == &exp[13..], "frame body");
+                assert!(got[13..] == exp[13..], "frame body");
                 println!("MAIN_SORT_PHASE checksum");
                 assert!(dof100_wire::checksum(&got[11..]).to_le_bytes() == got[7..11]);
                 compared += 1;
