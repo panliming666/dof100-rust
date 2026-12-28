@@ -338,6 +338,7 @@ struct Session {
     journey_sample: Option<(u16, i64, i64)>,
     title_stay: Option<TownTitleStay>,
     arad_refresh_at: i64,
+    arad_region: u8,
     entry_quest_pending: bool,
     guild_circles: Value,
     guild_creation: crate::guild::create::Intent,
@@ -3910,6 +3911,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         journey_sample: None,
         title_stay: None,
         arad_refresh_at: 0,
+        arad_region: 0,
         entry_quest_pending: false,
         guild_circles: Value::Null,
         guild_creation: crate::guild::create::Intent::default(),
@@ -4437,6 +4439,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
                 }
+                1795 | 1798 | 1799 | 1805 | 1406 | 1491 | 1469 | 1470 | 783
+                    if session.arad_region != 0 =>
+                {
+                    // Nondefault display selection is not authority for
+                    // additional Arad or adventure account mutations.
+                    send(&mut writer, 1, packet.key.opcode, &[0, 1, 0])?;
+                }
                 1795 => {
                     // Only an already verified warm, solitary account may edit
                     // this account-scoped skill state. Commit precedes publication.
@@ -4531,6 +4540,62 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, opcode, &change.acknowledgement.body)?;
                     } else {
                         send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
+                1800 if session.arad_region != 0
+                    || packet.body.first().is_some_and(|region| *region != 0) =>
+                {
+                    let packets = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let ([region], Some(row), Ok(Some(cache))) = (
+                            packet.body.as_slice(),
+                            session.selected.as_ref(),
+                            session.endpoint.adventure(),
+                        )
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_region_switch(
+                                &snapshot,
+                                row,
+                                &cache,
+                                (now / 1000) as i64,
+                                *region,
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(packets) = packets {
+                        session.arad_region = packet.body[0];
+                        crate::town_title::publish(&packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, 1800, &[0, 1, 0])?;
                     }
                 }
                 1800 | 1805 => {
@@ -4782,11 +4847,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
                         };
                         if solitary
-                            && let Ok(Some(packets)) = crate::adventure_day::warm_owner_overview(
+                            && let Ok(Some(packets)) = crate::adventure_day::warm_region_overview(
                                 &snapshot,
                                 row,
                                 &cache,
                                 (now / 1000) as i64,
+                                session.arad_region,
                             )
                         {
                             for p in packets {
@@ -8366,6 +8432,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.endpoint.set_adventure(None).map_err(db)?;
                     session.journey_shown = None;
                     session.arad_refresh_at = 0;
+                    session.arad_region = 0;
                     session.completion_projection_character = None;
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
