@@ -1347,10 +1347,27 @@ pub(super) fn extension_readonly(
             },
         )
     };
-    if !current_town_owner(session, services)? {
+    if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
         return fail(writer);
     }
-    let row = session.selected.as_ref().expect("current guild reader");
+    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else {
+        return fail(writer);
+    };
+    if !services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town membership lock"))?
+        .current_town_binding(&binding)
+    {
+        return fail(writer);
+    }
+    let Some(row) = session
+        .selected
+        .as_ref()
+        .filter(|r| r.id == binding.character && r.account_id == binding.account)
+    else {
+        return fail(writer);
+    };
     let (snapshot, roster) = services
         .store
         .account_snapshot_with_all_characters(&row.account_id)
