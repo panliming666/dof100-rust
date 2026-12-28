@@ -572,3 +572,6 @@ pub mod native_pet_sort_preview;
 pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;
+
+mod trade;
+pub use trade::{Trade, TradeAssets, TradeError, TradeOffer, TradeParty, TradePhase};
