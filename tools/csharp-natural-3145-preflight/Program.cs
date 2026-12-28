@@ -1,0 +1,245 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+using MySqlConnector;
+
+const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+string phase="isolated-setup";
+try
+{
+    string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
+    bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    if(args.Length!=1||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    string connection=Required("CN100_MYSQL_CONNECTION");
+    var options=new MySqlConnectionStringBuilder(connection);
+    string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
+    string loginSecret=Required("NATURAL_PREFLIGHT_LOGIN_SECRET"), mac=Required("NATURAL_PREFLIGHT_MAC");
+    if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=user||!Temporary(user,"cn100_audit_",12)||
+       !Temporary(options.Password,"",48)||!options.Database.StartsWith("dnf100_natural_source_",StringComparison.Ordinal)||
+       options.Database.Length=="dnf100_natural_source_".Length||!options.Database["dnf100_natural_source_".Length..].All(char.IsAsciiDigit)||
+       !Temporary(account,"natural_",8)||!Temporary(loginSecret,"",48)||!Temporary(mac,"",12))
+        throw new InvalidDataException();
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    string output=Path.GetFullPath(args[0]),dir=Path.GetDirectoryName(output)!;
+    Directory.CreateDirectory(dir);
+    var cfg=new AppConfig(); CharStore.InitializeMySql(cfg);
+    var log=new FileLog(Path.Combine(dir,"source-log"));
+    var store=new CharStore(cfg,log,Path.Combine(dir,"source-world"));
+    if(store.Counts()!=(0,0)||!store.CreateAccount(account,loginSecret)||store.ListCharacters(account).Any())
+        throw new InvalidDataException();
+
+    Physical Capture(){
+        using var sql=new MySqlConnection(connection);sql.Open();
+        string[] Rows(string query){using var cmd=new MySqlCommand(query,sql);using var reader=cmd.ExecuteReader();var values=new List<string>();while(reader.Read())values.Add(reader.GetString(0));return values.ToArray();}
+        var accounts=Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id");
+        var characters=Rows("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id");
+        var docs=new List<PhysicalDocument>();
+        using(var cmd=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",sql))
+        using(var reader=cmd.ExecuteReader())while(reader.Read())docs.Add(new(reader.GetString(0),reader.GetInt64(1),reader.GetString(2)));
+        using var world=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",sql);using var w=world.ExecuteReader();
+        if(!w.Read())throw new InvalidDataException();
+        return new(w.GetInt64(0),w.GetString(1),accounts,characters,docs.ToArray());
+    }
+    CharRow? Role(Physical physical)=>physical.Characters.Select(raw=>JsonSerializer.Deserialize<CharRow>(raw)!).SingleOrDefault(r=>r.AccountId==account);
+    object? Progress(Physical physical){
+        var row=Role(physical);
+        if(row==null)return null;
+        var state=JsonNode.Parse(row.StateJson)!.AsObject();
+        return new {
+            row.Id,row.Job,row.Level,Exp=CharStore.GetExp(row),Fatigue=CharStore.GetFatigue(row),
+            Tutorial=CharStore.IsTutorialFinished(row),Accepted=CharStore.GetAcceptedQuests(row).Order().ToArray(),Completed=CharStore.GetCompletedQuests(row).Order().ToArray(),
+            Gold=CharStore.GetGold(row),Cera=CharStore.GetCera(row),
+            Inventory=state["inventory"],Equipment=state["equipment"]
+        };
+    }
+    void Need(bool yes){if(!yes)throw new InvalidOperationException();}
+    var initial=Capture();Need(initial.Characters.Length==0&&initial.Accounts.Length==1);
+    var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
+    using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
+    var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+    var game=new GameServer(cfg,store,log,pending);
+    var defaults=game.Activities.Read();
+    game.Activities.Update(defaults.Revision,false,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
+    var gameLoop=game.RunAsync(listener,stop.Token);
+    var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(game)!;
+    using var client=new NativeClient();
+    var cases=new List<object>();
+    static ushort Opcode(byte[] frame)=>BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1));
+    static bool Has(byte[][] frames,ushort op)=>frames.Any(f=>f[0]==0&&Opcode(f)==op);
+    static bool Reply(byte[][] frames,ushort op,bool ok=true)=>frames.Any(f=>f[0]==1&&Opcode(f)==op&&f.Length>16&&f[16]==(ok?1:0));
+    GameSession? Current(Physical p){
+        var role=Role(p);
+        if(role==null||!online.TryGetValue(role.Id,out var s))return null;
+        Need(s.Selected?.Id==role.Id&&s.Account==account);
+        return s;
+    }
+    object? Runtime(Physical p){
+        var s=Current(p);
+        return s==null?null:new {s.Phase,s.Town,s.Area,s.MapId,s.DungeonId,s.InLoginRoom,Quest=s.ActiveDungeonRoute?.Quest??0};
+    }
+    // The fixture observes only the original production handler's ordinary
+    // responses and state in a fresh isolated role; never assign a phase,
+    // experience, quest, entry, completed actor, or wallet to the session.
+    ushort[] observedNotifications=[21,23,24,27,28,29,30,31,34,35,37,38,561];
+    ushort[] observedReplies=[4,5,15,16,31,34,37,39,42,45,46,120,475];
+    object[] Signals(byte[][] frames)=>frames.Where(f=>f.Length>16&&
+        (f[0]==0&&observedNotifications.Contains(Opcode(f))||f[0]==1&&observedReplies.Contains(Opcode(f))))
+        .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
+    async Task<byte[][]> Step(string name,ushort op,byte[] body,bool zero=false){
+        phase=name;
+        var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+        var frames=await client.Exchange(op,body);var after=Capture();
+        if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
+        cases.Add(new{Name=name,Opcode=op,Body=body,Now=now,Zero=zero,BeforeRevision=before.Revision,AfterRevision=after.Revision,
+            Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(frames)});
+        return frames;
+    }
+    try{
+        phase="natural-login";
+        var loginBody=JsonSerializer.SerializeToUtf8Bytes(new{account,password=loginSecret,mac});
+        using(var http=new TcpClient()){
+            await http.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);
+            using var stream=http.GetStream();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            byte[] header=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {loginBody.Length}\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(header,timeout.Token);await stream.WriteAsync(loginBody,timeout.Token);
+            using var buffer=new MemoryStream();await stream.CopyToAsync(buffer,timeout.Token);
+            Need(Encoding.UTF8.GetString(buffer.ToArray()).StartsWith("HTTP/1.1 200 ",StringComparison.Ordinal));
+        }
+        await client.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
+        using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20))){
+            var welcome=await client.Read(timeout.Token);Need(welcome[0]==1&&Opcode(welcome)==1);
+            await client.Send(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),timeout.Token);
+        }
+        var mid=new List<byte>();Wire.PutU32(mid,(uint)account.Length);mid.AddRange(Encoding.ASCII.GetBytes(account));mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
+        Need(Reply(await client.Exchange(1,mid.ToArray()),1));
+        Need((await client.Exchange(8,[])).Any(f=>Opcode(f)==2));
+        byte[] name=Encoding.GetEncoding(54936).GetBytes("自然主线九");
+        byte[] create=new byte[5+name.Length+4+4];
+        create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
+        Need(Reply(await Step("fresh-create",5,create),5));
+        var born=Role(Capture())!;
+        Need(born.Level==1&&born.Job==9&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        Need(Reply(await Step("select",4,[0,0]),4));
+        Need(Current(Capture())?.Phase=="Town");
+
+        var route=TutorialCatalog.Routes.Single(x=>x.Job==9&&!x.EventOnly);
+        var layout=TutorialCatalog.Find(route.Dungeon)!;
+        var rooms=layout.Rooms.ToArray();Need(rooms.Length==7);
+        var begin=await Step("tutorial-begin",120,[]);
+        Need(Reply(begin,15)&&Reply(begin,16)&&Has(begin,29));
+        int kills=0,notices=0;bool duplicate=false;
+        for(int index=0;index<rooms.Length;index++){
+            var room=rooms[index];
+            var load=await Step("tutorial-load-"+index,37,[]);
+            var session=Current(Capture())!;
+            Need(Reply(load,37)&&Has(load,30)&&session.Phase=="Dungeon"&&session.DungeonId==route.Dungeon&&session.MapId==room.Id);
+            var enemies=TutorialCatalog.Map(room.Id)!.Enemies;
+            foreach(var actor in enemies){
+                // Fixed native tutorial path already established by source
+                // catalog; only a currently loaded original enemy in this
+                // one actual role/room. No source/fixture state grants kills.
+                Need(session.MapId==room.Id&&session.Phase=="Dungeon"&&
+                    session.KilledByMap.GetValueOrDefault(room.Id)?.Contains((uint)actor)!=true);
+                var placement=Packets.BaseRoomMonsters(room.Id).Single(a=>a.Item1==actor&&a.Item5!=1&&!Packets.IsExtendedFriend(room.Id,a.Item1));
+                var before=Role(Capture())!;
+                uint exp=checked(Packets.MonsterKillExp(placement.Item3,before.Level,1.0,session.DungeonDifficulty)*2);
+                byte[] body=new byte[38];BitConverter.GetBytes((uint)actor).CopyTo(body,0);
+                var death=await Step("tutorial-fight-"+kills,39,body);kills++;
+                var after=Role(Capture())!;
+                Need(Has(death,38)&&CharStore.GetExp(after)==CharStore.GetExp(before)+exp&&
+                    session.KilledByMap.GetValueOrDefault(room.Id)?.Contains((uint)actor)==true);
+                notices+=death.Count(f=>f[0]==0&&Opcode(f)==31);
+                if(!duplicate){
+                    var replay=await Step("tutorial-repeat",39,body,true);
+                    Need(!Has(replay,31));duplicate=true;
+                }
+            }
+            if(index+1<rooms.Length){
+                byte[] move=new byte[64];move[0]=(byte)(index+1);
+                var moved=await Step("tutorial-next-"+index,45,move);
+                Need(Reply(moved,45)&&Has(moved,29));
+            }
+        }
+        var completed=Role(Capture())!;
+        Need(kills==16&&notices==1&&completed.Level==2&&CharStore.IsTutorialFinished(completed)&&CharStore.GetExp(completed)==1248);
+        var settle=await Step("tutorial-finish",46,new byte[16]);
+        Need(!Has(settle,34)&&!Has(settle,35)&&!Reply(settle,46)&&CharStore.GetExp(Role(Capture())!)==1248);
+        var catchup=await Step("tutorial-level-confirm",475,[]);
+        Need(Reply(catchup,475)&&CharStore.GetExp(Role(Capture())!)==1248);
+        var exit=await Step("tutorial-return",42,[]);
+        var town=Current(Capture())!;
+        Need(Reply(exit,42)&&town.Phase=="Town"&&town.Town==38&&town.Area==0&&!town.InLoginRoom&&CharStore.GetFatigue(Role(Capture())!)==156);
+        var restart=await Step("tutorial-restart-reject",120,[]);
+        Need(!Reply(restart,16)&&Current(Capture())?.Phase=="Town"&&CharStore.GetExp(Role(Capture())!)==1248);
+        Need(CharStore.GetAcceptedQuests(Role(Capture())!).Count==0&&CharStore.GetCompletedQuests(Role(Capture())!).Count==0);
+        const uint quest=3145, next=4873, storyDungeon=3;
+        Need(QuestCatalog.CharacterEligible(Role(Capture())!,quest)&&QuestCatalog.RequirementsMet(Role(Capture())!,quest));
+        byte[] Quest(ushort op,uint id){
+            byte[] body=new byte[op==31?4:6];body[0]=(byte)op;BitConverter.GetBytes((ushort)id).CopyTo(body,2);return body;
+        }
+        Need(Reply(await Step("early-next-reject",31,Quest(31,next),true),31,false));
+        Need(Reply(await Step("accept-current-story",31,Quest(31,quest)),31));
+        var accepted=Role(Capture())!;
+        Need(CharStore.GetAcceptedQuests(accepted).SequenceEqual(new[]{quest})&&!CharStore.GetCompletedQuests(accepted).Contains(quest));
+        Need(Reply(await Step("repeat-accept",31,Quest(31,quest),true),31));
+        Need(Reply(await Step("early-handover-reject",34,Quest(34,quest),true),34,false));
+        byte[] Area(byte area){
+            var body=new byte[10];BitConverter.GetBytes(38u).CopyTo(body,0);body[4]=area;
+            BitConverter.GetBytes((ushort)1677).CopyTo(body,5);BitConverter.GetBytes((ushort)222).CopyTo(body,7);body[9]=5;return body;
+        }
+        var wrong=await Step("wrong-gate-position",36,Area(0));Need(Has(wrong,23));
+        byte[] selection=new byte[25];BitConverter.GetBytes(storyDungeon).CopyTo(selection,0);
+        Need(Reply(await Step("wrong-gate-reject",16,selection,true),16,false));
+        Need(Has(await Step("original-gate",36,Area(2)),23));
+        var selector=await Step("original-selector",15,[]);Need(Reply(selector,15)&&Has(selector,27));
+        int priorFatigue=CharStore.GetFatigue(Role(Capture())!);
+        var entered=await Step("actual-story-entry",16,selection);
+        var current=Current(Capture())!;var story=SirocoQuestChain.ForQuest(quest)!;
+        Need(Reply(entered,16)&&Has(entered,29)&&current.Phase=="DungeonSelect"&&current.DungeonId==storyDungeon&&
+            current.MapId==story.First&&current.ActiveDungeonRoute?.Quest==quest&&CharStore.GetFatigue(Role(Capture())!)==priorFatigue-1);
+        phase="private-evidence";
+        Need(cases.Count==46);
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,InitialCharacters=initial.Characters.Length,Cases=cases,Final=Progress(Capture())}));
+        Console.WriteLine("CSHARP_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1");
+    }finally{
+        client.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
+    }
+}
+catch
+{
+    // Fixed phase labels only, never source data, login or exception contents.
+    Console.WriteLine("CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase="+phase);
+    Environment.ExitCode=1;
+}
+record PhysicalDocument(string Key,long Revision,string Raw);
+record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
+sealed class NativeClient:IDisposable
+{
+    public TcpClient Client{get;}=new();
+    ushort sequence;
+    public async Task<byte[]> Read(CancellationToken token)=>await Wire.ReadServerFrameAsync(Client.GetStream(),token);
+    public async Task Send(ushort opcode,byte[] body,CancellationToken token)
+    {
+        byte[] frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),opcode);
+        BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);
+        body.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));
+        await Client.GetStream().WriteAsync(frame,token);
+    }
+    public async Task<byte[][]> Exchange(ushort opcode,byte[] body)
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await Send(opcode,body,timeout.Token);await Send(637,[],timeout.Token);
+        var frames=new List<byte[]>();for(int i=0;i<512;i++){var f=await Read(timeout.Token);if(f[0]==1&&BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1))==637)return frames.ToArray();frames.Add(f);}throw new InvalidDataException("Source C637 barrier missing");
+    }
+    public async Task<byte[][]> Probe()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await Send(637,[],timeout.Token);
+        var frames=new List<byte[]>();for(int i=0;i<512;i++){var f=await Read(timeout.Token);if(f[0]==1&&BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1))==637)return frames.ToArray();frames.Add(f);}throw new InvalidDataException("Source probe barrier missing");
+    }
+    public void Dispose(){Client.Dispose();}
+}
