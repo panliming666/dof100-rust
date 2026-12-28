@@ -219,6 +219,68 @@ fn enter_ordinary(client: &mut Client) {
     assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
     ack(&client.exchange(37, &[]), 37, &[1]);
 }
+#[derive(PartialEq)]
+struct HallRaw {
+    accounts: Vec<String>,
+    characters: Vec<String>,
+    world: Vec<(i64, String)>,
+}
+fn hall_raw(sql: &mut Conn) -> HallRaw {
+    HallRaw {
+        accounts: sql
+            .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id")
+            .unwrap(),
+        characters: sql
+            .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+            .unwrap(),
+        world: sql
+            .query("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .unwrap(),
+    }
+}
+#[track_caller]
+fn hall_query(
+    client: &mut Client,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    request: &[u8],
+    expected: Option<&Value>,
+) {
+    let _ = client.probe();
+    let before = hall_raw(sql);
+    let frames = read(client, store, 1761, request);
+    assert!(
+        before == hall_raw(sql),
+        "hall query changed physical records"
+    );
+    if let Some(expected) = expected.filter(|value| value["Ready"] == true) {
+        ack(&frames, 1761, &[1]);
+        let packets = expected["Packets"].as_array().unwrap();
+        assert_eq!(packets.len(), 6);
+        assert_eq!(frames.len(), packets.len() + 1);
+        for packet in packets {
+            let opcode = packet["Opcode"].as_u64().unwrap() as u16;
+            assert_eq!(
+                body(&frames, 0, opcode).unwrap(),
+                decode(&packet["Body"]),
+                "hall N{opcode}"
+            );
+        }
+    } else {
+        ack(&frames, 1761, &[0, 34, 0]);
+        assert_eq!(frames.len(), 1, "rejected hall emitted additional data");
+    }
+}
+fn no_hall_notice(client: &mut Client) {
+    let frames = client.probe();
+    assert!(!frames.iter().any(|f| {
+        f[0] == 0
+            && matches!(
+                op(f),
+                13 | 14 | 70 | 127 | 283 | 1714 | 1819 | 1821 | 1822 | 1912 | 1914
+            )
+    }));
+}
 #[test]
 #[ignore = "pinned C# guild read-only circle details and stored envelope views; isolated native TCP/MySQL"]
 fn source_guild_circle_and_envelope_readonly_privacy() {
@@ -342,11 +404,68 @@ fn source_guild_circle_and_envelope_readonly_privacy() {
         expected["Guilds"]["EnvelopeAccounts"] == actual["Guilds"]["EnvelopeAccounts"],
         "stored account aggregate changed"
     );
+    let (mut safe, _) = open(&auth, address, "view_safe", "aabbccddee44", now);
+    let halls = &source["Halls"];
+    assert_eq!(halls.as_object().unwrap().len(), 5);
+    for client in [&mut owner, &mut member, &mut other, &mut guest, &mut safe] {
+        let _ = client.probe();
+    }
+    // Ordinary member may read the hall despite another member's due
+    // personal pending craft. Its actual owner cannot use this read-only
+    // route to complete work, nor can the separate guild with global work.
+    hall_query(
+        &mut member,
+        &store,
+        &mut sql,
+        &[],
+        Some(&halls["view_member"]),
+    );
+    hall_query(
+        &mut safe,
+        &store,
+        &mut sql,
+        &[0; 8],
+        Some(&halls["view_safe"]),
+    );
+    for client in [&mut owner, &mut other, &mut guest] {
+        no_hall_notice(client);
+    }
+    hall_query(
+        &mut owner,
+        &store,
+        &mut sql,
+        &[],
+        Some(&halls["view_owner"]),
+    );
+    hall_query(
+        &mut other,
+        &store,
+        &mut sql,
+        &[],
+        Some(&halls["view_other"]),
+    );
+    hall_query(
+        &mut guest,
+        &store,
+        &mut sql,
+        &[],
+        Some(&halls["view_guest"]),
+    );
+    hall_query(&mut safe, &store, &mut sql, &[0, 1, 0], None);
+    hall_query(&mut safe, &store, &mut sql, &[], Some(&halls["view_safe"]));
+    let _ = safe.exchange(7, &[]);
+    hall_query(&mut safe, &store, &mut sql, &[], None);
+    let _ = safe.select_town(0);
+    hall_query(&mut safe, &store, &mut sql, &[], Some(&halls["view_safe"]));
+    for client in [&mut owner, &mut member, &mut other, &mut guest] {
+        let _ = client.probe();
+    }
     // Both legitimate same-guild readers already passed the Town projection.
     // Reuse the established ordinary-entry path and reject source-known reads
     // outside Town, with the same source error bodies and no state changes.
     enter_ordinary(&mut owner);
     enter_ordinary(&mut member);
+    hall_query(&mut member, &store, &mut sql, &[], None);
     let _ = other.probe();
     let _ = guest.probe();
     for client in [&mut owner, &mut member] {
@@ -372,7 +491,25 @@ fn source_guild_circle_and_envelope_readonly_privacy() {
                 .any(|f| f[0] == 0 && matches!(op(f), 70 | 127 | 1912 | 1914))
         );
     }
+    // Leave only the valid reader connected; its existing normal re-entry
+    // handles daily state first. The subsequent expired-contract projection
+    // must not debit, extend, deliver, or write any records.
+    for client in [&mut owner, &mut member, &mut other, &mut guest, &mut safe] {
+        let _ = client.exchange(7, &[]);
+    }
+    drop((owner, member, other, guest));
+    let expired_at = source["ExpiredAt"].as_u64().unwrap();
+    assert!(expired_at * 1000 > now);
+    clock.0.store(expired_at * 1000, Ordering::SeqCst);
+    let _ = safe.select_town(0);
+    hall_query(
+        &mut safe,
+        &store,
+        &mut sql,
+        &[],
+        Some(&source["ExpiredHall"]),
+    );
     println!(
-        "GUILD_READONLY_NATIVE_PASS panels=3 capped=500 read-only=true sender_town=true guard_queries=6"
+        "GUILD_READONLY_NATIVE_PASS panels=3 capped=500 read-only=true sender_town=true guard_queries=6 hall_views=6 hall_queries=11"
     );
 }

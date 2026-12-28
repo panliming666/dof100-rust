@@ -1159,6 +1159,24 @@ pub(crate) fn readonly_chat(body: &[u8]) -> Result<Option<ReadOnlyChat>, StoreEr
     })
 }
 
+/// The source hall request may complete due guild crafts. That is a
+/// separate unimplemented reward/production transaction; never simulate its
+/// success or deliver anything from this strictly read-only route.
+pub(crate) fn hall_readonly_allowed(view: &GuildView, now: i64) -> Result<bool, StoreError> {
+    hall_no_due_work(&view.group["Extension"]["Benefits"], view.character, now)
+}
+fn hall_no_due_work(benefits: &Value, actor: u16, now: i64) -> Result<bool, StoreError> {
+    for benefit in super::list(benefits)? {
+        let craft = benefit["Craft"].as_bool().ok_or_else(invalid)?;
+        let character = n(benefit, "Character")?;
+        let ends = n(benefit, "Ends")?;
+        if craft && ends <= now && (character == 0 || character == i64::from(actor)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) struct MemberPanel {
     pub view: GuildView,
     pub members: Vec<Value>,
@@ -1983,5 +2001,31 @@ mod account_join_chat_tests {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod hall_readonly_tests {
+    use super::*;
+
+    #[test]
+    fn guild_hall_readonly_due_boundary() {
+        assert!(hall_no_due_work(&json!([]), 9, 100).unwrap());
+        assert!(
+            hall_no_due_work(&json!([{"Craft":true,"Character":8,"Ends":99}]), 9, 100).unwrap()
+        );
+        assert!(
+            hall_no_due_work(&json!([{"Craft":true,"Character":9,"Ends":101}]), 9, 100).unwrap()
+        );
+        assert!(
+            !hall_no_due_work(&json!([{"Craft":true,"Character":9,"Ends":100}]), 9, 100).unwrap()
+        );
+        assert!(
+            !hall_no_due_work(&json!([{"Craft":true,"Character":0,"Ends":99}]), 9, 100).unwrap()
+        );
+        assert!(
+            hall_no_due_work(&json!([{"Craft":false,"Character":0,"Ends":99}]), 9, 100).unwrap()
+        );
+        assert!(hall_no_due_work(&json!([{"Character":0,"Ends":99}]), 9, 100).is_err());
     }
 }
