@@ -97,9 +97,9 @@ jobs:
           export CSHARP_DIRECT_ARRIVAL_JSON="$evidence/source.json"
           export RUST_DIRECT_ARRIVAL_EVIDENCE="$evidence/rust-evidence.json"
           dotnet run --project tools/csharp-direct-arrival-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_DIRECT_ARRIVAL_JSON" 2>&1 | tee "$evidence/source.log"
-          grep -F 'CSHARP_DIRECT_ARRIVAL_PASS cases=57 sessions=10 direct=10 sql=4 original=21' "$evidence/source.log"
+          grep -F 'CSHARP_DIRECT_ARRIVAL_PASS cases=117 sessions=20 direct=20 sql=9 original=57' "$evidence/source.log"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test direct_arrival --locked --offline -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
-          grep -F 'NATIVE_DIRECT_ARRIVAL_PASS cases=57 sessions=10 direct=10 sql=4 original=21' "$evidence/rust.log"
+          grep -F 'NATIVE_DIRECT_ARRIVAL_PASS cases=117 sessions=20 direct=20 sql=9 original=57' "$evidence/rust.log"
 
 
           python3 - <<'PY'
@@ -125,23 +125,25 @@ jobs:
           def state(p,id):return json.loads(rows(p)[id]['StateJson'])
           def ready(p,id,q):
               v=state(p,id).get('wisdom_map_ready');return isinstance(v,dict) and v.get(str(q)) is True
-          ranges={3218:[39,0,932,159,800,300],3223:[39,2,388,165,300,300],3256:[42,1,299,259,100,100],3278:[42,1,346,152,300,300]}
-          prior={3218:3217,3223:3222,3256:3255,3278:3277}
-          region={3218:3156,3223:3156,3256:3248,3278:3248}
-          walk={3218:(1000,250),3223:(500,250),3256:(350,280),3278:(500,270)}
+          ranges={3218:[39,0,932,159,800,300],3223:[39,2,388,165,300,300],3256:[42,1,299,259,100,100],3278:[42,1,346,152,300,300],3332:[39,3,11,175,400,150],3673:[40,2,254,218,100,145],3677:[40,2,204,215,350,145],3845:[22,4,33,251,200,200],3860:[22,1,1517,187,700,300]}
+          prior={3218:3217,3223:3222,3256:3255,3278:3277,3332:3331,3673:3672,3677:3676,3845:3844,3860:3859}
+          region={3218:3156,3223:3156,3256:3248,3278:3248,3332:3156,3673:3156,3677:3156,3845:3779,3860:3779}
+          walk={3218:(1000,250),3223:(500,250),3256:(350,280),3278:(500,270),3332:(200,250),3673:(300,260),3677:(400,260),3845:(150,300),3860:(1600,300)}
           assert {x['Quest']:x['Range'] for x in src['Targets']}==ranges
-          assert len(src['Sessions'])==10
+          assert len(src['Sessions'])==20
           for d in (src,rust):
               assert d['Complete'] and d['SourceCommit']==os.environ['SOURCE_COMMIT'] and d['RustCommit']==os.environ['RUST_COMMIT']
-              assert len(d['Cases'])==57
+              assert len(d['Cases'])==117
+              prior_batch=[e for e in d['Cases'] if e['Quest'] in (3218,3223,3256,3278)]
+              assert len(prior_batch)==57 and sum(e['Opcode']==33 and not e['Fault'] for e in prior_batch)==10 and sum(e['Fault'] for e in prior_batch)==4 and sum(e['Name']=='reselect' for e in prior_batch)==5
               original=[e for e in d['Cases'] if e['Quest']==3218]
               assert len(original)==21 and sum(e['Opcode']==33 and not e['Fault'] for e in original)==4 and sum(e['Fault'] for e in original)==1 and sum(e['Name']=='reselect' for e in original)==2
-              for q in (3223,3256,3278):
+              for q in (3223,3256,3278,3332,3673,3677,3845,3860):
                   group=[e for e in d['Cases'] if e['Quest']==q]
                   assert len(group)==12 and sum(e['Opcode']==33 and not e['Fault'] for e in group)==2 and sum(e['Fault'] for e in group)==1 and sum(e['Name']=='reselect' for e in group)==1 and sum(e['Name']=='area' for e in group)==1
-              assert sum(e['Opcode']==33 and not e['Fault'] for e in d['Cases'])==10
-              assert sum(e['Fault'] for e in d['Cases'])==4
-              assert sum(e['Name']=='reselect' for e in d['Cases'])==5
+              assert sum(e['Opcode']==33 and not e['Fault'] for e in d['Cases'])==20
+              assert sum(e['Fault'] for e in d['Cases'])==9
+              assert sum(e['Name']=='reselect' for e in d['Cases'])==10
               for e in d['Cases']:
                   q=e['Quest'];a,b=e['Before'],e['After'];id=e['Role'];op=e['Opcode'];frames=payloads(e['Frames'])
                   if op==31:
@@ -181,7 +183,7 @@ jobs:
               if e['Name']=='walk':
                   q=e['Quest'];r=e['AfterRuntime'];assert (r['Phase'],r['Town'],r['Area'],r['X'],r['Y'])==('Town',*ranges[q][:2],*walk[q])
                   _,_,x,y,width,height=ranges[q];assert x<=r['X']<x+width and y<=r['Y']<y+height
-          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':57,'sessions':10,'direct':10,'sql_faults':4,'original_cases':21,'targets':ranges,'scope':'ordinary direct C33 quests 3218/3223/3256/3278 after actual C31 and C36/C35; no reward, completion, pending retry or new region; full new movement and area frames','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+          proof={'source_commit':src['SourceCommit'],'rust_commit':src['RustCommit'],'cases':117,'sessions':20,'direct':20,'sql_faults':9,'original_cases':57,'original_3218_cases':21,'targets':ranges,'scope':'ordinary direct C33 quests 3218/3223/3256/3278/3332/3673/3677/3845/3860 after actual C31 and C36/C35; no reward, completion, pending retry or new region; full new movement and area frames','files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
           paths[1].with_name('independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
           print('NATIVE_DIRECT_ARRIVAL_INDEPENDENT_PASS',proof)
           PY

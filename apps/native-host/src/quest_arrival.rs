@@ -24,7 +24,7 @@ struct Target {
     rect: [i32; 4],
 }
 
-const TARGETS: [Target; 4] = [
+const TARGETS: [Target; 9] = [
     Target {
         id: 3218,
         prior: 3217,
@@ -60,6 +60,51 @@ const TARGETS: [Target; 4] = [
         town: 42,
         area: 1,
         rect: [346, 152, 300, 300],
+    },
+    Target {
+        id: 3332,
+        prior: 3331,
+        region_quest: 3156,
+        level: 46,
+        town: 39,
+        area: 3,
+        rect: [11, 175, 400, 150],
+    },
+    Target {
+        id: 3673,
+        prior: 3672,
+        region_quest: 3156,
+        level: 80,
+        town: 40,
+        area: 2,
+        rect: [254, 218, 100, 145],
+    },
+    Target {
+        id: 3677,
+        prior: 3676,
+        region_quest: 3156,
+        level: 80,
+        town: 40,
+        area: 2,
+        rect: [204, 215, 350, 145],
+    },
+    Target {
+        id: 3845,
+        prior: 3844,
+        region_quest: 3779,
+        level: 85,
+        town: 22,
+        area: 4,
+        rect: [33, 251, 200, 200],
+    },
+    Target {
+        id: 3860,
+        prior: 3859,
+        region_quest: 3779,
+        level: 85,
+        town: 22,
+        area: 1,
+        rect: [1517, 187, 700, 300],
     },
 ];
 

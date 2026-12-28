@@ -355,7 +355,7 @@ fn source_direct_arrival() {
     .unwrap();
     let mut cases = Vec::new();
     let sessions = source["Sessions"].as_array().unwrap();
-    assert_eq!(sessions.len(), 10);
+    assert_eq!(sessions.len(), 20);
     for session in sessions {
         let label = session["Label"].as_str().unwrap();
         let mut c = connect(auth_addr, game_addr, session);
@@ -370,7 +370,10 @@ fn source_direct_arrival() {
             assert!(matches!(opcode, 4 | 7 | 31 | 33 | 35 | 36 | 132));
             let id = e["Role"].as_u64().unwrap() as u16;
             let quest = e["Quest"].as_u64().unwrap() as u32;
-            assert!(matches!(quest, 3218 | 3223 | 3256 | 3278));
+            assert!(matches!(
+                quest,
+                3218 | 3223 | 3256 | 3278 | 3332 | 3673 | 3677 | 3845 | 3860
+            ));
             let key = quest.to_string();
             let before = snapshot(&mut sql);
             if e["Fault"] == true {
@@ -445,7 +448,7 @@ fn source_direct_arrival() {
     }
     drop(game);
     drop(auth);
-    assert_eq!(cases.len(), 57);
+    assert_eq!(cases.len(), 117);
     let evidence = json!({
         "SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],
         "Complete":true,"Cases":cases
@@ -455,5 +458,5 @@ fn source_direct_arrival() {
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_DIRECT_ARRIVAL_PASS cases=57 sessions=10 direct=10 sql=4 original=21");
+    println!("NATIVE_DIRECT_ARRIVAL_PASS cases=117 sessions=20 direct=20 sql=9 original=57");
 }
