@@ -10,6 +10,7 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("check-catalog-manifest.py")
 PIN = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+EXPORT_RELATION = {"craft_display", "medal_rune_catalog"}
 NAMES = {
     "tp_catalog": ("tp-costs.json", "commit", {"source": "synthetic", "source_sha256": "0" * 64}),
     "challenge_catalog": ("challenge-rules.json", "commit", {"source": "synthetic"}),
@@ -37,9 +38,15 @@ class CheckManifestTest(unittest.TestCase):
                     "assets": [{"file": "../not-a-scoped-resource"}]}
         for key, (name, version, extra) in NAMES.items():
             payload = ("synthetic-opaque-file:" + key).encode()
+            fields = dict(extra)
+            historical = payload
+            if key in EXPORT_RELATION:
+                payload += b"\n"
+                historical = payload[:-1] + b"\r\n"
+                fields["repository_sha256"] = hashlib.sha256(payload).hexdigest()
             (self.root / name).write_bytes(payload)
             self.doc[key] = {"file": name, version: PIN,
-                             "sha256": hashlib.sha256(payload).hexdigest(), **extra}
+                             "sha256": hashlib.sha256(historical).hexdigest(), **fields}
         self.save()
 
     def save(self):
@@ -70,6 +77,8 @@ class CheckManifestTest(unittest.TestCase):
             "sourceCommit": PIN, "checkedOrdinaryCatalogs": sorted(NAMES),
             "matchingCatalogs": sorted(NAMES), "mismatchedCatalogs": [], "checkedCount": 8,
             "allScopedDigestsMatch": True, "completeManifestVerified": False,
+            "repositoryExportRelationMatches": sorted(EXPORT_RELATION),
+            "repositoryExportRelationMismatches": [],
             "integrityAuthenticated": False,
         })
         self.assertEqual(result.stderr, "")
@@ -89,7 +98,64 @@ class CheckManifestTest(unittest.TestCase):
         self.assertEqual(value["mismatchedCatalogs"], ["craft_display", "medal_rune_catalog"])
         self.assertEqual(len(value["matchingCatalogs"]), 6)
         self.assertFalse(value["completeManifestVerified"])
+        self.assertEqual(value["repositoryExportRelationMismatches"], sorted(EXPORT_RELATION))
         self.assertNotIn("synthetic-different", result.stdout)
+
+    def test_special_pair_requires_both_digests(self):
+        for field in ("repository_sha256", "sha256"):
+            with self.subTest(field=field):
+                self.reset()
+                self.doc["craft_display"][field] = "0" * 64
+                self.save()
+                result = self.run_cli()
+                self.assertEqual(result.returncode, 1)
+                value = json.loads(result.stdout)
+                self.assertEqual(value["mismatchedCatalogs"], ["craft_display"])
+                expected = ["craft_display"] if field == "sha256" else []
+                self.assertEqual(value["repositoryExportRelationMismatches"], expected)
+
+    def test_only_unique_terminal_lf_may_have_export_relation(self):
+        for mode in (b"no-newline", b"two-lines\nlast\n", b"already-crlf\r\n",
+                     b"interior-lf\nlast", b"interior-cr\rlast\n", b"\n\n"):
+            with self.subTest(mode=mode):
+                self.reset()
+                (self.root / "craft-display-catalog.json").write_bytes(mode)
+                self.doc["craft_display"]["repository_sha256"] = hashlib.sha256(mode).hexdigest()
+                # Even matching a generic substitution is not sufficient.
+                self.doc["craft_display"]["sha256"] = hashlib.sha256(mode.replace(b"\n", b"\r\n")).hexdigest()
+                self.save()
+                result = self.run_cli()
+                self.assertEqual(result.returncode, 1)
+                value = json.loads(result.stdout)
+                self.assertEqual(value["mismatchedCatalogs"], ["craft_display"])
+                self.assertEqual(value["repositoryExportRelationMismatches"], ["craft_display"])
+
+    def test_export_tail_across_chunk_boundary(self):
+        for size in (65536, 65537, 131073):
+            with self.subTest(size=size):
+                self.reset()
+                payload = b"x" * (size - 1) + b"\n"
+                (self.root / "medal-rune-catalog.json").write_bytes(payload)
+                self.doc["medal_rune_catalog"]["repository_sha256"] = hashlib.sha256(payload).hexdigest()
+                self.doc["medal_rune_catalog"]["sha256"] = hashlib.sha256(payload[:-1] + b"\r\n").hexdigest()
+                self.save()
+                result = self.run_cli()
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(json.loads(result.stdout)["repositoryExportRelationMismatches"], [])
+
+    def test_ordinary_catalogs_do_not_normalize(self):
+        payload = b"synthetic-ordinary\n"
+        (self.root / "quest-catalog.json").write_bytes(payload)
+        self.doc["quest_catalog"]["sha256"] = hashlib.sha256(payload[:-1] + b"\r\n").hexdigest()
+        self.save()
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 1)
+        value = json.loads(result.stdout)
+        self.assertEqual(value["mismatchedCatalogs"], ["quest_catalog"])
+        self.assertEqual(value["repositoryExportRelationMismatches"], [])
+        self.doc["quest_catalog"]["repository_sha256"] = hashlib.sha256(payload).hexdigest()
+        self.save()
+        self.reject("invalid-manifest")
 
     def test_source_version_and_repository_mismatch(self):
         for field in ("commit", "branch", "repository"):

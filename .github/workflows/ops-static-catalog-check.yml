@@ -1,8 +1,9 @@
 name: Static catalog manifest offline check
 on:
   push:
-    branches: ['feat/prd-catalog-manifest-check']
+    branches: ['feat/prd-catalog-manifest-check', 'feat/prd-catalog-repo-digests']
     paths:
+      - 'apps/native-host/resources/native-entry/manifest.json'
       - 'tools/check-catalog-manifest.py'
       - 'tools/test_check_catalog_manifest.py'
       - 'docs/O028_STATIC_CATALOG_CHECK.md'
@@ -20,21 +21,23 @@ jobs:
           persist-credentials: false
       - name: Synthetic static catalog check
         run: python3 -m unittest discover -s tools -p test_check_catalog_manifest.py -v
-      - name: Observe existing declared static catalog digest results (not full manifest acceptance)
+      - name: Verify eight existing ordinary catalog digests and exact two historical export relations
         run: |
           python3 - <<'PY'
           import json
           import subprocess
           result = subprocess.run(["python3", "tools/check-catalog-manifest.py",
                                    "apps/native-host/resources/native-entry"], capture_output=True, text=True)
-          assert result.returncode == 1, "Expected current manifest drift to be rejected"
+          assert result.returncode == 0, "Current scoped raw bytes and historical export relation must match"
           assert not result.stderr, "Unexpected manifest structure or IO failure"
           value = json.loads(result.stdout)
           assert value["checkedCount"] == 8
-          assert len(value["matchingCatalogs"]) == 6
-          assert value["mismatchedCatalogs"] == ["craft_display", "medal_rune_catalog"]
-          assert value["allScopedDigestsMatch"] is False
+          assert len(value["matchingCatalogs"]) == 8
+          assert value["mismatchedCatalogs"] == []
+          assert value["repositoryExportRelationMatches"] == ["craft_display", "medal_rune_catalog"]
+          assert value["repositoryExportRelationMismatches"] == []
+          assert value["allScopedDigestsMatch"] is True
           assert value["completeManifestVerified"] is False
           assert value["integrityAuthenticated"] is False
-          print("STATIC_CATALOG_BASELINE_DRIFT checked=8 matched=6 mismatched=craft_display,medal_rune_catalog all_scoped_pass=false")
+          print("STATIC_CATALOG_SCOPED_PASS checked=8 matched=8 exact_export_relations=2 complete_manifest=false")
           PY
