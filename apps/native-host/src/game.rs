@@ -1365,6 +1365,7 @@ fn aura_travel(
                     session.rest_cache = crate::town_rest_session::profile(
                         session.selected.as_ref(),
                         &session.room_runtime.phase,
+                        session.rest_cache.as_ref(),
                         services
                             .clock
                             .monotonic_millis()
