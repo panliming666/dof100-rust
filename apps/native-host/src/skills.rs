@@ -261,7 +261,7 @@ pub fn skill19_body(
         }
     }
     learned.sort_by_key(|&(_, _, slot)| slot);
-    let commands = crate::skill_edit::saved_commands(row)?;
+    let commands = crate::skill_edit::display_commands(row)?;
     let mut style = vec![8];
     varint(&mut style, sp);
     style.push(16);

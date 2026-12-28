@@ -319,14 +319,12 @@ fn detailed_from_template(
         record[0] = actor_slot(slot);
         record[1..5].copy_from_slice(&item.to_le_bytes());
         record[10..12].fill(0);
-        let current = state
-            .get("durability")
-            .and_then(|v| v.get((65536 + u32::from(slot)).to_string()))
-            .and_then(Value::as_i64)
-            .filter(|&n| (0..=i64::from(i32::MAX)).contains(&n))
-            .unwrap_or(i64::from(maximum));
+        // Source Mode1Dynamic receives CharStore.GetDurability, the same
+        // dictionary projection used for the other ordinary item displays.
+        let current = crate::personal_cargo::durability_at(&state, 65536 + i32::from(slot))
+            .unwrap_or(i32::from(maximum));
         record[10..12]
-            .copy_from_slice(&(current.clamp(0, i64::from(maximum)) as u16).to_le_bytes());
+            .copy_from_slice(&(current.clamp(0, i32::from(maximum)) as u16).to_le_bytes());
         if slot == 32 {
             record[61..69].fill(0);
             if let Some(c) = craft
@@ -439,4 +437,74 @@ fn detailed_from_template(
     );
     body[132] = number(&state, "ex_equip_slot_stat", 0)? as u8;
     Ok(body)
+}
+
+#[cfg(test)]
+mod actor_durability_display_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ordinary_detailed_actor_uses_original_durability_prefix() {
+        // In-memory ordinary display fixture, not a character or item grant.
+        let item = 10000u32;
+        let maximum = max_durability(item).unwrap();
+        assert!(maximum >= 10);
+        let context = ActorContext {
+            region: 0,
+            channel: 0,
+            adventure_name: "",
+            adventure_level: 1,
+            has_room: false,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "actor-durability-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level: 1,
+            job: 0,
+            state_json: String::new(),
+            other: BTreeMap::new(),
+        };
+        let mut state = json!({"equipment": [[12, item]], "skills": []});
+        row.state_json = state.to_string();
+        for town in [true, false] {
+            let render = |row: &CharacterRecord| {
+                if town {
+                    detailed_actor(row, &context, true, 0)
+                } else {
+                    dungeon_detailed_actor(row, &context, 0)
+                }
+            };
+            let original = row.state_json.clone();
+            let baseline = render(&row).unwrap();
+            assert_eq!(baseline[133], 1);
+            assert_eq!(&baseline[144..146], &maximum.to_le_bytes());
+            assert_eq!(row.state_json, original);
+            for (durability, expected) in [
+                (json!({"65548": 7}), 7),
+                (json!({"65548": 7, " +065548 ": 4}), 4),
+                (json!({"65548": 7, "9": 1.5, "065548": 2}), 7),
+                (json!({"9": 2147483648i64, "65548": 3}), maximum),
+                (json!({"65548": 0, "065548": -1, "+65548": null}), 0),
+                (json!({}), maximum),
+            ] {
+                state["durability"] = durability;
+                row.state_json = state.to_string();
+                let snapshot = row.state_json.clone();
+                let actual = render(&row).unwrap();
+                let mut only_durability = baseline.clone();
+                only_durability[144..146].copy_from_slice(&expected.to_le_bytes());
+                assert_eq!(actual, only_durability);
+                assert_eq!(row.state_json, snapshot);
+            }
+        }
+    }
 }

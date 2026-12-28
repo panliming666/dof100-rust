@@ -107,6 +107,18 @@ pub fn expiry(period: i32, started: i64, now: i64) -> Result<(u32, u32), StoreEr
     };
     Ok((remaining, end as u32))
 }
+// The original display serializes an unchecked signed deadline as u32. A
+// positive overflow is already expired for real Unix time, not a usable item.
+// Keep the stricter expiry calculation for all state-changing callers.
+fn display_expiry(period: i32, started: i64, now: i64) -> Result<(u32, u32), StoreError> {
+    if now >= 0 && (1..=2).contains(&period) {
+        let duration = if period == 1 { 7 * 86400 } else { 30 * 86400 };
+        if started.checked_add(duration).is_none() {
+            return Ok((u32::MAX, started.wrapping_add(duration) as u32));
+        }
+    }
+    expiry(period, started, now)
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct AvatarOptionCatalog {
@@ -196,7 +208,7 @@ fn add_color(bytes: &mut Vec<u8>, at: usize, color: u16) {
     bytes.splice(at..at + 4, replacement);
 }
 pub fn bag_row(a: &Avatar, now: i64) -> Result<Vec<u8>, StoreError> {
-    let (value, end) = expiry(a.period, a.started, now)?;
+    let (value, end) = display_expiry(a.period, a.started, now)?;
     let mut row = vec![0; 168];
     row[0] = 1;
     row[1] = 1;
@@ -262,7 +274,7 @@ pub fn actor_row(
     ability: i32,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
-    let (value, end) = expiry(period, started, now)?;
+    let (value, end) = display_expiry(period, started, now)?;
     let mut bytes = vec![0; 123];
     bytes[0] = slot;
     bytes[1..5].copy_from_slice(&item.to_le_bytes());
@@ -318,4 +330,80 @@ pub(crate) fn color_scene(bytes: &mut Vec<u8>, state: &Value) -> Result<(), Stor
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_avatar_display_deadline_overflow_is_expired_only() {
+        let now = 1_700_000_000;
+        let duration = 7 * 86400;
+        let started = i64::MAX;
+        let wrapped_end = started.wrapping_add(duration) as u32;
+        let mut role = CharacterRecord {
+            id: 1,
+            account_id: String::new(),
+            slot: 0,
+            name: String::new(),
+            level: 1,
+            job: 0,
+            state_json: json!({
+                "avatar_inventory": [[0, 10, 1, now, 1, 0], [1, 11, 1, started, 1, 0],
+                    [2, 12, 1, now - duration, 1, 0]],
+                "worn_avatars": [[0, 10, 1, now, 0], [1, 11, 1, started, 0],
+                    [2, 12, 1, now - duration, 0]]
+            })
+            .to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        };
+        let original = role.clone();
+        let body = bag_body(&role, now).unwrap();
+        let actors = |r: &CharacterRecord| {
+            read_worn(&r.state().unwrap())
+                .iter()
+                .map(|a| {
+                    actor_row(
+                        a.slot as u8,
+                        a.item as u32,
+                        a.period,
+                        a.started,
+                        a.ability,
+                        now,
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let detailed = actors(&role);
+        assert_eq!(role, original);
+        let mut expected = role.state().unwrap();
+        expected["avatar_inventory"][1][3] = json!(now - duration);
+        expected["worn_avatars"][1][3] = json!(now - duration);
+        role.state_json = expected.to_string();
+        let mut expected_body = bag_body(&role, now).unwrap();
+        // Each item retains the original row; only its serialized deadline differs.
+        let second = 5 + 165;
+        expected_body[second + 56..second + 60].copy_from_slice(&wrapped_end.to_le_bytes());
+        assert_eq!(body, expected_body);
+        let mut expected_actors = actors(&role);
+        expected_actors[1][39..43].copy_from_slice(&wrapped_end.to_le_bytes());
+        assert_eq!(detailed, expected_actors);
+        assert_eq!(&detailed[0][5..9], &(duration as u32).to_le_bytes());
+        assert_eq!(&detailed[1][5..9], &u32::MAX.to_le_bytes());
+        assert_eq!(&detailed[2][5..9], &u32::MAX.to_le_bytes());
+        assert_eq!(display_expiry(3, started, now).unwrap(), (0, 0));
+        assert_eq!(
+            display_expiry(2, started, now).unwrap(),
+            (u32::MAX, started.wrapping_add(30 * 86400) as u32)
+        );
+        assert!(expiry(1, started, now).is_err());
+        assert!(expiry(2, started, now).is_err());
+        assert_eq!(
+            original.state().unwrap()["avatar_inventory"][1][3],
+            json!(started)
+        );
+    }
 }
