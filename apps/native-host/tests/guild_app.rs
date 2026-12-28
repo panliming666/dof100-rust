@@ -104,9 +104,9 @@ fn open(
     mac: &str,
     now: u64,
 ) -> (Client, Vec<Vec<u8>>) {
+    let game_password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":"social-test-only","mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":game_password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -252,6 +252,20 @@ fn decide(
     }
     physical(store, before, case);
 }
+// Existing lawful ordinary-entry fixture shared with the guild invite guard.
+fn enter_ordinary(client: &mut Client) {
+    for (op, body) in [
+        (1715, &[][..]),
+        (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5][..]),
+        (35, &[194, 1, 74, 1, 2, 0, 0][..]),
+        (36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5][..]),
+    ] {
+        let _ = client.exchange(op, body);
+    }
+    let entered = client.exchange(16, &[3, 0, 0, 0, 0]);
+    assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
+    assert_eq!(body(&client.exchange(37, &[]), 1, 37).unwrap(), [1]);
+}
 #[test]
 #[ignore = "pinned C# guild applications and isolated native TCP/MySQL; GitHub Actions only"]
 fn source_applications_decisions_live_and_offline_ownership() {
@@ -266,10 +280,11 @@ fn source_applications_decisions_live_and_offline_ownership() {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
-        "cn100_audit",
+        &user,
         password.clone(),
     )
     .unwrap();
@@ -280,7 +295,7 @@ fn source_applications_decisions_live_and_offline_ownership() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(database))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password)),
     )
     .unwrap();
@@ -323,7 +338,7 @@ fn source_applications_decisions_live_and_offline_ownership() {
     let peer_id = source["PeerId"].as_u64().unwrap() as u16;
     let third_id = source["ThirdId"].as_u64().unwrap() as u16;
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 14);
+    assert_eq!(cases.len(), 15);
     assert_eq!(
         body(&peer.exchange(347, &encoded("苍月Guild2")), 1, 347).unwrap(),
         decode(&source["InitialDirectory"])
@@ -384,7 +399,53 @@ fn source_applications_decisions_live_and_offline_ownership() {
     apply(&mut peer, &mut owner, &store, &cases[12]);
     apply(&mut peer, &mut other, &store, &cases[13]);
     assert_eq!(body(&peer.exchange(352, &[]), 1, 352).unwrap(), [0, 23, 0]);
+    let (mut guest, _) = open(&auth, address, "guild_guest", "aabbccddee15", now);
+    let mut application = encoded(cases[14]["Name"].as_str().unwrap());
+    application.extend(encoded(cases[14]["Message"].as_str().unwrap()));
+    enter_ordinary(&mut guest);
+    let _ = owner.probe();
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    assert_eq!(
+        body(&guest.exchange(348, &application), 1, 348).unwrap(),
+        [0, 23, 0]
+    );
+    assert_eq!(
+        body(&guest.exchange(737, &encoded("青云Guild1")), 1, 737).unwrap(),
+        [0, 23, 0]
+    );
+    assert!(body(&owner.probe(), 1, 352).is_none());
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
+    let _ = guest.exchange(7, &[]);
+    let _ = guest.select_town(0);
+    apply(&mut guest, &mut owner, &store, &cases[14]);
+    enter_ordinary(&mut owner);
+    let _ = guest.probe();
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let id = source["GuestId"].as_u64().unwrap() as u32;
+    let mut decision = id.to_le_bytes().to_vec();
+    decision.push(99);
+    assert_eq!(
+        body(&owner.exchange(350, &decision), 1, 350).unwrap(),
+        [0, 23, 0]
+    );
+    let mut decision = id.to_le_bytes().to_vec();
+    decision.extend(99u32.to_le_bytes());
+    assert_eq!(
+        body(&owner.exchange(351, &decision), 1, 351).unwrap(),
+        [0, 23, 0]
+    );
+    let updates = guest.probe();
+    assert!(
+        body(&updates, 0, 58).is_none()
+            && body(&updates, 0, 70).is_none()
+            && body(&updates, 0, 308).is_none()
+    );
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
     println!(
-        "GUILD_APP_NATIVE_PASS cases=14 online=true offline=true permissions=true durable=true"
+        "GUILD_APP_NATIVE_PASS cases=15 online=true offline=true permissions=true durable=true sender_town=true"
     );
 }

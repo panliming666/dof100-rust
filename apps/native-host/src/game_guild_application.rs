@@ -262,14 +262,28 @@ pub(super) fn dispatch(
     body: &[u8],
     now: u64,
 ) -> io::Result<()> {
-    if !current_town_owner(session, services)? {
+    if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
         return send(writer, 1, opcode, &[0, 23, 0]);
     }
-    let row = session
+    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else {
+        return send(writer, 1, opcode, &[0, 23, 0]);
+    };
+    if !services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town membership lock"))?
+        .current_town_binding(&binding)
+    {
+        return send(writer, 1, opcode, &[0, 23, 0]);
+    }
+    let Some(row) = session
         .selected
         .as_ref()
-        .expect("current guild owner")
-        .clone();
+        .filter(|r| r.id == binding.character && r.account_id == binding.account)
+        .cloned()
+    else {
+        return send(writer, 1, opcode, &[0, 23, 0]);
+    };
     let (snapshot, roster) = services
         .store
         .account_snapshot_with_all_characters(&row.account_id)
