@@ -931,20 +931,57 @@ fn place_pet_food(state: &mut Value, item: i64, count: i64) -> Result<(), ClaimI
 // Source-confirmed ordinary non-myth equipment, already present in the
 // recipient's letter. Do not interpret raw or transfer records, generated
 // attributes, or unidentified/timed templates as ordinary fresh objects.
-// Pinned source group: worn type 13, rarity 0/1, [free], max durability
-// 33 and no dedicated/period family. The two sealed rarity-2 templates
-// 10416 and 10420 are intentionally excluded, not generalized.
-fn plain_gear_template(item: i64) -> bool {
-    matches!(item,10400..=10415|10417..=10419|10421..=10425)
-        && crate::period_inventory::classify(item) == 0
-}
-fn gear_mail_durability(item: i64) -> Option<u16> {
-    if !plain_gear_template(item) {
+// Only explicit, source-confirmed ordinary free-binding templates, with
+// matching wear metadata and repair limits. No raw, transfer, voucher, or
+// named/dedicated attachment is promoted by the catalog.
+fn gear_mail_catalog() -> Option<std::collections::BTreeMap<i64, u16>> {
+    use std::io::Read;
+    let bytes = include_bytes!("../resources/native-entry/ordinary-gear-mail-catalog.tsv.gz");
+    let mut data = String::new();
+    flate2::read::GzDecoder::new(bytes.as_slice())
+        .take(262145)
+        .read_to_string(&mut data)
+        .ok()?;
+    if data.len() > 262144 {
         return None;
     }
-    crate::repair_catalog::max_durability(item as u32)
-        .ok()
-        .filter(|&n| n == 33)
+    let mut lines = data.lines();
+    if lines.next()? != "schema=1"
+        || lines.next()? != "source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+        || lines.next()? != "item\tinternal\tdurability"
+    {
+        return None;
+    }
+    let mut rows = std::collections::BTreeMap::new();
+    let mut last = 0;
+    for line in lines {
+        let mut fields = line.split('\t');
+        let item: i64 = fields.next()?.parse().ok()?;
+        let internal: i32 = fields.next()?.parse().ok()?;
+        let durability: u16 = fields.next()?.parse().ok()?;
+        if fields.next().is_some()
+            || item <= last
+            || !(10000..1000000).contains(&item)
+            || !matches!(internal, 11..=16 | 21..=23)
+            || ((21..=23).contains(&internal) != (durability == 0))
+            || crate::ordinary_armor_catalog::lookup(item)?.internal != internal
+            || crate::period_inventory::classify(item) != 0
+            || crate::repair_catalog::max_durability(item as u32).ok() != Some(durability)
+        {
+            return None;
+        }
+        last = item;
+        rows.insert(item, durability);
+    }
+    (rows.len() == 2834).then_some(rows)
+}
+fn gear_mail_durability(item: i64) -> Option<u16> {
+    static CATALOG: OnceLock<Option<std::collections::BTreeMap<i64, u16>>> = OnceLock::new();
+    CATALOG
+        .get_or_init(gear_mail_catalog)
+        .as_ref()?
+        .get(&item)
+        .copied()
 }
 fn plain_gear(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
@@ -1655,18 +1692,17 @@ mod gear_mail_tests {
     use super::*;
     #[test]
     fn ordinary_gear_mail_catalog() {
-        let admitted = (10400..=10425)
-            .filter(|&i| plain_gear_template(i))
-            .collect::<Vec<_>>();
-        assert_eq!(admitted.len(), 24);
-        for item in admitted {
-            assert_eq!(gear_mail_durability(item), Some(33));
+        let admitted = gear_mail_catalog().expect("validated ordinary attachment catalog");
+        assert_eq!(admitted.len(), 2834);
+        assert_eq!(admitted.values().filter(|&&v| v == 0).count(), 195);
+        for (item, durability) in admitted {
+            assert_eq!(gear_mail_durability(item), Some(durability));
             let row = fresh_row(item, 1).unwrap();
             assert_eq!(&row[2..6], &(item as u32).to_le_bytes());
             assert_eq!(&row[6..10], &999999998u32.to_le_bytes());
             assert_eq!(row[13], 1);
         }
-        for item in [0, 10416, 10420, 10399, 10426, 10302653, 490022652] {
+        for item in [0, 10416, 10420, 10302653, 490022652] {
             assert_eq!(gear_mail_durability(item), None);
         }
     }
