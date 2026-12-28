@@ -226,7 +226,7 @@ fn move_range(item: i64) -> Option<i32> {
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 => Some(65),
-        3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
+        3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => None,
     }
@@ -532,7 +532,15 @@ pub fn plan_plain_move(
     let gear = start == 9;
     let prototype = item == PROTOTYPE_VOUCHER;
     let count = i64::from(request.count);
-    if !(1..=i64::from(i32::MAX)).contains(&count) || ((gear || prototype) && count != 1) {
+    let cap = if gear || prototype {
+        1
+    } else if matches!(item, 10002610 | 10002617) {
+        // Source-pinned finite stacks, with no plain-material redirection.
+        1000
+    } else {
+        i64::from(i32::MAX)
+    };
+    if !(1..=cap).contains(&count) {
         return Ok(None);
     }
     let state = crate::selection_switch::commit_view(snapshot, row)?;
@@ -604,11 +612,6 @@ pub fn plan_plain_move(
         }
     };
     let mut target_slot = i32::from(request.target);
-    let cap = if gear || prototype {
-        1
-    } else {
-        i64::from(i32::MAX)
-    };
     if request.target == u16::MAX {
         if let Some(r) = target
             .iter()
