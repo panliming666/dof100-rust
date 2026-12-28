@@ -1394,3 +1394,324 @@ pub(crate) fn first_chat_contribution(
     let _ = apps_mut(&mut book)?;
     save(store, snapshot, row, roster, book, now)
 }
+
+pub(crate) struct CircleCommand {
+    pub id: u32,
+    pub action: u32,
+    name: String,
+    description: String,
+    code: String,
+    target: u16,
+    secret: bool,
+}
+fn circle_field(body: &[u8], start: usize, width: usize) -> Result<Option<String>, StoreError> {
+    let bytes = &body[start..start + width];
+    let end = bytes.iter().position(|&byte| byte == 0).unwrap_or(width);
+    Ok(codec()?.decode_optional_text(&bytes[..end], width).ok())
+}
+pub(crate) fn parse_circle(body: &[u8]) -> Result<Option<CircleCommand>, StoreError> {
+    if body.len() != 118 {
+        return Ok(None);
+    }
+    let id = u32::from_le_bytes(body[13..17].try_into().map_err(|_| invalid())?);
+    let action = u32::from_le_bytes(body[114..118].try_into().map_err(|_| invalid())?);
+    if action == 11 {
+        return Ok(Some(CircleCommand {
+            id,
+            action,
+            name: String::new(),
+            description: String::new(),
+            code: String::new(),
+            target: 0,
+            secret: false,
+        }));
+    }
+    let Ok(target) = u16::try_from(u32::from_le_bytes(
+        body[109..113].try_into().map_err(|_| invalid())?,
+    )) else {
+        return Ok(None);
+    };
+    let (Some(name), Some(description), Some(code)) = (
+        circle_field(body, 23, 30)?,
+        circle_field(body, 53, 51)?,
+        circle_field(body, 104, 5)?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(CircleCommand {
+        id,
+        action,
+        name,
+        description,
+        code,
+        target,
+        secret: body[18] == 1,
+    }))
+}
+fn circle_code_valid(code: &str) -> bool {
+    (1..=4).contains(&code.len()) && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+fn circle_code_matches(code: &str, stored: &str) -> Result<bool, StoreError> {
+    use subtle::ConstantTimeEq;
+    if stored.is_empty() {
+        return Ok(code.is_empty());
+    }
+    if !circle_code_valid(code) {
+        return Ok(false);
+    }
+    if stored.starts_with("pbkdf2-sha256$") {
+        return crate::auth::check_csharp_password(code, Some(stored));
+    }
+    // Existing source records are accepted only in the actual source legacy
+    // short-code shape. Never emit or duplicate their stored access value.
+    Ok(circle_code_valid(stored) && bool::from(stored.as_bytes().ct_eq(code.as_bytes())))
+}
+fn circle_new_code(code: &str, old: Option<&str>) -> Result<String, StoreError> {
+    if let Some(old) = old.filter(|old| old.starts_with("pbkdf2-sha256$"))
+        && circle_code_matches(code, old)?
+    {
+        return Ok(old.to_owned());
+    }
+    crate::auth::hash_csharp_password(code)
+}
+fn circle_description_valid(value: &str) -> Result<bool, StoreError> {
+    Ok(!value.chars().any(char::is_control)
+        && codec()?
+            .encode_text(value)
+            .is_ok_and(|bytes| bytes.len() <= 50))
+}
+fn in_circle(circle: &Value, actor: u16) -> bool {
+    circle["Members"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|id| id.as_u64() == Some(u64::from(actor))))
+}
+pub(crate) struct CircleRequest<'a> {
+    pub command: CircleCommand,
+    pub receipt: &'a str,
+    pub fingerprint: &'a str,
+    pub now: i64,
+}
+pub(crate) fn circle_change(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    request: CircleRequest<'_>,
+    mut permit_private: impl FnMut() -> Result<bool, StoreError>,
+) -> Result<Result<GradeOutcome, String>, StoreError> {
+    let CircleRequest {
+        command,
+        receipt,
+        fingerprint,
+        now,
+    } = request;
+    let reject = |message: &str| Ok(Err(message.to_owned()));
+    if !current(snapshot, row) {
+        return reject("公会或角色资料已变化。");
+    }
+    let Some(mut book) = book(snapshot)? else {
+        return reject("公会或角色资料已变化。");
+    };
+    let Some(view) = view(&book, row, roster, &snapshot.globals, now)? else {
+        return reject("公会或角色资料已变化。");
+    };
+    let guild_id = n(&view.group, "Id")?;
+    let Some(mut group) = book["Groups"].get(guild_id.to_string()).cloned() else {
+        return reject("公会或角色资料已变化。");
+    };
+    if receipt.is_empty()
+        || receipt.len() > 160
+        || !fingerprint.starts_with("circle-v1$")
+        || fingerprint.len() > 128
+    {
+        return reject("请求编号无效。");
+    }
+    let previous_circles = group["Extension"]["Circles"].clone();
+    if let Some(replay) = group["Extension"]["Receipts"].get(receipt) {
+        return if s(replay, "Input")? == fingerprint {
+            Ok(Ok(GradeOutcome {
+                saved: None,
+                guild: guild_id,
+                previous_circles,
+            }))
+        } else {
+            reject("请求编号已用于其他操作。")
+        };
+    }
+    super::advance(&mut group, now)?;
+    let mut circles = map(&group["Extension"]["Circles"])?.clone();
+    let guild_owner = n(&group, "Leader")? == i64::from(row.id);
+    let is_member = |actor: u16| {
+        roster.iter().any(|member| member.id == actor)
+            && book["People"]
+                .get(actor.to_string())
+                .is_some_and(|m| n(m, "Guild") == Ok(guild_id))
+    };
+    let CircleCommand {
+        mut id,
+        action,
+        name,
+        description,
+        code,
+        target,
+        secret,
+    } = command;
+    if action == 1 {
+        if authorized_group(&book, row, 1 << 14)?.is_none()
+            || circles.values().any(|circle| in_circle(circle, row.id))
+            || circles.len() >= 10
+            || !valid_line(&name, 29)?
+            || circles
+                .values()
+                .any(|circle| s(circle, "Name") == Ok(name.as_str()))
+            || !circle_description_valid(&description)?
+            || secret && !circle_code_valid(&code)
+        {
+            return reject("小组名称、人数或权限不符合要求。");
+        }
+        let stored = if secret {
+            if !permit_private()? {
+                return reject("小组名称、人数或权限不符合要求。");
+            }
+            circle_new_code(&code, None)?
+        } else {
+            String::new()
+        };
+        id = u32::try_from(n(&group["Extension"], "NextCircle")?).map_err(|_| invalid())?;
+        if id == 0 || circles.contains_key(&id.to_string()) {
+            return reject("本次操作未保存，请刷新后重试。");
+        }
+        let Some(next) = id.checked_add(1) else {
+            return reject("本次操作未保存，请刷新后重试。");
+        };
+        group["Extension"]["NextCircle"] = json!(next);
+        circles.insert(id.to_string(), json!({"Id":id,"Name":name,"Description":description,"Password":stored,"Leader":row.id,"Members":[row.id]}));
+    } else {
+        let Some(mut circle) = circles.get(&id.to_string()).cloned() else {
+            return reject("小组已不存在。");
+        };
+        let leader = n(&circle, "Leader")?;
+        let authorized = guild_owner || leader == i64::from(row.id);
+        match action {
+            7 | 9 => {
+                let actor = if action == 7 { row.id } else { target };
+                if !is_member(actor)
+                    || circles.values().any(|c| in_circle(c, actor))
+                    || super::list(&circle["Members"])?.len() >= 300
+                    || action == 9 && !authorized
+                {
+                    return reject("成员、小组口令或邀请权限不符合要求。");
+                }
+                if action == 7 {
+                    let stored = s(&circle, "Password")?;
+                    if (!stored.is_empty() && !permit_private()?)
+                        || !circle_code_matches(&code, stored)?
+                    {
+                        return reject("成员、小组口令或邀请权限不符合要求。");
+                    }
+                }
+                circle["Members"]
+                    .as_array_mut()
+                    .ok_or_else(invalid)?
+                    .push(json!(actor));
+                circles.insert(id.to_string(), circle);
+            }
+            8 | 10 => {
+                let actor = if action == 8 { row.id } else { target };
+                if !is_member(actor)
+                    || !in_circle(&circle, actor)
+                    || action == 10 && (!authorized || i64::from(actor) == leader)
+                    || action == 8
+                        && i64::from(actor) == leader
+                        && super::list(&circle["Members"])?.len() > 1
+                {
+                    return reject("请先委任组长，或确认成员移除权限。");
+                }
+                let members = super::list(&circle["Members"])?
+                    .iter()
+                    .filter_map(|value| value.as_u64().and_then(|id| u16::try_from(id).ok()))
+                    .filter(|member| *member != actor && is_member(*member))
+                    .collect::<Vec<_>>();
+                if members.is_empty() {
+                    circles.remove(&id.to_string());
+                } else {
+                    if i64::from(actor) == leader {
+                        circle["Leader"] = json!(members[0]);
+                    }
+                    circle["Members"] = json!(members);
+                    circles.insert(id.to_string(), circle);
+                }
+            }
+            _ => {
+                if !authorized {
+                    return reject("仅小组组长或会长可操作。");
+                }
+                match action {
+                    2 => {
+                        circles.remove(&id.to_string());
+                    }
+                    3 => {
+                        if !in_circle(&circle, target) || !is_member(target) {
+                            return reject("新组长不在小组中。");
+                        }
+                        circle["Leader"] = json!(target);
+                        circles.insert(id.to_string(), circle);
+                    }
+                    4 => {
+                        if !valid_line(&name, 29)?
+                            || circles.values().any(|c| {
+                                n(c, "Id") != Ok(i64::from(id)) && s(c, "Name") == Ok(name.as_str())
+                            })
+                        {
+                            return reject("小组名称无效或重复。");
+                        }
+                        circle["Name"] = json!(name);
+                        circles.insert(id.to_string(), circle);
+                    }
+                    5 => {
+                        if !circle_description_valid(&description)? {
+                            return reject("小组说明过长。");
+                        }
+                        circle["Description"] = json!(description);
+                        circles.insert(id.to_string(), circle);
+                    }
+                    6 => {
+                        if secret && !circle_code_valid(&code) {
+                            return reject("小组口令无效。");
+                        }
+                        let stored = if secret {
+                            if !permit_private()? {
+                                return reject("小组口令无效。");
+                            }
+                            circle_new_code(&code, Some(s(&circle, "Password")?))?
+                        } else {
+                            String::new()
+                        };
+                        circle["Password"] = json!(stored);
+                        circles.insert(id.to_string(), circle);
+                    }
+                    _ => return reject("小组操作无效。"),
+                }
+            }
+        }
+    }
+    let Some(revision) = n(&group["Extension"], "Revision")?.checked_add(1) else {
+        return reject("本次操作未保存，请刷新后重试。");
+    };
+    let Ok(value) = i32::try_from(id) else {
+        return reject("本次操作未保存，请刷新后重试。");
+    };
+    group["Extension"]["Circles"] = Value::Object(circles);
+    group["Extension"]["Revision"] = json!(revision);
+    group["Extension"]["Receipts"][receipt] =
+        json!({"Input":fingerprint,"Message":"小组状态已保存。","Value":value});
+    book["Groups"][guild_id.to_string()] = group;
+    let Some(saved) = save(store, snapshot, row, roster, book, now)? else {
+        return reject("本次操作未保存，请刷新后重试。");
+    };
+    Ok(Ok(GradeOutcome {
+        saved: Some(saved),
+        guild: guild_id,
+        previous_circles,
+    }))
+}

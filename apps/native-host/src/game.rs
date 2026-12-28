@@ -130,6 +130,7 @@ struct Services {
     peer_endpoints: Mutex<BTreeMap<u32, Arc<PeerEndpoint>>>,
     town_presence: Mutex<crate::town_presence::TownPresence>,
     guild_invitations: Mutex<guild_application_delivery::Invitations>,
+    guild_circle_attempts: Mutex<guild_application_delivery::CircleAttempts>,
     peer_delivery_failures: Arc<AtomicU32>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
@@ -310,6 +311,7 @@ impl NativeGameServer {
             peer_endpoints: Mutex::new(BTreeMap::new()),
             town_presence: Mutex::new(crate::town_presence::TownPresence::default()),
             guild_invitations: Mutex::new(guild_application_delivery::Invitations::default()),
+            guild_circle_attempts: Mutex::new(guild_application_delivery::CircleAttempts::default()),
             peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
@@ -8193,6 +8195,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 153 => {
                     guild_application_delivery::membership_native(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
+                1774 => {
+                    guild_application_delivery::circle(
                         &mut writer,
                         &mut session,
                         services,
