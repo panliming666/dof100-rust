@@ -2,7 +2,7 @@ name: Native host source parity
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    branches: ['integration/prd-final-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

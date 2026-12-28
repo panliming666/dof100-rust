@@ -2,7 +2,7 @@ name: Native host focused source parity
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    branches: ['integration/prd-focus-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
