@@ -1,7 +1,7 @@
 name: Native mailbox source parity
 on:
   push:
-    branches: ['feat/prd-inventory-pet-food-mail', 'feat/prd-inventory-raw-stone-mail', 'feat/prd-inventory-material-mail', 'feat/prd-inventory-capped-mail', 'feat/prd-m2-assets', 'feat/prd-m2-mail-wallet', 'feat/prd-m2-cera-modes', 'feat/prd-m2-mail-plain', 'integration/prd-*-candidate-*', 'ci/journey-mail-wave3-*']
+    branches: ['feat/prd-inventory-pet-food-catalog-mail', 'feat/prd-inventory-pet-food-mail', 'feat/prd-inventory-raw-stone-mail', 'feat/prd-inventory-material-mail', 'feat/prd-inventory-capped-mail', 'feat/prd-m2-assets', 'feat/prd-m2-mail-wallet', 'feat/prd-m2-cera-modes', 'feat/prd-m2-mail-plain', 'integration/prd-*-candidate-*', 'ci/journey-mail-wave3-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-mailbox-oracle/**'
@@ -70,7 +70,7 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_MAILBOX_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/mailbox/source.json"
           dotnet run --project tools/csharp-mailbox-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAILBOX_SOURCE_JSON" 2>&1 | tee artifacts/mailbox/source.log
-          grep -q 'CSHARP_MAILBOX_SOURCE_PASS cases=51' artifacts/mailbox/source.log
+          grep -q 'CSHARP_MAILBOX_SOURCE_PASS cases=58' artifacts/mailbox/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test mailbox_commands actual_csharp_mailbox_open_state_and_failure_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/mailbox/rust.log
           grep -q 'NATIVE_MAILBOX_TCP_CSHARP_PASS' artifacts/mailbox/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/mailbox/rust.log
