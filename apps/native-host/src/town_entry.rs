@@ -196,6 +196,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "last_public_town",
         "pending_story_card_mail",
         "collect_box",
+        "mood_id",
         "skin_choices_cn",  // source categories 0–4, checked below
         "character_rename", // ordinary validated, durable C135 state
         "earring_trade_day",

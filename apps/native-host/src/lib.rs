@@ -55,6 +55,7 @@ pub mod mailbox_commands;
 pub mod main_bag_moves;
 pub mod main_bag_sort;
 pub mod medal_rune;
+mod mood;
 pub mod npc_favor;
 mod online_delivery;
 pub mod ordinary3_card_dispatch;
