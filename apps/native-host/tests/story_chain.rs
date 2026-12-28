@@ -484,5 +484,7 @@ fn source_story_chain() {
         serde_json::to_vec(&evidence).unwrap(),
     )
     .unwrap();
-    println!("NATIVE_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2 post1337=1");
+    println!(
+        "NATIVE_STORY_CHAIN_PASS cases=13 sessions=2 normal-completion=1 repeats=2 post1337=1"
+    );
 }
