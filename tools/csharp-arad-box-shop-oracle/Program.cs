@@ -360,7 +360,11 @@ try{
                     reader.ReadLine()==(weaponOnly?"item\tinternal\tlevel\tdurability\trarity\tjob_mask":"item\tinternal\tlevel\tdurability\trarity"));
                 while(reader.ReadLine() is {} line){
                     var cells=line.Split('\t');
-                    Need(cells.Length==5);
+                    Need(cells.Length==(weaponOnly?6:5));
+                    if(weaponOnly&&long.Parse(cells[0])==ControlledWeapon){
+                        int mask=int.Parse(cells[5]);
+                        Need(mask==36&&(mask&(1<<creationJob))!=0);
+                    }
                     known.Add(long.Parse(cells[0]),(int.Parse(cells[1]),int.Parse(cells[2]),int.Parse(cells[3]),int.Parse(cells[4])));
                 }
             }
