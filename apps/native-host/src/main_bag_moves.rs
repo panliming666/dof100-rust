@@ -689,6 +689,20 @@ pub fn execute(
             move_value,
             merged,
         } => {
+            let switch_delta = if phase == "Town"
+                && row.state_json.contains("\"skill_switch_cn\"")
+                && row.state_json != character.state_json
+            {
+                let growth =
+                    crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?
+                        .active(22, now);
+                let prior = crate::skill_switch_projection::active_switch(row, now, growth)?;
+                let current =
+                    crate::skill_switch_projection::active_switch(&character, now, growth)?;
+                crate::skill_switch_projection::change_packet(&prior, &current)?
+            } else {
+                None
+            };
             let Ok(saved) =
                 store.save_native_world_stage(&snapshot, &character, &snapshot.globals, true)
             else {
@@ -720,6 +734,9 @@ pub fn execute(
                 if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
                     packets.push(packet(0, 561, view));
                 }
+            }
+            if let Some((opcode, body)) = switch_delta {
+                packets.push(packet(0, opcode, body));
             }
             Ok(Some(PersonalMoveResult {
                 prepared: Some(saved),

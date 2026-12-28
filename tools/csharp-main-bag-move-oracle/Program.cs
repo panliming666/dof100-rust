@@ -157,6 +157,22 @@ async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool
     try{frames=await Call(19,body);}finally{if(fault)Exec("DROP TRIGGER bag_move_fault");}
     var after=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
     bool success=moved.HasValue;
+    // The original source publishes active saved buff-switch deltas after
+    // the ordinary move packets. A real growth contract can activate a
+    // previously retained/inactive equipment reference.
+    int regularFrames=frames.Length;
+    if(success&&SkillSwitchCN.Has(before.Role.Deserialize<CharRow>()!)){
+        var priorSwitch=source.ActiveSwitch(before.Role.Deserialize<CharRow>()!);
+        var nextSwitch=source.ActiveSwitch(after.Role.Deserialize<CharRow>()!);
+        bool fullSwitch=priorSwitch.Skill!=nextSwitch.Skill;
+        var builder=typeof(GameServer).GetMethod("SwitchPacket",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var delta=(byte[])builder.Invoke(null,new object?[]{nextSwitch,fullSwitch?null:priorSwitch})!;
+        if(fullSwitch||delta[0]!=0){
+            if(regularFrames<1||!Frame(frames[^1],0,fullSwitch?(ushort)1361:(ushort)1360)||!frames[^1][16..].SequenceEqual(delta))
+                throw new InvalidOperationException("Source active switch delta mismatch "+name);
+            regularFrames--;
+        }
+    }
     bool wornMove=body.Length==28&&((body[0] is 3 or 17)||(body[11] is 3 or 17));
     if(after.Revision!=before.Revision+(success?1:0)||!JsonNode.DeepEquals(before.Sibling,after.Sibling)||
         !JsonNode.DeepEquals(before.Globals,after.Globals)||(!success&&!JsonNode.DeepEquals(before.Role,after.Role)))
@@ -171,12 +187,12 @@ async Task Check(string name,byte[] body,uint? moved=null,bool select=false,bool
             ushort bag=firstList==0?from:destination??to;
             bool emptied=!CharStore.GetInventory(after.Role.Deserialize<CharRow>()!).Any(i=>i.Slot==bag);
             int at=2;
-            if(frames.Length!=(emptied?6:5)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
+            if(regularFrames!=(emptied?6:5)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
                 !Frame(frames[1],0,13)||frames[1][16]!=0||
                 (emptied&&!Frame(frames[at++],0,14))||
                 !Frame(frames[at++],0,2)||!Frame(frames[at++],0,14)||!Frame(frames[at],0,19))
                 throw new InvalidOperationException("Source equipped armor refresh contract "+name);
-        }else if(frames.Length!=(success?2:resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
+        }else if(regularFrames!=(success?2:resync?3:1)||!Frame(frames[0],1,19)||!frames[0][16..].SequenceEqual(expected)||
             ((success||resync)&&(!Frame(frames[1],0,13)||frames[1][16]!=0))||
             (resync&&(!Frame(frames[2],0,13)||frames[2][16]!=3)))
             throw new InvalidOperationException("Source C19/N13 contract "+name);

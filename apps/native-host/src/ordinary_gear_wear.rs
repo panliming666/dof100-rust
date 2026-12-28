@@ -395,6 +395,7 @@ fn plan(
 fn replies(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
+    before: &CharacterRecord,
     r: Request,
     result: (u16, i32, bool, u32),
     c: &Context<'_>,
@@ -458,6 +459,16 @@ fn replies(
             premium.skill_contract(c.now),
         )?,
     ));
+    if before.state_json.contains("\"skill_switch_cn\"") && before.state_json != row.state_json {
+        let growth = premium.active(22, c.now);
+        let prior = crate::skill_switch_projection::active_switch(before, c.now, growth)?;
+        let current = crate::skill_switch_projection::active_switch(row, c.now, growth)?;
+        if let Some((opcode, body)) =
+            crate::skill_switch_projection::change_packet(&prior, &current)?
+        {
+            out.push(packet(0, opcode, body));
+        }
+    }
     Ok(out)
 }
 pub(crate) fn execute(
@@ -504,7 +515,14 @@ pub(crate) fn execute(
             item,
         } => {
             // Prove the actual packet projections before making the durable exchange.
-            let packets = replies(&snapshot, &row, r, (destination, bag, emptied, item), &c)?;
+            let packets = replies(
+                &snapshot,
+                &row,
+                physical,
+                r,
+                (destination, bag, emptied, item),
+                &c,
+            )?;
             let Ok(saved) = store.save_native_world_stage(&snapshot, &row, &snapshot.globals, true)
             else {
                 return resync(r, &snapshot, physical, c.now);
