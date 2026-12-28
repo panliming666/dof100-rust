@@ -32,21 +32,16 @@ fn raw_list(state: &Value, key: &str) -> Option<Vec<u16>> {
         .collect()
 }
 
-fn observed_progress(
-    state: &Value,
-) -> BTreeMap<String, BTreeMap<String, Value>> {
+fn observed_progress(state: &Value) -> BTreeMap<String, BTreeMap<String, Value>> {
     PROGRESS_MAPS
         .iter()
         .filter_map(|key| {
-            state
-                .get(*key)
-                .and_then(Value::as_object)
-                .map(|map| {
-                    (
-                        (*key).to_owned(),
-                        map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-                    )
-                })
+            state.get(*key).and_then(Value::as_object).map(|map| {
+                (
+                    (*key).to_owned(),
+                    map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                )
+            })
         })
         .collect()
 }
@@ -93,18 +88,14 @@ pub(crate) fn plan_3054(
     ) else {
         return Ok(None);
     };
-    let Some(projection) = proof.domain_projection(
-        snapshot,
-        row,
-        runtime,
-        current_owner,
-        &active,
-        &done,
-    )? else {
+    let Some(projection) =
+        proof.domain_projection(snapshot, row, runtime, current_owner, &active, &done)?
+    else {
         return Ok(None);
     };
     if projection.expected_active() != active.as_slice()
-        || projection.expected_completed() != done.as_slice() {
+        || projection.expected_completed() != done.as_slice()
+    {
         return Ok(None);
     }
     let catalog = NativeQuestCatalog::pinned()?;
@@ -130,11 +121,9 @@ pub(crate) fn plan_3054(
     // other raw field. Reuse the detached original progress cleanup and
     // remove only its key from the existing JSON objects, preserving their
     // relative key order and every malformed/non-object field untouched.
-    let expected_progress = projection.project_progress_sections(
-        &active,
-        &done,
-        &observed_progress(&state),
-    ).ok_or(StoreError::InvalidRecord)?;
+    let expected_progress = projection
+        .project_progress_sections(&active, &done, &observed_progress(&state))
+        .ok_or(StoreError::InvalidRecord)?;
     state["accepted_quests"] = json!(projection.next_active());
     state["completed_quests"] = json!(projection.next_completed());
     for key in PROGRESS_MAPS {
@@ -151,7 +140,9 @@ pub(crate) fn plan_3054(
     let logical = crate::inventory::runtime_row(snapshot, &next, now)?;
     let after = NativeQuestProgressView::new(&logical, catalog, progress, now)?;
     if after.remaining(PARENT)? != 0
-        || !catalog.effective_accepted(&logical, false)?.contains(&PARENT)
+        || !catalog
+            .effective_accepted(&logical, false)?
+            .contains(&PARENT)
     {
         return Ok(None);
     }
@@ -165,27 +156,27 @@ pub(crate) fn plan_3054(
     // successful FinishMapStep save. This is not an acknowledgement or
     // clearance response, and cannot mark the parent complete.
     let packets = vec![
-            EntryPacket {
-                class: 0,
-                opcode: 342,
-                body: catalog.completed342_body(&next)?,
-                compressed: true,
-            },
-            EntryPacket {
-                class: 0,
-                opcode: 21,
-                body: catalog
-                    .entry_view(&logical, &environment)?
-                    .available_quest21()
-                    .to_vec(),
-                compressed: false,
-            },
-            EntryPacket {
-                class: 0,
-                opcode: 561,
-                body: after.active561()?,
-                compressed: false,
-            },
+        EntryPacket {
+            class: 0,
+            opcode: 342,
+            body: catalog.completed342_body(&next)?,
+            compressed: true,
+        },
+        EntryPacket {
+            class: 0,
+            opcode: 21,
+            body: catalog
+                .entry_view(&logical, &environment)?
+                .available_quest21()
+                .to_vec(),
+            compressed: false,
+        },
+        EntryPacket {
+            class: 0,
+            opcode: 561,
+            body: after.active561()?,
+            compressed: false,
+        },
     ];
     Ok(Some((next, packets)))
 }

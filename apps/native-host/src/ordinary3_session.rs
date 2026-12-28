@@ -1154,10 +1154,9 @@ where
             )
             .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
             {
-                match store.save_native_character_no_cera_delta_stage(
-                    &result.state.snapshot,
-                    &candidate,
-                ) {
+                match store
+                    .save_native_character_no_cera_delta_stage(&result.state.snapshot, &candidate)
+                {
                     Ok(saved) => {
                         adopt(&mut result.state, saved);
                         result.state.character = crate::selection_switch::source_selected_runtime(
@@ -1185,7 +1184,8 @@ where
                             || state["completed_quests"]
                                 != serde_json::json!([3145, 4873, 3157, 3054])
                             || state["story_clear_entry"] != previous["story_clear_entry"]
-                            || state["dungeon_reward_receipts"] != previous["dungeon_reward_receipts"]
+                            || state["dungeon_reward_receipts"]
+                                != previous["dungeon_reward_receipts"]
                         {
                             return Err(failure(
                                 OrdinaryStage::StoryReadySave,
@@ -1216,7 +1216,9 @@ where
                     // its candidate. Preserve the already committed kill/XP
                     // and do not send task-ready or room-clear success.
                     Err(error @ (StoreError::RevisionConflict | StoreError::Unavailable)) => {
-                        result.caught.push(failure(OrdinaryStage::StoryReadySave, error));
+                        result
+                            .caught
+                            .push(failure(OrdinaryStage::StoryReadySave, error));
                     }
                     Err(error) => return Err(failure(OrdinaryStage::StoryReadySave, error)),
                 }

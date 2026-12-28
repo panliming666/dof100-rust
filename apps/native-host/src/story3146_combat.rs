@@ -29,13 +29,19 @@ fn original_archive(state: &Value, entry_ticks: i64) -> bool {
     let Some(previous) = state.get("story_clear_entry").and_then(Value::as_i64) else {
         return false;
     };
-    let Some(receipts) = state.get("dungeon_reward_receipts").and_then(Value::as_object) else {
+    let Some(receipts) = state
+        .get("dungeon_reward_receipts")
+        .and_then(Value::as_object)
+    else {
         return false;
     };
     previous > 0
         && previous < entry_ticks
         && receipts.len() == 1
-        && receipts.get(&format!("card:{previous}")).and_then(Value::as_bool) == Some(true)
+        && receipts
+            .get(&format!("card:{previous}"))
+            .and_then(Value::as_bool)
+            == Some(true)
         && no_pending(state, "pending_story_cards")
         && no_pending(state, "pending_story_card_mail")
 }
@@ -72,7 +78,9 @@ pub(crate) fn route_supported(
         || runtime.pending_story_object.is_some()
         || runtime.pending_story_walk.is_some()
         || runtime.accepted_quests.as_slice() != [QUEST, MAP_STEP]
-        || snapshot.globals.get("DevilServices")
+        || snapshot
+            .globals
+            .get("DevilServices")
             .and_then(|services| services.get(&row.account_id))
             .is_some_and(|value| !value.is_null())
     {
@@ -107,18 +115,26 @@ pub(crate) fn route_supported(
         != Some(&serde_json::to_value(layout).map_err(|_| invalid())?)
         || runtime.map_id == layout.first
         || runtime.destroyed_quest_objects.len() != 1
-        || !runtime.destroyed_quest_objects.get(&layout.first).is_some_and(|objects| {
-            objects.len() == 1 && objects.get(&13099) == Some(&1)
-        })
+        || !runtime
+            .destroyed_quest_objects
+            .get(&layout.first)
+            .is_some_and(|objects| objects.len() == 1 && objects.get(&13099) == Some(&1))
     {
         return Ok(false);
     }
 
-    let Some((index, cell)) = layout.rooms.iter().enumerate().find(|(_, cell)| cell.id == runtime.map_id) else {
+    let Some((index, cell)) = layout
+        .rooms
+        .iter()
+        .enumerate()
+        .find(|(_, cell)| cell.id == runtime.map_id)
+    else {
         return Ok(false);
     };
     if i32::try_from(index).map_err(|_| invalid())? != runtime.room
-        || !runtime.loaded_rooms.contains(&[u32::from(cell.x), u32::from(cell.y), cell.id])
+        || !runtime
+            .loaded_rooms
+            .contains(&[u32::from(cell.x), u32::from(cell.y), cell.id])
     {
         return Ok(false);
     }
@@ -126,10 +142,12 @@ pub(crate) fn route_supported(
     let mut visited = BTreeSet::new();
     if runtime.loaded_rooms.iter().any(|loaded| {
         !visited.insert(loaded[2])
-            || !layout.rooms.iter().any(|room| {
-                *loaded == [u32::from(room.x), u32::from(room.y), room.id]
-            })
-    }) || !visited.contains(&layout.first) {
+            || !layout
+                .rooms
+                .iter()
+                .any(|room| *loaded == [u32::from(room.x), u32::from(room.y), room.id])
+    }) || !visited.contains(&layout.first)
+    {
         return Ok(false);
     }
     let mut killed = 0usize;
@@ -338,6 +356,7 @@ mod scope_tests {
             account: AccountRecord {
                 id: row.account_id.clone(),
                 created: 0,
+                password_hash: None,
                 other: BTreeMap::new(),
             },
             characters: vec![row.clone()],
@@ -361,10 +380,7 @@ mod scope_tests {
                 .take(index + 1)
                 .map(|room| [u32::from(room.x), u32::from(room.y), room.id])
                 .collect(),
-            destroyed_quest_objects: BTreeMap::from([(
-                layout.first,
-                BTreeMap::from([(13099, 1)]),
-            )]),
+            destroyed_quest_objects: BTreeMap::from([(layout.first, BTreeMap::from([(13099, 1)]))]),
             ..RoomRuntime::default()
         };
         (snapshot, row, runtime)
@@ -405,10 +421,18 @@ mod scope_tests {
         assert!(route_supported(&snapshot, &row, &runtime, true).unwrap());
         assert!(actor_supported(&snapshot, &row, &runtime, true, actor).unwrap());
         assert!(!actor_supported(&snapshot, &row, &runtime, true, u32::MAX).unwrap());
-        assert!(verify_target_clear(&snapshot, &row, &runtime, true).unwrap().is_none());
+        assert!(
+            verify_target_clear(&snapshot, &row, &runtime, true)
+                .unwrap()
+                .is_none()
+        );
         assert!(!route_supported(&snapshot, &row, &runtime, false).unwrap());
         assert!(!actor_supported(&snapshot, &row, &runtime, false, actor).unwrap());
-        assert!(verify_target_clear(&snapshot, &row, &runtime, false).unwrap().is_none());
+        assert!(
+            verify_target_clear(&snapshot, &row, &runtime, false)
+                .unwrap()
+                .is_none()
+        );
 
         let mut changed = row.clone();
         changed.level += 1;

@@ -533,25 +533,45 @@ pub fn validate_story3146_combat_catalog() -> Result<(), StoreError> {
 /// Independent canonical layout for the explicitly supported 3146 combat
 /// route. The actual frozen provider and room-source validation must both
 /// succeed before this internal read-only authority is available.
-pub(crate) fn story3146_layout() -> Result<&'static crate::ordinary3_entry::Ordinary3Layout, StoreError> {
+pub(crate) fn story3146_layout()
+-> Result<&'static crate::ordinary3_entry::Ordinary3Layout, StoreError> {
     static LAYOUT: OnceLock<Result<crate::ordinary3_entry::Ordinary3Layout, StoreError>> =
         OnceLock::new();
-    LAYOUT.get_or_init(|| {
-        validate_story3146_combat_catalog()?;
-        let source = crate::ordinary3_room::metadata()?;
-        let route = source["Layouts"].as_array().ok_or_else(invalid)?.iter()
-            .find(|route| route["Layout"]["Quest"] == 3146).ok_or_else(invalid)?;
-        serde_json::from_value(route["Layout"].clone()).map_err(|_| invalid())
-    }).as_ref().map_err(|error| *error)
+    LAYOUT
+        .get_or_init(|| {
+            validate_story3146_combat_catalog()?;
+            let source = crate::ordinary3_room::metadata()?;
+            let route = source["Layouts"]
+                .as_array()
+                .ok_or_else(invalid)?
+                .iter()
+                .find(|route| route["Layout"]["Quest"] == 3146)
+                .ok_or_else(invalid)?;
+            serde_json::from_value(route["Layout"].clone()).map_err(|_| invalid())
+        })
+        .as_ref()
+        .map_err(|error| *error)
 }
 
 /// Only the original eligible enemy placements of a room in that layout.
-pub(crate) fn story3146_enemy_ids(map_id: u32) -> Result<std::collections::BTreeSet<u32>, StoreError> {
-    if !story3146_layout()?.rooms.iter().any(|cell| cell.id == map_id) {
+pub(crate) fn story3146_enemy_ids(
+    map_id: u32,
+) -> Result<std::collections::BTreeSet<u32>, StoreError> {
+    if !story3146_layout()?
+        .rooms
+        .iter()
+        .any(|cell| cell.id == map_id)
+    {
         return Err(invalid());
     }
-    let map = maps(3)?.maps.iter().find(|entry| entry.map == map_id).ok_or_else(invalid)?;
-    Ok(map.actors.iter()
+    let map = maps(3)?
+        .maps
+        .iter()
+        .find(|entry| entry.map == map_id)
+        .ok_or_else(invalid)?;
+    Ok(map
+        .actors
+        .iter()
         .filter(|actor| !actor.friend && actor.special == 0 && matches!(actor.kind, 0 | 3))
         .map(|actor| actor.id)
         .collect())
@@ -994,12 +1014,12 @@ fn plan39_core(
     let story = route != CombatRoute::Base;
     let story_scope = match route {
         CombatRoute::Base => true,
-        CombatRoute::Story3145 => crate::story3145_combat::route_supported(
-            snapshot, row, runtime, context.current_owner,
-        )?,
-        CombatRoute::Story3146 => crate::story3146_combat::route_supported(
-            snapshot, row, runtime, context.current_owner,
-        )?,
+        CombatRoute::Story3145 => {
+            crate::story3145_combat::route_supported(snapshot, row, runtime, context.current_owner)?
+        }
+        CombatRoute::Story3146 => {
+            crate::story3146_combat::route_supported(snapshot, row, runtime, context.current_owner)?
+        }
     };
     if !story_scope {
         return Err(invalid());
@@ -1035,10 +1055,18 @@ fn plan39_core(
             || context.world_percent != 100
             || !match route {
                 CombatRoute::Story3145 => crate::story3145_combat::actor_supported(
-                    snapshot, row, runtime, context.current_owner, actor,
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
                 )?,
                 CombatRoute::Story3146 => crate::story3146_combat::actor_supported(
-                    snapshot, row, runtime, context.current_owner, actor,
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
                 )?,
                 CombatRoute::Base => false,
             }
