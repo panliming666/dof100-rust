@@ -230,6 +230,30 @@ pub(crate) fn relocate_avatar_refs(
     state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
     Ok(())
 }
+/// Original bag-to-bag instance movement. The saved buff-switch location
+/// follows the existing copy, including exchanges of identical templates.
+pub(crate) fn relocate_bag_refs(
+    state: &mut Value,
+    before: &CharacterRecord,
+    first: u16,
+    second: u16,
+) -> Result<(), StoreError> {
+    if state.get("skill_switch_cn").is_none() {
+        return Ok(());
+    }
+    let Some(mut loadout) = stored(before, state) else {
+        return Ok(());
+    };
+    for part in &mut loadout.parts {
+        if part.list == 0 && part.slot == first {
+            part.slot = second;
+        } else if part.list == 0 && part.slot == second {
+            part.slot = first;
+        }
+    }
+    state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    Ok(())
+}
 fn int32(value: Option<&Value>, default: i32) -> i32 {
     value
         .and_then(Value::as_i64)

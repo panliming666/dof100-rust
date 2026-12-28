@@ -5336,12 +5336,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         // following N2 must describe the same real roster.
                         // Never read a newer list after constructing the ACK.
                         let snapshot = services.store.account_snapshot(account).map_err(db)?;
-                        let index = snapshot
-                            .characters
-                            .iter()
-                            .position(|r| {
-                                r.id == row.id && r.account_id == account && r.name == row.name
-                            });
+                        let index = snapshot.characters.iter().position(|r| {
+                            r.id == row.id && r.account_id == account && r.name == row.name
+                        });
                         if let Some(index) = index {
                             let ack = NativeCreation5Reply::Accepted(
                                 NativeCreation5Accepted::new(
@@ -6139,11 +6136,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
                             let hero_saved = services
                                 .store
-                                .save_ordinary3_adventure(
-                                    &saved.snapshot,
-                                    physical,
-                                    &hero_globals,
-                                )
+                                .save_ordinary3_adventure(&saved.snapshot, physical, &hero_globals)
                                 .map_err(db)?;
                             session.owner_snapshot = Some(hero_saved.snapshot.clone());
                             session.adopt_roster_snapshot(&hero_saved.snapshot);
@@ -6408,13 +6401,43 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         if let Some(before) = adventure_before {
                             let row = session.selected.as_ref().expect("completed selected owner");
                             let at = (now / 1000) as i64;
-                            if let Some(cache) = session
+                            if let Some(mut cache) = session
                                 .endpoint
                                 .adventure()
                                 .map_err(db)?
                                 .filter(|cache| current && cache.owner == row.id)
                                 && cache.day == crate::journey::service_day(at).map_err(db)?
                             {
+                                // A pre-existing Lv100 character earns
+                                // mastery only after the successful daily
+                                // hand-in. The ordinary C34 EXP field is 0.
+                                if row.level == 100 {
+                                    let total = crate::tutorial_combat::character_mastery(
+                                        &saved.snapshot.globals,
+                                        row,
+                                    )
+                                    .map_err(db)?;
+                                    if total != cache.last_mastery_experience {
+                                        let p = crate::tutorial_combat::experience_packet(
+                                            row,
+                                            &saved.snapshot.globals,
+                                        )
+                                        .map_err(db)?;
+                                        cache.last_mastery_experience = total;
+                                        session
+                                            .endpoint
+                                            .set_adventure(Some(cache.clone()))
+                                            .map_err(db)?;
+                                        writer.write_packet(
+                                            MessageKey {
+                                                class: p.class,
+                                                opcode: p.opcode,
+                                            },
+                                            &p.body,
+                                            p.compressed,
+                                        )?;
+                                    }
+                                }
                                 let post = crate::adventure_session::after_tutorial_command(
                                     &saved.snapshot,
                                     row,
