@@ -384,6 +384,13 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
             println!("ACCOUNT_MOVE_PHASE role");
             let a = actual.state().unwrap();
             let e = expected.state().unwrap();
+            if normalized(actual.clone()) != normalized(expected.clone()) {
+                println!("ACCOUNT_MOVE_STATE_VALUE_EQUAL {}", a == e);
+                println!(
+                    "ACCOUNT_MOVE_ROLE_METADATA_EQUAL {}",
+                    actual.other == expected.other
+                );
+            }
             for field in [
                 "inventory",
                 "personal_cargo_items",
@@ -394,7 +401,7 @@ fn actual_csharp_account_cargo_moves_through_tcp() {
                 "adventure_item_expiry",
                 "inventory_locks",
             ] {
-                if a[field] != e[field] {
+                if a.get(field) != e.get(field) {
                     println!("ACCOUNT_MOVE_FIELD {field}");
                 }
             }

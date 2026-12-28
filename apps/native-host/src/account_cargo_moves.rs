@@ -832,6 +832,21 @@ pub fn execute(
 mod ordinary_shared_gear_tests {
     use super::*;
     #[test]
+    fn relocated_attributes_keep_unrelated_original_order() {
+        let original = json!({"equipment_craft":{"25":{"Item":14000,"Upgrade":2},"27":{"Item":27000},"28":{"Item":14000}}});
+        let mut next = original.clone();
+        assert!(crate::personal_cargo::move_gear_attributes(
+            &original, &mut next, 25, 131075, 1800000000
+        ));
+        let attrs = next["equipment_craft"].as_object().unwrap();
+        assert_eq!(
+            attrs.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec!["27", "28", "131075"]
+        );
+        assert_eq!(attrs["131075"], original["equipment_craft"]["25"]);
+    }
+
+    #[test]
     fn exact_source_and_empty_target_are_mandatory() {
         let original = json!({"inventory":[[25,14000,1]],"personal_cargo_items":[],
             "durability":{"25":11},"equipment_craft":{"25":{"Item":14000,"Upgrade":2}}});

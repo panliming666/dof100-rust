@@ -521,7 +521,7 @@ pub(crate) fn move_gear_attributes(
             return false;
         };
         if map.get(&target).is_some_and(|v| !v.is_null()) {
-            let old = map.remove(&target).expect("target checked");
+            let old = map.shift_remove(&target).expect("target checked");
             if worn
                 && matches!(name, "unsealed" | "durability")
                 && map.get(&worn_key).is_none_or(Value::is_null)
@@ -529,7 +529,7 @@ pub(crate) fn move_gear_attributes(
                 map.insert(worn_key.clone(), old);
             }
         }
-        if let Some(value) = map.remove(&from).filter(|v| !v.is_null()) {
+        if let Some(value) = map.shift_remove(&from).filter(|v| !v.is_null()) {
             map.insert(target.clone(), value);
         }
     }
