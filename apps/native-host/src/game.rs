@@ -28,10 +28,10 @@ use std::{
     time::Duration,
 };
 
-#[path = "game_private_chat.rs"]
-mod private_chat_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
+#[path = "game_private_chat.rs"]
+mod private_chat_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -210,7 +210,8 @@ impl NativeGameServer {
         } = activity;
         crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
         let journey_schedule = crate::live_activity_schedule::LiveActivitySchedule::new(
-            activity_file.clone(), journey_schedule_override.clone(),
+            activity_file.clone(),
+            journey_schedule_override.clone(),
         )?;
         if !listener.local_addr()?.ip().is_loopback()
             || config.relay_port == 0
@@ -1351,7 +1352,8 @@ fn try_staged_selection(
                 if packet.class == 0 && packet.opcode == 108 {
                     packet.body = crate::live_activity_schedule::visibility_body(
                         &services.journey_schedule.current(),
-                    ).map_err(|_| StoreError::Unavailable)?;
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
                 }
                 if crate::town_rest_session::selection_full_profile(publication.stage, &packet) {
                     session.rest_cache = crate::town_rest_session::profile(
@@ -2873,7 +2875,9 @@ fn journey_request(
     now: u64,
 ) -> io::Result<()> {
     let current = current_town_owner(session, services)?;
-    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.current().enabled;
+    let open = current
+        && session.room_runtime.phase == "Town"
+        && services.journey_schedule.current().enabled;
     let valid = open && body.len() == 4;
     if valid {
         journey_time(session, services, now, false, true)?;
@@ -2905,7 +2909,9 @@ fn journey_claim(
     now: u64,
 ) -> io::Result<()> {
     let current = current_town_owner(session, services)?;
-    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.current().enabled;
+    let open = current
+        && session.room_runtime.phase == "Town"
+        && services.journey_schedule.current().enabled;
     let mut ok = false;
     let mut notifications = Vec::new();
     if open && body.len() == 8 {
@@ -6291,12 +6297,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                     complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
                     let activity_current = current_town_owner(&session, services)?
-                        && matches!(session.room_runtime.phase.as_str(), "Town" | "Dungeon" | "DungeonSelect");
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Town" | "Dungeon" | "DungeonSelect"
+                        );
                     if activity_current {
-                        live_activity_delivery::publish_changed(&mut writer, &mut session, services)?;
+                        live_activity_delivery::publish_changed(
+                            &mut writer,
+                            &mut session,
+                            services,
+                        )?;
                     }
-                    let weekly_added = activity_current && session.room_runtime.phase == "Town"
-                        && session.live_activity.weekly_pending() && services.journey_schedule.current().weekly_enabled;
+                    let weekly_added = activity_current
+                        && session.room_runtime.phase == "Town"
+                        && session.live_activity.weekly_pending()
+                        && services.journey_schedule.current().weekly_enabled;
                     weekly_publish(&mut writer, &mut session, services, weekly_added)?;
                     if weekly_added {
                         session.live_activity.weekly_published();
@@ -7159,7 +7174,8 @@ fn publish_roster(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
-    let display = crate::live_activity_schedule::visibility_body(&services.journey_schedule.current())?;
+    let display =
+        crate::live_activity_schedule::visibility_body(&services.journey_schedule.current())?;
     writer.write_packet(
         MessageKey {
             class: 0,
