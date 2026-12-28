@@ -49,6 +49,20 @@ if(args[0]=="--rules-only"){
     return;
 }
 
+bool remyOnly=Environment.GetEnvironmentVariable("CN100_REMY_ONLY")=="1";
+if(Environment.GetEnvironmentVariable("CN100_REMY_ONLY")!=null&&!remyOnly)
+    throw new InvalidDataException("Explicit ordinary remy scope");
+if(remyOnly){
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    var cap=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(long)],null)!;
+    if(!RegularPotions.Items.TryGetValue(2660671,out var remy)||remy.Level!=1||remy.Delay!=10000||
+       remy.Key!=2||remy.Keep||remy.Title!=0||remy.Second!=0||RegularPotions.RequiresSeparateAction(2660671)||
+       JourneySupplies.Journey(2660671)||JourneySupplies.Shop(2660671)||FestivalSupplies.EventOf(2660671)!=0||
+       CharStore.VoucherDays(2660671)!=0||CharStore.CategoryRange(2660671).Start!=65||
+       CharStore.SeparateCopies(2660671)||(long)cap.Invoke(null,[2660671L])! != int.MaxValue)
+        throw new InvalidDataException("Original permanent normal Remy source rule");
+    if(args[0]=="--remy-rules-only"){Console.WriteLine("CSHARP_ORDINARY_REMY_RULE_PASS level=1 delay=10000 group=2 permanent=true no_title=true");return;}
+}
 string connection=Required("CN100_MYSQL_CONNECTION");
 var options=new MySqlConnectionStringBuilder(connection);
 string sqlUser=Required("RUST_ORDINARY_RECOVERY_SQL_USER"),account=Required("RUST_ORDINARY_RECOVERY_ACCOUNT"),otherAccount=Required("RUST_ORDINARY_RECOVERY_OTHER_ACCOUNT");
@@ -73,6 +87,29 @@ var owner=store.CreateCharacter(account,"恢复本人",0,0,0)!;
 var sibling=store.CreateCharacter(account,"恢复同户",0,1,0)!;
 var peer=store.CreateCharacter(otherAccount,"恢复异户",0,0,0)!;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",BindingFlags.Instance|BindingFlags.NonPublic,null,[typeof(CharRow),typeof(string)],null)!;
+if(remyOnly){
+    // Fresh actual source roles remain level one and retain every initial
+    // career/tutorial/quest/equipment attribute. This only supplies already
+    // held legal ordinary potion fixtures, not natural item acquisition.
+    foreach(var role in new[]{owner,sibling,peer}){
+        var current=store.FindCharacter(role.Id)!;
+        if(current.Level!=1)throw new InvalidDataException("source natural fresh level");
+        var state=JsonNode.Parse(current.StateJson)!.AsObject();
+        var bag=state["inventory"]!.AsArray();
+        (int Slot,long Item,int Count)[] holdings=role.Id==owner.Id?
+            [(65,2660671,2),(66,8,1),(67,2660671,1),(68,8474,1)]:
+            [(65,2660671,1)];
+        var original=CharStore.GetInventory(current);
+        foreach(var (slot,item,count) in holdings){
+            if(original.Any(v=>v.Slot==slot)||!CharStore.AllowedBagPosition(current,item,slot)||CharStore.LockedInBag(current,slot))
+                throw new InvalidDataException("source original legal held slot");
+            bag.Add(new JsonArray(slot,item,count));
+        }
+        if(role.Id==owner.Id)state["inventory_locks"]=new JsonObject{["67"]=true};
+        if(commit.Invoke(store,[current,state.ToJsonString()])==null)
+            throw new InvalidDataException("source controlled existing normal holding");
+    }
+}else{
 foreach(var (role,id,level,mode) in new[]{(owner,account,80,0),(sibling,account,5,1),(peer,otherAccount,80,2)}){
     var current=store.SetLevel(id,role.Id,level)??throw new InvalidDataException("Source legitimate role level");
     var state=JsonNode.Parse(current.StateJson)!.AsObject();
@@ -89,6 +126,8 @@ foreach(var (role,id,level,mode) in new[]{(owner,account,80,0),(sibling,account,
     if(commit.Invoke(store,[store.FindCharacter(current.Id)!,state.ToJsonString()])==null)
         throw new InvalidDataException("Source persisted ordinary original consumables");
 }
+}
+
 Physical Capture(){
     using var sql=new MySqlConnection(connection);sql.Open();
     string[] Rows(string query){using var cmd=new MySqlCommand(query,sql);using var reader=cmd.ExecuteReader();var values=new List<string>();while(reader.Read())values.Add(reader.GetString(0));return values.ToArray();}
@@ -139,15 +178,32 @@ byte[] Use(ushort slot,uint item,bool compact=false){
     var result=new List<byte>();Wire.PutU16(result,slot);if(!compact)result.Add(0);
     Wire.PutU32(result,1);Wire.PutU32(result,item);if(!compact)result.AddRange(new byte[4]);return result.ToArray();
 }
+int remyConsumed=0,remyActual=0,remyRollbacks=0;
 async Task Step(string label,string name,ushort op,byte[] body,bool? success=null,int roleId=0,bool setup=false,bool sqlFault=false,bool wait=false){
     Console.WriteLine("RECOVERY_CASE "+name);
     if(wait)await Task.Delay(10200);
     var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
     void Sql(string command){using var sql=new MySqlConnection(connection);sql.Open();using var cmd=new MySqlCommand(command,sql);cmd.ExecuteNonQuery();}
-    if(sqlFault)Sql("CREATE TRIGGER ordinary_recovery_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recovery failure'");
+    if(sqlFault){
+        if(remyOnly){
+            Sql("CREATE TABLE remy_attempts(marker INT NOT NULL) ENGINE=MyISAM");
+            Sql("CREATE TRIGGER ordinary_recovery_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN INSERT INTO remy_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recovery failure'; END");
+        }else Sql("CREATE TRIGGER ordinary_recovery_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recovery failure'");
+    }
     byte[][] own;
     try{own=UseFrames(await clients[label].Exchange(op,body),setup);}
-    finally{if(sqlFault)Sql("DROP TRIGGER ordinary_recovery_fault");}
+    finally{
+        if(sqlFault){
+            Sql("DROP TRIGGER ordinary_recovery_fault");
+            if(remyOnly){
+                using var checkSql=new MySqlConnection(connection);checkSql.Open();
+                using var check=new MySqlCommand("SELECT COUNT(*) FROM remy_attempts",checkSql);
+                if(Convert.ToInt32(check.ExecuteScalar())!=1)throw new InvalidDataException("actual original remy failure not attempted");
+                remyRollbacks++;
+                Sql("DROP TABLE remy_attempts");
+            }
+        }
+    }
     var notifications=new Dictionary<string,byte[][]>();
     foreach(var (key,c) in clients){
         if(key==label)continue;
@@ -178,12 +234,43 @@ async Task Step(string label,string name,ushort op,byte[] body,bool? success=nul
               !before.Characters.Where(raw=>JsonSerializer.Deserialize<CharRow>(raw)!.Id!=roleId).SequenceEqual(
                after.Characters.Where(raw=>JsonSerializer.Deserialize<CharRow>(raw)!.Id!=roleId)))
                 throw new InvalidDataException("Source unrelated original state changed "+name);
+            if(remyOnly){
+                if(after.Revision!=before.Revision+1||before.Globals!=after.Globals||
+                   !before.Documents.SequenceEqual(after.Documents))
+                    throw new InvalidDataException("Source remy unrelated persistent state changed");
+                remyConsumed++;
+                if(original.ItemId==2660671)remyActual++;
+            }
         }
     }
-    cases.Add(new{Name=name,Label=label,Opcode=op,Body=body,Now=now,Setup=setup,Own=own,Peers=notifications,Before=before,After=after,Success=success,SqlFault=sqlFault,Wait=wait});
+    if(remyOnly)cases.Add(new{Name=name,Label=label,Opcode=op,Body=body,Now=now,Setup=setup,Own=own,Peers=notifications,Before=before,After=after,Success=success,SqlFault=sqlFault,Wait=wait,Role=roleId});
+    else cases.Add(new{Name=name,Label=label,Opcode=op,Body=body,Now=now,Setup=setup,Own=own,Peers=notifications,Before=before,After=after,Success=success,SqlFault=sqlFault,Wait=wait});
 }
 try{
     await Open("owner",0,account,password);await Open("sibling",1,account,password);await Open("peer",2,otherAccount,otherPassword);
+    if(remyOnly){
+        await Step("owner","unselected-remy",44,Use(65,2660671),false);
+        await Step("owner","owner-select",4,[0,0],setup:true);
+        await Step("sibling","sibling-select",4,[1,0],setup:true);
+        await Step("peer","peer-select",4,[0,0],setup:true);
+        await Step("owner","wrong-remy-template",44,Use(65,8),false);
+        await Step("owner","locked-remy",44,Use(67,2660671,true),false);
+        await Step("owner","remy-write-failure",44,Use(65,2660671),false,sqlFault:true);
+        await Step("owner","remy-first",44,Use(65,2660671),true,owner.Id);
+        await Step("owner","original-group-two-blocked",44,Use(66,8),false);
+        await Step("owner","remy-repeat-blocked",44,Use(65,2660671,true),false);
+        await Step("owner","hp-independent",44,Use(68,8474),true,owner.Id);
+        await Step("sibling","same-account-own-remy",44,Use(65,2660671),true,sibling.Id);
+        await Step("peer","other-account-own-remy",44,Use(65,2660671),true,peer.Id);
+        await Step("owner","group-two-real-expiry",44,Use(66,8),true,owner.Id,wait:true);
+        await Step("owner","remy-blocked-by-original-group-two",44,Use(65,2660671),false);
+        await Step("owner","owner-roster",7,[],setup:true);
+        await Step("owner","owner-reselect",4,[0,0],setup:true);
+        await Step("owner","remy-last-after-reselect",44,Use(65,2660671,true),true,owner.Id);
+        await Step("owner","remy-empty-reject",44,Use(65,2660671),false);
+        if(new[]{owner,sibling,peer}.Any(r=>store.FindCharacter(r.Id)!.Level!=1))
+            throw new InvalidDataException("source natural fresh level altered");
+    }else{
     await Step("owner","unselected-reject",44,Use(65,8474),false);
     await Step("owner","owner-select",4,[0,0],setup:true);
     await Step("sibling","sibling-select",4,[1,0],setup:true);
@@ -225,13 +312,22 @@ try{
     await Open("owner-again",0,account,password);
     await Step("owner-again","group2-reconnect-select",4,[0,0],setup:true);
     await Step("owner-again","group2-reconnect-final-copy",44,Use(69,8,true),true,owner.Id);
+    }
 }finally{
     foreach(var c in clients.Values)c.Dispose();
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;
 }
-if(cases.Count!=31)throw new InvalidDataException("Incomplete isolated recovery source cases");
-File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,Initial=initial,Cases=cases}));
-Console.WriteLine($"CSHARP_ORDINARY_RECOVERY_PASS cases={cases.Count}");
+if(remyOnly){
+    if(cases.Count!=19||remyConsumed!=6||remyActual!=4||remyRollbacks!=1)throw new InvalidDataException("Incomplete isolated remy source cases");
+    string rust=Required("RUST_COMMIT");
+    if(!Temporary(rust,"",40))throw new InvalidDataException("Exact Rust commit");
+    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Cases=cases,RemyOnly=true}));
+    Console.WriteLine("CSHARP_ORDINARY_REMY_PASS cases=19 level=1 consumed=6 remy=4 rollback=1");
+}else{
+    if(cases.Count!=31)throw new InvalidDataException("Incomplete isolated recovery source cases");
+    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,Initial=initial,Cases=cases}));
+    Console.WriteLine($"CSHARP_ORDINARY_RECOVERY_PASS cases={cases.Count}");
+}
 record PhysicalDocument(string Key,long Revision,string Raw);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters,PhysicalDocument[] Documents);
 sealed class NativeClient:IDisposable
