@@ -423,6 +423,7 @@ struct Session {
     rename_replay: Option<crate::character_rename::Replay>,
     order_replay: Option<crate::character_order::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
+    epic_catalog_receipts: crate::epic_catalog::Receipts,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -4019,6 +4020,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         rename_replay: None,
         order_replay: None,
         terranium_window: None,
+        epic_catalog_receipts: Default::default(),
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -4134,6 +4136,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 break;
             }
             session.guild_grade_receipts.observe(packet.sequence)?;
+            session.epic_catalog_receipts.observe().map_err(db)?;
             guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
@@ -9607,6 +9610,33 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(&saved.snapshot);
                     }
                     for reply in outcome.replies {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
+                780 => {
+                    let owner = current_town_owner(&session, services)?
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.active_dungeon_route.is_none()
+                        && !session.room_runtime.player_dead;
+                    let outcome = crate::epic_catalog::execute(
+                        &services.store,
+                        crate::epic_catalog::Scope {
+                            selected: session.selected.as_ref(),
+                            expected: session.owner_snapshot.as_ref(),
+                            ordinary_owner: owner,
+                            now: (now / 1000) as i64,
+                            sequence: packet.sequence,
+                        },
+                        &mut session.epic_catalog_receipts,
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved.as_ref() {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }
