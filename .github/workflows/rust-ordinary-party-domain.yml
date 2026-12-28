@@ -1,0 +1,59 @@
+name: Ordinary party lifecycle domain
+
+on:
+  push:
+    branches: ['feat/prd-ordinary-party-domain']
+    paths:
+      - 'crates/domain/**'
+      - '.github/workflows/rust-ordinary-party-domain.yml'
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  ordinary-party-domain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - name: Domain provenance and affected tests only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ordinary-party-domain
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          printf '%s\n' "$RUST_COMMIT" > artifacts/ordinary-party-domain/rust-commit.txt
+          printf '%s\n' "$SOURCE_COMMIT" > artifacts/ordinary-party-domain/source-commit.txt
+          (
+            cd ".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+            printf '%s\n' \
+              'e066070a9e7abd545e3cf3c201480c0e081cc19b203caf184fe6532dee0d8282  PartyHub.cs' \
+              'fbd7a09d62ae4ebcbac1ba098a5a81346e8ba8b57c0654516bdab84ea469f85e  GameServer.PartyInvites.cs' \
+              | sha256sum -c -
+            sha256sum PartyHub.cs GameServer.PartyInvites.cs
+          ) | tee artifacts/ordinary-party-domain/source-code.sha256
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fmt -p dof100-domain --check
+          cargo +1.88.0 clippy -p dof100-domain --lib --locked -- -D warnings
+          cargo +1.88.0 test -p dof100-domain --lib --locked ordinary_party_lifecycle::tests -- --nocapture 2>&1 | tee artifacts/ordinary-party-domain/rust.log
+          grep -F 'test result: ok. 12 passed; 0 failed; 0 ignored;' artifacts/ordinary-party-domain/rust.log
+          printf '%s\n' 'ORDINARY_PARTY_DOMAIN_PASS tests=12 synthetic-pair=true no-production-route=true csharp-source-static-only=true' > artifacts/ordinary-party-domain/result.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ordinary-party-domain-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/ordinary-party-domain
+          retention-days: 7
