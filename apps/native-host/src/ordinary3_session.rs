@@ -591,7 +591,8 @@ where
         failure: None,
         caught: Vec::new(),
     };
-    let receipt_reader = if context.opcode == 43 && context.body.len() >= 4 {
+    let story3146_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3146;
+    let receipt_reader = if context.opcode == 43 && context.body.len() >= 4 && !story3146_pickup {
         let key = u32::from_le_bytes([
             context.body[0],
             context.body[1],
@@ -651,6 +652,8 @@ where
             ),
             Err(error) => Err(failure(OrdinaryStage::Guard, error)),
         }
+    } else if story3146_pickup {
+        pickup_story3146(store, &mut result, context, &mut clock, &mut publisher)
     } else if context.opcode == 43 {
         pickup(store, &mut result, context, &mut clock, &mut publisher)
     } else {
@@ -1238,6 +1241,65 @@ where
         publish(result, OrdinaryStage::RoomClear, planned.packets, publisher)?;
     }
     Ok(())
+}
+
+/// Existing source physical pickup pipeline, separately scoped so it never
+/// reconstitutes a current ground flag from an untrusted historical receipt.
+fn pickup_story3146<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut OrdinarySessionResult,
+    context: &OrdinaryCommandContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    let row = selected_authority(&result.state.snapshot, &result.state.character, false)
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    let original = result.state.runtime.clone();
+    let planning = OrdinaryPickupContext {
+        runtime: &original, current_owner: context.current_owner, now: clock(),
+        journey_visible: context.journey_visible, pickup_rules: context.pickup_rules,
+        store_ok: true,
+    };
+    let mut plan = crate::ordinary3_pickup::plan43_story3146_grant(
+        &result.state.snapshot, &row, context.body, &planning,
+    ).map_err(|error| failure(OrdinaryStage::Guard,error))?;
+    if let Some(candidate) = plan.candidate.as_ref() {
+        let key = u32::from_le_bytes(context.body.get(..4)
+            .ok_or_else(|| failure(OrdinaryStage::Guard,StoreError::InvalidRecord))?
+            .try_into().map_err(|_| failure(OrdinaryStage::Guard,StoreError::InvalidRecord))?);
+        let globals = plan.candidate_globals.as_ref()
+            .ok_or_else(|| failure(OrdinaryStage::PickupSave,StoreError::InvalidRecord))?;
+        match store.save_ordinary3_pickup(&result.state.snapshot,candidate,globals) {
+            Ok(saved) => {
+                let ledger = crate::story3146_pickup::confirm_saved(
+                    &result.state.snapshot,&row,&original,context.current_owner,key,
+                    &saved.snapshot,candidate,&plan.runtime,
+                ).map_err(|error| failure(OrdinaryStage::PickupSave,error))?;
+                adopt(&mut result.state,saved);
+                result.state.character = crate::selection_switch::source_selected_runtime(
+                    &result.state.snapshot,&result.state.character,
+                ).map_err(|error| failure(OrdinaryStage::PickupSave,error))?;
+                plan.runtime.story3146_pickup_ledger = Some(ledger);
+            }
+            Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                result.caught.push(failure(OrdinaryStage::PickupSave,error));
+                plan = crate::ordinary3_pickup::plan43_story3146_grant(
+                    &result.state.snapshot,&row,context.body,
+                    &OrdinaryPickupContext { store_ok:false,..planning },
+                ).map_err(|error| failure(OrdinaryStage::Guard,error))?;
+            }
+            Err(error) => return Err(failure(OrdinaryStage::PickupSave,error)),
+        }
+    }
+    // The verified narrow original profile has no independently enabled
+    // Journey pickup document. Do not enqueue a fact beyond this scope.
+    result.state.runtime = plan.runtime;
+    publish(result,OrdinaryStage::PickedAdopted,Vec::new(),publisher)?;
+    publish(result,OrdinaryStage::Core43,plan.packets,publisher)
 }
 
 fn pickup<P, C>(

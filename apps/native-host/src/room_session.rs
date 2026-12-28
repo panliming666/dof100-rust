@@ -98,6 +98,7 @@ impl RoomRuntime {
             .selection_changed(previous_selected, Some(character.id))?;
         next.story3146_terminal = None;
         next.story3146_settled = None;
+        next.story3146_pickup_ledger = None;
         // DispatchAsync/serialized wrapper and UnregisterOnline apply these
         // even though the retained dungeon/card data belongs to an older run.
         next.room_load = false;
@@ -136,6 +137,7 @@ impl RoomRuntime {
         next.cards.selection_changed(previous_selected, None)?;
         next.story3146_terminal = None;
         next.story3146_settled = None;
+        next.story3146_pickup_ledger = None;
         next.room_load = false;
         next.seria_entry_town = 0;
         next.seria_door_sent_until = 0;
@@ -196,6 +198,7 @@ impl RoomRuntime {
         if view.phase != "Dungeon" || view.dungeon_id != self.dungeon_id {
             self.story3146_terminal = None;
             self.story3146_settled = None;
+            self.story3146_pickup_ledger = None;
         }
         self.phase = view.phase;
         self.dungeon_id = view.dungeon_id;

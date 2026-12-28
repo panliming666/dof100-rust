@@ -74,6 +74,43 @@ fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+/// Rules independently extracted from the fixed C# source for the exact
+/// ordinary 3146 provider catalog, not the base dungeon-three item pool.
+fn story3146_pickup_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        crate::ordinary3_combat::validate_story3146_combat_catalog()?;
+        let raw = include_bytes!("../resources/native-entry/story3146-pickup-catalog.json");
+        let header: Value = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        if header["Schema"].as_u64() != Some(1)
+            || header["SourceCommit"].as_str() != Some("68d38fbd5e2a26e6cbef6a500325a27299ddac1f")
+            || header["Dungeon"].as_u64() != Some(3)
+            || header["Quest"].as_u64() != Some(3146)
+            || header["Level"].as_u64() != Some(5)
+            || header["CombatCatalogSha256"].as_str() != Some("97edc299ce7551ad778cb1262684b3f9e99745e0c58a50b80cd97c2156e0d4ab")
+        {
+            return Err(invalid());
+        }
+        let data: Catalog = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        let combat: Value = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/story3146-combat-catalog.json"
+        )).map_err(|_| invalid())?;
+        let original = combat["Levels"][0]["Items"].as_array().ok_or_else(invalid)?;
+        let mut ids = BTreeSet::new();
+        if data.items.len() != 202 || original.len() != 202
+            || !data.power_objects.is_empty() || data.power_reward.is_some()
+            || data.items.iter().any(|rule| {
+                !ids.insert(rule.item) || rule.item <= 0 || rule.stack_capacity <= 0
+                    || !matches!((rule.start, rule.end), (9,64)|(65,120)|(121,176)|(233,288))
+                    || !original.iter().any(|item| item["Item"].as_i64() == Some(rule.item)
+                        && item["Durability"].as_u64() == Some(u64::from(rule.durability)))
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    }).as_ref().map_err(|error| *error)
+}
 pub struct OrdinaryPickupContext<'a> {
     pub runtime: &'a RoomRuntime,
     pub current_owner: bool,
@@ -403,7 +440,7 @@ pub fn plan43(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, false)
+    plan43_inner(snapshot, row, body, context, false, false)
 }
 /// Role/world/drop grant stage with an explicit later Journey document intent.
 /// The caller commits and adopts the drop before attempting that independent
@@ -414,7 +451,17 @@ pub fn plan43_grant(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, true)
+    plan43_inner(snapshot, row, body, context, true, false)
+}
+
+/// Current-owner ordinary 3146 only, with verified live receipt/room authority.
+pub(crate) fn plan43_story3146_grant(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+) -> Result<OrdinaryPickupPlan, StoreError> {
+    plan43_inner(snapshot, row, body, context, false, true)
 }
 fn plan43_inner(
     snapshot: &NativeAccountSnapshot,
@@ -422,6 +469,7 @@ fn plan43_inner(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
     separate_journey: bool,
+    story3146: bool,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     let mut out = OrdinaryPickupPlan {
         globals: snapshot.globals.clone(),
@@ -450,7 +498,18 @@ fn plan43_inner(
     if context.runtime.phase != "Dungeon" || drop.map != context.runtime.map_id {
         return Ok(out);
     }
-    if !grant_supported(snapshot, row, context, separate_journey)? {
+    let supported = if story3146 {
+        !context.journey_visible
+            && context.pickup_rules.as_array().is_some_and(|rules| rules.is_empty())
+            && crate::story3146_combat::pickup_route_supported(
+                snapshot, row, context.runtime, context.current_owner,
+            )?
+            && ["pending_operating_mail", "pending_pickup_announcements"]
+                .iter().all(|key| row.state().is_ok_and(|state| state.get(*key).is_none_or(Value::is_null)))
+    } else {
+        grant_supported(snapshot, row, context, separate_journey)?
+    };
+    if !supported {
         return Err(invalid());
     }
     let state = row.state()?;
@@ -459,6 +518,15 @@ fn plan43_inner(
         .get("dungeon_reward_receipts")
         .and_then(Value::as_object)
         .is_some_and(|r| r.contains_key(&receipt));
+    // Never infer a live ground pickup from raw saved receipt names.
+    if story3146 && drop.picked != replay {
+        return Err(invalid());
+    }
+    let pickup_data = || if story3146 {
+        story3146_pickup_catalog()
+    } else {
+        catalog(context.runtime.dungeon_id)
+    };
     let mut granted = vec![];
     if !drop.picked && !replay {
         let mut next = state.clone();
@@ -472,7 +540,7 @@ fn plan43_inner(
             return Ok(out);
         }
         if drop.item != 0 {
-            let rules = &catalog(context.runtime.dungeon_id)?.items;
+            let rules = &pickup_data()?.items;
             let rule = rules
                 .iter()
                 .find(|r| r.item == drop.item)
@@ -589,8 +657,7 @@ fn plan43_inner(
     removed.push(0);
     out.packets.push(packet(0, 39, removed));
     for (slot, item, count) in granted {
-        let rule = catalog(context.runtime.dungeon_id)?
-            .items
+        let rule = pickup_data()?.items
             .iter()
             .find(|r| r.item == item)
             .ok_or_else(invalid)?;
