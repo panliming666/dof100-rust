@@ -12,6 +12,43 @@ const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException("Missing isolated test environment");
 bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
 if(args.Length!=1||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException("Pinned source required");
+// This branch executes before any database, socket, fixture or credential
+// setup. It reads only static metadata from the pinned source assembly.
+if(args[0]=="--rules-only"){
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    ulong Fold(ulong hash,uint field){
+        for(int i=0;i<4;i++){hash=unchecked((hash^((field>>(8*i))&255u))*0x100000001b3UL);}
+        return hash;
+    }
+    ulong allHash=0xcbf29ce484222325UL,separateHash=0xcbf29ce484222325UL;
+    var regular=RegularPotions.Items.OrderBy(p=>p.Key).ToArray();
+    var special=(HashSet<long>?)typeof(RegularPotions).GetField("SpecialSupplies",BindingFlags.Static|BindingFlags.NonPublic)?.GetValue(null)
+        ??throw new InvalidDataException("Pinned pure separate-action metadata missing");
+    long[] explicitSeparate=[2600010,2600014,2600017,2600025,2600026,10092741,10092764,490701707,2749064,2680443,2680728,2680784];
+    var separate=special.Concat(explicitSeparate).Distinct().Order().ToArray();
+    foreach(var (item,rule) in regular){
+        if(RegularPotions.RequiresSeparateAction(item))throw new InvalidDataException("Source regular/separate overlap");
+        foreach(uint v in new uint[]{checked((uint)item),checked((uint)rule.Level),checked((uint)rule.Delay),unchecked((uint)rule.Key),rule.Keep?1u:0u,rule.Title,rule.Second})
+            allHash=Fold(allHash,v);
+    }
+    foreach(long item in separate){
+        if(!RegularPotions.RequiresSeparateAction(item)||RegularPotions.Items.ContainsKey(item))
+            throw new InvalidDataException("Source separate/regular predicate mismatch");
+        separateHash=Fold(separateHash,checked((uint)item));
+    }
+    var stack=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(long)],null)
+        ??throw new InvalidDataException("Pinned pure stack classification missing");
+    foreach(var (item,minimum,group) in new (long,int,int)[]{(8474,1,0),(1107,6,0),(1113,6,1)}){
+        if(!RegularPotions.Items.TryGetValue(item,out var rule)||rule.Level!=minimum||rule.Delay!=10000||rule.Key!=group||rule.Keep||rule.Title!=0||rule.Second!=0||
+           CharStore.CategoryRange(item).Start!=65||CharStore.SeparateCopies(item)||(long)stack.Invoke(null,[item])! != int.MaxValue)
+            throw new InvalidDataException("Pinned ordinary recovery rule changed");
+    }
+    if(regular.Length!=83||separate.Length!=93||allHash!=0x044067757bf506f1UL||separateHash!=0x2e529229cc88b165UL)
+        throw new InvalidDataException("Pinned aggregate rule metadata changed");
+    Console.WriteLine($"CSHARP_REGULAR_POTION_RULES_PASS ordinary=3 regular={regular.Length} separate={separate.Length} aggregate={allHash:x16}/{separateHash:x16}");
+    return;
+}
+
 string connection=Required("CN100_MYSQL_CONNECTION");
 var options=new MySqlConnectionStringBuilder(connection);
 string sqlUser=Required("RUST_ORDINARY_RECOVERY_SQL_USER"),account=Required("RUST_ORDINARY_RECOVERY_ACCOUNT"),otherAccount=Required("RUST_ORDINARY_RECOVERY_OTHER_ACCOUNT");
