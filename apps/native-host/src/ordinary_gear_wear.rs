@@ -1,8 +1,9 @@
 //! Local ordinary armor exchange over the existing authenticated host.
-//! Only the source-confirmed free, low-rarity chest armor group is supported.
+//! Only the pinned free, low-rarity ordinary armor group is supported.
 use crate::{
     entry_actor::ActorContext,
     main_bag_moves::{gear_positions_known, ordinary_gear},
+    ordinary_armor_catalog::{self, ArmorRule},
     store::{
         CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
         StoreError,
@@ -11,9 +12,6 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-const INTERNAL: i32 = 13;
-const ACTOR: u16 = 14;
-const WORN: i32 = 65536 + INTERNAL;
 #[derive(Clone, Copy)]
 pub(crate) struct Request {
     first_list: u8,
@@ -133,8 +131,16 @@ fn exact_bag(state: &Value, slot: i32, item: i64) -> bool {
             r.len() == 3 && r[1].as_i64() == Some(item) && r[2].as_i64() == Some(1)
         })
 }
-fn metadata_eligible(state: &Value, bag: i32, incoming: i64, outgoing: i64, now: i64) -> bool {
-    if !gear_positions_known(state, &[bag, WORN, INTERNAL]) {
+fn metadata_eligible(
+    state: &Value,
+    bag: i32,
+    internal: i32,
+    incoming: i64,
+    outgoing: i64,
+    now: i64,
+) -> bool {
+    let worn_key = 65536 + internal;
+    if !gear_positions_known(state, &[bag, worn_key, internal]) {
         return false;
     }
     for name in [
@@ -152,7 +158,7 @@ fn metadata_eligible(state: &Value, bag: i32, incoming: i64, outgoing: i64, now:
             return false;
         }
     }
-    for (slot, item) in [(bag, incoming), (WORN, outgoing)] {
+    for (slot, item) in [(bag, incoming), (worn_key, outgoing)] {
         let key = slot.to_string();
         // Original wear path transfers craft GrowthUntil, but it does not
         // transfer the separate AdventureExpiry map. Do not misplace such
@@ -189,13 +195,15 @@ fn exchange_records(
     next: &mut Value,
     bag: &[(i32, i64, i64)],
     worn: &[(i32, i64)],
-    position: i32,
+    positions: [i32; 2],
     incoming: i64,
     outgoing: i64,
     now: i64,
 ) -> bool {
+    let [position, internal] = positions;
+    let worn_key = 65536 + internal;
     let a = position.to_string();
-    let b = WORN.to_string();
+    let b = worn_key.to_string();
     for name in [
         "unsealed",
         "durability",
@@ -209,7 +217,7 @@ fn exchange_records(
             return false;
         };
         if matches!(name, "unsealed" | "durability") {
-            for slot in [position, INTERNAL] {
+            for slot in [position, internal] {
                 if bag.iter().any(|r| r.0 == slot) || !worn.iter().any(|r| r.0 == slot) {
                     continue;
                 }
@@ -237,7 +245,7 @@ fn exchange_records(
         }
     }
     // All stored deadlines in the moved craft records are preserved verbatim.
-    if [position, WORN].iter().any(|&slot| {
+    if [position, worn_key].iter().any(|&slot| {
         let c = &next["equipment_craft"][slot.to_string()];
         c.get("GrowthUntil")
             .and_then(Value::as_i64)
@@ -247,14 +255,18 @@ fn exchange_records(
     }
     true
 }
+struct WearResult {
+    destination: u16,
+    bag: i32,
+    emptied: bool,
+    item: u32,
+    armor: ArmorRule,
+}
 enum Plan {
     Reject(bool),
     Changed {
         row: CharacterRecord,
-        destination: u16,
-        bag: i32,
-        emptied: bool,
-        item: u32,
+        result: WearResult,
     },
 }
 fn plan(
@@ -305,15 +317,16 @@ fn plan(
         .copied()
         .unwrap_or((position, 0, 0));
     if auto && !worn_first {
-        if !ordinary_gear(incoming.1) {
+        let Some(rule) = ordinary_armor_catalog::lookup(incoming.1) else {
             return Ok(Plan::Reject(false));
-        }
-        actor = ACTOR;
+        };
+        actor = rule.actor;
     }
-    if actor != ACTOR {
+    let Some(internal) = ordinary_armor_catalog::by_actor(actor) else {
         return Ok(Plan::Reject(false));
-    }
-    let outgoing = worn.iter().find(|r| r.0 == INTERNAL).map_or(0, |r| r.1);
+    };
+    let worn_key = 65536 + internal;
+    let outgoing = worn.iter().find(|r| r.0 == internal).map_or(0, |r| r.1);
     if incoming.1 == 0 && outgoing == 0 {
         return Ok(Plan::Reject(false));
     }
@@ -325,12 +338,11 @@ fn plan(
     if code(request.first_code) != first || (!auto && code(request.second_code) != second) {
         return Ok(Plan::Reject(true));
     }
-    if ![incoming.1, outgoing]
-        .iter()
-        .all(|&i| i == 0 || ordinary_gear(i))
-        || (incoming.1 > 0 && incoming.2 != 1)
+    if ![incoming.1, outgoing].iter().all(|&i| {
+        i == 0 || ordinary_armor_catalog::lookup(i).is_some_and(|rule| rule.internal == internal)
+    }) || (incoming.1 > 0 && incoming.2 != 1)
         || !exact_bag(&state, position, incoming.1)
-        || (outgoing > 0 && crate::craft::growth_expired(&state, WORN, outgoing, now))
+        || (outgoing > 0 && crate::craft::growth_expired(&state, worn_key, outgoing, now))
     {
         return Ok(Plan::Reject(false));
     }
@@ -339,27 +351,27 @@ fn plan(
         && !crate::skill_switch_projection::can_put_on(
             row,
             incoming.1,
-            INTERNAL,
+            internal,
             premium.active(22, now),
         )?
     {
         return Ok(Plan::Reject(false));
     }
     if crate::tutorial_flags::locked(&state, position)
-        || crate::tutorial_flags::locked(&state, WORN)
-        || !metadata_eligible(&state, position, incoming.1, outgoing, now)
+        || crate::tutorial_flags::locked(&state, worn_key)
+        || !metadata_eligible(&state, position, internal, incoming.1, outgoing, now)
     {
         return Ok(Plan::Reject(true));
     }
     let old_bag = bag.clone();
     let old_worn = worn.clone();
     bag.retain(|r| r.0 != position);
-    worn.retain(|r| r.0 != INTERNAL);
+    worn.retain(|r| r.0 != internal);
     if outgoing > 0 {
         bag.push((position, outgoing, 1));
     }
     if incoming.1 > 0 {
-        worn.push((INTERNAL, incoming.1));
+        worn.push((internal, incoming.1));
     }
     if bag.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != bag.len() {
         return Ok(Plan::Reject(true));
@@ -372,11 +384,17 @@ fn plan(
             .collect::<Vec<_>>()
     );
     if !exchange_records(
-        &mut next, &old_bag, &old_worn, position, incoming.1, outgoing, now,
+        &mut next,
+        &old_bag,
+        &old_worn,
+        [position, internal],
+        incoming.1,
+        outgoing,
+        now,
     ) {
         return Ok(Plan::Reject(true));
     }
-    crate::skill_switch_projection::relocate_worn_refs(&mut next, row, position as u16, ACTOR)?;
+    crate::skill_switch_projection::relocate_worn_refs(&mut next, row, position as u16, actor)?;
     let mut actual = crate::tutorial_flags::inventory(&next, now);
     actual.sort_unstable();
     bag.sort_unstable();
@@ -386,10 +404,13 @@ fn plan(
     let candidate = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
     Ok(Plan::Changed {
         row: candidate,
-        destination: if worn_first { position as u16 } else { ACTOR },
-        bag: position,
-        emptied: outgoing == 0,
-        item: incoming.1 as u32,
+        result: WearResult {
+            destination: if worn_first { position as u16 } else { actor },
+            bag: position,
+            emptied: outgoing == 0,
+            item: incoming.1 as u32,
+            armor: ArmorRule { internal, actor },
+        },
     })
 }
 fn replies(
@@ -397,10 +418,16 @@ fn replies(
     row: &CharacterRecord,
     before: &CharacterRecord,
     r: Request,
-    result: (u16, i32, bool, u32),
+    result: WearResult,
     c: &Context<'_>,
 ) -> Result<Vec<EntryPacket>, StoreError> {
-    let (destination, bag, emptied, item) = result;
+    let WearResult {
+        destination,
+        bag,
+        emptied,
+        item,
+        armor,
+    } = result;
     let mut ack = vec![1, r.first_list];
     ack.extend(r.first.to_le_bytes());
     ack.extend(1u32.to_le_bytes());
@@ -448,7 +475,7 @@ fn replies(
     out.push(packet(
         0,
         14,
-        crate::worn_inventory::worn_update(&state, ACTOR as u8, INTERNAL as u8, item)?,
+        crate::worn_inventory::worn_update(&state, armor.actor as u8, armor.internal as u8, item)?,
     ));
     out.push(packet(
         0,
@@ -507,22 +534,9 @@ pub(crate) fn execute(
                 Ok(failure(r))
             }
         }
-        Plan::Changed {
-            row,
-            destination,
-            bag,
-            emptied,
-            item,
-        } => {
+        Plan::Changed { row, result } => {
             // Prove the actual packet projections before making the durable exchange.
-            let packets = replies(
-                &snapshot,
-                &row,
-                physical,
-                r,
-                (destination, bag, emptied, item),
-                &c,
-            )?;
+            let packets = replies(&snapshot, &row, physical, r, result, &c)?;
             let Ok(saved) = store.save_native_world_stage(&snapshot, &row, &snapshot.globals, true)
             else {
                 return resync(r, &snapshot, physical, c.now);

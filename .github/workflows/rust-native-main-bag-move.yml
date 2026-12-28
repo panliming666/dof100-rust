@@ -1,7 +1,7 @@
 name: Native main bag move source parity
 on:
   push:
-    branches: ['feat/prd-inventory-gear-wear', 'feat/prd-inventory-gear-bag-move', 'feat/prd-inventory-material-catalog', 'feat/prd-inventory-capped-stack', 'feat/prd-m2-main-bag-move', 'feat/prd-m2-main-bag-fixed-token', 'feat/prd-m2-main-bag-fixed-token-d9', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-armor-catalog', 'feat/prd-inventory-gear-wear', 'feat/prd-inventory-gear-bag-move', 'feat/prd-inventory-material-catalog', 'feat/prd-inventory-capped-stack', 'feat/prd-m2-main-bag-move', 'feat/prd-m2-main-bag-fixed-token', 'feat/prd-m2-main-bag-fixed-token-d9', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-main-bag-move-oracle/**'
@@ -35,10 +35,11 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/main_bag_moves.rs apps/native-host/src/ordinary_gear_wear.rs apps/native-host/src/skill_switch_projection.rs apps/native-host/src/plain_material_catalog.rs apps/native-host/tests/main_bag_moves.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/main_bag_moves.rs apps/native-host/src/ordinary_armor_catalog.rs apps/native-host/src/ordinary_gear_wear.rs apps/native-host/src/skill_switch_projection.rs apps/native-host/src/plain_material_catalog.rs apps/native-host/tests/main_bag_moves.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test main_bag_moves --locked --offline -- -D warnings
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib plain_material_catalog::tests
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib ordinary_armor_catalog::tests
       - name: Actual CSharp and native TCP main bag moves against separate schemas
         shell: bash
         run: |
@@ -70,7 +71,8 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_MAIN_BAG_MOVE_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/main-bag-move/source.json"
           dotnet run --project tools/csharp-main-bag-move-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAIN_BAG_MOVE_SOURCE_JSON" 2>&1 | tee artifacts/main-bag-move/source.log
-          grep -q 'CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases=78' artifacts/main-bag-move/source.log
+          grep -q 'CSHARP_ORDINARY_ARMOR_CATALOG_PASS templates=1487' artifacts/main-bag-move/source.log
+          grep -q 'CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases=92' artifacts/main-bag-move/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_moves actual_csharp_main_bag_moves_through_tcp -- --ignored --exact --nocapture 2>&1 | tee artifacts/main-bag-move/rust.log
           grep -q 'NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS' artifacts/main-bag-move/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/main-bag-move/rust.log
