@@ -3,7 +3,9 @@
 include!("natural_3145_story.rs");
 
 const HAND_IN_NOTIFICATIONS: &[u16] = &[21, 23, 24, 27, 28, 29, 30, 31, 34, 35, 37, 38, 342, 561];
-const HAND_IN_REPLIES: &[u16] = &[4, 5, 7, 15, 16, 31, 33, 34, 36, 37, 39, 42, 45, 46, 120, 475];
+const HAND_IN_REPLIES: &[u16] = &[
+    4, 5, 7, 15, 16, 31, 33, 34, 36, 37, 39, 42, 45, 46, 120, 475,
+];
 
 fn hand_in_signals(frames: &[Vec<u8>]) -> Vec<Value> {
     frames
@@ -27,21 +29,28 @@ fn hand_in_signal_labels(values: &[Value]) -> String {
     if values.len() > 32 {
         return "overflow".to_owned();
     }
-    values.iter().map(|value| {
-        let code = value["Opcode"].as_u64().and_then(|n|u16::try_from(n).ok()).unwrap_or(0);
-        match value["Class"].as_u64() {
-            Some(0) if HAND_IN_NOTIFICATIONS.contains(&code) => format!("n{code}"),
-            Some(1) if HAND_IN_REPLIES.contains(&code) => {
-                let status = match value["Success"].as_u64() {
-                    Some(1) => "ok",
-                    Some(0) => "fail",
-                    _ => "other",
-                };
-                format!("a{code}{status}")
+    values
+        .iter()
+        .map(|value| {
+            let code = value["Opcode"]
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .unwrap_or(0);
+            match value["Class"].as_u64() {
+                Some(0) if HAND_IN_NOTIFICATIONS.contains(&code) => format!("n{code}"),
+                Some(1) if HAND_IN_REPLIES.contains(&code) => {
+                    let status = match value["Success"].as_u64() {
+                        Some(1) => "ok",
+                        Some(0) => "fail",
+                        _ => "other",
+                    };
+                    format!("a{code}{status}")
+                }
+                _ => "other".to_owned(),
             }
-            _ => "other".to_owned(),
-        }
-    }).collect::<Vec<_>>().join(",")
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn hand_in_fixture(cases: &[Value], facts: &[Value]) {
@@ -71,7 +80,11 @@ fn hand_in_fixture(cases: &[Value], facts: &[Value]) {
         let select = matches!(name, "handin-reselect-role" | "next-ready-reselect-role");
         assert!(physical["Before"]["Selected"] == !select);
         assert!(physical["After"]["Selected"] == !list);
-        assert!(if list { step["Runtime"].is_null() } else { step["Runtime"]["Phase"] == "Town" });
+        assert!(if list {
+            step["Runtime"].is_null()
+        } else {
+            step["Runtime"]["Phase"] == "Town"
+        });
     }
 }
 
@@ -107,10 +120,17 @@ fn hand_in_delta(before: &Value, after: &Value) -> std::collections::BTreeMap<u6
 fn hand_in_preserve_slots(before: &Value, after: &Value) {
     let old = before["Inventory"].as_array().unwrap();
     let new = after["Inventory"].as_array().unwrap();
-    assert!(old.iter().filter(|row| row[1].as_u64().is_some_and(|item| item > 0) && row[2].as_i64().is_some_and(|count| count > 0)).all(|row| new.iter().any(|next| {
-        row[0] == next[0] && row[1] == next[1]
-            && next[2].as_i64().unwrap() >= row[2].as_i64().unwrap()
-    })), "original own bag slots remain occupied");
+    assert!(
+        old.iter()
+            .filter(|row| row[1].as_u64().is_some_and(|item| item > 0)
+                && row[2].as_i64().is_some_and(|count| count > 0))
+            .all(|row| new.iter().any(|next| {
+                row[0] == next[0]
+                    && row[1] == next[1]
+                    && next[2].as_i64().unwrap() >= row[2].as_i64().unwrap()
+            })),
+        "original own bag slots remain occupied"
+    );
 }
 
 // Entry times and card values are naturally distinct between two runs.
@@ -211,13 +231,20 @@ fn hand_in_facts(
         NativeQuestCatalog::pinned().unwrap(),
         NativeQuestProgressCatalog::pinned().unwrap(),
         now,
-    ).unwrap();
+    )
+    .unwrap();
     let accepted = state["accepted_quests"].as_array().unwrap();
     if accepted.iter().any(|value| value.as_u64() == Some(3145)) {
-        assert_eq!(u64::from(view.remaining(3145).unwrap()), facts["StoryRemaining"].as_u64().unwrap());
+        assert_eq!(
+            u64::from(view.remaining(3145).unwrap()),
+            facts["StoryRemaining"].as_u64().unwrap()
+        );
     }
     if accepted.iter().any(|value| value.as_u64() == Some(4873)) {
-        assert_eq!(u64::from(view.remaining(4873).unwrap()), facts["NextRemaining"].as_u64().unwrap());
+        assert_eq!(
+            u64::from(view.remaining(4873).unwrap()),
+            facts["NextRemaining"].as_u64().unwrap()
+        );
     }
 }
 
@@ -244,22 +271,23 @@ fn hand_in_location(frames: &[Vec<u8>], facts: &Value, own_id: u16, expected_sig
     users_body.extend(y.to_le_bytes());
     users_body.extend([dir, 0, 1]);
     for (code, body) in [(23, area_body), (24, users_body)] {
-        if code == 24 && !expected_signals.iter().any(|signal| signal["Class"] == 0 && signal["Opcode"] == 24) {
+        if code == 24
+            && !expected_signals
+                .iter()
+                .any(|signal| signal["Class"] == 0 && signal["Opcode"] == 24)
+        {
             continue;
         }
-        let mut matching = frames.iter().filter(|frame| frame[0] == 0 && op(frame) == code);
+        let mut matching = frames
+            .iter()
+            .filter(|frame| frame[0] == 0 && op(frame) == code);
         let frame = matching.next().expect("actual own ordinary NPC area");
         assert!(matching.next().is_none());
         assert!(frame.len() == 16 + body.len() && frame[15] == 0 && frame[16..] == body);
     }
 }
 
-fn actual_hand_in(
-    client: &mut Client,
-    sql: &mut Conn,
-    clock: &SystemHostClock,
-    source: &Value,
-) {
+fn actual_hand_in(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, source: &Value) {
     assert!(source["HandInCaseCount"] == 14 && source["ArchivePreserved"] == true);
     assert!(source["HandIn"]["NextReadyOnly"] == true && source["HandIn"]["NextReselect"] == 1);
     let cases = source["HandInCases"].as_array().unwrap();
@@ -287,22 +315,40 @@ fn actual_hand_in(
         assert!(prior.id == own_id && prior.account_id == own_account);
         println!("NATURAL_3145_HAND_IN_CHECK {name} before");
         story_projection(&before_view, &step["Before"], true);
-        hand_in_facts(&prior, &facts["Before"], &native_archive, &source_archive, &native_worn, &source_worn, now);
+        hand_in_facts(
+            &prior,
+            &facts["Before"],
+            &native_archive,
+            &source_archive,
+            &native_worn,
+            &source_worn,
+            now,
+        );
         let opcode = step["Opcode"].as_u64().unwrap() as u16;
         let frames = client.exchange(opcode, &decode(&step["Body"]));
         let actual_signals = hand_in_signals(&frames);
         let expected_signals = step["Signals"].as_array().unwrap();
         if expected_signals != &actual_signals {
-            println!("NATURAL_3145_HAND_IN_SIGNALS source={} native={}",
-                hand_in_signal_labels(expected_signals), hand_in_signal_labels(&actual_signals));
+            println!(
+                "NATURAL_3145_HAND_IN_SIGNALS source={} native={}",
+                hand_in_signal_labels(expected_signals),
+                hand_in_signal_labels(&actual_signals)
+            );
         }
         println!("NATURAL_3145_HAND_IN_CHECK {name} signals");
-        assert!(expected_signals == &actual_signals, "exact original hand-in continuation signals");
+        assert!(
+            expected_signals == &actual_signals,
+            "exact original hand-in continuation signals"
+        );
         if matches!(name, "handin-reselect-list" | "next-ready-reselect-list") {
             assert!(frames.iter().any(|frame| frame[0] == 1 && op(frame) == 7));
         }
         if matches!(name, "handin-reselect-role" | "next-ready-reselect-role") {
-            assert!(frames.iter().any(|frame| frame[0] == 1 && op(frame) == 4 && frame[16] == 1));
+            assert!(
+                frames
+                    .iter()
+                    .any(|frame| frame[0] == 1 && op(frame) == 4 && frame[16] == 1)
+            );
         }
         verify_map(&frames, step);
 
@@ -313,37 +359,75 @@ fn actual_hand_in(
         let after_view = progress(&after, now);
         assert!(role.id == own_id && role.account_id == own_account);
         story_projection(&after_view, &step["After"], true);
-        hand_in_facts(&role, &facts["After"], &native_archive, &source_archive, &native_worn, &source_worn, now);
+        hand_in_facts(
+            &role,
+            &facts["After"],
+            &native_archive,
+            &source_archive,
+            &native_worn,
+            &source_worn,
+            now,
+        );
 
         println!("NATURAL_3145_HAND_IN_CHECK {name} conservation");
         let source_delta = hand_in_delta(&step["Before"], &step["After"]);
-        assert!(hand_in_delta(&before_view, &after_view) == source_delta, "actual own item delta matches original");
-        let source_gold = step["After"]["Gold"].as_i64().unwrap() - step["Before"]["Gold"].as_i64().unwrap();
-        assert_eq!(after_view["Gold"].as_i64().unwrap() - before_view["Gold"].as_i64().unwrap(), source_gold);
-        let source_xp = step["After"]["Exp"].as_u64().unwrap().checked_sub(step["Before"]["Exp"].as_u64().unwrap()).unwrap();
+        assert!(
+            hand_in_delta(&before_view, &after_view) == source_delta,
+            "actual own item delta matches original"
+        );
+        let source_gold =
+            step["After"]["Gold"].as_i64().unwrap() - step["Before"]["Gold"].as_i64().unwrap();
+        assert_eq!(
+            after_view["Gold"].as_i64().unwrap() - before_view["Gold"].as_i64().unwrap(),
+            source_gold
+        );
+        let source_xp = step["After"]["Exp"]
+            .as_u64()
+            .unwrap()
+            .checked_sub(step["Before"]["Exp"].as_u64().unwrap())
+            .unwrap();
         let prior_state = prior.state().unwrap();
         let current_state = role.state().unwrap();
         for key in ["Fatigue", "Cera", "Equipment"] {
             assert!(before_view[key] == after_view[key]);
         }
         if name == "handin-3145" {
-            assert!(source_xp > 0 && !source_delta.is_empty() && source_delta.values().all(|count| *count > 0));
+            assert!(
+                source_xp > 0
+                    && !source_delta.is_empty()
+                    && source_delta.values().all(|count| *count > 0)
+            );
             hand_in_preserve_slots(&before_view, &after_view);
-            let ack = frames.iter().find(|frame| frame[0] == 1 && op(frame) == 34 && frame[16] == 1).expect("actual original successful hand-in");
+            let ack = frames
+                .iter()
+                .find(|frame| frame[0] == 1 && op(frame) == 34 && frame[16] == 1)
+                .expect("actual original successful hand-in");
             assert!(ack.len() >= 24);
             assert_eq!(u16::from_le_bytes(ack[17..19].try_into().unwrap()), 3145);
-            assert_eq!(u64::from(u32::from_le_bytes(ack[20..24].try_into().unwrap())), source_xp);
+            assert_eq!(
+                u64::from(u32::from_le_bytes(ack[20..24].try_into().unwrap())),
+                source_xp
+            );
             assert!(story_ready(&prior) && !story_ready(&role));
-            assert!(current_state["accepted_quests"] == json!([]) && current_state["completed_quests"] == json!([3145]));
+            assert!(
+                current_state["accepted_quests"] == json!([])
+                    && current_state["completed_quests"] == json!([3145])
+            );
             assert!(current_state["wisdom_map_ready"] == json!({}));
             successful_hand_in += 1;
         } else {
-            assert!(source_xp == 0 && source_gold == 0 && source_delta.is_empty(), "only 3145 hand-in may reward");
+            assert!(
+                source_xp == 0 && source_gold == 0 && source_delta.is_empty(),
+                "only 3145 hand-in may reward"
+            );
             if step["Before"]["Inventory"] == step["After"]["Inventory"] {
                 assert!(before_view["Inventory"] == after_view["Inventory"]);
             }
         }
-        if name == "next-real-npc-area" || name == "next-wrong-npc-area" || name == "next-return-real-npc-area" {
+        if name == "next-real-npc-area"
+            || name == "next-wrong-npc-area"
+            || name == "next-return-real-npc-area"
+        {
             println!("NATURAL_3145_HAND_IN_CHECK {name} location");
             hand_in_location(&frames, &facts["After"], own_id, expected_signals);
         }
@@ -351,14 +435,23 @@ fn actual_hand_in(
             assert!(prior_state["npc_quest_ready"]["4873"] != true);
             let mut expected = prior_state.clone();
             expected["npc_quest_ready"] = json!({"4873":true});
-            assert!(current_state == expected, "actual original NPC readiness fact alone");
+            assert!(
+                current_state == expected,
+                "actual original NPC readiness fact alone"
+            );
             successful_meeting += 1;
         }
         if name == "handin-3145" || name == "next-real-npc-meeting" {
             for key in ["Accounts", "Globals", "Documents"] {
-                assert!(before[key] == after[key], "no unrelated source hand-in record mutation");
+                assert!(
+                    before[key] == after[key],
+                    "no unrelated source hand-in record mutation"
+                );
             }
-            assert_eq!(after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(), 1);
+            assert_eq!(
+                after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                1
+            );
         }
         println!("NATURAL_3145_HAND_IN_CHECK {name} revision");
         assert_eq!(
@@ -368,7 +461,10 @@ fn actual_hand_in(
         );
         if step["Zero"] == true {
             println!("NATURAL_3145_HAND_IN_CHECK {name} zero");
-            assert!(before == after, "actual original duplicate/reject zero physical write");
+            assert!(
+                before == after,
+                "actual original duplicate/reject zero physical write"
+            );
         }
         checked += 1;
     }
@@ -383,10 +479,17 @@ fn actual_hand_in(
     assert!(state["wisdom_map_ready"] == json!({}));
     assert!(state["npc_quest_ready"] == json!({"4873":true}));
     native_archive.check_native(&state);
-    println!("NATIVE_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0");
+    println!(
+        "NATIVE_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0"
+    );
 }
 
-fn actual_story_and_hand_in(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, source: &Value) {
+fn actual_story_and_hand_in(
+    client: &mut Client,
+    sql: &mut Conn,
+    clock: &SystemHostClock,
+    source: &Value,
+) {
     actual_story(client, sql, clock, source);
     actual_hand_in(client, sql, clock, source);
 }
