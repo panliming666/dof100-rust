@@ -27,7 +27,7 @@ fn deposit_binding(item: i64) -> bool {
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
-        3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
+        3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => None,
     }
@@ -341,7 +341,15 @@ fn plan(
     };
     let voucher = item == PROTOTYPE;
     let count = i64::from(request.count);
-    let cap = if voucher { 1 } else { i64::from(i32::MAX) };
+    let cap = if voucher {
+        1
+    } else if matches!(item, 10002610 | 10002617) {
+        // Trade-bound source materials may be withdrawn from a legacy account
+        // warehouse, but deposit_binding remains false for these templates.
+        1000
+    } else {
+        i64::from(i32::MAX)
+    };
     if !(1..=cap).contains(&count) || (deposit && !deposit_binding(item)) {
         return Ok(None);
     }
