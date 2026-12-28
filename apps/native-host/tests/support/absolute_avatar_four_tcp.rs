@@ -19,7 +19,32 @@ fn snapshot(store: &NativeMysqlStore, owner: &str) -> NativeAccountSnapshot {
     assert_eq!(snapshot.characters.len(), 1);
     snapshot
 }
-fn same(before: &NativeAccountSnapshot, after: &NativeAccountSnapshot) {
+fn same(stage: &str, before: &NativeAccountSnapshot, after: &NativeAccountSnapshot) {
+    if before.globals != after.globals {
+        let mut changed = std::collections::BTreeSet::new();
+        for map in [before.globals.as_object(), after.globals.as_object()]
+            .into_iter()
+            .flatten()
+        {
+            for key in map.keys() {
+                if before.globals.get(key) != after.globals.get(key) {
+                    let category = if key.len() <= 48
+                        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        key.as_str()
+                    } else {
+                        "other"
+                    };
+                    changed.insert(category);
+                }
+            }
+        }
+        eprintln!(
+            "ABSOLUTE_GLOBAL_MISMATCH stage={stage} keys={} revision_delta={}",
+            changed.into_iter().collect::<Vec<_>>().join(","),
+            after.revision.saturating_sub(before.revision)
+        );
+    }
     assert!(before.characters == after.characters);
     assert!(before.globals == after.globals);
     assert_eq!(before.revision, after.revision);
@@ -132,7 +157,7 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
             .iter()
             .any(|f| f.len() > 16 && f[0] == 1 && opcode(f) == 44 && f[16] == 1)
     );
-    same(&baseline, &snapshot(&store, owner));
+    same("open", &baseline, &snapshot(&store, owner));
 
     let mut eight = form();
     eight[22..24].copy_from_slice(&8u16.to_le_bytes());
@@ -143,7 +168,7 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
     for invalid in [eight, wrong, duplicate] {
         request(&mut stream, &mut seq, 1113, &invalid);
         assert!(failure(&drain_to_idle(&mut stream)));
-        same(&baseline, &snapshot(&store, owner));
+        same("invalid", &baseline, &snapshot(&store, owner));
     }
 
     // This trigger is only on the one dynamically created isolated fixture
@@ -166,7 +191,7 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
     }
     request(&mut stream, &mut seq, 1113, &form());
     assert!(failure(&drain_to_idle(&mut stream)));
-    same(&baseline, &snapshot(&store, owner));
+    same("rollback", &baseline, &snapshot(&store, owner));
     sql.query_drop("DROP TRIGGER synthetic_absolute_reject")
         .unwrap();
     drop(sql);
@@ -213,7 +238,7 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
     assert!(saved.globals == baseline.globals);
     request(&mut stream, &mut seq, 1113, &form());
     assert!(failure(&drain_to_idle(&mut stream)));
-    same(&saved, &snapshot(&store, owner));
+    same("repeat", &saved, &snapshot(&store, owner));
     drop(stream);
     host.stop();
 
@@ -224,7 +249,7 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
     assert_eq!(state["avatar_dyes"], after["avatar_dyes"]);
     request(&mut stream, &mut seq, 1113, &form());
     assert!(failure(&drain_to_idle(&mut stream)));
-    same(&reloaded, &snapshot(&store, owner));
+    same("relogin_repeat", &reloaded, &snapshot(&store, owner));
     drop(stream);
     host.stop();
     println!(
