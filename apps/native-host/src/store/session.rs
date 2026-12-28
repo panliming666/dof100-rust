@@ -708,3 +708,173 @@ impl NativeMysqlStore {
         })
     }
 }
+
+#[cfg(test)]
+mod synthetic_exit_persistence_test {
+    use super::*;
+    use crate::store::NativeMysqlConfig;
+    use serde_json::json;
+    use std::{
+        collections::BTreeMap,
+        env,
+        net::{Ipv4Addr, SocketAddr},
+    };
+
+    fn isolated_config() -> NativeMysqlConfig {
+        let port = env::var("SYNTHETIC_STORE_PORT")
+            .expect("isolated store port")
+            .parse::<u16>()
+            .expect("valid isolated store port");
+        let database = env::var("SYNTHETIC_STORE_DATABASE").expect("isolated store database");
+        let username = env::var("SYNTHETIC_STORE_USERNAME").expect("isolated store username");
+        let password = env::var("SYNTHETIC_STORE_PASSWORD").expect("isolated store password");
+        NativeMysqlConfig::local(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            &database,
+            &username,
+            password,
+        )
+        .expect("valid isolated store config")
+    }
+
+    fn seed_pair(sql: &mut mysql::Conn, owner: &str, id: u16) {
+        let account = AccountRecord {
+            id: owner.into(),
+            created: 0,
+            password_hash: None,
+            other: BTreeMap::new(),
+        };
+        let row = CharacterRecord {
+            id,
+            account_id: owner.into(),
+            slot: 0,
+            name: format!("Synthetic{id}"),
+            level: 1,
+            job: 0,
+            state_json: r#"{ "synthetic_stage": 0 }"#.into(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        };
+        sql.exec_drop(
+            "INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:payload)",
+            params! {
+                "id" => owner,
+                "ordinal" => id,
+                "payload" => serde_json::to_string(&account).unwrap(),
+            },
+        )
+        .unwrap_or_else(|_| panic!("isolated account fixture insert failed"));
+        sql.exec_drop(
+            "INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:payload)",
+            params! {
+                "id" => id,
+                "owner" => owner,
+                "slot" => 0,
+                "name" => &row.name,
+                "ordinal" => id,
+                "payload" => serde_json::to_string(&row).unwrap(),
+            },
+        )
+        .unwrap_or_else(|_| panic!("isolated character fixture insert failed"));
+    }
+
+    #[test]
+    #[ignore = "requires a new isolated MySQL schema; targeted workflow only"]
+    fn synthetic_exit_row_cas_and_independent_commit_recovery() {
+        let store = NativeMysqlStore::initialize_empty(isolated_config()).unwrap();
+        let mut sql = NativeMysqlStore::connection(&isolated_config()).unwrap();
+        seed_pair(&mut sql, "synthetic-a", 1);
+        seed_pair(&mut sql, "synthetic-b", 2);
+
+        let other = NativeMysqlStore::open(isolated_config()).unwrap();
+        let initial_a = store.account_snapshot("synthetic-a").unwrap();
+        let initial_b = other.account_snapshot("synthetic-b").unwrap();
+        let first_mail = json!({"Mails": [], "NextId": 1, "SyntheticMetadata": "unchanged"});
+        let empty_mail = store.load_journey_document().unwrap();
+        let mail = store
+            .save_ordinary3_mail_document(&empty_mail, first_mail.clone())
+            .unwrap();
+        assert_eq!(mail.revision, 1);
+        assert_eq!(store.world_revision().unwrap(), 0);
+
+        let mut first = initial_a.characters[0].clone();
+        first.state_json = r#"{ "synthetic_stage": 1 }"#.into();
+        let first_step = store
+            .commit_exit_character(&initial_a.characters[0], &first)
+            .unwrap();
+        assert_eq!(first_step.snapshot.revision, 1);
+        assert_eq!(first_step.character, first);
+        assert!(first_step.packets.is_empty());
+
+        let mut second_owner = initial_b.characters[0].clone();
+        second_owner.state_json = r#"{ "synthetic_stage": 8 }"#.into();
+        let second_owner_step = other
+            .commit_exit_character(&initial_b.characters[0], &second_owner)
+            .unwrap();
+        assert_eq!(second_owner_step.snapshot.revision, 2);
+        assert_eq!(second_owner_step.character, second_owner);
+
+        let mut second = first.clone();
+        second.state_json = r#"{ "synthetic_stage": 2 }"#.into();
+        let mut different_raw = first.clone();
+        different_raw.state_json = json!({"synthetic_stage": 1}).to_string();
+        assert!(matches!(
+            store.commit_exit_character(&different_raw, &second),
+            Err(StoreError::RevisionConflict)
+        ));
+        assert!(matches!(
+            store.commit_exit_character(&initial_a.characters[0], &second),
+            Err(StoreError::RevisionConflict)
+        ));
+        let mut invalid_candidate = second.clone();
+        invalid_candidate.account_id = "synthetic-b".into();
+        assert!(matches!(
+            store.commit_exit_character(&first, &invalid_candidate),
+            Err(StoreError::InvalidRecord)
+        ));
+        let mut invalid_slot = second.clone();
+        invalid_slot.slot = 1;
+        assert!(matches!(
+            store.commit_exit_character(&first, &invalid_slot),
+            Err(StoreError::InvalidRecord)
+        ));
+
+        sql.query_drop(
+            "ALTER TABLE cn100_world ADD CONSTRAINT synthetic_exit_revision_fault CHECK (revision < 3)",
+        )
+        .unwrap_or_else(|_| panic!("isolated exit fault setup failed"));
+        assert!(matches!(
+            store.commit_exit_character(&first, &second),
+            Err(StoreError::Unavailable)
+        ));
+        let retained_a = other.account_snapshot("synthetic-a").unwrap();
+        let retained_b = store.account_snapshot("synthetic-b").unwrap();
+        assert_eq!(retained_a.revision, 2);
+        assert_eq!(retained_a.characters, vec![first.clone()]);
+        assert_eq!(retained_b.characters, vec![second_owner.clone()]);
+        let retained_mail = store.load_journey_document().unwrap();
+        assert_eq!(retained_mail.revision, 1);
+        assert_eq!(retained_mail.document.as_ref(), Some(&first_mail));
+        sql.query_drop("ALTER TABLE cn100_world DROP CHECK synthetic_exit_revision_fault")
+            .unwrap_or_else(|_| panic!("isolated exit fault cleanup failed"));
+        drop(sql);
+
+        let second_step = store.commit_exit_character(&first, &second).unwrap();
+        assert_eq!(second_step.snapshot.revision, 3);
+        assert_eq!(second_step.character, second);
+        let unchanged = other.commit_exit_character(&second, &second).unwrap();
+        assert_eq!(unchanged.snapshot.revision, 3);
+        assert!(unchanged.packets.is_empty());
+
+        let reopened = NativeMysqlStore::open(isolated_config()).unwrap();
+        let durable_a = reopened.account_snapshot("synthetic-a").unwrap();
+        let durable_b = reopened.account_snapshot("synthetic-b").unwrap();
+        let durable_mail = reopened.load_journey_document().unwrap();
+        assert_eq!(durable_a.revision, 3);
+        assert_eq!(durable_b.revision, 3);
+        assert_eq!(durable_a.characters, vec![second]);
+        assert_eq!(durable_b.characters, vec![second_owner]);
+        assert_eq!(durable_mail.revision, 1);
+        assert_eq!(durable_mail.document.as_ref(), Some(&first_mail));
+    }
+}

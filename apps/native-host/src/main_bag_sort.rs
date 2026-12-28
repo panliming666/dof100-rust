@@ -437,6 +437,7 @@ pub fn execute(
     };
     let state = runtime.state()?;
     let mut merged = false;
+    let mut switch_delta = None;
     let mut unchanged = current.clone();
     let prepared = match plan(&runtime, &state, cat, order, now)? {
         Plan::Reject => return Ok(reject()),
@@ -475,8 +476,24 @@ pub fn execute(
                     Err(StoreError::InvalidRecord) if cat == 1 => return Ok(reject()),
                     Err(err) => return Err(err),
                 };
-            if cat == 1 && crate::inventory::main_bag_body(&snapshot, &candidate, now).is_err() {
-                return Ok(reject());
+            if cat == 1 {
+                if crate::inventory::main_bag_body(&snapshot, &candidate, now).is_err() {
+                    return Ok(reject());
+                }
+                if before.state_json.contains("\"skill_switch_cn\"")
+                    && before.state_json != candidate.state_json
+                {
+                    let growth = crate::premium_state::PremiumView::read(
+                        &snapshot.globals,
+                        &row.account_id,
+                    )?
+                    .active(22, now);
+                    let prior =
+                        crate::skill_switch_projection::active_switch(&before, now, growth)?;
+                    let after =
+                        crate::skill_switch_projection::active_switch(&candidate, now, growth)?;
+                    switch_delta = crate::skill_switch_projection::change_packet(&prior, &after)?;
+                }
             }
             match store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true) {
                 Ok(saved) => Some(saved),
@@ -503,6 +520,9 @@ pub fn execute(
         if body.get(..4).is_some_and(|n| n != [0; 4]) {
             packets.push(packet(0, 561, body))
         }
+    }
+    if let Some((opcode, body)) = switch_delta {
+        packets.push(packet(0, opcode, body));
     }
     Ok(Some(SortResult { prepared, packets }))
 }

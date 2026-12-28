@@ -811,6 +811,89 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             == Some(&session.peer))
 }
 
+struct VisibleAdventureProfile {
+    challenges: Vec<u8>,
+    profile: Vec<u8>,
+}
+
+/// Read only a server-published, same-town subject's public Adventure view.
+/// Both transport generations must still be current after the snapshot read.
+fn visible_adventure_profile(
+    session: &Session,
+    services: &Services,
+    target: u16,
+    now: i64,
+) -> io::Result<Option<VisibleAdventureProfile>> {
+    if session.room_runtime.phase != "Town"
+        || !session.room_runtime.backpack_init_sent
+        || session.entry_quest_pending
+        || !current_town_owner(session, services)?
+    {
+        return Ok(None);
+    }
+    let Some(viewer) = session.endpoint.binding().map_err(db)? else {
+        return Ok(None);
+    };
+    if session.selected.as_ref().is_none_or(|row| {
+        row.id != viewer.character || row.account_id != viewer.account
+    }) {
+        return Ok(None);
+    }
+    let resolve = || -> io::Result<Option<(u32, crate::online_delivery::OwnerBinding)>> {
+        let subject = services
+            .town_presence
+            .lock()
+            .map_err(|_| io::Error::other("town presence lock"))?
+            .public_subject(session.peer, &viewer, target);
+        let Some((peer, binding)) = subject else {
+            return Ok(None);
+        };
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        if online.get(&viewer.character) != Some(&session.peer)
+            || online.get(&binding.character) != Some(&peer)
+        {
+            return Ok(None);
+        }
+        Ok(Some((peer, binding)))
+    };
+    let Some((peer, subject)) = resolve()? else {
+        return Ok(None);
+    };
+    let Ok(snapshot) = services.store.account_snapshot(&subject.account) else {
+        return Ok(None);
+    };
+    if snapshot.account.id != subject.account
+        || !snapshot.characters.iter().any(|row| {
+            row.id == subject.character && row.account_id == subject.account
+        })
+    {
+        return Ok(None);
+    }
+    let Some(data) = snapshot
+        .globals
+        .get("AdventureAccounts")
+        .and_then(|accounts| accounts.get(&subject.account))
+    else {
+        return Ok(None);
+    };
+    let public = NativeAdventureProfile::from_snapshot(&snapshot, now)
+        .and_then(|profile| profile.public_reply_body(subject.character))
+        .map_err(db)?;
+    let challenge = crate::challenges::ChallengeCatalog::pinned()
+        .and_then(|catalog| catalog.notification1763(data, true))
+        .map_err(db)?;
+    if resolve()? != Some((peer, subject)) {
+        return Ok(None);
+    }
+    Ok(Some(VisibleAdventureProfile {
+        challenges: challenge,
+        profile: public,
+    }))
+}
+
 /// Career preview is an original outer route, before ordinary selected-owner
 /// dispatch, quest/title observers and fatigue/reward hooks.
 fn run_career_preview(
@@ -4565,9 +4648,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 1395 => {
-                    // Ordinary C4-initialized warm owner overview. All other
-                    // C1395 paths remain unimplemented rather than imply a
-                    // mail, challenge or campaign write was performed.
+                    let target = <[u8; 2]>::try_from(packet.body.as_slice())
+                        .map(u16::from_le_bytes);
+                    if let Ok(target) = target
+                        && !matches!(target, 0 | u16::MAX)
+                        && session.selected.as_ref().is_none_or(|row| row.id != target)
+                    {
+                        if let Some(public) = visible_adventure_profile(
+                            &session,
+                            services,
+                            target,
+                            (now / 1000) as i64,
+                        )? {
+                            send(&mut writer, 0, 1773, &public.challenges)?;
+                            send(&mut writer, 1, 1395, &public.profile)?;
+                        } else {
+                            send(&mut writer, 1, 1395, &[0, 1, 0])?;
+                        }
+                        continue;
+                    }
+                    if target.is_err() {
+                        send(&mut writer, 1, 1395, &[0, 1, 0])?;
+                        continue;
+                    }
+                    // Ordinary C4-initialized warm owner overview. Unknown
+                    // owner initialization remains closed; visiting uses the
+                    // separate, read-only public projection above.
                     if session.room_runtime.phase == "Town"
                         && session.room_runtime.backpack_init_sent
                         && !session.entry_quest_pending
@@ -7806,6 +7912,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                1294 | 1296 | 1775 => {
+                    guild_application_delivery::extension_readonly(
+                        &mut writer,
+                        &session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 126 | 740 | 741 => {
                     guild_application_delivery::grade(
                         &mut writer,
@@ -9169,6 +9285,57 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .fetch_add(failures, Ordering::AcqRel);
                     }
                 }
+                430 => {
+                    let context = crate::forge_zero::Context {
+                        current: current_town_owner(&session, services)?
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0,
+                        phase: &session.room_runtime.phase,
+                        position: crate::town_movement::resume::Position {
+                            town: session.room_runtime.town,
+                            area: session.room_runtime.area,
+                            x: session.room_runtime.x,
+                            y: session.room_runtime.y,
+                            dir: session.room_runtime.dir,
+                        },
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                        guild: (session.scene_guild, session.scene_circle),
+                    };
+                    let outcome = crate::forge_zero::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                    if outcome.worn {
+                        let failures = services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town presence lock"))?
+                            .refresh_actor(
+                                &services.store,
+                                peer,
+                                ((now / 1000) as i64, services.clock.monotonic_millis()?),
+                            )?;
+                        services
+                            .peer_delivery_failures
+                            .fetch_add(failures, Ordering::AcqRel);
+                    }
+                }
                 205 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
@@ -9765,6 +9932,9 @@ mod game_expert_production_proof;
 #[cfg(test)]
 #[path = "game_expert_recipe_proof.rs"]
 mod game_expert_recipe_proof;
+#[cfg(test)]
+#[path = "game_forge_zero_proof.rs"]
+mod game_forge_zero_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;

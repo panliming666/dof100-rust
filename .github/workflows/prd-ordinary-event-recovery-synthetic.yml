@@ -1,0 +1,24 @@
+name: Synthetic ordinary event recovery
+on:
+  push:
+    branches: [feat/prd-ordinary-event-recovery-synthetic]
+    paths:
+      - apps/native-host/src/ordinary3_session.rs
+      - .github/workflows/prd-ordinary-event-recovery-synthetic.yml
+permissions:
+  contents: read
+jobs:
+  synthetic-ordinary-event-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/ordinary3_session.rs
+      - name: Test synthetic internal event recovery only
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --locked --lib synthetic_journey_restore_test
