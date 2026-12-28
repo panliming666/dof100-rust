@@ -636,12 +636,28 @@ fn source_power_rule(
     Ok(Some((rule, reward)))
 }
 
+// Temporary read-only diagnostics for the explicitly isolated debug test.
+// Release builds and normal processes emit nothing.
+fn trace_power() -> bool {
+    cfg!(debug_assertions)
+        && std::env::var("DOF100_ISOLATED_POWER_TRACE").as_deref() == Ok("1")
+}
+
 /// Recognizes a source object placement before the ordinary monster branch.
 pub(crate) fn is_gate19_power_report(
     runtime: &RoomRuntime,
     body: &[u8],
 ) -> Result<bool, StoreError> {
-    Ok(source_power_rule(runtime, body)?.is_some())
+    let matched = source_power_rule(runtime, body)?.is_some();
+    if trace_power() && body.len() >= 70 {
+        eprintln!(
+            "POWER_TRACE recognize dungeon={} map={} shape={} matched={matched}",
+            runtime.dungeon_id,
+            runtime.map_id,
+            crate::ordinary3_object::is_object_report(body)
+        );
+    }
+    Ok(matched)
 }
 
 pub struct Gate19PowerContext<'a> {
@@ -677,6 +693,19 @@ pub fn plan_gate19_power(
         packets: vec![],
         failed_packets: vec![],
     };
+    if trace_power() {
+        eprintln!(
+            "POWER_TRACE guard owner={} dungeon_phase={} entered={} alive={} base_route={} unsettled={} account_match={} store_ok={}",
+            context.current_owner,
+            out.runtime.phase == "Dungeon",
+            out.runtime.dungeon_entered_at_ticks != 0,
+            !out.runtime.player_dead,
+            out.runtime.siroco_chain_quest == 0 && out.runtime.active_dungeon_route.is_none(),
+            !out.runtime.settlement_started && !out.runtime.settlement_published,
+            snapshot.account.id == row.account_id,
+            context.store_ok
+        );
+    }
     if !context.current_owner
         || out.runtime.phase != "Dungeon"
         || out.runtime.dungeon_entered_at_ticks == 0
@@ -697,6 +726,12 @@ pub fn plan_gate19_power(
         .entry(rule.code)
         .or_default();
     if *used < 0 || *used >= rule.count {
+        if trace_power() {
+            eprintln!(
+                "POWER_TRACE exhausted used={} source_limit={}",
+                *used, rule.count
+            );
+        }
         return Ok(Some(out));
     }
     *used += 1;
@@ -704,6 +739,13 @@ pub fn plan_gate19_power(
     let draw = random.draw(crate::ordinary3_combat::DrawKind::NextMax, 0, 10_000)?;
     if !(0..10_000).contains(&draw) {
         return Err(invalid());
+    }
+    if trace_power() {
+        eprintln!(
+            "POWER_TRACE consumed attempt={attempt} source_limit={} hit={}",
+            rule.count,
+            draw < reward.weight
+        );
     }
     if draw >= reward.weight {
         return Ok(Some(out));
@@ -781,5 +823,8 @@ pub fn plan_gate19_power(
         return Err(invalid());
     }
     out.candidate = Some(candidate);
+    if trace_power() {
+        eprintln!("POWER_TRACE prepared_material_save=true");
+    }
     Ok(Some(out))
 }

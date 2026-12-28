@@ -195,6 +195,7 @@ jobs:
           export CSHARP_ENTRY_METADATA_JSON="$evidence/source-metadata.json"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export RUST_CARD_TEST_DATABASE="$card_db"
+          export DOF100_ISOLATED_POWER_TRACE=1
           python3 - <<'PY'
           import hashlib, json, os
           from pathlib import Path
@@ -232,6 +233,19 @@ jobs:
           grep -F 'NATIVE_GATE32_HUNT_TCP_PASS dungeon=193' "$evidence/actual_source_gate32_193_complete_tcp.log"
           parity ordinary3_card_dispatch_transaction host_tcp::actual_source_gate32_194_complete_tcp 'NATIVE_GATE32_HOST_PASS dungeon=194'
           grep -F 'NATIVE_GATE32_HUNT_TCP_PASS dungeon=194' "$evidence/actual_source_gate32_194_complete_tcp.log"
+          python3 - "$evidence" <<'PY'
+          import re,sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          hits=0
+          for dungeon in range(190,195):
+              log=(root/f'actual_source_gate32_{dungeon}_complete_tcp.log').read_text()
+              values=re.findall(r'NATIVE_GATE32_HOST_PASS dungeon=\d+ attempts=\d+ exhausted=\d+ observed-hits=(\d+)',log)
+              assert values and len(set(values))==1
+              hits+=int(values[0])
+          print(f'GATE32_REAL_POWER_HITS={hits}')
+          assert hits>0, 'No actual material hit observed; preserve server diagnostics.'
+          PY
       - name: Check affected Rust source formatting only
         if: ${{ !cancelled() && steps.module-check.outcome == 'success' }}
         shell: bash
