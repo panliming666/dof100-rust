@@ -109,7 +109,9 @@ pub(super) fn preflight(
     } else {
         None
     };
-    let source_shape = abandoned.as_ref().map_or(&state, |history| history.source_shape());
+    let source_shape = abandoned
+        .as_ref()
+        .map_or(&state, |history| history.source_shape());
     if state.get("accepted_quests") != Some(&json!([3147]))
         || !crate::story3146_archive::reselect_archive_observed(source_shape, row.job, row.level)
     {
@@ -225,7 +227,9 @@ pub(super) fn candidate_matches(
             // only retain them byte-for-byte, not manufacture a new history.
             crate::story3147_archive::pre_ready_shape(
                 &new,
-                old.get("story_clear_entry").and_then(Value::as_i64).unwrap_or(0),
+                old.get("story_clear_entry")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
             )
         } else {
             crate::story3146_archive::reselect_archive_observed(&new, after.job, after.level)

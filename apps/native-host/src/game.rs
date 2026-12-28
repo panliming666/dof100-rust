@@ -2892,18 +2892,21 @@ fn run_ordinary_card_dispatch(
         && session.room_runtime.dungeon_id == 6
         && ((session.room_runtime.story3147_terminal.is_some()
             && session.room_runtime.phase == "Dungeon"
-            && (opcode == 46 || opcode == 42 && (
-                session.room_runtime.story3147_settled.is_some()
-                || session.room_runtime.settlement_started
-                    && !session.room_runtime.settlement_published
-                    && session.room_runtime.op31_sent
-            )))
+            && (opcode == 46
+                || opcode == 42
+                    && (session.room_runtime.story3147_settled.is_some()
+                        || session.room_runtime.settlement_started
+                            && !session.room_runtime.settlement_published
+                            && session.room_runtime.op31_sent)))
             || (opcode == 42
                 && body.is_empty()
                 && session.room_runtime.story3147_entry.is_some()
                 && session.room_runtime.story3147_terminal.is_none()
                 && session.room_runtime.story3147_settled.is_none()
-                && matches!(session.room_runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+                && matches!(
+                    session.room_runtime.phase.as_str(),
+                    "DungeonSelect" | "Dungeon"
+                )
                 && !session.room_runtime.settlement_started
                 && !session.room_runtime.settlement_published
                 && !session.room_runtime.op31_sent));
@@ -2933,11 +2936,13 @@ fn run_ordinary_card_dispatch(
         .lock()
         .map_err(|_| io::Error::other("shared auction cache"))?;
     let state = ordinary_card_state(session, services, auction.clone())?;
-    let settlement = (opcode == 46 || (story3147 && opcode == 42
-        && session.room_runtime.story3147_settled.is_none()
-        && session.room_runtime.story3147_terminal.is_some()
-        && session.room_runtime.settlement_started
-        && !session.room_runtime.settlement_published))
+    let settlement = (opcode == 46
+        || (story3147
+            && opcode == 42
+            && session.room_runtime.story3147_settled.is_none()
+            && session.room_runtime.story3147_terminal.is_some()
+            && session.room_runtime.settlement_started
+            && !session.room_runtime.settlement_published))
         .then(|| ordinary_card_settlement_inputs(&state, now, session.scene_guild != 0))
         .transpose()?;
     let mut command = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(

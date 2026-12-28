@@ -260,7 +260,9 @@ impl VerifiedStory3147Entry {
         if observe_abandoned_visit(
             &self.baseline,
             current,
-            receipts.iter().map(|(key, value)| (key.as_str(), value.as_bool())),
+            receipts
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_bool())),
             &confirmed,
         )
         .is_none()
@@ -270,9 +272,17 @@ impl VerifiedStory3147Entry {
         // The exact verified map is retained as historical data, not as a
         // replacement for the nonserializable active ground ledger.
         let historical = Value::Object(receipts.clone());
-        let next_revision = snapshot.revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
-        let Some(remaining_fatigue) = state.get("fatigue").and_then(Value::as_u64)
-            .filter(|n| *n <= u64::from(u16::MAX)) else { return Ok(None) };
+        let next_revision = snapshot
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::InvalidRecord)?;
+        let Some(remaining_fatigue) = state
+            .get("fatigue")
+            .and_then(Value::as_u64)
+            .filter(|n| *n <= u64::from(u16::MAX))
+        else {
+            return Ok(None);
+        };
         let rest_seconds = crate::town_rest::rest_seconds(row)?;
         let mut record = serde_json::json!({
             "version": 1,
@@ -307,11 +317,15 @@ impl VerifiedStory3147Entry {
         let Some(history) = history.as_array_mut() else {
             return Ok(None);
         };
-        if history.len() >= 4096 || history.last().is_some_and(|last| {
-            last["entry"].as_i64().is_none_or(|entry| entry >= self.entered_ticks)
-                || last["account"].as_str() != Some(self.account.as_str())
-                || last["role"].as_u64() != Some(u64::from(self.character))
-        }) {
+        if history.len() >= 4096
+            || history.last().is_some_and(|last| {
+                last["entry"]
+                    .as_i64()
+                    .is_none_or(|entry| entry >= self.entered_ticks)
+                    || last["account"].as_str() != Some(self.account.as_str())
+                    || last["role"].as_u64() != Some(u64::from(self.character))
+            })
+        {
             return Ok(None);
         }
         history.push(record);

@@ -222,13 +222,9 @@ mod tests {
         let confirmed = BTreeSet::from([GroundReceiptKey::from_key(7).unwrap()]);
         let mut first = closed.to_vec();
         first.push(("pickup:30:7", Some(true)));
-        let history = observe_abandoned_visit(
-            &baseline,
-            visit(30),
-            first.iter().copied(),
-            &confirmed,
-        )
-        .unwrap();
+        let history =
+            observe_abandoned_visit(&baseline, visit(30), first.iter().copied(), &confirmed)
+                .unwrap();
         assert!(
             observe_abandoned_visit(
                 &baseline,
@@ -240,10 +236,10 @@ mod tests {
         );
         let mut wrong = first.clone();
         wrong.push(("card:30", Some(true)));
+        assert!(observe_abandoned_visit(&baseline, visit(30), wrong, &confirmed).is_none());
         assert!(
-            observe_abandoned_visit(&baseline, visit(30), wrong, &confirmed).is_none()
+            observe_after_abandoned_visit(&history, visit(30), first.iter().copied()).is_none()
         );
-        assert!(observe_after_abandoned_visit(&history, visit(30), first.iter().copied()).is_none());
         assert!(observe_after_abandoned_visit(&history, visit(40), closed).is_none());
         let next =
             observe_after_abandoned_visit(&history, visit(40), first.iter().copied()).unwrap();
@@ -254,16 +250,10 @@ mod tests {
             first.iter().copied(),
             &BTreeSet::new(),
         ));
-        let second = observe_abandoned_visit(
-            &next,
-            visit(40),
-            first.iter().copied(),
-            &BTreeSet::new(),
-        )
-        .unwrap();
-        assert!(
-            observe_after_abandoned_visit(&second, visit(35), first.iter().copied()).is_none()
-        );
+        let second =
+            observe_abandoned_visit(&next, visit(40), first.iter().copied(), &BTreeSet::new())
+                .unwrap();
+        assert!(observe_after_abandoned_visit(&second, visit(35), first.iter().copied()).is_none());
         let final_visit =
             observe_after_abandoned_visit(&second, visit(50), first.iter().copied()).unwrap();
         let mut settled = first;

@@ -34,18 +34,33 @@ impl HistoricalAbandonedVisits {
         observe_after_abandoned_visit(
             &self.latest,
             current,
-            receipts.iter().map(|(name, value)| (name.as_str(), value.as_bool())),
+            receipts
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
         )
     }
 }
 
 fn fields(map: &Map<String, Value>) -> bool {
-    map.len() == 14 && [
-        "version", "account", "role", "entry", "previous_clear", "entry_revision",
-        "exit_revision", "paid_fatigue", "remaining_fatigue", "rest_seconds", "return", "loaded", "receipts", "confirmed_pickups",
-    ]
-    .iter()
-    .all(|name| map.contains_key(*name))
+    map.len() == 14
+        && [
+            "version",
+            "account",
+            "role",
+            "entry",
+            "previous_clear",
+            "entry_revision",
+            "exit_revision",
+            "paid_fatigue",
+            "remaining_fatigue",
+            "rest_seconds",
+            "return",
+            "loaded",
+            "receipts",
+            "confirmed_pickups",
+        ]
+        .iter()
+        .all(|name| map.contains_key(*name))
 }
 
 fn read_history(
@@ -61,7 +76,9 @@ fn read_history(
     let previous = records.first()?["previous_clear"].as_i64()?;
     let previous_visit = ReceiptVisit::from_ticks(previous)?;
     let actual_clear = state.get("story_clear_entry")?.as_i64()?;
-    if actual_clear < previous { return None; }
+    if actual_clear < previous {
+        return None;
+    }
     let mut previous_exit_revision = 0;
     let mut last_entry = previous;
     let mut historical_map: Option<Map<String, Value>> = None;
@@ -76,7 +93,9 @@ fn read_history(
             || raw["role"].as_u64() != Some(u64::from(role))
             || raw["previous_clear"].as_i64() != Some(previous)
             || raw["paid_fatigue"].as_u64() != Some(1)
-            || !raw["remaining_fatigue"].as_u64().is_some_and(|n| n <= u64::from(u16::MAX))
+            || !raw["remaining_fatigue"]
+                .as_u64()
+                .is_some_and(|n| n <= u64::from(u16::MAX))
             || !raw["rest_seconds"].as_u64().is_some_and(|n| n <= 600)
             || raw["loaded"].as_bool().is_none()
         {
@@ -97,8 +116,12 @@ fn read_history(
         if location.len() != 5
             || location[0].as_u64() != Some(38)
             || location[1].as_u64() != Some(2)
-            || !location[2].as_i64().is_some_and(|v| v > 0 && i32::try_from(v).is_ok())
-            || !location[3].as_i64().is_some_and(|v| v > 0 && i32::try_from(v).is_ok())
+            || !location[2]
+                .as_i64()
+                .is_some_and(|v| v > 0 && i32::try_from(v).is_ok())
+            || !location[3]
+                .as_i64()
+                .is_some_and(|v| v > 0 && i32::try_from(v).is_ok())
             || !location[4].as_u64().is_some_and(|v| v <= 7)
         {
             return None;
@@ -119,7 +142,10 @@ fn read_history(
             observe_after_abandoned_visit(
                 latest,
                 current,
-                historical_map.as_ref()?.iter().map(|(name, value)| (name.as_str(), value.as_bool())),
+                historical_map
+                    .as_ref()?
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bool())),
             )?
         } else {
             // The explicit durable successful-CAS record supplies the only
@@ -130,13 +156,16 @@ fn read_history(
                 old.remove(&format!("pickup:{entry}:{}", key.value()))?;
             }
             let second_card = format!("card:{previous}");
-            let first_name = old.keys().find(|name| name.starts_with("card:") && name.as_str() != second_card.as_str())?;
+            let first_name = old
+                .keys()
+                .find(|name| name.starts_with("card:") && name.as_str() != second_card.as_str())?;
             let first_ticks = first_name.strip_prefix("card:")?.parse::<i64>().ok()?;
             let baseline = observe_baseline(
                 ReceiptVisit::from_ticks(first_ticks)?,
                 previous_visit,
                 current,
-                old.iter().map(|(name, value)| (name.as_str(), value.as_bool())),
+                old.iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bool())),
             )?;
             source_shape["dungeon_reward_receipts"] = Value::Object(old);
             baseline
@@ -144,7 +173,9 @@ fn read_history(
         latest = Some(observe_abandoned_visit(
             &baseline,
             current,
-            saved.iter().map(|(name, value)| (name.as_str(), value.as_bool())),
+            saved
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
             &confirmed,
         )?);
         historical_map = Some(saved.clone());
@@ -155,24 +186,29 @@ fn read_history(
     let actual = state.get("dungeon_reward_receipts")?.as_object()?;
     let last = historical_map.as_ref()?;
     if actual_clear == previous {
-        if actual != last { return None; }
+        if actual != last {
+            return None;
+        }
     } else {
         // A normal completed later visit is a separate historical shape.
         // Retained abandoned records are checked above; only the *new*
         // known marker is eligible for the closed-three source observer.
-        if actual_clear <= last_entry || last.iter().any(|(k,v)| actual.get(k) != Some(v)) {
+        if actual_clear <= last_entry || last.iter().any(|(k, v)| actual.get(k) != Some(v)) {
             return None;
         }
         let mut source_receipts = source_shape["dungeon_reward_receipts"].as_object()?.clone();
-        for (key,value) in actual.iter().filter(|(key,_)| !last.contains_key(*key)) {
-            if source_receipts.insert(key.clone(),value.clone()).is_some() {
+        for (key, value) in actual.iter().filter(|(key, _)| !last.contains_key(*key)) {
+            if source_receipts.insert(key.clone(), value.clone()).is_some() {
                 return None;
             }
         }
         source_shape["dungeon_reward_receipts"] = Value::Object(source_receipts);
     }
     source_shape.as_object_mut()?.remove(FIELD)?;
-    Some(HistoricalAbandonedVisits { latest: latest?, source_shape })
+    Some(HistoricalAbandonedVisits {
+        latest: latest?,
+        source_shape,
+    })
 }
 
 /// Only inspect an explicitly accepted, physically matching, owned archive.
@@ -183,13 +219,23 @@ pub(super) fn read_current(
     row: &CharacterRecord,
 ) -> Result<Option<HistoricalAbandonedVisits>, StoreError> {
     if snapshot.account.id != row.account_id
-        || snapshot.characters.iter().filter(|r| r.id == row.id).count() != 1
+        || snapshot
+            .characters
+            .iter()
+            .filter(|r| r.id == row.id)
+            .count()
+            != 1
         || !snapshot.characters.iter().any(|r| r == row)
     {
         return Ok(None);
     }
     let state = row.state()?;
-    Ok(read_history(&state, &row.account_id, row.id, snapshot.revision))
+    Ok(read_history(
+        &state,
+        &row.account_id,
+        row.id,
+        snapshot.revision,
+    ))
 }
 
 /// Selection only observes the durable closed history on its existing row;
@@ -201,8 +247,10 @@ pub(super) fn reselect_archive_observed(row: &CharacterRecord) -> Result<bool, S
         return Ok(false);
     };
     let clean = history.source_shape();
-    Ok(crate::story3146_archive::reselect_archive_observed(clean, row.job, row.level)
-        || crate::story3147_archive::reselect_archive_observed(clean, row.job, row.level))
+    Ok(
+        crate::story3146_archive::reselect_archive_observed(clean, row.job, row.level)
+            || crate::story3147_archive::reselect_archive_observed(clean, row.job, row.level),
+    )
 }
 
 #[cfg(test)]
@@ -227,14 +275,34 @@ mod tests {
             }]
         });
         let history = read_history(&shape, "detached", 1, 7).unwrap();
-        assert!(crate::story3146_archive::reselect_archive_observed(history.source_shape(),9,5));
+        assert!(crate::story3146_archive::reselect_archive_observed(
+            history.source_shape(),
+            9,
+            5
+        ));
         let mut wrong_ready = shape.clone();
         wrong_ready["wisdom_map_ready"]["3147"] = json!(true);
-        let wrong_history = read_history(&wrong_ready,"detached",1,7).unwrap();
-        assert!(!crate::story3146_archive::reselect_archive_observed(wrong_history.source_shape(),9,5));
-        assert!(history.source_shape()["dungeon_reward_receipts"].get("pickup:30:8").is_none());
-        assert!(history.next_baseline(&shape, ReceiptVisit::from_ticks(40).unwrap()).is_some());
-        assert!(history.next_baseline(&shape, ReceiptVisit::from_ticks(30).unwrap()).is_none());
+        let wrong_history = read_history(&wrong_ready, "detached", 1, 7).unwrap();
+        assert!(!crate::story3146_archive::reselect_archive_observed(
+            wrong_history.source_shape(),
+            9,
+            5
+        ));
+        assert!(
+            history.source_shape()["dungeon_reward_receipts"]
+                .get("pickup:30:8")
+                .is_none()
+        );
+        assert!(
+            history
+                .next_baseline(&shape, ReceiptVisit::from_ticks(40).unwrap())
+                .is_some()
+        );
+        assert!(
+            history
+                .next_baseline(&shape, ReceiptVisit::from_ticks(30).unwrap())
+                .is_none()
+        );
         assert!(read_history(&shape, "other", 1, 7).is_none());
         assert!(read_history(&shape, "detached", 2, 7).is_none());
         assert!(read_history(&shape, "detached", 1, 6).is_none());
@@ -262,12 +330,14 @@ mod tests {
     }
     #[test]
     fn detached_repeated_abandonment_retains_only_named_history_for_later_archive() {
-        let record = |entry, entry_revision, exit_revision, keys: Vec<u32>, receipts: Value| json!({
-            "version":1,"account":"detached","role":1,"entry":entry,"previous_clear":20,
-            "entry_revision":entry_revision,"exit_revision":exit_revision,"paid_fatigue":1,
-            "remaining_fatigue":100,"rest_seconds":600,"return":[38,2,1,1,5],"loaded":true,"receipts":receipts,
-            "confirmed_pickups":keys
-        });
+        let record = |entry, entry_revision, exit_revision, keys: Vec<u32>, receipts: Value| {
+            json!({
+                "version":1,"account":"detached","role":1,"entry":entry,"previous_clear":20,
+                "entry_revision":entry_revision,"exit_revision":exit_revision,"paid_fatigue":1,
+                "remaining_fatigue":100,"rest_seconds":600,"return":[38,2,1,1,5],"loaded":true,"receipts":receipts,
+                "confirmed_pickups":keys
+            })
+        };
         let first = json!({"card:10":true,"card:20":true,"pickup:20:7":true,"pickup:30:8":true});
         let second = first.clone();
         let mut state = json!({
@@ -279,18 +349,39 @@ mod tests {
             ]
         });
         let history = read_history(&state, "detached", 1, 9).unwrap();
-        assert!(history.next_baseline(&state, ReceiptVisit::from_ticks(40).unwrap()).is_none());
-        assert!(history.next_baseline(&state, ReceiptVisit::from_ticks(50).unwrap()).is_some());
+        assert!(
+            history
+                .next_baseline(&state, ReceiptVisit::from_ticks(40).unwrap())
+                .is_none()
+        );
+        assert!(
+            history
+                .next_baseline(&state, ReceiptVisit::from_ticks(50).unwrap())
+                .is_some()
+        );
         state["story_clear_entry"] = json!(50);
         state["dungeon_reward_receipts"]["pickup:50:8"] = json!(true);
         state["dungeon_reward_receipts"]["card:50"] = json!(true);
         let finished = read_history(&state, "detached", 1, 10).unwrap();
-        assert!(finished.source_shape()["dungeon_reward_receipts"].get("pickup:30:8").is_none());
-        assert_eq!(finished.source_shape()["dungeon_reward_receipts"]["pickup:50:8"], json!(true));
-        assert_eq!(finished.source_shape()["dungeon_reward_receipts"]["card:50"], json!(true));
-        assert!(finished.next_baseline(&state, ReceiptVisit::from_ticks(60).unwrap()).is_none());
+        assert!(
+            finished.source_shape()["dungeon_reward_receipts"]
+                .get("pickup:30:8")
+                .is_none()
+        );
+        assert_eq!(
+            finished.source_shape()["dungeon_reward_receipts"]["pickup:50:8"],
+            json!(true)
+        );
+        assert_eq!(
+            finished.source_shape()["dungeon_reward_receipts"]["card:50"],
+            json!(true)
+        );
+        assert!(
+            finished
+                .next_baseline(&state, ReceiptVisit::from_ticks(60).unwrap())
+                .is_none()
+        );
         state["dungeon_reward_receipts"]["pickup:30:8"] = json!(false);
         assert!(read_history(&state, "detached", 1, 10).is_none());
     }
-
 }
