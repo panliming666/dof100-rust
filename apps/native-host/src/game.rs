@@ -5309,6 +5309,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     handle_pc_reward(&mut writer, &mut session, services, packet.key.opcode, now)?
                 }
                 469 => send(&mut writer, 0, 402, &[0])?,
+                495 => {
+                    let ordinary = current_town_owner(&session, services)?
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.active_dungeon_route.is_none()
+                        && !session.room_runtime.player_dead;
+                    if let Some(outcome) = crate::second_notice::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        session.owner_snapshot.as_ref(),
+                        ordinary,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        if let Some(saved) = outcome.saved {
+                            session.selected = Some(saved.character.clone());
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        send(&mut writer, 0, 426, &outcome.body)?;
+                    }
+                }
                 20 => {
                     let result = if let Some(request) = crate::main_bag_sort::request(&packet.body)
                     {
