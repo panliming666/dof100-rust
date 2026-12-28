@@ -17,15 +17,17 @@ pub fn weekly_dungeons_body(account: &Value) -> Result<[u8; 5], StoreError> {
     let bytes = STANDARD
         .decode(stored.as_str().ok_or_else(invalid)?)
         .map_err(|_| invalid())?;
-    let mut seen = BTreeSet::new();
-    if bytes.len() != 5
-        || !bytes
-            .iter()
-            .all(|&id| id == 255 || matches!(id,0|1|4|6..=15|17|19..=27) && seen.insert(id))
-    {
+    if !valid_weekly_dungeons_selection(&bytes) {
         return Ok(DEFAULT);
     }
     bytes.try_into().map_err(|_| invalid())
+}
+pub(crate) fn valid_weekly_dungeons_selection(bytes: &[u8]) -> bool {
+    let mut seen = BTreeSet::new();
+    bytes.len() == 5
+        && bytes
+            .iter()
+            .all(|&id| id == 255 || matches!(id,0|1|4|6..=15|17|19..=27) && seen.insert(id))
 }
 fn int(value: &Value, name: &str) -> Result<i32, StoreError> {
     value

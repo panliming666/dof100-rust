@@ -4835,6 +4835,91 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                     }
                 }
+                782 => {
+                    // Source CurrentPlayer guard is silent without a current owner.
+                    if !current_town_owner(&session, services)? {
+                        continue;
+                    }
+                    let counts = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                    {
+                        let row = session
+                            .selected
+                            .as_ref()
+                            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                        let rows = services
+                            .store
+                            .adventure_candidate_roles(&row.account_id)
+                            .map_err(db)?;
+                        match crate::weekly_display::low_level_counts(&rows, row, &packet.body) {
+                            Ok(body) => Some(body),
+                            Err(StoreError::InvalidRecord) => None,
+                            Err(error) => return Err(db(error)),
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(counts) = counts {
+                        send(&mut writer, 1, 782, &[1])?;
+                        send(&mut writer, 0, 706, &counts)?;
+                    } else {
+                        send(
+                            &mut writer,
+                            1,
+                            782,
+                            &crate::weekly_display::counts_failure(&packet.body),
+                        )?;
+                    }
+                }
+                783 => {
+                    if !current_town_owner(&session, services)? {
+                        continue;
+                    }
+                    let preference = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::weekly_display::choose(
+                                &services.store,
+                                &snapshot,
+                                row,
+                                &cache,
+                                (now / 1000) as i64,
+                                &packet.body,
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(preference) = preference {
+                        if let Some(saved) = preference.saved {
+                            session.owner_snapshot = Some(saved.clone());
+                            session.adopt_roster_snapshot(&saved);
+                        }
+                        send(&mut writer, 0, 708, &preference.body)?;
+                    } else {
+                        send(&mut writer, 1, 783, &[0, 1, 0])?;
+                    }
+                }
                 1468 => {
                     // Original C1468 is an owner-only display query, not the
                     // display edit or shop paths. The request carries no ID.
