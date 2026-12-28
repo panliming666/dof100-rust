@@ -65,10 +65,12 @@ fn join(
     now: u64,
 ) -> (TcpStream, u16) {
     let auth = AuthService::new(store, pending);
+    let game_password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
+    assert!(game_password.len() == 48 && game_password.bytes().all(|b| b.is_ascii_hexdigit()));
     assert_eq!(
         auth.login(
             &serde_json::to_vec(
-                &json!({"account":"guild_rank_actor","password":"economy-test-only","mac":mac})
+                &json!({"account":"guild_rank_actor","password":game_password,"mac":mac})
             )
             .unwrap(),
             now
@@ -136,9 +138,8 @@ fn check_cases(
         let exp = decode(&expected[0]);
         assert_eq!(&actual[0][..7], &exp[..7]);
         assert_eq!(&actual[0][13..], &exp[13..]);
-        assert_eq!(
-            raw_snapshot(sql),
-            before,
+        assert!(
+            raw_snapshot(sql) == before,
             "{phase} C{op} raw physical state"
         );
     }
@@ -166,12 +167,17 @@ fn actual_csharp_guild_ranking_tcp() {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|id| { id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) })
+    );
     let store = Arc::new(
         NativeMysqlStore::initialize_empty(
             NativeMysqlConfig::local(
                 "127.0.0.1:33360".parse().unwrap(),
                 &db,
-                "cn100_audit",
+                &user,
                 password.clone(),
             )
             .unwrap(),
@@ -184,7 +190,7 @@ fn actual_csharp_guild_ranking_tcp() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(db))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password)),
     )
     .unwrap();

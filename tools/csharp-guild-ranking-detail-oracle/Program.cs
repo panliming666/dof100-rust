@@ -12,7 +12,9 @@ var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
-if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+var user=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??throw new InvalidOperationException("Dedicated fixture user required");
+var gamePassword=Environment.GetEnvironmentVariable("GAME_FIXTURE_PASSWORD")??throw new InvalidOperationException("Dedicated synthetic game password required");
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=user||!Regex.IsMatch(user,"^audit_[a-f0-9]{16}$")||!Regex.IsMatch(gamePassword,"^[a-f0-9]{48}$")||string.IsNullOrEmpty(options.Password)||
     !Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$"))throw new InvalidOperationException("Dedicated source DB");
 var dir=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(dir);
 var config=new AppConfig();
@@ -20,7 +22,7 @@ CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"source-log"));
 var store=new CharStore(config,log,Path.Combine(dir,"source-world"));
 const string owner="guild_rank_actor";
-if(store.Counts()!=(0,0)||!store.CreateAccount(owner,"economy-test-only")||!store.CreateAccount("guild_rank_foreign","foreign-test-only"))throw new InvalidOperationException("Fresh source DB");
+if(store.Counts()!=(0,0)||!store.CreateAccount(owner,gamePassword)||!store.CreateAccount("guild_rank_foreign",gamePassword))throw new InvalidOperationException("Fresh source DB");
 var role=store.CreateCharacter(owner,"榜单成员",0,0,0)!;
 var outsider=store.CreateCharacter(owner,"无会角色",0,1,0)!;
 var foreign=store.CreateCharacter("guild_rank_foreign","跨账号会长",0,0,0)!;
