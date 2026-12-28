@@ -42,6 +42,10 @@ impl Catalog {
         .map_err(|e| *e)
     }
 }
+/// Existing native adult identity for the independent food transaction.
+pub(crate) fn known_adult(item: u32) -> Result<bool, StoreError> {
+    Ok(Catalog::pinned()?.pets.get(&item) == Some(&false))
+}
 #[cfg(test)]
 pub(crate) fn metadata()
 -> Result<(&'static BTreeMap<u32, bool>, &'static BTreeSet<u32>), StoreError> {
