@@ -352,8 +352,7 @@ pub(super) fn weekly(
     {
         return rejected(writer);
     }
-    let (Some(row), Ok(Some(cache))) =
-        (session.selected.as_ref(), session.endpoint.adventure())
+    let (Some(row), Ok(Some(cache))) = (session.selected.as_ref(), session.endpoint.adventure())
     else {
         return rejected(writer);
     };
@@ -376,15 +375,9 @@ pub(super) fn weekly(
     // The existing weekly preference transaction requires a current warm
     // account, a valid selection and exact unchanged normalized account data.
     // It modifies only the five stored display preferences, never eligibility.
-    let Some(preference) = crate::weekly_display::choose(
-        &services.store,
-        &snapshot,
-        row,
-        &cache,
-        now,
-        body,
-    )
-    .map_err(db)?
+    let Some(preference) =
+        crate::weekly_display::choose(&services.store, &snapshot, row, &cache, now, body)
+            .map_err(db)?
     else {
         return rejected(writer);
     };

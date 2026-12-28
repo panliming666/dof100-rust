@@ -267,12 +267,15 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
 }
 
 fn scope(frame: &[u8], opcode: u16) -> bool {
-    frame[0] == 1 && op(frame) == opcode
-        || peer_notice(frame, opcode == 783)
+    frame[0] == 1 && op(frame) == opcode || peer_notice(frame, opcode == 783)
 }
 
-fn peer_notice(frame: &[u8]) -> bool {
-    frame[0] == 0 && matches!(op(frame), 1878 | 1879)
+fn peer_notice(frame: &[u8], weekly: bool) -> bool {
+    frame[0] == 0
+        && match weekly {
+            true => op(frame) == 708,
+            false => matches!(op(frame), 1878 | 1879),
+        }
 }
 
 fn closed(error: &io::Error) -> bool {
@@ -340,7 +343,10 @@ fn source_arad_dual_prefs() {
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
     let weekly = source["Weekly"] == true;
-    assert_eq!(weekly, std::env::var("ARAD_DUAL_WEEKLY_MODE").as_deref() == Ok("1"));
+    assert_eq!(
+        weekly,
+        std::env::var("ARAD_DUAL_WEEKLY_MODE").as_deref() == Ok("1")
+    );
     let skill_scope = source["SkillScope"].as_bool().unwrap();
     let budget = source["SkillBudget"].as_i64().unwrap();
     if skill_scope {
@@ -513,7 +519,9 @@ fn source_arad_dual_prefs() {
         if let Some(other) = peer_label {
             let all = clients.get_mut(other).unwrap().probe();
             let actual_peer: Vec<_> = if step["Fault"] == true {
-                all.into_iter().filter(|frame| peer_notice(frame, weekly)).collect()
+                all.into_iter()
+                    .filter(|frame| peer_notice(frame, weekly))
+                    .collect()
             } else {
                 all
             };
@@ -538,7 +546,8 @@ fn source_arad_dual_prefs() {
         let expected_old = snapshot_world(&step["Before"]);
         let expected_new = snapshot_world(&step["After"]);
         if weekly {
-            for (actual, expected) in [(&prior_world, &expected_old), (&next_world, &expected_new)] {
+            for (actual, expected) in [(&prior_world, &expected_old), (&next_world, &expected_new)]
+            {
                 assert!(
                     actual["AdventureAccounts"][&owner]["WeeklyDungeons"]
                         == expected["AdventureAccounts"][&owner]["WeeklyDungeons"],
@@ -548,13 +557,13 @@ fn source_arad_dual_prefs() {
             prior_world["AdventureAccounts"][&owner]["WeeklyDungeons"] =
                 next_world["AdventureAccounts"][&owner]["WeeklyDungeons"].clone();
         } else {
-        assert!(
-            arad_state(&prior_world, &owner) == arad_state(&expected_old, &owner)
-                && arad_state(&next_world, &owner) == arad_state(&expected_new, &owner),
-            "exact source preference state {name}"
-        );
-        prior_world["AdventureAccounts"][&owner]["AradState"] =
-            next_world["AdventureAccounts"][&owner]["AradState"].clone();
+            assert!(
+                arad_state(&prior_world, &owner) == arad_state(&expected_old, &owner)
+                    && arad_state(&next_world, &owner) == arad_state(&expected_new, &owner),
+                "exact source preference state {name}"
+            );
+            prior_world["AdventureAccounts"][&owner]["AradState"] =
+                next_world["AdventureAccounts"][&owner]["AradState"].clone();
         }
         assert!(prior_world == next_world, "unrelated account change {name}");
         for key in ["Characters", "Accounts", "Documents"] {
@@ -589,10 +598,12 @@ fn source_arad_dual_prefs() {
     )
     .unwrap();
     if weekly {
-        println!("NATIVE_ARAD_DUAL_WEEKLY_PASS cases={compared} peer-notices={peer_notices} warm-source=true no-reward=true");
+        println!(
+            "NATIVE_ARAD_DUAL_WEEKLY_PASS cases={compared} peer-notices={peer_notices} warm-source=true no-reward=true"
+        );
     } else {
-    println!(
-        "NATIVE_ARAD_DUAL_PREFS_PASS cases={compared} peer-notices={peer_notices} skill-source={skill_scope} warm-source=true no-reward=true"
-    );
+        println!(
+            "NATIVE_ARAD_DUAL_PREFS_PASS cases={compared} peer-notices={peer_notices} skill-source={skill_scope} warm-source=true no-reward=true"
+        );
     }
 }
