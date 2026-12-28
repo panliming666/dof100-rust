@@ -1,4 +1,4 @@
-use super::{NativeMysqlStore, StoreError};
+use super::{AccountRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError};
 use dof100_domain::{
     native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
@@ -53,6 +53,38 @@ impl CharacterRecord {
 }
 
 type SqlRole = (u16, String, u16, String, String);
+fn read_adventure_candidates<Q: Queryable>(
+    sql: &mut Q,
+    account: &str,
+) -> Result<Vec<CharacterRecord>, StoreError> {
+    if account.is_empty() {
+        return Err(StoreError::InvalidRecord);
+    }
+    let rows: Vec<SqlRole> = sql.exec(
+        "SELECT character_id,account_id,slot_value,character_name,snapshot_json FROM cn100_characters WHERE BINARY account_id=BINARY :owner ORDER BY ordinal_value,character_id",
+        params!{"owner"=>account},
+    ).map_err(|_| StoreError::Unavailable)?;
+    rows.into_iter()
+        .map(|(id, owner, slot, name, raw)| {
+            let row: CharacterRecord =
+                serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
+            if id == 0
+                || owner != account
+                || row.id != id
+                || row.account_id != owner
+                || row.slot != slot
+                || row.name != name
+                || row.job > 15
+                || row.level == 0
+            {
+                return Err(StoreError::InvalidRecord);
+            }
+            row.state()?;
+            Ok(row)
+        })
+        .collect()
+}
+
 pub(super) fn read_roles<Q: Queryable>(sql: &mut Q) -> Result<Vec<CharacterRecord>, StoreError> {
     let rows: Vec<SqlRole> = sql.query(
         "SELECT character_id,account_id,slot_value,character_name,snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id"
@@ -135,29 +167,84 @@ impl NativeMysqlStore {
         }
         let mut sql = Self::connection(&self.config)?;
         Self::require_schema(&mut sql)?;
-        let rows: Vec<SqlRole> = sql.exec(
-            "SELECT character_id,account_id,slot_value,character_name,snapshot_json FROM cn100_characters WHERE BINARY account_id=BINARY :owner ORDER BY ordinal_value,character_id",
-            params!{"owner"=>account},
-        ).map_err(|_| StoreError::Unavailable)?;
-        rows.into_iter()
-            .map(|(id, owner, slot, name, raw)| {
-                let row: CharacterRecord =
-                    serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
-                if id == 0
-                    || owner != account
-                    || row.id != id
-                    || row.account_id != owner
-                    || row.slot != slot
-                    || row.name != name
-                    || row.job > 15
-                    || row.level == 0
-                {
-                    return Err(StoreError::InvalidRecord);
-                }
-                row.state()?;
-                Ok(row)
-            })
-            .collect()
+        read_adventure_candidates(&mut sql, account)
+    }
+
+    /// Original own C1469/C1470 display choice, separate from generic
+    /// role/asset saves. The world lock covers the owner-only roster and
+    /// account view again. Even a repeated legal choice persists the same
+    /// original independent SaveAdventureData revision.
+    pub(crate) fn save_adventure_display(
+        &self,
+        expected: &[CharacterRecord],
+        command: &crate::adventure::DisplayCommand<'_>,
+    ) -> Result<Option<(NativeAccountSnapshot, crate::adventure::DisplayPlan)>, StoreError> {
+        let owner = &command.selected.account_id;
+        if owner.is_empty() || expected.iter().any(|r| &r.account_id != owner) {
+            return Ok(None);
+        }
+        let mut sql = Self::connection(&self.config)?;
+        Self::require_schema(&mut sql)?;
+        let mut tx = sql
+            .start_transaction(TxOpts::default())
+            .map_err(|_| StoreError::Unavailable)?;
+        let (revision, raw): (i64, String) = tx
+            .query_first(
+                "SELECT revision,globals_json FROM cn100_world WHERE singleton=1 FOR UPDATE",
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::InvalidRecord)?;
+        let globals: Value = serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
+        if revision < 0 || globals.to_string() != raw {
+            // Do not reserialize unrelated historical raw world representation.
+            return Ok(None);
+        }
+        let account_raw: String = tx
+            .exec_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE BINARY account_id=BINARY :owner",
+                params! {"owner"=>owner},
+            )
+            .map_err(|_| StoreError::Unavailable)?
+            .ok_or(StoreError::InvalidRecord)?;
+        let account: AccountRecord =
+            serde_json::from_str(&account_raw).map_err(|_| StoreError::InvalidRecord)?;
+        if &account.id != owner {
+            return Ok(None);
+        }
+        let mut characters = read_adventure_candidates(&mut tx, owner)?;
+        if characters != expected {
+            return Err(StoreError::RevisionConflict);
+        }
+        characters.sort_by_key(|r| (r.slot, r.id));
+        let mut snapshot = NativeAccountSnapshot {
+            revision,
+            globals,
+            account,
+            characters,
+        };
+        let Some(plan) = crate::adventure::display_plan(&snapshot, command)? else {
+            return Ok(None);
+        };
+        let next = revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
+        if plan.globals == snapshot.globals {
+            tx.exec_drop(
+                "UPDATE cn100_world SET revision=:next WHERE singleton=1 AND revision=:old",
+                params! {"next"=>next,"old"=>revision},
+            )
+        } else {
+            tx.exec_drop(
+                "UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old",
+                params! {"next"=>next,"globals"=>plan.globals.to_string(),"old"=>revision},
+            )
+        }
+        .map_err(|_| StoreError::Unavailable)?;
+        if tx.affected_rows() != 1 {
+            return Err(StoreError::RevisionConflict);
+        }
+        tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+        snapshot.revision = next;
+        snapshot.globals = plan.globals.clone();
+        Ok(Some((snapshot, plan)))
     }
 
     pub fn character_name_available(

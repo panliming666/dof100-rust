@@ -3910,6 +3910,52 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
                 }
+                1469 | 1470 => {
+                    // Own normal warm display choice only. C1468 remains the
+                    // exact eligibility authority; other parent paths stay closed.
+                    if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(owned) = services.store.adventure_candidate_roles(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            owned
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            let group = crate::entry_static::channel1_body(99, 14, (now / 1000) as i64)
+                                .map_err(db)?[7];
+                            let command = crate::adventure::DisplayCommand {
+                                selected: row,
+                                cache: &cache,
+                                opcode: packet.key.opcode,
+                                body: &packet.body,
+                                group,
+                                now: (now / 1000) as i64,
+                            };
+                            if let Some((snapshot, plan)) = services
+                                .store
+                                .save_adventure_display(&owned, &command)
+                                .map_err(db)?
+                            {
+                                // Rows and the AdventureProgress/challenge cache
+                                // are unchanged by this display-only transaction.
+                                session.owner_snapshot = Some(snapshot);
+                                send(&mut writer, 1, packet.key.opcode, &plan.ack)?;
+                                send(&mut writer, 0, 1331, &plan.profile)?;
+                            }
+                        }
+                    }
+                }
                 409 => {
                     let body = crate::title_return_query::response(
                         session.selected.as_ref(),

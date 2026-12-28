@@ -1502,3 +1502,360 @@ fn actual_csharp_warm_adventure_overview_tcp() {
         "NATIVE_WARM_ADVENTURE_OVERVIEW_PASS cases=5 frames=70 actual-own-http-c4=true zero-sql-attempts=true fresh-host=true"
     );
 }
+
+const OWN_DISPLAY_TRIGGERS: [(&str, &str); 4] = [
+    ("display_role", "UPDATE ON cn100_characters"),
+    ("display_account", "UPDATE ON cn100_accounts"),
+    ("display_doc_update", "UPDATE ON cn100_documents"),
+    ("display_doc_insert", "INSERT ON cn100_documents"),
+];
+struct OwnDisplayCleanup(Conn);
+impl OwnDisplayCleanup {
+    fn clear(&mut self) {
+        self.0
+            .query_drop("DROP TRIGGER IF EXISTS display_world")
+            .unwrap();
+        for (name, _) in OWN_DISPLAY_TRIGGERS {
+            self.0
+                .query_drop(format!("DROP TRIGGER IF EXISTS {name}"))
+                .unwrap();
+        }
+        self.0
+            .query_drop("DROP TABLE IF EXISTS display_attempts")
+            .unwrap();
+    }
+}
+impl Drop for OwnDisplayCleanup {
+    fn drop(&mut self) {
+        let _ = self.0.query_drop("DROP TRIGGER IF EXISTS display_world");
+        for (name, _) in OWN_DISPLAY_TRIGGERS {
+            let _ = self.0.query_drop(format!("DROP TRIGGER IF EXISTS {name}"));
+        }
+        let _ = self.0.query_drop("DROP TABLE IF EXISTS display_attempts");
+    }
+}
+fn display_world_guard(sql: &mut Conn, fail: bool) {
+    sql.query_drop("DROP TRIGGER IF EXISTS display_world")
+        .unwrap();
+    let denial = if fail {
+        " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='actual own display world failure';"
+    } else {
+        ""
+    };
+    sql.query_drop(format!("CREATE TRIGGER display_world BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN INSERT INTO display_attempts VALUES('world');{denial} END")).unwrap();
+}
+fn display_attempts(sql: &mut Conn, marker: &str) -> u64 {
+    sql.exec_first(
+        "SELECT COUNT(*) FROM display_attempts WHERE marker=:marker",
+        params! {"marker"=>marker},
+    )
+    .unwrap()
+    .unwrap()
+}
+fn display_other_equal(before: &RosterStatusTransportRaw, after: &RosterStatusTransportRaw) {
+    assert_eq!(before.accounts, after.accounts, "no account row write");
+    assert_eq!(before.rows, after.rows, "no character row write");
+    assert_eq!(before.documents, after.documents, "no document write");
+}
+fn without_display(mut value: Value, owner: &str) -> Value {
+    value["AdventureAccounts"][owner]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("Display");
+    value
+}
+fn display_profile_member(frame: &[u8], reply: bool) -> i32 {
+    let at = 16 + usize::from(reply) + 18 + 0x48 + 8;
+    i32::from_le_bytes(frame[at..at + 4].try_into().unwrap())
+}
+fn display_compare(actual: &[Vec<u8>], witnessed: &Value, label: &str) {
+    let expected = witnessed["Frames"].as_array().unwrap();
+    assert_eq!(
+        actual.len(),
+        expected.len() + 1,
+        "actual response prefix {label}"
+    );
+    let first_actual = u16::from_le_bytes(actual[0][11..13].try_into().unwrap());
+    let first_source = u16::from_le_bytes(bytes(&expected[0])[11..13].try_into().unwrap());
+    for (index, exp) in expected.iter().enumerate() {
+        let exp = bytes(exp);
+        overview_compare(&actual[index], &exp, label);
+        assert_eq!(
+            u16::from_le_bytes(actual[index][11..13].try_into().unwrap())
+                .wrapping_sub(first_actual),
+            u16::from_le_bytes(exp[11..13].try_into().unwrap()).wrapping_sub(first_source),
+            "relative source sequence {label}"
+        );
+    }
+    overview_compare(actual.last().unwrap(), &bytes(&witnessed["Barrier"]), label);
+}
+fn display_enter(
+    stream: &mut TcpStream,
+    seq: &mut u16,
+    owner: &str,
+    mac: &str,
+    clock: &Clock,
+    entry: &Value,
+) {
+    assert_eq!(frame(stream)[..3], [1, 1, 0]);
+    overview_request(stream, seq, 585, &[&[0u8; 8][..], mac.as_bytes()].concat());
+    overview_request(stream, seq, 8, &[]);
+    let mut roster_seen = false;
+    let mut images = false;
+    for _ in 0..30 {
+        let f = frame(stream);
+        if f[..3] == [0, 2, 0] {
+            roster_seen = true;
+        }
+        if f[..3] == [0, 231, 6] {
+            images = true;
+            break;
+        }
+    }
+    assert!(roster_seen && images, "original live C8");
+    let mut mid = Vec::new();
+    mid.extend((owner.len() as u32).to_le_bytes());
+    mid.extend(owner.as_bytes());
+    mid.extend([0]);
+    mid.extend(0u32.to_le_bytes());
+    mid.extend([0]);
+    mid.extend(0u32.to_le_bytes());
+    mid.extend(512u32.to_le_bytes());
+    mid.extend([0; 526]);
+    overview_request(stream, seq, 1, &mid);
+    let f = frame(stream);
+    assert_eq!(&f[..3], &[1, 1, 0]);
+    assert_eq!(f[16], 1);
+    clock
+        .now
+        .store(entry["Now"].as_u64().unwrap(), Ordering::SeqCst);
+    assert_eq!(entry["SourceWarm"], true);
+    let selection = overview_barrier(stream, seq, 4, &[0, 0], 2);
+    assert!(selection.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+    assert!(selection.iter().any(|f| f[..3] == [0, 195, 2]));
+    assert!(selection.iter().any(|f| f[..3] == [0, 227, 6]));
+    overview_barrier(stream, seq, 1715, &[0; 16], 1);
+}
+
+#[test]
+#[ignore = "normal own warm C1468->C1469/C1470 only display CAS; Actions only"]
+fn actual_csharp_own_adventure_display_tcp() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("OWN_ADVENTURE_DISPLAY_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    let id = source["TargetId"].as_u64().unwrap() as u16;
+    let hero = source["HeroId"].as_u64().unwrap() as u16;
+    let default = source["DefaultHeroId"].as_u64().unwrap() as u16;
+    assert_eq!((id, hero, default), (1, 2, 3));
+    let (store, mut sql) = database();
+    let mut cleanup = OwnDisplayCleanup(database().1);
+    let (initial, rows) = seed(&mut sql, &source);
+    assert_eq!(rows.len(), 3);
+    let owner = initial.account.id;
+    assert!(rows.iter().all(|r| r.account_id == owner));
+    assert_eq!(owner, source["Owner"].as_str().unwrap());
+    let clock = Arc::new(Clock {
+        now: AtomicU64::new(0),
+        tick: AtomicI64::new(0),
+    });
+    let entries = source["Entries"].as_array().unwrap();
+    let cases = source["Cases"].as_array().unwrap();
+    let queries = source["Queries"].as_array().unwrap();
+    let previews = source["Previews"].as_array().unwrap();
+    assert_eq!((cases.len(), queries.len(), previews.len()), (7, 3, 3));
+    assert_eq!(
+        cases
+            .iter()
+            .map(|c| c["Label"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "set-low",
+            "repeat-low",
+            "set-default",
+            "remove",
+            "repeat-remove",
+            "sql-fault",
+            "persist-low"
+        ]
+    );
+    let mut current_store = Arc::new(store);
+    let (mut writes, mut failures, mut reads, mut overview_reads) = (0, 0, 0, 0);
+    for (label, preview_label, first, end) in [
+        ("first", "initial", 0, 6),
+        ("fresh", "after-failure", 6, 7),
+        ("final", "fresh-persisted", 7, 7),
+    ] {
+        let login = entries.iter().find(|e| e["Label"] == label).unwrap();
+        let entered = entries
+            .iter()
+            .find(|e| e["Label"] == format!("{label}-entry"))
+            .unwrap();
+        clock
+            .now
+            .store(login["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let pending = Arc::new(PendingLogins::default());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_address = listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            listener,
+            Arc::new(AuthService::new(current_store.clone(), pending.clone())),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            current_store.clone(),
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            http(auth_address, &bytes(&login["Body"])),
+            bytes(&login["Response"])
+        );
+        let mut stream = connect(address);
+        let mut seq = 0;
+        let login_body: Value = serde_json::from_slice(&bytes(&login["Body"])).unwrap();
+        display_enter(
+            &mut stream,
+            &mut seq,
+            &owner,
+            login_body["mac"].as_str().unwrap(),
+            &clock,
+            entered,
+        );
+        sql.query_drop("CREATE TABLE display_attempts (marker VARCHAR(32)) ENGINE=MyISAM")
+            .unwrap();
+        for (name, clause) in OWN_DISPLAY_TRIGGERS {
+            sql.query_drop(format!("CREATE TRIGGER {name} BEFORE {clause} FOR EACH ROW BEGIN INSERT INTO display_attempts VALUES('other'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='own display never writes role/account/document'; END")).unwrap();
+        }
+        display_world_guard(&mut sql, false);
+        let query = queries.iter().find(|q| q["Label"] == label).unwrap();
+        assert_eq!(query["RawBefore"], query["RawAfter"]);
+        clock
+            .now
+            .store(query["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let before = roster_status_transport_raw(&mut sql);
+        let actual = overview_barrier(&mut stream, &mut seq, 1468, &bytes(&query["Body"]), 1);
+        display_compare(&actual, query, label);
+        assert_eq!(roster_status_transport_raw(&mut sql), before);
+        assert_eq!(&actual[0][16..20], &[1, 1, 99, 2]);
+        let chosen: Vec<i32> = actual[0][20..]
+            .chunks_exact(52)
+            .map(|r| i32::from_le_bytes(r[12..16].try_into().unwrap()))
+            .collect();
+        assert_eq!(chosen, [i32::from(default), i32::from(hero)]);
+        reads += 1;
+        let preview = previews
+            .iter()
+            .find(|p| p["Label"] == preview_label)
+            .unwrap();
+        assert_eq!(preview["RawBefore"], preview["RawAfter"]);
+        clock
+            .now
+            .store(preview["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let prior = roster_status_transport_raw(&mut sql);
+        let actual = overview_barrier(&mut stream, &mut seq, 1395, &bytes(&preview["Body"]), 1);
+        display_compare(&actual, preview, preview_label);
+        assert_eq!(
+            display_profile_member(&actual[13], true),
+            if label == "final" {
+                i32::from(hero)
+            } else {
+                i32::from(default)
+            }
+        );
+        assert_eq!(roster_status_transport_raw(&mut sql), prior);
+        assert_eq!(display_attempts(&mut sql, "world"), 0);
+        assert_eq!(display_attempts(&mut sql, "other"), 0);
+        overview_reads += 1;
+        let mut disconnected = false;
+        for case in &cases[first..end] {
+            let name = case["Label"].as_str().unwrap();
+            let opcode = case["Opcode"].as_u64().unwrap() as u16;
+            let body = bytes(&case["Body"]);
+            if opcode == 1469 {
+                let target = i32::from_le_bytes(body[1..5].try_into().unwrap());
+                assert!(chosen.contains(&target), "only actual own listed candidate");
+            }
+            clock
+                .now
+                .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
+            let before = roster_status_transport_raw(&mut sql);
+            let before_globals: Value = serde_json::from_str(&before.world.1).unwrap();
+            assert_eq!(before.world.0, case["BeforeRevision"].as_i64().unwrap());
+            assert_eq!(before_globals, case["BeforeGlobals"]);
+            let old_writes = display_attempts(&mut sql, "world");
+            assert_eq!(case["WorldAttempts"], 1);
+            assert_eq!(case["OtherAttempts"], 0);
+            if name == "sql-fault" {
+                assert_eq!(case["Closed"], true);
+                assert_eq!(case["RawBefore"], case["RawAfter"]);
+                assert!(case["Frames"].as_array().unwrap().is_empty());
+                display_world_guard(&mut sql, true);
+                overview_request(&mut stream, &mut seq, opcode, &body);
+                closed(&mut stream, name);
+                disconnected = true;
+                assert_eq!(roster_status_transport_raw(&mut sql), before);
+                failures += 1;
+            } else {
+                let actual = overview_barrier(&mut stream, &mut seq, opcode, &body, 1);
+                display_compare(&actual, case, name);
+                assert_eq!(actual[0][0], 1);
+                assert_eq!(actual[0][16], 1);
+                if opcode == 1469 {
+                    assert_eq!(actual[0].len(), 80);
+                    assert_eq!(
+                        i32::from_le_bytes(actual[0][36..40].try_into().unwrap()),
+                        case["Member"].as_i64().unwrap() as i32
+                    );
+                } else {
+                    assert_eq!(&actual[0][16..], &[1]);
+                }
+                assert_eq!(
+                    display_profile_member(&actual[1], false),
+                    case["Member"].as_i64().unwrap() as i32
+                );
+                let after = roster_status_transport_raw(&mut sql);
+                display_other_equal(&before, &after);
+                let after_globals: Value = serde_json::from_str(&after.world.1).unwrap();
+                assert_eq!(after.world.0, before.world.0 + 1);
+                assert_eq!(after.world.0, case["AfterRevision"].as_i64().unwrap());
+                assert_eq!(after_globals, case["AfterGlobals"]);
+                assert_eq!(
+                    without_display(before_globals, &owner),
+                    without_display(after_globals, &owner)
+                );
+                writes += 1;
+            }
+            assert_eq!(display_attempts(&mut sql, "world"), old_writes + 1);
+            assert_eq!(display_attempts(&mut sql, "other"), 0);
+        }
+        cleanup.clear();
+        if !disconnected {
+            overview_request(&mut stream, &mut seq, 3, &[0]);
+            assert_eq!(&frame(&mut stream)[..3], &[1, 3, 0]);
+            closed(&mut stream, label);
+        }
+        game.stop();
+        auth.stop();
+        current_store = Arc::new(database().0);
+    }
+    assert_eq!((writes, failures, reads, overview_reads), (6, 1, 3, 3));
+    println!(
+        "NATIVE_OWN_ADVENTURE_DISPLAY_PASS writes=6 sql-failures=1 candidate-reads=3 overview-reads=3 own-only=true physical-role-account-document-unchanged=true fresh-hosts=2"
+    );
+}

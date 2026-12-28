@@ -203,6 +203,146 @@ pub(crate) fn publish_candidates(
     send(body)
 }
 
+/// Normal own roster display only, after the same source warm C4 preconditions
+/// as the existing read-only overview. The request never supplies an account.
+pub(crate) struct DisplayCommand<'a> {
+    pub selected: &'a CharacterRecord,
+    pub cache: &'a crate::adventure_session::AdventureSession,
+    pub opcode: u16,
+    pub body: &'a [u8],
+    pub group: u8,
+    pub now: i64,
+}
+pub(crate) struct DisplayPlan {
+    pub globals: Value,
+    pub ack: Vec<u8>,
+    pub profile: Vec<u8>,
+}
+pub(crate) fn display_plan(
+    snapshot: &NativeAccountSnapshot,
+    command: &DisplayCommand<'_>,
+) -> Result<Option<DisplayPlan>, StoreError> {
+    let set = command.opcode == 1469;
+    let body = command.body;
+    if !matches!((command.opcode, body.len()), (1469, 7) | (1470, 2))
+        || (set && body[0] != command.group)
+    {
+        return Ok(None);
+    }
+    let job = body[body.len() - 2];
+    let growth = body[body.len() - 1];
+    if job >= 16 {
+        return Ok(None);
+    }
+    let owner = &snapshot.account.id;
+    if crate::adventure_day::warm_owner_overview(
+        snapshot,
+        command.selected,
+        command.cache,
+        command.now,
+    )?
+    .is_none()
+    {
+        return Ok(None);
+    }
+    // Reuse the exact existing C1468 same-account eligibility and ordering.
+    // Removal uses minimum stage zero and chooses the original default row.
+    let candidates = candidates_body(
+        &snapshot.characters,
+        owner,
+        command.group,
+        &[job, if set { growth } else { growth & 15 }],
+        command.now,
+    )?;
+    if candidates == [1, 0] {
+        return Ok(None);
+    }
+    let desired = if set {
+        let id = i32::from_le_bytes(body[1..5].try_into().expect("length checked"));
+        if id <= 0 {
+            return Ok(None);
+        }
+        Some(id)
+    } else {
+        None
+    };
+    let Some(candidate) = candidates[4..].chunks_exact(52).find(|entry| {
+        desired.is_none_or(|id| {
+            i32::from_le_bytes(entry[12..16].try_into().expect("candidate size")) == id
+        })
+    }) else {
+        return Ok(None);
+    };
+    let id = i32::from_le_bytes(candidate[12..16].try_into().expect("candidate size"));
+    let key = (u16::from(candidate[0]) * 16 + u16::from(candidate[1])).to_string();
+    let prior = snapshot
+        .globals
+        .get("AdventureAccounts")
+        .and_then(|v| v.get(owner))
+        .and_then(Value::as_object)
+        .ok_or(StoreError::InvalidRecord)?;
+    let mut display = match prior.get("Display") {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(value) => value.as_object().ok_or(StoreError::InvalidRecord)?.clone(),
+    };
+    if set {
+        display.insert(key, json!(id));
+    } else {
+        display.shift_remove(&key);
+    }
+    let mut globals = snapshot.globals.clone();
+    globals["AdventureAccounts"][owner]["Display"] = Value::Object(display);
+    // Guard the complete untouched world and all other owner fields. This
+    // planner never calls a role, wallet, reward or other account writer.
+    let without_display = |value: &Value| -> Result<Value, StoreError> {
+        let mut value = value.clone();
+        value["AdventureAccounts"][owner]
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .shift_remove("Display");
+        Ok(value)
+    };
+    if without_display(&globals)? != without_display(&snapshot.globals)? {
+        return Err(StoreError::InvalidRecord);
+    }
+    let mut next = snapshot.clone();
+    next.globals = globals.clone();
+    let profile = NativeAdventureProfile::from_snapshot(&next, command.now)?;
+    // Collection-member ACK has the same source row layout except the
+    // mastery field is zero. Use the candidate's actual effective weapon.
+    let mut member = [0u8; 52];
+    member[..2].copy_from_slice(&candidate[..2]);
+    member[4..8].copy_from_slice(&candidate[4..8]);
+    member[8..12].copy_from_slice(&candidate[12..16]);
+    member[12..42].copy_from_slice(&candidate[20..50]);
+    let level = i32::from_le_bytes(candidate[8..12].try_into().expect("candidate size"));
+    member[42] = level.clamp(1, 100) as u8;
+    member[44..46].copy_from_slice(&candidate[50..52]);
+    // Do not admit a collection projection that differs from the exact
+    // current candidate (for example an unsupported expired display weapon).
+    if !profile.block[0x48..0x48 + 100 * 52]
+        .chunks_exact(52)
+        .any(|entry| entry[..48] == member[..48])
+    {
+        return Ok(None);
+    }
+    let ack = if set {
+        let mut body = vec![1];
+        body.extend(3u32.to_le_bytes());
+        body.extend([255, 0, 0]);
+        body.extend(52u32.to_le_bytes());
+        body.extend(member);
+        body
+    } else {
+        vec![1]
+    };
+    Ok(Some(DisplayPlan {
+        globals,
+        ack,
+        profile: profile.info_body(command.selected.id, false)?,
+    }))
+}
+
 impl NativeAdventureProfile {
     pub fn from_snapshot(snapshot: &NativeAccountSnapshot, now: i64) -> Result<Self, StoreError> {
         if !(0..=253_402_271_999).contains(&now)
