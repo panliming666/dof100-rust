@@ -3827,6 +3827,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
                 }
+                409 => {
+                    let body = crate::title_return_query::response(
+                        session.selected.as_ref(),
+                        current_town_owner(&session, services)?,
+                        &session.room_runtime.phase,
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    crate::title_return_query::publish(&body, |body| {
+                        send(&mut writer, 1, packet.key.opcode, body)
+                    })?;
+                }
                 433 => {
                     // Native host's authenticated Connected/Roster marker
                     // represents source's default CharacterList phase.
@@ -6803,3 +6815,7 @@ mod game_level_gold_shop_proof;
 #[cfg(test)]
 #[path = "game_seria_gold_proof.rs"]
 mod game_seria_gold_proof;
+
+#[cfg(test)]
+#[path = "game_title_return_query_proof.rs"]
+mod game_title_return_query_proof;
