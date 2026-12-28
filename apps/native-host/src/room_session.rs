@@ -244,3 +244,159 @@ impl RoomRuntime {
         self.player_dead = view.player_dead;
     }
 }
+
+#[cfg(test)]
+mod synthetic_ordinary_session_projection_test {
+    use super::*;
+    use crate::{
+        ordinary3_settlement::{OrdinaryCardRound, OrdinaryCardState},
+        store::CharacterRecord,
+    };
+    use serde_json::json;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn synthetic_character(id: u16, state_json: String) -> CharacterRecord {
+        CharacterRecord {
+            id,
+            account_id: "synthetic-owner".into(),
+            slot: id - 1,
+            name: "Synthetic".into(),
+            level: 1,
+            job: 0,
+            state_json,
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+
+    fn synthetic_runtime() -> RoomRuntime {
+        RoomRuntime {
+            phase: "Dungeon".into(),
+            dungeon_id: 900,
+            map_id: 901,
+            room: 2,
+            kills: 3,
+            op43_count: 1,
+            op31_sent: true,
+            room_load: true,
+            room_kills: BTreeSet::from([6]),
+            killed_by_map: BTreeMap::from([(901, BTreeSet::from([6]))]),
+            picked_drops: BTreeSet::from([7]),
+            loaded_rooms: vec![[1, 1, 901]],
+            pending_room: Some([2, 1, 902]),
+            destroyed_quest_objects: BTreeMap::from([(901, BTreeMap::from([(5, 1)]))]),
+            pending_story_object: Some(json!({"synthetic": true})),
+            potion_ready_at: BTreeMap::from([(1, 100)]),
+            settlement_started: true,
+            cards: OrdinaryCardState {
+                round: Some(OrdinaryCardRound {
+                    members: vec![1],
+                    published_free: BTreeMap::from([(1, BTreeSet::from([0]))]),
+                    published_paid: BTreeMap::from([(1, BTreeSet::from([1]))]),
+                    ..OrdinaryCardRound::default()
+                }),
+                free_card_claimed: true,
+                ..OrdinaryCardState::default()
+            },
+            ..RoomRuntime::default()
+        }
+    }
+
+    #[test]
+    fn deselection_clears_active_room_state_and_preserves_card_projection() {
+        let mut runtime = synthetic_runtime();
+        let before = runtime.cards.clone();
+        runtime.apply_ordinary_deselection(Some(1)).unwrap();
+        assert_eq!(runtime.phase, "CharacterList");
+        assert_eq!(
+            (runtime.dungeon_id, runtime.map_id, runtime.room),
+            (0, 0, 0)
+        );
+        assert_eq!((runtime.kills, runtime.op43_count), (0, 0));
+        assert!(!runtime.op31_sent);
+        assert!(!runtime.room_load);
+        assert!(!runtime.settlement_started);
+        assert!(runtime.room_kills.is_empty());
+        assert!(runtime.killed_by_map.is_empty());
+        assert!(runtime.picked_drops.is_empty());
+        assert!(runtime.loaded_rooms.is_empty());
+        assert!(runtime.pending_room.is_none());
+        assert!(runtime.destroyed_quest_objects.is_empty());
+        assert!(runtime.pending_story_object.is_none());
+        assert!(runtime.potion_ready_at.is_empty());
+
+        let old_round = before.round.as_ref().unwrap();
+        let round = runtime.cards.round.as_ref().unwrap();
+        assert_eq!(round.members, vec![0]);
+        assert_eq!(
+            round.published_free.get(&0),
+            old_round.published_free.get(&1)
+        );
+        assert_eq!(
+            round.published_paid.get(&0),
+            old_round.published_paid.get(&1)
+        );
+        assert!(!round.published_free.contains_key(&1));
+        assert!(!round.published_paid.contains_key(&1));
+        assert!(runtime.cards.free_card_claimed);
+
+        let next = synthetic_character(2, json!({"accepted_quests": []}).to_string());
+        runtime
+            .apply_ordinary_selection(None, &next, true, 0)
+            .unwrap();
+        assert_eq!(runtime.phase, "Town");
+        assert!(runtime.in_login_room);
+        assert!(runtime.channel_entry_area_pending);
+        assert!(runtime.backpack_init_sent);
+        assert!(!runtime.room_load);
+        assert!(runtime.accepted_quests.is_empty());
+        assert_eq!(
+            (runtime.dungeon_id, runtime.map_id, runtime.room),
+            (0, 0, 0)
+        );
+        assert!(runtime.room_kills.is_empty());
+        assert!(runtime.pending_room.is_none());
+        let round = runtime.cards.round.as_ref().unwrap();
+        assert_eq!(round.members, vec![2]);
+        assert_eq!(
+            round.published_free.get(&2),
+            old_round.published_free.get(&1)
+        );
+        assert_eq!(
+            round.published_paid.get(&2),
+            old_round.published_paid.get(&1)
+        );
+        assert!(!round.published_free.contains_key(&0));
+        assert!(!round.published_paid.contains_key(&0));
+        assert!(runtime.cards.free_card_claimed);
+    }
+
+    #[test]
+    fn stale_projection_rejects_without_altering_the_runtime() {
+        let mut runtime = synthetic_runtime();
+        let before = runtime.clone();
+        let next = synthetic_character(2, json!({"accepted_quests": []}).to_string());
+        assert!(matches!(
+            runtime.apply_ordinary_selection(Some(3), &next, false, 0),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(runtime, before);
+        assert!(matches!(
+            runtime.apply_ordinary_deselection(Some(3)),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(runtime, before);
+    }
+
+    #[test]
+    fn malformed_role_state_cannot_adopt_partial_projection() {
+        let mut runtime = synthetic_runtime();
+        let before = runtime.clone();
+        let invalid = synthetic_character(2, "[]".into());
+        assert!(matches!(
+            runtime.apply_ordinary_selection(Some(1), &invalid, false, 0),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(runtime, before);
+    }
+}
