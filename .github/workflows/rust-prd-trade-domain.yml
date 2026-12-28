@@ -1,0 +1,31 @@
+name: PRD trade domain focused regression
+on:
+  push:
+    branches: ['feat/prd-inventory-economy']
+    paths:
+      - crates/domain/src/trade.rs
+      - crates/domain/tests/trade.rs
+      - crates/domain/src/lib.rs
+      - .github/workflows/rust-prd-trade-domain.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prd-trade-domain-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  trade-domain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    if: ${{ github.repository == 'panliming666/dof100-rust' && toJSON(github.event.repository.private) == 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact revision and focused regression
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.85.0 --profile minimal
+          cargo +1.85.0 test -p dof100-domain --test trade --locked --offline
