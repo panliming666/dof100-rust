@@ -91,6 +91,14 @@ byte[] Use(ushort slot,bool compact){
 }
 CharRow Current()=>store.FindCharacter(role.Id)??throw new InvalidOperationException("Original physical role");
 void Held(){
+    // Observe the actual initialized physical pool; never seed or repair it.
+    var globals=JsonNode.Parse(Rows("SELECT globals_json FROM cn100_world WHERE singleton=1").Single())!.AsObject();
+    var pool=globals["AccountFixedMaterials"]?[owner] as JsonObject;
+    var blocked=globals["AccountFixedMaterialBlocks"];
+    if(pool==null||pool["Version"]?.GetValue<int>()!=1||pool["Revision"]?.GetValue<long>()!=0||
+        pool["Counts"] is not JsonArray{Count:12} counts||counts.Any(v=>v?.GetValue<long>()!=0)||
+        blocked!=null&&(blocked is not JsonObject blocks||blocks.ContainsKey(owner)))
+        throw new InvalidOperationException("Source actual initialized zero pool required");
     var r=Current();
     var held=CharStore.GetInventory(r).Where(v=>v.ItemId==perfume).OrderBy(v=>v.Slot).ToArray();
     if(r.AccountId!=owner||r.Level!=10||held.Length!=3||held[0].Slot!=65||held[0].Count!=2||

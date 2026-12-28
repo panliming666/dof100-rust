@@ -94,6 +94,24 @@ fn compare(
     let body = decode(&case["Body"]);
     let actual = command(stream, seq, 44, &body);
     let expected = case["Frames"].as_array().unwrap();
+    let first = actual
+        .first()
+        .map(|f| {
+            format!(
+                "{}/{}",
+                f[0],
+                u16::from_le_bytes(f[1..3].try_into().unwrap())
+            )
+        })
+        .unwrap_or_else(|| "none".into());
+    let success = actual.first().is_some_and(|f| f.get(16) == Some(&1));
+    println!(
+        "PERFUME_RESPONSE actual={} expected={} first={} success={}",
+        actual.len(),
+        expected.len(),
+        first,
+        success
+    );
     assert_eq!(actual.len(), expected.len(), "actual C44 response count");
     for (got, exp) in actual.iter().zip(expected) {
         let exp = decode(exp);
@@ -106,6 +124,26 @@ fn compare(
 }
 
 fn held(sql: &mut Conn, role_id: u16, owner: &str) -> i64 {
+    let raw_globals: String = sql
+        .query_first("SELECT globals_json FROM cn100_world WHERE singleton=1")
+        .unwrap()
+        .unwrap();
+    let globals: Value = serde_json::from_str(&raw_globals).unwrap();
+    let pool = &globals["AccountFixedMaterials"][owner];
+    assert!(
+        pool["Version"] == 1
+            && pool["Revision"] == 0
+            && pool["Counts"].as_array().is_some_and(
+                |counts| counts.len() == 12 && counts.iter().all(|v| v.as_i64() == Some(0))
+            )
+            && globals
+                .get("AccountFixedMaterialBlocks")
+                .is_none_or(|value| value.is_null()
+                    || value
+                        .as_object()
+                        .is_some_and(|map| !map.contains_key(owner))),
+        "actual initialized zero view required"
+    );
     let raw: String = sql
         .exec_first(
             "SELECT snapshot_json FROM cn100_characters WHERE character_id=:id",

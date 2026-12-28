@@ -211,7 +211,26 @@ fn plan_perfume(
         || selected.id == 0
         || selected.account_id.is_empty()
         || snapshot.account.id != selected.account_id
-        || c.fixed_revision.is_none()
+    {
+        return Ok(None);
+    }
+    // A real initialized Version1 zero balance has no source view revision
+    // (ViewRevision returns null). None alone is not proof of that state:
+    // a missing or blocked pool is never admitted. The existing exact
+    // fixed_view_revision equality below still validates the version,
+    // revision and all twelve counts, including nonzero revisions.
+    if c.fixed_revision.is_none()
+        && (snapshot
+            .globals
+            .get("AccountFixedMaterials")
+            .and_then(Value::as_object)
+            .and_then(|pools| pools.get(&selected.account_id))
+            .is_none()
+            || crate::legacy_fixed::blocked(&snapshot.globals, &selected.account_id)
+            || snapshot
+                .globals
+                .get("AccountFixedMaterialBlocks")
+                .is_some_and(|value| !value.is_null() && !value.is_object()))
     {
         return Ok(None);
     }
@@ -852,5 +871,83 @@ mod tests {
         .unwrap();
         assert_eq!(left, 0);
         assert_eq!(next.state().unwrap()["inventory"], json!([[66, 1113, 1]]));
+    }
+
+    #[test]
+    fn perfume_source_null_view_requires_real_valid_initialized_zero_pool() {
+        let existing = row(10, json!({"inventory":[[65,ALICE_PERFUME,2]]}));
+        let mut snapshot = NativeAccountSnapshot {
+            revision: 5,
+            globals: json!({"AccountFixedMaterials":{
+                "unit-fixture":{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+            }}),
+            account: crate::store::AccountRecord {
+                id: existing.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![existing.clone()],
+        };
+        let view = PerfumeContext {
+            current: true,
+            dungeon_role: Some(PerfumeRole {
+                account: existing.account_id.as_str(),
+                character: existing.id,
+            }),
+            ordinary_dungeon: true,
+            alive: true,
+            settlement_started: false,
+            now: 1_700_000_000,
+            tick: 10,
+            fixed_revision: None,
+        };
+        let req = Request {
+            slot: 65,
+            instance: 1,
+            item: ALICE_PERFUME,
+        };
+        let pool = snapshot.globals.clone();
+        assert_eq!(
+            crate::selection_session::fixed_view_revision(&snapshot, &existing.account_id).unwrap(),
+            None
+        );
+        let (window, frames) = plan_perfume(&snapshot, &existing, req, &view, &BTreeMap::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(window.ready_at, 1510);
+        assert_eq!(snapshot.globals, pool);
+        assert_eq!(snapshot.characters.len(), 1);
+        assert_eq!(snapshot.characters[0], existing);
+        for globals in [
+            json!({}),
+            json!({"AccountFixedMaterials":{}}),
+            json!({"AccountFixedMaterials":{"unit-fixture":{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}},"AccountFixedMaterialBlocks":{"unit-fixture":"blocked"}}),
+            json!({"AccountFixedMaterials":{"unit-fixture":{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}},"AccountFixedMaterialBlocks":false}),
+            json!({"AccountFixedMaterials":{"unit-fixture":{"Version":1,"Revision":1,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
+        ] {
+            snapshot.globals = globals;
+            assert!(
+                plan_perfume(&snapshot, &existing, req, &view, &BTreeMap::new())
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        snapshot.globals = json!({"AccountFixedMaterials":{"unit-fixture":{"Version":2,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}});
+        assert!(matches!(
+            plan_perfume(&snapshot, &existing, req, &view, &BTreeMap::new()),
+            Err(StoreError::InvalidRecord)
+        ));
+        snapshot.globals = pool;
+        let stale = PerfumeContext {
+            fixed_revision: Some(0),
+            ..view
+        };
+        assert!(
+            plan_perfume(&snapshot, &existing, req, &stale, &BTreeMap::new())
+                .unwrap()
+                .is_none()
+        );
     }
 }
