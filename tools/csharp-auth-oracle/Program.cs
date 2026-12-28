@@ -66,6 +66,7 @@ if(args.Length==2&&args[0]=="--skill-training"){
 
 if(args.Length==2&&args[0]=="--skill-reset-retired"){await NativeSkillResetRetiredOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--daily-quest-reset"){await NativeDailyQuestResetOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--daily-rental-refresh"){await NativeDailyRentalRefreshOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--switch-delete"){await NativeSwitchDeleteOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--switch-skill-sync"){await NativeSwitchSkillSyncOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--switch-commands"){await NativeSwitchCommandsOracle.Run(args[1]);return;}
