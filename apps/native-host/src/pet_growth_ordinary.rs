@@ -88,6 +88,57 @@ const LEGACY_LATER_BATCH: [[u32; 5]; 30] = [
     [63288, 63289, 217, 1, 50],
 ];
 
+// Final exact low-ID original ordinary candidates with known original egg
+// mappings. The source oracle separately proves these pairs are not timed,
+// event, Mod or evolving forms. No inference from the ID series is used.
+const LEGACY_FINAL_BATCH: [[u32; 5]; 45] = [
+    [63310, 63348, 260, 1, 50],
+    [63311, 63349, 261, 1, 50],
+    [63312, 63350, 262, 1, 50],
+    [63313, 63351, 263, 1, 50],
+    [63314, 63352, 264, 1, 50],
+    [63315, 63353, 265, 1, 50],
+    [63316, 63354, 266, 1, 50],
+    [63317, 63355, 267, 1, 50],
+    [63318, 63356, 268, 1, 50],
+    [63319, 63357, 269, 1, 50],
+    [63320, 63358, 270, 1, 50],
+    [63321, 63359, 271, 1, 50],
+    [63322, 63360, 272, 1, 50],
+    [63323, 63361, 273, 1, 50],
+    [63324, 63362, 274, 1, 50],
+    [63325, 63363, 275, 1, 50],
+    [63326, 63364, 276, 1, 50],
+    [63327, 63365, 277, 1, 50],
+    [63328, 63366, 278, 1, 50],
+    [63329, 63367, 279, 1, 50],
+    [63330, 63368, 280, 1, 50],
+    [63331, 63369, 281, 1, 50],
+    [63332, 63370, 282, 1, 50],
+    [63333, 63371, 283, 1, 50],
+    [63334, 63372, 284, 1, 50],
+    [63335, 63373, 285, 1, 50],
+    [63336, 63374, 286, 1, 50],
+    [63337, 63375, 287, 1, 50],
+    [63338, 63376, 288, 1, 50],
+    [63339, 63377, 289, 1, 50],
+    [63340, 63378, 290, 1, 50],
+    [63341, 63379, 291, 1, 50],
+    [63342, 63380, 292, 1, 50],
+    [63343, 63381, 293, 1, 50],
+    [63344, 63382, 294, 1, 50],
+    [63345, 63383, 295, 1, 50],
+    [63346, 63384, 259, 1, 50],
+    [63347, 63385, 296, 1, 50],
+    [63405, 63403, 380, 1, 50],
+    [63406, 63404, 381, 1, 50],
+    [63423, 63421, 420, 1, 50],
+    [63424, 63422, 421, 1, 50],
+    [63474, 63477, 445, 1, 50],
+    [63475, 63478, 446, 1, 50],
+    [63476, 63479, 447, 1, 50],
+];
+
 fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -105,6 +156,7 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
                     .chain((0..5).map(|i| [63040 + 2 * i, 63039 + 2 * i, 25 + i, 1, 50]))
                     .chain(LEGACY_BATCH)
                     .chain(LEGACY_LATER_BATCH)
+                    .chain(LEGACY_FINAL_BATCH)
                     .collect::<Vec<_>>()
         {
             return Err(invalid());
@@ -521,11 +573,16 @@ mod tests {
     }
     #[test]
     fn additional_ordinary_old_forms_keep_same_growth_and_rejections() {
-        assert_eq!(catalog().unwrap().forms.len(), 67);
+        assert_eq!(catalog().unwrap().forms.len(), 112);
+        assert!(catalog().unwrap().forms.iter().all(|v| {
+            crate::period_inventory::classify(i64::from(v[0])) == 0
+                && crate::period_inventory::classify(i64::from(v[1])) == 0
+        }));
         for item in [63040, 63042, 63044, 63046, 63048]
             .into_iter()
             .chain(LEGACY_BATCH.into_iter().map(|v| v[0]))
             .chain(LEGACY_LATER_BATCH.into_iter().map(|v| v[0]))
+            .chain(LEGACY_FINAL_BATCH.into_iter().map(|v| v[0]))
         {
             let row=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":item,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
             let first = plan_change(&row, 101).unwrap().unwrap().row;

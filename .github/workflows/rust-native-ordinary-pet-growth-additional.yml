@@ -2,7 +2,7 @@ name: Native ordinary additional old pet settlement growth source parity
 
 on:
   push:
-    branches: ['feat/prd-ordinary-pet-growth-additional', 'feat/prd-ordinary-pet-growth-batch', 'feat/prd-ordinary-pet-growth-batch-two']
+    branches: ['feat/prd-ordinary-pet-growth-additional', 'feat/prd-ordinary-pet-growth-batch', 'feat/prd-ordinary-pet-growth-batch-two', 'feat/prd-ordinary-pet-growth-batch-final']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
@@ -115,7 +115,7 @@ jobs:
           dotnet run --no-build --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --ordinary-pet-growth-pure apps/native-host/resources/native-entry/ordinary-pet-growth.json > "$work/csharp-pure.log" 2>&1
-          grep -Fx 'CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=67 thresholds=55' "$work/csharp-pure.log" | tee -a "$diagnostic"
+          grep -Fx 'CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=112 thresholds=55' "$work/csharp-pure.log" | tee -a "$diagnostic"
           forms=0
           if [[ "$GITHUB_REF_NAME" == feat/prd-ordinary-pet-growth-additional ]]; then
             target_pairs=(63040:63039 63042:63041 63044:63043 63046:63045 63048:63047)
@@ -123,9 +123,12 @@ jobs:
           elif [[ "$GITHUB_REF_NAME" == feat/prd-ordinary-pet-growth-batch ]]; then
             target_pairs=(63052:63051 63054:63053 63056:63055 63062:63061 63064:63063 63066:63065 63068:63067 63072:63071 63074:63073 63076:63075 63078:63077 63080:63079 63082:63081 63088:63087 63090:63089 63092:63091 63094:63093 63096:63095 63098:63097 63100:63099 63102:63101 63104:63103 63106:63105 63108:63107 63110:63109 63112:63111 63114:63113)
             expected_forms=27
-          else
+          elif [[ "$GITHUB_REF_NAME" == feat/prd-ordinary-pet-growth-batch-two ]]; then
             target_pairs=(63144:63143 63146:63145 63148:63147 63150:63149 63152:63151 63154:63153 63156:63155 63164:63163 63166:63165 63168:63167 63170:63169 63172:63171 63174:63173 63176:63175 63178:63177 63198:63209 63199:63210 63245:63244 63246:63247 63248:63249 63270:63271 63272:63273 63274:63275 63276:63277 63278:63279 63280:63281 63282:63283 63284:63285 63286:63287 63288:63289)
             expected_forms=30
+          else
+            target_pairs=(63310:63348 63311:63349 63312:63350 63313:63351 63314:63352 63315:63353 63316:63354 63317:63355 63318:63356 63319:63357 63320:63358 63321:63359 63322:63360 63323:63361 63324:63362 63325:63363 63326:63364 63327:63365 63328:63366 63329:63367 63330:63368 63331:63369 63332:63370 63333:63371 63334:63372 63335:63373 63336:63374 63337:63375 63338:63376 63339:63377 63340:63378 63341:63379 63342:63380 63343:63381 63344:63382 63345:63383 63346:63384 63347:63385 63405:63403 63406:63404 63423:63421 63424:63422 63474:63477 63475:63478 63476:63479)
+            expected_forms=45
           fi
           test "${#target_pairs[@]}" = "$expected_forms"
           for pair in "${target_pairs[@]}"; do
@@ -195,8 +198,10 @@ jobs:
             printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_ALL_PASS forms=5 paid=15 kills=480 pet-exp-per-copy=2 rollbacks=5\n' | tee -a "$diagnostic"
           elif [[ "$expected_forms" == 27 ]]; then
             printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_BATCH_PASS forms=27 paid=81 kills=2592 pet-exp-per-copy=2 rollbacks=27\n' | tee -a "$diagnostic"
-          else
+          elif [[ "$expected_forms" == 30 ]]; then
             printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_BATCH_TWO_PASS forms=30 paid=90 kills=2880 pet-exp-per-copy=2 rollbacks=30\n' | tee -a "$diagnostic"
+          else
+            printf 'NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_BATCH_FINAL_PASS forms=45 paid=135 kills=4320 pet-exp-per-copy=2 rollbacks=45\n' | tee -a "$diagnostic"
           fi
           phase=complete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
