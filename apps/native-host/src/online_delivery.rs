@@ -7,6 +7,7 @@ use crate::{
     town_entry::EntryPacket,
 };
 use dof100_wire::{MessageKey, NativeServerWriter};
+use sha2::{Digest, Sha256};
 use std::{
     io,
     net::{Shutdown, TcpStream},
@@ -98,6 +99,43 @@ pub(crate) struct OwnerBinding {
     pub character: u16,
     generation: u64,
 }
+/// Ephemeral proof of the last successfully published ordinary warm Town
+/// owner. No role content, endpoint instruction or persistent data escapes.
+#[derive(Clone)]
+pub(crate) struct WarmAdventurePeer {
+    pub binding: OwnerBinding,
+    selected: [u8; 32],
+    pub cache: AdventureSession,
+}
+fn warm_selection_digest(row: &CharacterRecord) -> [u8; 32] {
+    let mut sha = Sha256::new();
+    sha.update([row.level, row.job]);
+    sha.update(row.slot.to_le_bytes());
+    sha.update((row.name.len() as u64).to_le_bytes());
+    sha.update(row.name.as_bytes());
+    sha.update(row.state_json.as_bytes());
+    sha.finalize().into()
+}
+impl WarmAdventurePeer {
+    pub(crate) fn matches_row(&self, row: &CharacterRecord) -> bool {
+        self.binding.account == row.account_id
+            && self.binding.character == row.id
+            && self.selected == warm_selection_digest(row)
+    }
+    pub(crate) fn matches_cache(&self, cache: &AdventureSession) -> bool {
+        self.cache.owner == cache.owner
+            && self.cache.day == cache.day
+            && self.cache.progress == cache.progress
+            && self.cache.challenges == cache.challenges
+            && self.cache.mastery_level == cache.mastery_level
+            && self.cache.last_mastery_experience == cache.last_mastery_experience
+    }
+    pub(crate) fn same_view(&self, other: &Self) -> bool {
+        self.binding == other.binding
+            && self.selected == other.selected
+            && self.matches_cache(&other.cache)
+    }
+}
 /// A legitimate server-side guild membership change may update a different
 /// local player's durable row. Adopt it only in that same transport generation.
 pub(crate) struct GuildPeerUpdate {
@@ -112,6 +150,7 @@ struct PeerState {
     generation: u64,
     binding: Option<OwnerBinding>,
     adventure: Option<AdventureSession>,
+    warm_adventure_selection: Option<[u8; 32]>,
     rest_profile_tick: Option<i64>,
     chat_ready: bool,
     guild_update: Option<GuildPeerUpdate>,
@@ -137,11 +176,61 @@ impl PeerEndpoint {
             .clone())
     }
     pub(crate) fn set_adventure(&self, cache: Option<AdventureSession>) -> Result<(), StoreError> {
-        self.state
-            .lock()
-            .map_err(|_| StoreError::Unavailable)?
-            .adventure = cache;
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        if cache.as_ref().is_none_or(|value| {
+            state
+                .binding
+                .as_ref()
+                .is_none_or(|binding| binding.character != value.owner)
+        }) {
+            state.warm_adventure_selection = None;
+        }
+        state.adventure = cache;
         Ok(())
+    }
+    /// Only called after the normal selected Town publication completed under
+    /// the existing command gate. Clear on any non-warm state/role transition.
+    pub(crate) fn publish_warm_adventure_selection(
+        &self,
+        selected: Option<&CharacterRecord>,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        state.warm_adventure_selection = selected
+            .filter(|row| {
+                !self.writer.retired()
+                    && state.binding.as_ref().is_some_and(|binding| {
+                        binding.account == row.account_id && binding.character == row.id
+                    })
+                    && state
+                        .adventure
+                        .as_ref()
+                        .is_some_and(|cache| cache.owner == row.id)
+            })
+            .map(warm_selection_digest);
+        Ok(())
+    }
+    /// Atomic generation/cache read; the caller still checks current online and
+    /// Town authority and repeats this observation after planning.
+    pub(crate) fn warm_adventure_peer(&self) -> Result<Option<WarmAdventurePeer>, StoreError> {
+        let state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        if self.writer.retired() {
+            return Ok(None);
+        }
+        let (Some(binding), Some(selected), Some(cache)) = (
+            state.binding.as_ref(),
+            state.warm_adventure_selection,
+            state.adventure.as_ref(),
+        ) else {
+            return Ok(None);
+        };
+        if cache.owner != binding.character {
+            return Ok(None);
+        }
+        Ok(Some(WarmAdventurePeer {
+            binding: binding.clone(),
+            selected,
+            cache: cache.clone(),
+        }))
     }
     /// A real public peer's full actor profile has Source ApplyTownRest
     /// semantics for the actor, not for its viewer. Bind this volatile signal
@@ -203,6 +292,7 @@ impl PeerEndpoint {
             .ok_or(StoreError::Unavailable)?;
         let generation = state.generation;
         state.rest_profile_tick = None;
+        state.warm_adventure_selection = None;
         state.chat_ready = false;
         state.guild_update = None;
         state.beast = None;
@@ -218,6 +308,7 @@ impl PeerEndpoint {
         if let Ok(mut state) = self.state.lock() {
             state.binding = None;
             state.adventure = None;
+            state.warm_adventure_selection = None;
             state.rest_profile_tick = None;
             state.chat_ready = false;
             state.guild_update = None;
@@ -668,5 +759,95 @@ pub(crate) mod source_transport_fixture {
             cut.actual_error.expect("actual socket write result"),
             cut.attempted_frame.expect("actual encoded attempted frame"),
         )
+    }
+}
+
+#[cfg(test)]
+mod warm_adventure_peer_tests {
+    use super::*;
+
+    fn row() -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "synthetic-owner".into(),
+            slot: 0,
+            name: "synthetic-role".into(),
+            level: 1,
+            job: 9,
+            state_json: "{}".into(),
+            favorite_slot: 0,
+            other: Default::default(),
+        }
+    }
+
+    // Pure synthetic token checks only, no role creation, session admission,
+    // reward or claim. The real warm views are proved by the native/source TCP test.
+    fn view(row: &CharacterRecord) -> WarmAdventurePeer {
+        WarmAdventurePeer {
+            binding: OwnerBinding {
+                account: row.account_id.clone(),
+                character: row.id,
+                generation: 1,
+            },
+            selected: warm_selection_digest(row),
+            cache: AdventureSession {
+                owner: row.id,
+                day: 1,
+                progress: crate::adventure_session::AdventureProgress {
+                    level: 1,
+                    experience: 0,
+                    next: 0,
+                    capsule: 0,
+                    points: 0,
+                    point_units: 0,
+                    glory: 0,
+                    coins: 0,
+                    materials: serde_json::Value::Null,
+                },
+                challenges: vec![],
+                mastery_level: 0,
+                last_mastery_experience: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn selection_digest_rejects_different_runtime_or_identity() {
+        let current = row();
+        let ready = view(&current);
+        assert!(ready.matches_row(&current));
+        let mut changed = current.clone();
+        changed.state_json = "{\"unrelated\":0}".into();
+        assert!(!ready.matches_row(&changed));
+        let mut changed = current.clone();
+        changed.level = 2;
+        assert!(!ready.matches_row(&changed));
+        let mut changed = current;
+        changed.account_id = "other-synthetic-owner".into();
+        assert!(!ready.matches_row(&changed));
+    }
+
+    #[test]
+    fn generation_and_every_relevant_cache_mismatch_is_rejected() {
+        let ready = view(&row());
+        assert!(ready.same_view(&ready));
+        let mut changed = ready.clone();
+        changed.binding.generation += 1;
+        assert!(!ready.same_view(&changed));
+        let mut changed = ready.clone();
+        changed.cache.day += 1;
+        assert!(!ready.same_view(&changed));
+        let mut changed = ready.clone();
+        changed.cache.challenges.push(1);
+        assert!(!ready.same_view(&changed));
+        let mut changed = ready.clone();
+        changed.cache.mastery_level += 1;
+        assert!(!ready.same_view(&changed));
+        let mut changed = ready.clone();
+        changed.cache.last_mastery_experience += 1;
+        assert!(!ready.same_view(&changed));
+        let mut changed = ready.clone();
+        changed.cache.progress.next += 1;
+        assert!(!ready.same_view(&changed));
     }
 }
