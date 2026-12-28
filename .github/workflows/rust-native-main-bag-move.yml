@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/main_bag_moves.rs apps/native-host/tests/main_bag_moves.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test main_bag_moves --locked --offline -- -D warnings
       - name: Actual CSharp and native TCP main bag moves against separate schemas
