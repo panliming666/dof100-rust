@@ -252,3 +252,84 @@ pub fn rate_allowed(last: &mut Option<i64>, now: i64) -> bool {
     *last = Some(now);
     true
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PublicChat {
+    pub mode: u8,
+    pub text: String,
+    pub reserved_command: bool,
+}
+pub(crate) fn is_public(body: &[u8]) -> bool {
+    matches!(body.first(), Some(0 | 3))
+}
+pub(crate) fn public_request(body: &[u8]) -> Result<Option<PublicChat>, StoreError> {
+    if body.len() < 11 || !is_public(body) {
+        return Ok(None);
+    }
+    let mut at = 7;
+    let Some(message) = read_text(codec()?, body, &mut at, 255) else {
+        return Ok(None);
+    };
+    if message.trim().is_empty() || body.len() - at > 16 || body[at..].iter().any(|&b| b != 0) {
+        return Ok(None);
+    }
+    let command = message
+        .trim()
+        .split(' ')
+        .find(|word| !word.is_empty())
+        .unwrap_or_default();
+    // Unimplemented source-local commands must never be sent to nearby players.
+    // Existing supported guild commands are handled before this ordinary route.
+    let reserved_command = if body[0] == 0 {
+        matches!(command, "循环商店" | "兑换" | "回收")
+    } else {
+        at == body.len()
+            && at - 11 <= 154
+            && matches!(
+                command,
+                "公会帮助"
+                    | "创建公会"
+                    | "取消建会"
+                    | "确认建会"
+                    | "公会成员"
+                    | "解散公会"
+                    | "退出公会"
+                    | "确认解散"
+                    | "确认退会"
+                    | "公会商店"
+                    | "公会加入"
+                    | "公会信息"
+                    | "公会公告"
+                    | "公会留言"
+                    | "公会发言"
+                    | "公会转让"
+                    | "公会移除"
+                    | "公会捐款"
+                    | "公会晋阶"
+                    | "公会协作"
+                    | "公会领奖"
+            )
+    };
+    Ok(Some(PublicChat {
+        mode: body[0],
+        text: message,
+        reserved_command,
+    }))
+}
+pub(crate) fn public_packet(
+    request: &PublicChat,
+    actor: u16,
+    group: u8,
+    origin: &str,
+) -> Result<Option<EntryPacket>, StoreError> {
+    if !matches!(request.mode, 0 | 3) {
+        return Ok(None);
+    }
+    let mut out = vec![request.mode];
+    out.extend(actor.to_le_bytes());
+    out.push(group);
+    if !text(&mut out, &request.text, 255)? || !text(&mut out, origin, 30)? {
+        return Ok(None);
+    }
+    Ok(Some(packet(ORDINARY_NOTICE, out)))
+}

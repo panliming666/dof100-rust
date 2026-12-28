@@ -171,3 +171,130 @@ pub(super) fn run(
     }
     Ok(())
 }
+
+pub(super) fn public(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    if !current_town_owner(session, services)?
+        || !matches!(session.room_runtime.phase.as_str(), "Town" | "Dungeon")
+    {
+        return Ok(());
+    }
+    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else {
+        return Ok(());
+    };
+    let Some(request) = private_chat::public_request(body).map_err(db)? else {
+        return Ok(());
+    };
+    if !private_chat::rate_allowed(
+        &mut session.last_chat_tick,
+        services.clock.monotonic_millis()?,
+    ) {
+        return Ok(());
+    }
+    // The ordinary route does not interpret or forward unimplemented local
+    // business commands; in a dungeon, the source does not parse guild commands.
+    if request.reserved_command && (request.mode == 0 || session.room_runtime.phase == "Town") {
+        let mut packets = Vec::new();
+        crate::mailbox_commands::activity(&mut packets, "该聊天指令暂未开放。", true)
+            .map_err(db)?;
+        for packet in packets {
+            send(writer, packet.class, packet.opcode, &packet.body)?;
+        }
+        return Ok(());
+    }
+    let (snapshot, all) = services
+        .store
+        .account_snapshot_with_all_characters(&binding.account)
+        .map_err(db)?;
+    let Some(sender) = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == binding.character && row.account_id == binding.account)
+    else {
+        return Ok(());
+    };
+    let group = crate::entry_static::channel1_body(99, 14, (now / 1000) as i64).map_err(db)?[7];
+    if social_state::standing(&snapshot.globals, &sender.account_id, i32::from(sender.id))
+        .map_err(db)?
+        >= 300
+    {
+        let mut packets = Vec::new();
+        crate::mailbox_commands::activity(&mut packets, "当前角色的发言受到限制。", true)
+            .map_err(db)?;
+        for packet in packets {
+            send(writer, packet.class, packet.opcode, &packet.body)?;
+        }
+        return Ok(());
+    }
+    let Some(message) =
+        private_chat::public_packet(&request, sender.id, group, &sender.name).map_err(db)?
+    else {
+        return Ok(());
+    };
+    send(writer, message.class, message.opcode, &message.body)?;
+    // The current native ordinary dungeon does not support multiplayer scenes.
+    // Never invent peer visibility from a purported client room identifier.
+    if session.room_runtime.phase != "Town" {
+        return Ok(());
+    }
+    let neighbors = services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town membership lock"))?
+        .nearby_chat_bindings(&binding);
+    let candidates = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        let endpoints = services
+            .peer_endpoints
+            .lock()
+            .map_err(|_| io::Error::other("peer registry lock"))?;
+        let mut recipients = Vec::new();
+        for expected in neighbors {
+            let Some(row) = all
+                .iter()
+                .find(|row| row.id == expected.character && row.account_id == expected.account)
+            else {
+                continue;
+            };
+            let Some(peer) = online.get(&row.id) else {
+                continue;
+            };
+            let Some(endpoint) = endpoints.get(peer) else {
+                continue;
+            };
+            if endpoint.chat_binding().map_err(db)?.as_ref() == Some(&expected) {
+                recipients.push((row, Arc::clone(endpoint), expected));
+            }
+        }
+        recipients
+    };
+    for (target, endpoint, expected) in candidates {
+        if !social_state::private_message_allowed(
+            &snapshot.globals,
+            &sender.account_id,
+            &target.account_id,
+        )
+        .map_err(db)?
+        {
+            continue;
+        }
+        if let Err(error) = endpoint.publish_public_chat(&expected, &message.body) {
+            if !endpoint.writer.retired() {
+                return Err(error);
+            }
+            services
+                .peer_delivery_failures
+                .fetch_add(1, Ordering::AcqRel);
+            endpoint.retire();
+        }
+    }
+    Ok(())
+}
