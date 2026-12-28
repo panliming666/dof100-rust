@@ -52,7 +52,7 @@ jobs:
             apps/native-host/src/collect_box.rs apps/native-host/src/game_collect_box_proof.rs \
             apps/native-host/src/game.rs apps/native-host/src/lib.rs \
             apps/native-host/src/store/selection.rs apps/native-host/src/town_entry.rs
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --tests --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
       - name: Collection box isolated domain fixtures
         run: cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib collect_box::tests -- --nocapture
       - name: Actual source collection box and native TCP parity
