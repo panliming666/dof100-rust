@@ -187,6 +187,7 @@ fn actual_source_controlled_3147_story() {
         clock,
         game,
         store,
+        ..
     } = open_actual_isolated_session(false);
     println!("NATIVE_CONTROLLED_3147_CASE controlled-create");
     controlled_reply(&client.exchange(5, &controlled_create()), 5, true);
