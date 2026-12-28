@@ -43,6 +43,7 @@ pub mod dungeon_entry;
 pub mod elite;
 pub mod elite_deployment;
 pub mod elite_loading;
+mod emblem_ordinary;
 pub mod entry_actor;
 pub mod entry_dungeons;
 pub mod entry_selection;
@@ -57,6 +58,8 @@ mod expert_recipe;
 pub mod festival;
 mod forge_zero;
 pub mod game;
+#[cfg(test)]
+mod game_emblem_ordinary_proof;
 pub mod guild;
 pub mod guild_packets;
 mod inherit_ordinary;
