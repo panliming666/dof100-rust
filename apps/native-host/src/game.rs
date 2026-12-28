@@ -9755,6 +9755,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(replies) = crate::avatar_c99::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        owner
+                            && session.room_runtime.phase == "Town"
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && services.activity_file.is_none(),
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(replies) = crate::absolute_avatar_four::open_dialog(
                         session.selected.as_ref(),
                         &packet.body,
@@ -10137,6 +10153,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(&saved.snapshot);
                     }
                     for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
+                99 => {
+                    let current = current_town_owner(&session, services)?;
+                    let ordinary_no_activity = session.room_runtime.phase == "Town"
+                        && session.room_runtime.active_dungeon_route.is_none()
+                        && services.activity_file.is_none();
+                    let outcome = crate::avatar_c99::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        current,
+                        ordinary_no_activity,
+                        (now / 1000) as i64,
+                        session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.replies {
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }
