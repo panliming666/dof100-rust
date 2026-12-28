@@ -177,9 +177,34 @@ fn actual_source_controlled_10100_lifecycle() {
     state["npc_quest_ready"] = json!({});
     state["last_public_town"] = json!({"Town":39,"Area":0,"X":582,"Y":177,"Dir":5});
     initial.state_json = state.to_string();
-    let saved = store
-        .save_native_world_stage(&prior, &initial, &prior.globals, true)
+    assert_eq!(controlled_wallet(&born, "cera"), 0);
+    assert_eq!(controlled_wallet(&initial, "cera"), 0);
+    let mut expected_globals = prior.globals.clone();
+    let wallets = expected_globals
+        .as_object_mut()
+        .unwrap()
+        .entry("AccountCera")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
         .unwrap();
+    assert!(
+        wallets
+            .iter()
+            .all(|(owner, value)| owner == &born.account_id && value.as_i64() == Some(0))
+    );
+    wallets
+        .entry(born.account_id.clone())
+        .or_insert_with(|| json!(0));
+    let saved = store
+        .save_native_character_no_cera_delta_stage(&prior, &initial)
+        .unwrap();
+    assert!(
+        saved.snapshot.revision == prior.revision + 1
+            && saved.snapshot.globals == expected_globals
+            && saved.snapshot.characters == vec![initial.clone()]
+            && serde_json::to_value(&saved.snapshot.account).unwrap()
+                == serde_json::to_value(&prior.account).unwrap()
+    );
     assert!(saved.character.id == born.id && story_assets(&saved.character) == story_assets(&born));
     drop(store);
     controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
@@ -202,16 +227,21 @@ fn actual_source_controlled_10100_lifecycle() {
     assert!(snapshot(&mut sql) == physical);
     println!("NATIVE_CONTROLLED_10100_CASE accept");
     controlled_reply(&client.exchange(31, &meeting_task(31)), 31, true);
+    println!("NATIVE_CONTROLLED_10100_CASE accept-revision");
     let accepted_physical = snapshot(&mut sql);
     let accepted = story_role(&accepted_physical);
     assert!(controlled_revision(&accepted_physical) == controlled_revision(&physical) + 1);
+    println!("NATIVE_CONTROLLED_10100_CASE accept-other");
     controlled_unchanged_other(&physical, &accepted_physical);
+    println!("NATIVE_CONTROLLED_10100_CASE accept-projection");
     assert!(
         accepted.state().unwrap()["accepted_quests"] == json!([10100]) && !meeting_ready(&accepted)
     );
     meeting_same_assets(&initial, &accepted);
+    println!("NATIVE_CONTROLLED_10100_CASE accept-repeat");
     controlled_reply(&client.exchange(31, &meeting_task(31)), 31, true);
     assert!(snapshot(&mut sql) == accepted_physical);
+    println!("NATIVE_CONTROLLED_10100_CASE accept-unready");
     controlled_reply(&client.exchange(34, &meeting_task(34)), 34, false);
     assert!(snapshot(&mut sql) == accepted_physical);
 
