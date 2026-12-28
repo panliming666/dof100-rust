@@ -4,7 +4,9 @@ use crate::{
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
     town_entry::EntryPacket,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
+use std::io::Read;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
@@ -91,6 +93,81 @@ pub fn eligible_target(item: i64) -> Result<bool, StoreError> {
     let at = ranges.partition_point(|r| r.1 < item);
     Ok(ranges.get(at).is_some_and(|r| r.0 <= item && item <= r.1))
 }
+
+// The old ordinary books are independent of the existing event and removal
+// modes. Keep the genuine normal-template boundary separate from that table.
+fn ordinary_legacy(item: i64) -> bool {
+    item > 0 && item < 100_000_000 && event_of(item) == 0
+}
+fn ordinary_targets() -> Result<&'static Vec<(u32, u32)>, StoreError> {
+    static DATA: OnceLock<Result<Vec<(u32, u32)>, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let encoded = include_str!("../resources/native-entry/purify-ordinary-targets.b64")
+            .lines()
+            .collect::<String>();
+        let zipped = STANDARD.decode(encoded).map_err(|_| invalid())?;
+        let mut raw = Vec::new();
+        flate2::read::GzDecoder::new(zipped.as_slice())
+            .take(30457)
+            .read_to_end(&mut raw)
+            .map_err(|_| invalid())?;
+        if raw.len() != 30456 {
+            return Err(invalid());
+        }
+        let mut rows: Vec<(u32, u32)> = Vec::new();
+        let mut count = 0u64;
+        for r in raw.chunks_exact(8) {
+            let first = u32::from_le_bytes(r[..4].try_into().map_err(|_| invalid())?);
+            let last = u32::from_le_bytes(r[4..].try_into().map_err(|_| invalid())?);
+            if first == 0 || last < first || rows.last().is_some_and(|v| v.1 >= first) {
+                return Err(invalid());
+            }
+            rows.push((first, last));
+            count += u64::from(last - first + 1);
+        }
+        if count != 69778 {
+            return Err(invalid());
+        }
+        Ok(rows)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+fn ordinary_target(item: i64) -> Result<bool, StoreError> {
+    let Ok(id) = u32::try_from(item) else {
+        return Ok(false);
+    };
+    let rows = ordinary_targets()?;
+    let at = rows.partition_point(|r| r.1 < id);
+    Ok(rows.get(at).is_some_and(|r| id >= r.0 && id <= r.1))
+}
+#[cfg(test)]
+pub(crate) fn ordinary_metadata() -> Result<(Value, usize, String), StoreError> {
+    use sha2::{Digest, Sha256};
+    let metadata: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/purify-ordinary.json"
+    ))
+    .map_err(|_| invalid())?;
+    let material: std::collections::BTreeMap<i64, i64> =
+        serde_json::from_value(metadata["Materials"].clone()).map_err(|_| invalid())?;
+    let actual = rules()?
+        .iter()
+        .filter(|(id, _)| ordinary_legacy(**id))
+        .map(|(&id, &cost)| (id, cost))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if material != actual || material.len() != 11 {
+        return Err(invalid());
+    }
+    let mut hash = Sha256::new();
+    let mut count = 0;
+    for &(first, last) in ordinary_targets()? {
+        for i in first..=last {
+            hash.update(i.to_le_bytes());
+            count += 1;
+        }
+    }
+    Ok((metadata, count, format!("{:X}", hash.finalize())))
+}
 fn portable(item: i64) -> bool {
     matches!(item, 490710300 | 490710301)
 }
@@ -167,7 +244,11 @@ fn plan(
     let Some(&cost) = rules()?.get(&req.material_id) else {
         return Ok(None);
     };
+    let ordinary = ordinary_legacy(req.material_id);
     let now = context.now;
+    if ordinary && (!context.ordinary_channel || !ordinary_target(req.item)?) {
+        return Ok(None);
+    }
     if !supply_available(row, req.material_id, context)
         || (portable(req.material_id)
             && context
@@ -182,6 +263,7 @@ fn plan(
         return Ok(None);
     }
     let mut state = row.state()?;
+    let original = ordinary.then(|| state.clone());
     let Some(range) = crate::skill_switch_projection::SkillSwitchCatalog::pinned()?
         .known_equipment_range(req.item)
     else {
@@ -213,11 +295,22 @@ fn plan(
     else {
         return Ok(None);
     };
+    if ordinary && inv.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != inv.len() {
+        return Ok(None);
+    }
     let craft = NativeCraftView::read(&state)?;
     let Some(old) = craft.states.get(&req.target) else {
         return Ok(None);
     };
     if old.item != req.item || !(129..=132).contains(&old.r#type) || old.growth_until != 0 {
+        return Ok(None);
+    }
+    if ordinary
+        && (!(0..=i32::from(u16::MAX)).contains(&old.value)
+            || old.privilege_lease != 0
+            || old.fusion.is_some()
+            || old.purified_soul)
+    {
         return Ok(None);
     }
     let kind = if removal(req.material_id) {
@@ -275,6 +368,25 @@ fn plan(
     else {
         return Ok(None);
     };
+    if let Some(original) = original {
+        let checked = next.state()?;
+        let expected = crate::craft::CraftState {
+            r#type: i32::from(kind),
+            ..old.clone()
+        };
+        let mut actual = crate::tutorial_flags::inventory(&checked, now);
+        let mut expected_bag = inv.clone();
+        actual.sort_by_key(|v| v.0);
+        expected_bag.sort_by_key(|v| v.0);
+        if NativeCraftView::read(&checked)?.states.get(&req.target) != Some(&expected)
+            || actual != expected_bag
+            || checked.get("equipment") != original.get("equipment")
+            || crate::ordinary3_pickup::wallet(&checked, "gold")
+                != crate::ordinary3_pickup::wallet(&original, "gold")
+        {
+            return Ok(None);
+        }
+    }
     Ok(Some(Planned {
         row: next,
         remaining,
@@ -491,4 +603,52 @@ where
         ))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod ordinary_tests {
+    use super::*;
+    #[test]
+    fn legacy_ordinary_refuses_invalid_existing_state() {
+        assert!(ordinary_legacy(1183));
+        assert!(!ordinary_legacy(490710300));
+        assert!(ordinary_target(10000).unwrap());
+        assert!(ordinary_target(101011020).unwrap());
+        assert!(!ordinary_target(400050181).unwrap());
+        let mut row=CharacterRecord{id:1,account_id:String::new(),slot:0,name:"fixture".into(),level:100,job:0,
+            state_json:serde_json::json!({"inventory":[[9,101011020,1],[65,1183,2]],"equipment_craft":{"9":{"Item":101011020,"Type":129,"Value":70000,"Upgrade":3}}}).to_string(),
+            favorite_slot:0,other:Default::default()};
+        let events = BTreeSet::new();
+        let cooldowns = BTreeMap::new();
+        let context = Context {
+            current_owner: true,
+            phase: "Town",
+            now: 1790000000,
+            tick: 0,
+            ordinary_channel: true,
+            visible_events: &events,
+            portable_ready_at: &cooldowns,
+        };
+        let req = Request {
+            target: 9,
+            item: 101011020,
+            material: 65,
+            material_id: 1183,
+        };
+        let before = row.clone();
+        assert!(plan(&row, req, &context).unwrap().is_none());
+        assert_eq!(row, before);
+        row.state_json=serde_json::json!({"inventory":[[9,101011020,1],[65,1183,2]],"equipment_craft":{"9":{"Item":101011020,"Type":129,"Value":12,"Upgrade":3}}}).to_string();
+        let planned = plan(&row, req, &context).unwrap().unwrap();
+        assert_eq!(planned.kind, 1);
+        assert_eq!(planned.value, 12);
+        assert_eq!(planned.remaining, 1);
+        assert_eq!(
+            NativeCraftView::read(&planned.row.state().unwrap())
+                .unwrap()
+                .states[&9]
+                .upgrade,
+            3
+        );
+    }
 }

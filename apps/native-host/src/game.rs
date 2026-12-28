@@ -10167,6 +10167,9 @@ mod game_pet_hatch_proof;
 #[path = "game_pet_moves_proof.rs"]
 mod game_pet_moves_proof;
 #[cfg(test)]
+#[path = "game_purify_ordinary_proof.rs"]
+mod game_purify_ordinary_proof;
+#[cfg(test)]
 #[path = "game_reinforce_fixed_proof.rs"]
 mod game_reinforce_fixed_proof;
 #[cfg(test)]
