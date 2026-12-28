@@ -164,11 +164,24 @@ fn seed(sql: &mut Conn, source: &Value) {
     }).unwrap();
     assert!(snapshot(sql) == *initial, "exact original physical seed");
 }
-fn compare_frame(actual: &[u8], source: &Value) {
+fn assert_equal_payload(actual: &[u8], expected: &[u8], label: &str, opcode: u16) {
+    let offset = actual
+        .iter()
+        .zip(expected)
+        .position(|(a, b)| a != b)
+        .unwrap_or(actual.len().min(expected.len()));
+    assert!(
+        actual == expected,
+        "dual frame mismatch case={label} opcode={opcode} offset={offset} actual_len={} expected_len={}",
+        actual.len(),
+        expected.len()
+    );
+}
+
+fn compare_frame(actual: &[u8], source: &Value, label: &str) {
     let mut expected = decode(source);
-    // Every actual connection frame's sequence and checksum were checked
-    // independently in Client::frame. The original session has its own
-    // sequence; substitute that difference only, preserving all other bytes.
+    // Verify exact body; diagnostics are comparison categories/positions only.
+    // Every actual frame's sequence/checksum were checked in Client::frame.
     if actual[15] == 1 {
         use flate2::read::ZlibDecoder;
         assert_eq!(expected[15], 1);
@@ -177,20 +190,22 @@ fn compare_frame(actual: &[u8], source: &Value) {
             ZlibDecoder::new(&f[16..]).read_to_end(&mut output).unwrap();
             output
         };
-        assert_eq!(
-            decompress(actual),
-            decompress(&expected),
-            "actual N108 inflated body"
+        assert_equal_payload(
+            &decompress(actual),
+            &decompress(&expected),
+            label,
+            op(actual),
         );
         assert_eq!(&actual[..3], &expected[..3]);
         return;
     }
     assert_eq!(actual[15], 0);
     assert_eq!(expected[15], 0);
+    assert_equal_payload(&actual[16..], &expected[16..], label, op(actual));
     expected[11..13].copy_from_slice(&actual[11..13]);
     let checksum = dof100_wire::checksum(&expected[11..]);
     expected[7..11].copy_from_slice(&checksum.to_le_bytes());
-    assert_eq!(actual, expected);
+    assert_equal_payload(actual, &expected, label, op(actual));
 }
 
 fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -> Client {
@@ -400,7 +415,7 @@ fn source_adventure_dual() {
                 "actual default hero display"
             );
             for (f, want) in selected.iter().zip(expected) {
-                compare_frame(f, want);
+                compare_frame(f, want, &format!("setup-{label}-{opcode}"));
             }
             continue;
         }
@@ -415,7 +430,7 @@ fn source_adventure_dual() {
         let expected = step["Frames"].as_array().unwrap();
         assert_eq!(actual.len(), expected.len(), "original dual case {name}");
         for (frame, want) in actual.iter().zip(expected) {
-            compare_frame(frame, want);
+            compare_frame(frame, want, name);
         }
         if step["Success"] == true {
             let hero = actual.iter().find(|f| f[0] == 0 && op(f) == 1880).unwrap();
