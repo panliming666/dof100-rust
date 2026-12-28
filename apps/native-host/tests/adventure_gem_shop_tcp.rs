@@ -399,10 +399,7 @@ fn source_adventure_gem_shop() {
                 serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
             let expected: Value =
                 serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-            assert_eq!(
-                new_world, expected,
-                "actual gem shop world {name}"
-            );
+            assert_eq!(new_world, expected, "actual gem shop world {name}");
             for field in ["Characters", "Accounts", "Documents"] {
                 assert_eq!(
                     before[field], after[field],

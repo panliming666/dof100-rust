@@ -226,7 +226,10 @@ mod tests {
 
         let mut overflow = limit;
         overflow["Materials"]["Gem"] = json!(i32::MAX);
-        assert!(matches!(plan(&overflow, 1, 1).unwrap(), GemPlan::Rejected(_)));
+        assert!(matches!(
+            plan(&overflow, 1, 1).unwrap(),
+            GemPlan::Rejected(_)
+        ));
         let mut request = vec![3];
         request.extend(ITEM.to_le_bytes());
         request.extend(1i32.to_le_bytes());
