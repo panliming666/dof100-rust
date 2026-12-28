@@ -187,27 +187,11 @@ pub fn personal_cargo_body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, S
     Ok(body)
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct GearKinds {
-    equipment: std::collections::BTreeSet<u32>,
-}
-
-// Source-pinned low-ID equipment family only. Special high-ID, timed and
-// overridden categories require their own category/expiry contract.
+// Restrict mutable ordinary instances to the source-confirmed, free-binding
+// catalog shared with the ordinary armor/accessory/weapon inventory paths.
+// Read-only cargo views still preserve and display all original rows.
 fn ordinary_gear(item: i64) -> bool {
-    static GEAR: std::sync::OnceLock<GearKinds> = std::sync::OnceLock::new();
-    if !(10000..1_000_000).contains(&item) {
-        return false;
-    }
-    GEAR.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../resources/native-entry/mailbox-item-kinds.json"
-        ))
-        .expect("pinned gear catalog")
-    })
-    .equipment
-    .contains(&(item as u32))
+    crate::ordinary_armor_catalog::lookup(item).is_some()
 }
 
 const PROTOTYPE_VOUCHER: i64 = 10302653;
@@ -424,6 +408,80 @@ pub fn parse_personal_request(body: &[u8]) -> Option<PersonalRequest> {
 }
 // The source ClearBagPosition preserves bare legacy worn seal/durability
 // at the canonical worn key when filling a previously empty bag slot.
+fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64) -> bool {
+    let mut opaque = state.clone();
+    let Some(root) = opaque.as_object_mut() else {
+        return false;
+    };
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+        "inventory_locks",
+        "equipment_lock",
+        "sort_lock",
+    ] {
+        if state
+            .get(name)
+            .is_some_and(|v| !v.is_null() && !v.is_object())
+        {
+            return false;
+        }
+        root.shift_remove(name);
+    }
+    if unmapped(state, false)
+        || unmapped(state, true)
+        || slot_evidence(&opaque, from)
+        || slot_evidence(&opaque, to)
+    {
+        return false;
+    }
+    let from = from.to_string();
+    let to = to.to_string();
+    if state["adventure_item_expiry"]
+        .get(&from)
+        .is_some_and(|v| !v.is_null())
+        || state["adventure_item_expiry"]
+            .get(&to)
+            .is_some_and(|v| !v.is_null())
+    {
+        return false;
+    }
+    if let Some(craft) = state["equipment_craft"].get(&from).filter(|v| !v.is_null()) {
+        if craft["Item"].as_i64() != Some(item)
+            || !craft["Fusion"].is_null()
+            || !craft["Myth"].is_null()
+            || craft
+                .get("GrowthUntil")
+                .is_some_and(|v| !v.is_null() && v.as_i64().is_none_or(|n| n > 0))
+        {
+            return false;
+        }
+    }
+    // Source clears a compatible legacy record when placing into a vacant
+    // cell; do not clear an unidentified or complex record.
+    if let Some(craft) = state["equipment_craft"].get(&to).filter(|v| !v.is_null()) {
+        if craft["Item"].as_i64() != Some(item)
+            || !craft["Fusion"].is_null()
+            || !craft["Myth"].is_null()
+            || craft
+                .get("GrowthUntil")
+                .is_some_and(|v| !v.is_null() && v.as_i64().is_none_or(|n| n > 0))
+        {
+            return false;
+        }
+    }
+    if let Some(change) = state["change_ability"].get(&to).filter(|v| !v.is_null())
+        && !change
+            .as_array()
+            .is_some_and(|v| v.len() == 2 && v[0].as_i64() == Some(item) && v[1].as_i64().is_some())
+    {
+        return false;
+    }
+    true
+}
 fn move_gear_attributes(state: &Value, next: &mut Value, from: i32, to: i32, now: i64) -> bool {
     let from = from.to_string();
     let target = to.to_string();
@@ -602,6 +660,12 @@ pub fn plan_plain_move(
         return Ok(None);
     }
     if gear
+        && (!exact_triple(&state, !deposit, from)
+            || (deposit && !allowed_bag(&state, item, source_slot)))
+    {
+        return Ok(None);
+    }
+    if gear
         && (state
             .get("adventure_item_expiry")
             .and_then(|v| v.get(from_key.to_string()))
@@ -684,6 +748,24 @@ pub fn plan_plain_move(
     } else {
         target_slot
     };
+    if gear {
+        // A visible empty slot can still hold an expired legacy raw row;
+        // preserve its historical data instead of overwriting it.
+        let raw = if deposit {
+            "personal_cargo_items"
+        } else {
+            "inventory"
+        };
+        if state.get(raw).filter(|v| !v.is_null()).is_some_and(|v| {
+            v.as_array().is_none_or(|rows| {
+                rows.iter()
+                    .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(target_slot)))
+            })
+        }) || !gear_positions_known(&state, from_key, to_key, item)
+        {
+            return Ok(None);
+        }
+    }
     if newly_cataloged {
         let clean_target = old.map_or_else(
             || match state.get(if deposit {
@@ -867,4 +949,35 @@ pub fn execute_plain_move(
         prepared: Some(prepared),
         packets,
     }))
+}
+
+#[cfg(test)]
+mod ordinary_gear_consistency_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn known_catalog_and_opaque_instance_boundary() {
+        for item in [10401, 14000, 20000, 27000] {
+            assert!(ordinary_gear(item));
+        }
+        for item in [10416, 10420, 0, 10302653, 490022652] {
+            assert!(!ordinary_gear(item));
+        }
+        let original = json!({"inventory":[[12,10401,1]],"personal_cargo_items":[],
+             "equipment_craft":{"12":{"Item":10401,"Upgrade":3}},
+             "durability":{"12":10}});
+        assert!(gear_positions_known(&original, 12, 131076, 10401));
+        for (name, value) in [
+            ("unknown_slot_metadata", json!({"12":{"opaque":1}})),
+            ("skill_switch_cn", json!({"ref":12})),
+            ("equipment_craft", json!({"12":{"Item":10401,"Fusion":1}})),
+            ("adventure_item_expiry", json!({"12":[10401,1900000000]})),
+            ("change_ability", json!({"131076":[14000,65537]})),
+        ] {
+            let mut bad = original.clone();
+            bad[name] = value;
+            assert!(!gear_positions_known(&bad, 12, 131076, 10401), "{name}");
+            assert_eq!(original["inventory"], json!([[12, 10401, 1]]));
+        }
+    }
 }
