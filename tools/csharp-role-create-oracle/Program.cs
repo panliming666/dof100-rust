@@ -50,7 +50,7 @@ async Task<TcpClient> Connect(string account,string mac){
     var roster=await Exchange(stream,8,[]);if(!roster.Any(p=>p[0]==0&&BitConverter.ToUInt16(p,1)==2))throw new InvalidOperationException("source roster");
     return tcp;
 }
-byte[] Body(byte job,string name,byte branch,bool extended=false){var raw=encoding.GetBytes(name);return [job,..BitConverter.GetBytes(raw.Length),..new byte[extended?6:2],255,0,..BitConverter.GetBytes((uint)branch)];}
+byte[] Body(byte job,string name,byte branch,bool extended=false){var raw=encoding.GetBytes(name);return [job,..BitConverter.GetBytes(raw.Length),..raw,..new byte[extended?6:2],255,0,..BitConverter.GetBytes((uint)branch)];}
 var cases=new List<object>();int matrixSuccess=0;
 async Task Case(NetworkStream wire,string account,string label,byte[] body,bool success,bool matrix=false){
     var before=Roles();long revision=Rev(),now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
