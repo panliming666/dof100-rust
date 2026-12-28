@@ -1,6 +1,13 @@
 //! Native 13050/13053 district auto-accept and hunt planning.
 use super::*;
 
+// Only the currently verified ordinary Gate32 maps are admitted by the
+// native host's 13053 helper. The wider source catalog is metadata, not
+// authority to open a dungeon with an unverified entry or combat route.
+fn verified_gate32(dungeon: u32) -> bool {
+    matches!(dungeon, 190..=194)
+}
+
 // Only the frozen source's verified districts are planned here. The ordinary
 // dungeon service remains responsible for real admission and once-only kills.
 impl NativeQuestCatalog {
@@ -22,6 +29,9 @@ impl NativeQuestCatalog {
         row: &CharacterRecord,
         dungeon: u32,
     ) -> Result<Option<CharacterRecord>, StoreError> {
+        if !verified_gate32(dungeon) {
+            return Ok(None);
+        }
         self.auto_district_entry(row, dungeon, 13053, (3779, 3944))
     }
 
@@ -99,6 +109,9 @@ impl NativeQuestCatalog {
         enemy: bool,
         boss: bool,
     ) -> Result<Option<CharacterRecord>, StoreError> {
+        if !verified_gate32(dungeon) {
+            return Ok(None);
+        }
         self.hunt_district(row, 13053, (dungeon, difficulty, monster, enemy, boss))
     }
 
@@ -314,7 +327,17 @@ mod auto_13050_tests {
     #[test]
     fn source_auto_entry_13053_range_and_gate() {
         let q = NativeQuestCatalog::pinned().unwrap();
-        for dungeon in [190, 191, 192, 193, 194, 195, 7533, 8012, 7154] {
+        // The frozen source metadata can include routes that are not yet
+        // registered by this native host. Preserve it only as information.
+        let original = dof100_domain::native_auto_quests::districts()
+            .iter()
+            .find(|d| d.quest == 13053)
+            .unwrap();
+        assert_eq!(
+            original.dungeons,
+            &[190, 191, 192, 193, 194, 195, 7533, 8012, 7154]
+        );
+        for dungeon in 190..=194 {
             for level in 85..=86 {
                 let before = row(level, &[3145], &[13050]);
                 let after = q.auto_entry_13053(&before, dungeon).unwrap().unwrap();
@@ -325,6 +348,13 @@ mod auto_13050_tests {
                 assert_eq!(after.state().unwrap()["gold"], 100);
                 assert!(q.auto_entry_13053(&after, dungeon).unwrap().is_none());
             }
+        }
+        for dungeon in [195, 7533, 8012, 7154] {
+            let eligible = row(85, &[], &[]);
+            let unverified = q.auto_entry_13053(&eligible, dungeon).unwrap();
+            assert!(unverified.is_none());
+            let late = row(90, &[], &[3779]);
+            assert!(q.auto_entry_13053(&late, dungeon).unwrap().is_none());
         }
         for (level, d, done) in [
             (84, 190, vec![3779]),
@@ -373,8 +403,10 @@ mod auto_13050_tests {
     fn source_13053_hunt_counts_are_independent_of_13050() {
         let q = NativeQuestCatalog::pinned().unwrap();
         let before = row(86, &[13050, 13053], &[]);
-        let outside = q.hunt_kill_13053(&before, 101, 0, 1, true, true).unwrap();
-        assert!(outside.is_none());
+        for dungeon in [101, 195, 7533, 8012, 7154] {
+            let outside = q.hunt_kill_13053(&before, dungeon, 0, 1, true, true).unwrap();
+            assert!(outside.is_none());
+        }
         let friend = q.hunt_kill_13053(&before, 190, 0, 1, false, true).unwrap();
         assert!(friend.is_none());
         let inactive = q
@@ -406,7 +438,7 @@ mod auto_13050_tests {
         state["epic_hunt_counts"] = json!({"13050": [12, 1], "13053": [139, 2]});
         last.state_json = state.to_string();
         let ready = q
-            .hunt_kill_13053(&last, 7154, 0, 0, true, true)
+            .hunt_kill_13053(&last, 194, 0, 0, true, true)
             .unwrap()
             .unwrap();
         let state = ready.state().unwrap();
