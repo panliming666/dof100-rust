@@ -641,7 +641,7 @@ mod tests {
         assert!(persisted(&snapshot, &row).unwrap() == &row);
         assert!(runtime.story3146_terminal.is_none());
         assert!(matches!(
-            plan46_story3146(&snapshot, &row, &context, &mut NoDraw),
+            plan46_story3146(&snapshot, &row, &[], &context, &mut NoDraw),
             Err(StoreError::InvalidRecord)
         ));
         assert!(matches!(
@@ -651,7 +651,7 @@ mod tests {
         let mut stale = row.clone();
         stale.level += 1;
         assert!(matches!(
-            plan46_story3146(&snapshot, &stale, &context, &mut NoDraw),
+            plan46_story3146(&snapshot, &stale, &[], &context, &mut NoDraw),
             Err(StoreError::RevisionConflict)
         ));
 
