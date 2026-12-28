@@ -6707,10 +6707,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .and_then(|raw| NativeEncodedRoleName::new(profile().ok()?, raw).ok());
                     let allowed = if session.account.is_some() {
                         if let Some(name) = name {
+                            // Availability is advisory and read-only. A read
+                            // failure must never report a name as free or expose
+                            // any persisted role, even to an authenticated user.
                             services
                                 .store
                                 .character_name_available(&name, (now / 1000) as i64)
-                                .map_err(db)?
+                                .unwrap_or(false)
                         } else {
                             false
                         }
@@ -7729,3 +7732,7 @@ mod game_roster_image_proof;
 #[cfg(test)]
 #[path = "game_role_delete_proof.rs"]
 mod game_role_delete_proof;
+
+#[cfg(test)]
+#[path = "game_name_check_proof.rs"]
+mod game_name_check_proof;
