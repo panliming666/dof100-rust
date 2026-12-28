@@ -63,7 +63,7 @@ internal static class NativeDailyQuestResetOracle
         var log=new FileLog(Path.Combine(directory,"daily-quest-source-log"));var config=new AppConfig();CharStore.InitializeMySql(config);
         var initial=new CharStore(config,log,Path.Combine(directory,"daily-quest-source"));
         if(initial.Counts()!=(0,0)||!initial.CreateAccount("dailyquest_account","dailyquest-test-only"))throw new InvalidOperationException("Isolated source role");
-        var prototype=initial.CreateCharacter("dailyquest_account","DailyQuestTest",0,0,0)!;
+        var prototype=initial.CreateCharacter("dailyquest_account","DailyQuest",0,0,0)!;
         uint[] ids=NativeFatigueOracle.DailyIds();if(ids.Length!=103||!ids.Contains(6051u)||ids.Contains(3145u))throw new InvalidOperationException("Original daily directory");
         var refresh=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",Private)!;
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
