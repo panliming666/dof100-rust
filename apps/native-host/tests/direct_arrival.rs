@@ -250,7 +250,7 @@ fn scoped(opcode: u16, frames: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
             4 => matches!(op(frame), 4 | 561),
             31 => matches!(op(frame), 31 | 561),
             36 | 132 => matches!(op(frame), 23 | 24),
-            35 => matches!(op(frame), 22 | 23 | 24),
+            35 => matches!(op(frame), 22..=24),
             7 => op(frame) == 7,
             _ => true,
         })
