@@ -303,6 +303,142 @@ fn check_fixture(cases: &[Value]) {
     }
 }
 
+fn tutorial_physical_role(snapshot: &Value) -> CharacterRecord {
+    let rows = snapshot["Characters"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "actual single tutorial role");
+    serde_json::from_str(rows[0].as_str().unwrap()).unwrap()
+}
+
+fn tutorial_wear_limits(state: &Value, evidence: &Value) -> std::collections::BTreeMap<String, (i64, i64)> {
+    let actual = state["equipment"].as_array().unwrap();
+    let mut equipped = std::collections::BTreeMap::new();
+    for entry in actual {
+        let row = entry.as_array().unwrap();
+        let part = row[0].as_i64().unwrap();
+        let item = row[1].as_u64().unwrap();
+        if item > 0 && (matches!(part, 11..=16) || part == 25) {
+            assert!(equipped.insert(part, item).is_none());
+        }
+    }
+    assert!(equipped.keys().copied().eq(11..=16), "actual natural six worn slots, no offhand");
+    let limits = evidence["Limits"].as_array().unwrap();
+    assert_eq!(limits.len(), equipped.len());
+    let mut result = std::collections::BTreeMap::new();
+    for limit in limits {
+        let part = limit["Part"].as_i64().unwrap();
+        let max = limit["Max"].as_i64().unwrap();
+        assert!((20..=45).contains(&max));
+        let item = limit["Item"].as_u64().unwrap();
+        assert!(equipped.get(&part).copied() == Some(item));
+        assert!(result.insert((65536 + part).to_string(), (part, max)).is_none());
+    }
+    result
+}
+
+fn tutorial_actual_wear(
+    before: &Value,
+    after: &Value,
+    limits: &std::collections::BTreeMap<String, (i64, i64)>,
+    eligible: bool,
+) -> usize {
+    // Compare raw maps of one actual role, not the sampled values across
+    // source and native. A missing entry means the actual original maximum.
+    assert!(before.is_null() || before.is_object());
+    assert!(after.is_null() || after.is_object());
+    let empty = serde_json::Map::new();
+    let old = before.as_object().unwrap_or(&empty);
+    let new = after.as_object().unwrap_or(&empty);
+    for (key, &(_, max)) in limits {
+        for values in [old, new] {
+            if let Some(value) = values.get(key) {
+                assert!((0..=max).contains(&value.as_i64().unwrap()), "actual original wear bound");
+            }
+        }
+    }
+    let keys: std::collections::BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    let mut changed = 0;
+    let mut armor = 0;
+    for key in keys {
+        if old.get(key) == new.get(key) {
+            continue;
+        }
+        assert!(eligible, "only first actual confirmed room kill can wear");
+        let &(part, max) = limits.get(key).expect("only actual source-equipment wear");
+        let previous = old.get(key).map_or(max, |value| value.as_i64().unwrap());
+        assert!(previous > 0);
+        assert_eq!(new.get(key).and_then(Value::as_i64), Some(previous - 1));
+        changed += 1;
+        armor += usize::from((12..=16).contains(&part));
+    }
+    assert!(armor <= 1 && changed <= 2);
+    assert!(changed > 0 || before == after, "unchanged wear representation");
+    changed
+}
+
+fn tutorial_commit_count(xp: bool, wear: usize, finish: bool) -> i64 {
+    i64::from(xp) + i64::from(wear > 0) + i64::from(finish)
+}
+
+fn check_source_tutorial_wear(
+    evidence: &Value,
+    step: &Value,
+    native_before: &Value,
+    eligible: bool,
+) -> std::collections::BTreeMap<String, (i64, i64)> {
+    assert!(evidence["Name"] == step["Name"] && evidence["Eligible"] == eligible);
+    let state = tutorial_physical_role(native_before).state().unwrap();
+    let limits = tutorial_wear_limits(&state, evidence);
+    let changed = tutorial_actual_wear(&evidence["Before"], &evidence["After"], &limits, eligible);
+    let xp = step["After"]["Exp"].as_u64().unwrap() > step["Before"]["Exp"].as_u64().unwrap();
+    let finish = step["Before"]["Tutorial"] == false && step["After"]["Tutorial"] == true;
+    assert!(evidence["XpCommit"] == xp && evidence["FinishCommit"] == finish);
+    assert!(evidence["WearCommit"] == (changed > 0));
+    assert!(xp == (step["Name"] != "tutorial-repeat"));
+    assert!(finish == (step["Name"] == "tutorial-fight-15"));
+    if eligible {
+        assert_eq!(
+            step["AfterRevision"].as_i64().unwrap() - step["BeforeRevision"].as_i64().unwrap(),
+            tutorial_commit_count(xp, changed, finish),
+            "source actual independent EXP/wear/finish physical commits"
+        );
+    } else {
+        assert_eq!(changed, 0);
+    }
+    limits
+}
+
+fn check_native_tutorial_wear(
+    before: &Value,
+    after: &Value,
+    frames: &[Vec<u8>],
+    limits: &std::collections::BTreeMap<String, (i64, i64)>,
+    eligible: bool,
+) -> i64 {
+    let prior = tutorial_physical_role(before);
+    let current = tutorial_physical_role(after);
+    assert!(prior.id == current.id && prior.account_id == current.account_id && prior.job == 9 && current.job == 9);
+    let a = prior.state().unwrap();
+    let b = current.state().unwrap();
+    for key in ["inventory", "equipment", "gold", "cera"] {
+        assert!(a[key] == b[key], "no tutorial wear asset mutation");
+    }
+    for key in ["Accounts", "Documents"] {
+        assert!(before[key] == after[key], "no unrelated tutorial wear record mutation");
+    }
+    let changed = tutorial_actual_wear(&a["durability"], &b["durability"], limits, eligible);
+    assert_eq!(
+        frames.iter().filter(|frame| frame[0] == 0 && op(frame) == 14).count(),
+        changed,
+        "actual independent own wear notifications"
+    );
+    let xp = b["exp"].as_u64().unwrap_or(0) > a["exp"].as_u64().unwrap_or(0);
+    let finish = a["tutorial_finished"] != true && b["tutorial_finished"] == true;
+    if !eligible {
+        assert_eq!(changed, 0);
+    }
+    tutorial_commit_count(xp, changed, finish)
+}
+
 #[test]
 #[ignore = "independent actual source plus genuine native natural precondition, disposable MySQL only"]
 fn actual_source_natural_3145_precondition() {
@@ -429,6 +565,11 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         &mac,
         clock.unix_millis().unwrap(),
     );
+    let wear_cases = source["TutorialWear"].as_array().expect("actual same-run source tutorial wear");
+    assert_eq!(wear_cases.len(), 17);
+    let mut wear_index = 0;
+    let mut eligible_wear_count = 0;
+    let mut first_tutorial_actor = false;
     let mut checked = 0;
     for step in cases {
         let name = step["Name"].as_str().unwrap();
@@ -446,6 +587,23 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
             progress(&before, now) == step["Before"],
             "native original precondition differs"
         );
+        let tutorial_kill = name.starts_with("tutorial-fight-") || name == "tutorial-repeat";
+        if name.starts_with("tutorial-load-") {
+            first_tutorial_actor = true;
+        }
+        let eligible_wear = name.starts_with("tutorial-fight-") && first_tutorial_actor;
+        eligible_wear_count += usize::from(eligible_wear);
+        if name.starts_with("tutorial-fight-") {
+            first_tutorial_actor = false;
+        }
+        let wear_limits = if tutorial_kill {
+            let evidence = &wear_cases[wear_index];
+            wear_index += 1;
+            println!("NATURAL_3145_PREFLIGHT_CHECK {name} source-wear");
+            Some(check_source_tutorial_wear(evidence, step, &before, eligible_wear))
+        } else {
+            None
+        };
         if fault && name == "tutorial-fight-15" {
             assert_eq!(opcode, 39);
             assert!(step["Before"]["Tutorial"] == false && step["After"]["Tutorial"] == true);
@@ -508,10 +666,17 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
                 progress(&after, (clock.unix_millis().unwrap() / 1000) as i64) == expected_progress,
                 "terminal fault did not retain actual combat experience prefix"
             );
+            println!("NATURAL_3145_PREFLIGHT_CHECK {name} native-wear");
+            let expected_commits = check_native_tutorial_wear(
+                &before, &after, &frames, wear_limits.as_ref().unwrap(), eligible_wear,
+            );
+            assert!(eligible_wear && matches!(expected_commits, 1 | 2));
+            assert_eq!(eligible_wear_count, 6);
+            assert_eq!(wear_index, wear_cases.len());
             assert_eq!(
                 after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
-                1,
-                "independent first native physical commit only"
+                expected_commits,
+                "independent first actual native EXP and optional wear commits only"
             );
             for key in ["Accounts", "Globals", "Documents"] {
                 assert!(
@@ -538,12 +703,26 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
             progress(&after, (clock.unix_millis().unwrap() / 1000) as i64) == step["After"],
             "native natural state differs"
         );
+        let native_commits = if let Some(limits) = wear_limits.as_ref() {
+            println!("NATURAL_3145_PREFLIGHT_CHECK {name} native-wear");
+            Some(check_native_tutorial_wear(&before, &after, &frames, limits, eligible_wear))
+        } else {
+            None
+        };
         println!("NATURAL_3145_PREFLIGHT_CHECK {name} revision");
-        assert_eq!(
-            after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
-            step["AfterRevision"].as_i64().unwrap() - step["BeforeRevision"].as_i64().unwrap(),
-            "original independent physical revision delta"
-        );
+        if eligible_wear {
+            assert_eq!(
+                after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                native_commits.expect("actual source-proven first room kill"),
+                "native actual independent EXP/wear/finish physical commits"
+            );
+        } else {
+            assert_eq!(
+                after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                step["AfterRevision"].as_i64().unwrap() - step["BeforeRevision"].as_i64().unwrap(),
+                "original independent physical revision delta"
+            );
+        }
         if step["Zero"] == true {
             println!("NATURAL_3145_PREFLIGHT_CHECK {name} zero");
             assert!(
@@ -565,6 +744,8 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         "actual final precondition"
     );
     assert_eq!(checked, 46);
+    assert_eq!(wear_index, wear_cases.len());
+    assert_eq!(eligible_wear_count, 6);
     if let Some(check_story) = story {
         check_story(&mut client, &mut sql, clock.as_ref(), &source);
     }

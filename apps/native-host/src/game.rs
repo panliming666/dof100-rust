@@ -6686,39 +6686,74 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             packet.compressed,
                         )?;
                     }
-                    if let Some(terminal) = terminal {
-                        // The original terminal completion is a separate
-                        // current-owner save after the already sent combat
-                        // prefix. A failing save closes this connection,
-                        // preserving the first commit and withholding N31.
-                        if !current_town_owner(&session, services)? {
-                            return Err(io::Error::other("tutorial completion owner changed"));
+                    if let Some(mut terminal) = terminal {
+                        // Source optional first-room wear runs only after the
+                        // actual XP commit and its original N37/skill prefix.
+                        if terminal.requires_wear() {
+                            if !current_town_owner(&session, services)? {
+                                return Err(io::Error::other("tutorial wear owner changed"));
+                            }
+                            let expected = session
+                                .selected
+                                .as_ref()
+                                .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
+                            if let Some(wear) = services
+                                .store
+                                .prepare_tutorial_wear(expected, &mut terminal)
+                                .map_err(db)?
+                            {
+                                session.selected = Some(wear.character);
+                                session.owner_snapshot = Some(wear.snapshot.clone());
+                                session.adopt_roster_snapshot(&wear.snapshot);
+                                if !current_town_owner(&session, services)? {
+                                    return Err(io::Error::other("tutorial wear owner changed"));
+                                }
+                                for packet in wear.packets {
+                                    observe_full_rest_profile(&mut session, services, &packet)?;
+                                    writer.write_packet(
+                                        MessageKey {
+                                            class: packet.class,
+                                            opcode: packet.opcode,
+                                        },
+                                        &packet.body,
+                                        packet.compressed,
+                                    )?;
+                                }
+                            }
                         }
-                        session.room_runtime = terminal.runtime().clone();
-                        let expected = session
-                            .selected
-                            .as_ref()
-                            .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
-                        let completed = services
-                            .store
-                            .prepare_tutorial_terminal(expected, &terminal)
-                            .map_err(db)?;
-                        session.selected = Some(completed.character);
-                        session.owner_snapshot = Some(completed.snapshot.clone());
-                        session.adopt_roster_snapshot(&completed.snapshot);
-                        if !current_town_owner(&session, services)? {
-                            return Err(io::Error::other("tutorial completion owner changed"));
-                        }
-                        for packet in completed.packets {
-                            observe_full_rest_profile(&mut session, services, &packet)?;
-                            writer.write_packet(
-                                MessageKey {
-                                    class: packet.class,
-                                    opcode: packet.opcode,
-                                },
-                                &packet.body,
-                                packet.compressed,
-                            )?;
+                        if terminal.requires_completion() {
+                            // Original terminal completion is a separate
+                            // current-owner save after XP and optional wear.
+                            // A failing save closes without N31.
+                            if !current_town_owner(&session, services)? {
+                                return Err(io::Error::other("tutorial completion owner changed"));
+                            }
+                            session.room_runtime = terminal.runtime().clone();
+                            let expected = session
+                                .selected
+                                .as_ref()
+                                .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
+                            let completed = services
+                                .store
+                                .prepare_tutorial_terminal(expected, &mut terminal)
+                                .map_err(db)?;
+                            session.selected = Some(completed.character);
+                            session.owner_snapshot = Some(completed.snapshot.clone());
+                            session.adopt_roster_snapshot(&completed.snapshot);
+                            if !current_town_owner(&session, services)? {
+                                return Err(io::Error::other("tutorial completion owner changed"));
+                            }
+                            for packet in completed.packets {
+                                observe_full_rest_profile(&mut session, services, &packet)?;
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: packet.class,
+                                        opcode: packet.opcode,
+                                    },
+                                    &packet.body,
+                                    packet.compressed,
+                                )?;
+                            }
                         }
                         if !current_town_owner(&session, services)? {
                             return Err(io::Error::other("tutorial completion owner changed"));

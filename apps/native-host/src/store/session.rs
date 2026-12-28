@@ -23,7 +23,9 @@ pub(crate) struct DeferredTutorialCompletion {
     expected: CharacterRecord,
     before: CharacterRecord,
     before_runtime: crate::room_loading::RoomRuntime,
-    completion: crate::tutorial_combat::TutorialRoomCompletion,
+    completion: Option<crate::tutorial_combat::TutorialRoomCompletion>,
+    wear_pending: bool,
+    completion_applied: bool,
     cache: crate::adventure_session::AdventureSession,
     expert_packet: Option<EntryPacket>,
     now: i64,
@@ -32,7 +34,13 @@ pub(crate) struct DeferredTutorialCompletion {
 
 impl DeferredTutorialCompletion {
     pub(crate) fn runtime(&self) -> &crate::room_loading::RoomRuntime {
-        &self.completion.runtime
+        self.completion.as_ref().map_or(&self.before_runtime, |completion| &completion.runtime)
+    }
+    pub(crate) fn requires_wear(&self) -> bool {
+        self.wear_pending
+    }
+    pub(crate) fn requires_completion(&self) -> bool {
+        self.completion.is_some()
     }
 }
 #[derive(Clone, Copy)]
@@ -216,6 +224,11 @@ impl NativeMysqlStore {
             |snapshot, row, prior_mailbox| {
                 let (globals, mut character, mut runtime, mut packets, mastery, completion) =
                     if opcode == 39 {
+                        let entropy = if crate::tutorial_combat::staged_job9_scope(row, context.runtime)? {
+                            None
+                        } else {
+                            Some(crate::room_session::combat_entropy()?)
+                        };
                         let (plan, completion) = crate::tutorial_combat::plan39_staged(
                             snapshot,
                             row,
@@ -223,7 +236,7 @@ impl NativeMysqlStore {
                             true,
                             body,
                             context.now,
-                            crate::room_session::combat_entropy()?,
+                            entropy,
                         )?;
                         (
                             plan.globals,
@@ -278,12 +291,14 @@ impl NativeMysqlStore {
                 if let Some(total) = mastery {
                     cache.last_mastery_experience = total;
                 }
-                if let Some(completion) = completion {
+                if let Some(deferred) = completion {
                     terminal = Some(DeferredTutorialCompletion {
                         expected: character.clone(),
                         before: row.clone(),
                         before_runtime: runtime.clone(),
-                        completion,
+                        completion: deferred.completion,
+                        wear_pending: deferred.wear_pending,
+                        completion_applied: false,
                         cache: cache.clone(),
                         expert_packet,
                         now: context.now,
@@ -291,8 +306,8 @@ impl NativeMysqlStore {
                     });
                     next_runtime = runtime;
                     next_cache = cache;
-                    // First commit of the real combat: no tutorial-finished
-                    // flag, N31 or post-completion publication yet.
+                    // First commit of actual combat: XP and the original
+                    // prefix only; no optional wear, finish flag, or suffix.
                     return Ok(SessionMutation {
                         globals,
                         character,
@@ -349,23 +364,88 @@ impl NativeMysqlStore {
         })
     }
 
-    /// The original MarkTutorialFinished save follows the already committed
-    /// and sent combat prefix. SQL failure must propagate before N31.
+    /// At the source's actual first-room wear boundary, after XP was saved
+    /// and sent. The linear private stage owns exactly one natural draw.
+    /// Known rolled-back writes keep the already committed XP and emit no
+    /// wear notice. Unknown commit outcomes or a changed current role close.
+    pub(crate) fn prepare_tutorial_wear(
+        &self,
+        expected: &CharacterRecord,
+        stage: &mut DeferredTutorialCompletion,
+    ) -> Result<Option<PreparedSessionCommand>, StoreError> {
+        if *expected != stage.expected || !stage.wear_pending || stage.completion_applied {
+            return Err(StoreError::RevisionConflict);
+        }
+        stage.wear_pending = false;
+        if !crate::tutorial_combat::natural_job9_wear_scope(expected)? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let entropy = crate::tutorial_combat::trusted_deferred_wear()?;
+        let (candidate, packets) =
+            crate::tutorial_combat::combat_wear(expected, entropy, stage.now)?;
+        if candidate == *expected {
+            return if packets.is_empty() { Ok(None) } else { Err(StoreError::InvalidRecord) };
+        }
+        let mut before = expected.state()?;
+        let mut after = candidate.state()?;
+        before.as_object_mut().ok_or(StoreError::InvalidRecord)?.remove("durability");
+        after.as_object_mut().ok_or(StoreError::InvalidRecord)?.remove("durability");
+        if before != after || packets.is_empty()
+            || packets.iter().any(|packet| packet.class != 0 || packet.opcode != 14) {
+            return Err(StoreError::InvalidRecord);
+        }
+        let committed = self.prepare_session_command(expected, |snapshot, row| {
+            if *row != *expected {
+                return Err(StoreError::RevisionConflict);
+            }
+            Ok((snapshot.globals.clone(), candidate, packets))
+        });
+        match committed {
+            Ok(saved) => {
+                stage.expected = saved.character.clone();
+                Ok(Some(saved))
+            }
+            Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                // Source CommitCharacterState's known null outcome is allowed
+                // to continue only while the actual current XP row is intact.
+                let fresh = self.account_snapshot(&expected.account_id)?;
+                if fresh.account.id != expected.account_id
+                    || !fresh.characters.iter().any(|row| row == expected)
+                {
+                    return Err(StoreError::RevisionConflict);
+                }
+                Ok(Some(PreparedSessionCommand {
+                    snapshot: fresh,
+                    character: expected.clone(),
+                    packets: Vec::new(),
+                }))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// MarkTutorialFinished remains its own original save, calculated from
+    /// the actual latest row after successful wear or a known unchanged row.
     pub(crate) fn prepare_tutorial_terminal(
         &self,
         expected: &CharacterRecord,
-        stage: &DeferredTutorialCompletion,
+        stage: &mut DeferredTutorialCompletion,
     ) -> Result<PreparedSessionCommand, StoreError> {
-        if *expected != stage.expected {
+        if *expected != stage.expected || stage.wear_pending || stage.completion_applied {
             return Err(StoreError::RevisionConflict);
         }
-        self.prepare_session_command(expected, |snapshot, row| {
+        let original = stage.completion.as_ref().ok_or(StoreError::InvalidRecord)?;
+        let saved = self.prepare_session_command(expected, |snapshot, row| {
             let completion =
                 crate::tutorial_combat::complete_native_room(row, &stage.before_runtime)?;
+            let mut expected_completed = row.clone();
+            let mut state = row.state()?;
+            state["tutorial_finished"] = serde_json::json!(true);
+            expected_completed.state_json = state.to_string();
             if !completion.completed
                 || completion.character == *row
-                || completion.character != stage.completion.character
-                || completion.runtime != stage.completion.runtime
+                || completion.character != expected_completed
+                || completion.runtime != original.runtime
             {
                 return Err(StoreError::InvalidRecord);
             }
@@ -374,17 +454,21 @@ impl NativeMysqlStore {
                 completion.character,
                 completion.packets,
             ))
-        })
+        })?;
+        stage.expected = saved.character.clone();
+        stage.completion_applied = true;
+        Ok(saved)
     }
 
-    /// Keep the existing tutorial Adventure suffix after the actual N31,
-    /// using the freshly committed completion row, not stale state.
+    /// Keep the original Adventure suffix after optional wear and, for the
+    /// genuine terminal room, the separately saved N31.
     pub(crate) fn prepare_tutorial_terminal_post(
         &self,
         expected: &CharacterRecord,
         stage: &DeferredTutorialCompletion,
     ) -> Result<PreparedTutorialCommand, StoreError> {
-        if *expected != stage.completion.character {
+        if *expected != stage.expected || stage.wear_pending
+            || stage.completion.is_some() != stage.completion_applied {
             return Err(StoreError::RevisionConflict);
         }
         let mut adventure = stage.cache.clone();
@@ -394,7 +478,7 @@ impl NativeMysqlStore {
                 row,
                 &crate::adventure_session::AdventureCommandContext {
                     before: &stage.before,
-                    runtime: &stage.completion.runtime,
+                    runtime: stage.runtime(),
                     cache: &stage.cache,
                     now: stage.now,
                     guild: stage.guild,
@@ -417,7 +501,7 @@ impl NativeMysqlStore {
         })?;
         Ok(PreparedTutorialCommand {
             prepared,
-            runtime: stage.completion.runtime.clone(),
+            runtime: stage.runtime().clone(),
             adventure,
             terminal: None,
         })

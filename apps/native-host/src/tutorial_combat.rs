@@ -664,15 +664,93 @@ pub fn plan39(
             current_owner,
             body,
             now,
-            entropy,
+            entropy: Some(entropy),
         },
         None,
     )
 }
 
-/// Only production handling of the established ordinary job-nine tutorial
-/// defers the original terminal save. A valid newly processed actor and
-/// the existing source completion decision remain the sole admission.
+/// Only this previously verified ordinary job-nine tutorial uses the
+/// source's independent optional first-room wear and terminal save stages.
+pub(crate) fn staged_job9_scope(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+) -> Result<bool, StoreError> {
+    if row.job != 9 || row.level >= 100 || runtime.phase != "Dungeon" {
+        return Ok(false);
+    }
+    let route = NativeTutorialCatalog::pinned()?.route(row)?;
+    Ok(!route.event_only && route.dungeon == runtime.dungeon_id && runtime.dungeon_id != 7115)
+}
+
+/// The new wear stage is limited to the natural source-proven starter kit.
+/// An unfamiliar or timed equipment representation keeps its previous path.
+/// This is only a restriction on staging, never an equipment grant.
+pub(crate) fn natural_job9_wear_scope(row: &CharacterRecord) -> Result<bool, StoreError> {
+    let state = row.state()?;
+    if state.get("adventure_item_expiry").is_some_and(|value| {
+        !value.is_null() && !value.as_object().is_some_and(|entries| entries.is_empty())
+    }) {
+        return Ok(false);
+    }
+    let Some(equipment) = state.get("equipment").and_then(Value::as_array) else {
+        return Ok(false);
+    };
+    if state.get("durability").is_some_and(|value| !value.is_null() && !value.is_object()) {
+        return Ok(false);
+    }
+    let mut parts = std::collections::BTreeSet::new();
+    for item in equipment {
+        let Some(entry) = item.as_array() else {
+            return Ok(false);
+        };
+        let Some(part) = entry.first().and_then(Value::as_i64) else {
+            return Ok(false);
+        };
+        if part == 25 {
+            return Ok(false);
+        }
+        if !(11..=16).contains(&part) {
+            continue;
+        }
+        let Some(template) = entry.get(1).and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()) else {
+            return Ok(false);
+        };
+        let maximum = max_durability(template)?;
+        if entry.len() != 2 || !parts.insert(part) || !(20..=45).contains(&maximum) {
+            return Ok(false);
+        }
+        let key = (65536 + part).to_string();
+        if state.get("durability").and_then(|values| values.get(&key)).is_some_and(|value| {
+            !value.as_i64().is_some_and(|actual| (2..=i64::from(maximum)).contains(&actual))
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(parts == std::collections::BTreeSet::from([11, 12, 13, 14, 15, 16]))
+}
+
+pub(crate) struct DeferredTutorialCombat {
+    pub wear_pending: bool,
+    pub completion: Option<TutorialRoomCompletion>,
+}
+
+/// Production takes the source-matched trusted wear draw only once, after
+/// the real experience prefix was committed and sent, and only for a
+/// confirmed first enemy in the established normal tutorial route.
+pub(crate) fn trusted_deferred_wear() -> Result<CombatEntropy, StoreError> {
+    use crate::ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom};
+    let mut random = TrustedLootRandom;
+    let mut roll = |bound: u8| -> Result<u8, StoreError> {
+        u8::try_from(random.draw(DrawKind::NextMax, 0, i64::from(bound))?)
+            .map_err(|_| invalid())
+    };
+    let weapon_roll = roll(CombatEntropy::WEAPON_ROOMS)?;
+    let armor_roll = roll(CombatEntropy::ARMOR_ROOMS)?;
+    let armor_part_roll = if armor_roll == 0 { roll(5)? } else { 0 };
+    Ok(CombatEntropy { weapon_roll, armor_roll, armor_part_roll })
+}
+
 pub(crate) fn plan39_staged(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -680,8 +758,8 @@ pub(crate) fn plan39_staged(
     current_owner: bool,
     body: &[u8],
     now: i64,
-    entropy: CombatEntropy,
-) -> Result<(TutorialCombatPlan, Option<TutorialRoomCompletion>), StoreError> {
+    entropy: Option<CombatEntropy>,
+) -> Result<(TutorialCombatPlan, Option<DeferredTutorialCombat>), StoreError> {
     let mut completion = None;
     let combat = plan39_inner(
         TutorialCombatInvocation {
@@ -705,12 +783,12 @@ struct TutorialCombatInvocation<'a> {
     current_owner: bool,
     body: &'a [u8],
     now: i64,
-    entropy: CombatEntropy,
+    entropy: Option<CombatEntropy>,
 }
 
 fn plan39_inner(
     invocation: TutorialCombatInvocation<'_>,
-    deferred: Option<&mut Option<TutorialRoomCompletion>>,
+    deferred: Option<&mut Option<DeferredTutorialCombat>>,
 ) -> Result<TutorialCombatPlan, StoreError> {
     let TutorialCombatInvocation {
         snapshot,
@@ -878,31 +956,37 @@ fn plan39_inner(
         .entry(runtime.map_id)
         .or_default();
     dead.insert(actor);
-    if dead.len() == 1
+    let first_wear = dead.len() == 1
         && runtime.dungeon_id != 7115
         && !runtime.player_dead
         && !runtime.settlement_started
-        && !runtime.settlement_published
-    {
+        && !runtime.settlement_published;
+    let staged = deferred.is_some()
+        && staged_job9_scope(row, runtime)?
+        && result.character.level < 100;
+    let deferred_wear = staged && first_wear && natural_job9_wear_scope(&result.character)?;
+    if first_wear && !deferred_wear {
+        // Existing component and other tutorial paths retain their original
+        // behavior and original supplied entropy.
+        let entropy = match entropy {
+            Some(entropy) => entropy,
+            None => crate::room_session::combat_entropy()?,
+        };
         let (after, packets) = combat_wear(&result.character, entropy, now)?;
         result.character = after;
         result.packets.extend(packets);
     }
     let completion = complete_native_room(&result.character, &result.runtime)?;
-    if let Some(stage) = deferred.filter(|_| {
-        row.job == 9
-            && row.level < 100
-            && result.character.level < 100
-            && completion.completed
-            && completion.character != result.character
-    }) {
-        let route = NativeTutorialCatalog::pinned()?.route(row)?;
-        if !route.event_only && route.dungeon == runtime.dungeon_id {
-            // Preserve the actual combat row, killed set and pre-completion
-            // output until its existing first commit and sends have succeeded.
-            *stage = Some(completion);
-            return Ok(result);
-        }
+    let terminal_save = completion.completed && completion.character != result.character;
+    if let Some(stage) = deferred.filter(|_| staged && (deferred_wear || terminal_save)) {
+        // First physical row contains actual XP only. The actual killed set
+        // is frozen from this real new actor, with no N14/N31 or post suffix.
+        // The host draws optional wear only after this commit and prefix send.
+        *stage = Some(DeferredTutorialCombat {
+            wear_pending: deferred_wear,
+            completion: terminal_save.then_some(completion),
+        });
+        return Ok(result);
     }
     result.character = completion.character;
     result.runtime = completion.runtime;
@@ -1076,7 +1160,7 @@ mod staged_terminal_tests {
                 current_owner,
                 &[],
                 0,
-                CombatEntropy::legal_outcomes().next().unwrap(),
+                Some(CombatEntropy::legal_outcomes().next().unwrap()),
             )
             .unwrap();
             assert!(stage.is_none());
