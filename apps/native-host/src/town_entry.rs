@@ -275,6 +275,16 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
                     row.level,
                 )
                 && !crate::story3147_abandoned::reselect_archive_observed(row)?
+                && !crate::story3148_entry::reselect_archive_observed(
+                    &row.state()?,
+                    row.job,
+                    row.level,
+                )
+                && !crate::story3148_archive::reselect_archive_observed(
+                    &row.state()?,
+                    row.job,
+                    row.level,
+                )
             {
                 return Err(invalid());
             }

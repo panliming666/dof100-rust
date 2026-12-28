@@ -124,7 +124,7 @@ fn target(body: &[u8]) -> Option<Target> {
 fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
     match id {
         // Ordinary first village meeting; the real 3145 hand-in is mandatory.
-        4873 => Some(&[(38, 0)]),
+        4873 | 4875 => Some(&[(38, 0)]),
         10100 => Some(&[(39, 0)]),
         3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
         3161 | 3165 | 3167 | 3173 | 3176 => Some(&[(40, 0), (40, 3)]),
@@ -160,10 +160,20 @@ pub(crate) fn request(body: &[u8]) -> bool {
 /// Match the source first-contact restriction before recording a durable
 /// dialogue flag. Same already-ready meeting is a read, not another save.
 /// None denotes rejection. Some(None) denotes a successful read-only retry.
+#[cfg(test)]
 fn plan_npc(
     row: &CharacterRecord,
     runtime: &RoomRuntime,
     body: &[u8],
+) -> Result<Option<Option<CharacterRecord>>, StoreError> {
+    plan_npc_current(row, runtime, body, None)
+}
+
+fn plan_npc_current(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+    snapshot: Option<&NativeAccountSnapshot>,
 ) -> Result<Option<Option<CharacterRecord>>, StoreError> {
     let Some(id) = npc_target(body) else {
         return Ok(None);
@@ -185,6 +195,14 @@ fn plan_npc(
     if id == 4873
         && (!done.contains(&3145)
             || !catalog.requirements_state(id, &done.iter().copied().collect()))
+    {
+        return Ok(None);
+    }
+    // Fourth ordinary story continuation: the original first contact
+    // requires actual completed 3148, not a detached accepted ID.
+    if id == 4875
+        && (!catalog.requirements_state(id, &done.iter().copied().collect())
+            || !crate::story3148_archive::meeting_current(snapshot, row, false)?)
     {
         return Ok(None);
     }
@@ -249,7 +267,7 @@ fn execute_npc(
         {
             return Err(StoreError::RevisionConflict);
         }
-        match plan_npc(before, scope.runtime, scope.body)? {
+        match plan_npc_current(before, scope.runtime, scope.body, Some(&snapshot))? {
             None => Ok(None),
             Some(None) => Ok(Some(PreparedSessionCommand {
                 snapshot: snapshot.clone(),
@@ -715,5 +733,36 @@ mod early_4873_negative {
         assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
         assert_eq!(row.state_json, unchanged);
         assert_eq!(stale.state_json, stale_before);
+    }
+    #[test]
+    fn fourth_story_meeting_does_not_admit_a_detached_accepted_id() {
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "detached".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Detached".into(),
+            level: 1,
+            job: 9,
+            state_json: json!({"accepted_quests":[4875],"completed_quests":[]}).to_string(),
+            other: BTreeMap::new(),
+        };
+        let mut body = vec![33, 0];
+        body.extend(4875u16.to_le_bytes());
+        body.extend([0, 0]);
+        assert!(request(&body));
+        let mut runtime = RoomRuntime {
+            phase: "Town".into(),
+            town: 38,
+            area: 0,
+            accepted_quests: vec![4875],
+            ..Default::default()
+        };
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        runtime.area = 2;
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        runtime.area = 0;
+        runtime.phase = "Dungeon".into();
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
     }
 }
