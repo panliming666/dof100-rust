@@ -1,7 +1,6 @@
 use dof100_domain::native_sky_castle_readiness::{
-    AREA_COMPLETION, GATE_AREA, GATE_TOWN, MAX_DIFFICULTY, MIN_LEVEL,
-    NORMAL_PASS_COMPLETION, STORY_QUESTS, SkyCastleDenial, SkyCastleFacts, SkyCastleKind, kind,
-    readiness,
+    AREA_COMPLETION, GATE_AREA, GATE_TOWN, MAX_DIFFICULTY, MIN_LEVEL, NORMAL_PASS_COMPLETION,
+    STORY_QUESTS, SkyCastleDenial, SkyCastleFacts, SkyCastleKind, kind, readiness,
 };
 
 // Fixed original GameServer.SkyCastle.cs. Inputs below are only pure rule

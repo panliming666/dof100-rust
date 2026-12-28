@@ -52,7 +52,9 @@ pub fn observe_completion_voucher(
         || facts.matching_slot_rows.is_some_and(|rows| rows != 1)
         || facts.actual_matching_count == Some(0)
         || facts.slot_locked == Some(true)
-        || facts.last_use_elapsed_ms.is_some_and(|elapsed| elapsed < 1000)
+        || facts
+            .last_use_elapsed_ms
+            .is_some_and(|elapsed| elapsed < 1000)
         || facts.original_terminal_already_completed == Some(true)
         || facts.original_equipment_slot_already_open == Some(true)
     {
@@ -135,21 +137,63 @@ mod completion_voucher_observation_tests {
             ..CompletionVoucherObservation::default()
         };
         for facts in [
-            CompletionVoucherObservation { same_current_owner: Some(false), ..empty },
-            CompletionVoucherObservation { in_town: Some(false), ..empty },
-            CompletionVoucherObservation { level: Some(89), ..empty },
-            CompletionVoucherObservation { slot: Some(2), ..empty },
-            CompletionVoucherObservation { original_bag_position_allowed: Some(false), ..empty },
-            CompletionVoucherObservation { matching_slot_rows: Some(0), ..empty },
-            CompletionVoucherObservation { matching_slot_rows: Some(2), ..empty },
-            CompletionVoucherObservation { actual_matching_count: Some(0), ..empty },
-            CompletionVoucherObservation { slot_locked: Some(true), ..empty },
-            CompletionVoucherObservation { last_use_elapsed_ms: Some(-1), ..empty },
-            CompletionVoucherObservation { last_use_elapsed_ms: Some(999), ..empty },
-            CompletionVoucherObservation { original_terminal_already_completed: Some(true), ..empty },
-            CompletionVoucherObservation { original_equipment_slot_already_open: Some(true), ..empty },
+            CompletionVoucherObservation {
+                same_current_owner: Some(false),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                in_town: Some(false),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                level: Some(89),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                slot: Some(2),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                original_bag_position_allowed: Some(false),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                matching_slot_rows: Some(0),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                matching_slot_rows: Some(2),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                actual_matching_count: Some(0),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                slot_locked: Some(true),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                last_use_elapsed_ms: Some(-1),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                last_use_elapsed_ms: Some(999),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                original_terminal_already_completed: Some(true),
+                ..empty
+            },
+            CompletionVoucherObservation {
+                original_equipment_slot_already_open: Some(true),
+                ..empty
+            },
         ] {
-            assert_eq!(observe_completion_voucher(&facts), CompletionVoucherCondition::Blocked);
+            assert_eq!(
+                observe_completion_voucher(&facts),
+                CompletionVoucherCondition::Blocked
+            );
         }
     }
 }

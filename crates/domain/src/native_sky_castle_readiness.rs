@@ -81,7 +81,9 @@ pub fn readiness(dungeon: u32, facts: &SkyCastleFacts<'_>) -> Result<(), SkyCast
         return Err(SkyCastleDenial::AreaQuest);
     }
     match route {
-        SkyCastleKind::NormalPass if facts.effective_completed.contains(&NORMAL_PASS_COMPLETION) => {
+        SkyCastleKind::NormalPass
+            if facts.effective_completed.contains(&NORMAL_PASS_COMPLETION) =>
+        {
             Ok(())
         }
         SkyCastleKind::NormalPass => Err(SkyCastleDenial::Pass),
