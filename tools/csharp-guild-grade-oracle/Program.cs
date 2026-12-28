@@ -118,6 +118,12 @@ Change("owner removes notice permission","rank_owner",740,Mask(2,appointed&~Guil
         Ack=Packets.Fail(106),Feedback=System.Text.Encoding.GetEncoding(54936).GetBytes(result.Message),Views=(object?)null});
 }
 Change("invalid grade six","rank_owner",741,Label(6,"无效"),6,false,gradeName:"无效");
-File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases},new JsonSerializerOptions{WriteIndented=true}));
-Console.WriteLine("GUILD_GRADE_SOURCE_PASS cases="+cases.Count);
+// Inputs proven legitimate by the actual source owner grade transaction after
+// the ordinary 20-case state. Native sends these only in a genuine non-Town
+// context and must refuse before creating any receipt or mutation.
+Change("town-authorized assignment","rank_owner",126,Assignment("rank_member",4),4,true,target:"rank_member");
+Change("town-authorized mask","rank_owner",740,Mask(2,appointed),2,true,mask:appointed);
+Change("town-authorized label","rank_owner",741,Label(2,"普通职级"),2,true,gradeName:"普通职级");
+File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases.Take(20),GuardInputs=cases.Skip(20)},new JsonSerializerOptions{WriteIndented=true}));
+Console.WriteLine("GUILD_GRADE_SOURCE_PASS cases=20 guard_inputs="+(cases.Count-20));
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters);

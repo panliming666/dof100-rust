@@ -234,6 +234,19 @@ fn malformed(client: &mut Client, store: &NativeMysqlStore, opcode: u16, request
     assert!(body(&frames, 0, 127).is_none() && body(&frames, 0, 70).is_none());
     assert_eq!(store.world_revision().unwrap(), before);
 }
+fn enter_ordinary(client: &mut Client) {
+    for (op, body) in [
+        (1715, &[][..]),
+        (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5][..]),
+        (35, &[194, 1, 74, 1, 2, 0, 0][..]),
+        (36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5][..]),
+    ] {
+        let _ = client.exchange(op, body);
+    }
+    let entered = client.exchange(16, &[3, 0, 0, 0, 0]);
+    assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
+    ack(&client.exchange(37, &[]), 37, &[1]);
+}
 #[test]
 #[ignore = "pinned C# guild grade authority and durable receipts; isolated native TCP/MySQL"]
 fn source_guild_grade_assignment_permissions_names_and_replay() {
@@ -398,7 +411,36 @@ fn source_guild_grade_assignment_permissions_names_and_replay() {
     let denied = deputy.exchange(154, &encoded("仍然无权"));
     ack(&denied, 154, &[0, 106, 0]);
     assert_eq!(store.world_revision().unwrap(), before);
+    enter_ordinary(clients.get_mut("rank_owner").unwrap());
+    for client in clients.values_mut() {
+        let _ = client.probe();
+    }
+    let _ = deputy.probe();
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let inputs = source["GuardInputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 3);
+    for case in inputs {
+        assert_eq!(case["Success"], true);
+        let opcode = case["Opcode"].as_u64().unwrap() as u16;
+        let frames = clients
+            .get_mut("rank_owner")
+            .unwrap()
+            .exchange(opcode, &decode(&case["Body"]));
+        ack(&frames, opcode, &[0, 34, 0]);
+        assert!(body(&frames, 0, 127).is_none() && body(&frames, 0, 70).is_none());
+        for (name, client) in &mut clients {
+            if *name != "rank_owner" {
+                let frames = client.probe();
+                assert!(body(&frames, 0, 127).is_none() && body(&frames, 0, 70).is_none());
+            }
+        }
+        let frames = deputy.probe();
+        assert!(body(&frames, 0, 127).is_none() && body(&frames, 0, 70).is_none());
+        assert_eq!(store.world_revision().unwrap(), before);
+        assert!(store.world_globals().unwrap() == globals);
+    }
     println!(
-        "GUILD_GRADE_NATIVE_PASS cases=20 source-authority=true durable-replay=true current-binding=true"
+        "GUILD_GRADE_NATIVE_PASS cases=20 source-authority=true durable-replay=true current-binding=true sender_town=true guard_inputs=3"
     );
 }
