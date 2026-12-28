@@ -1,0 +1,185 @@
+name: Native ordinary early NPC dialogue source parity
+
+on:
+  push:
+    branches: ['ci/npc-meet-*', 'integration/prd-*-candidate-*']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-npc-meet-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-npc-meet.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-npc-meet-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  actual-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned revisions and format and lint the actual Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/npc-meet
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git rev-parse HEAD > artifacts/npc-meet/rust-commit.txt
+          git -C .csharp-reference rev-parse HEAD > artifacts/npc-meet/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test npc_meet --locked --offline -- -D warnings
+      - name: Execute original CSharp TCP and isolated MySQL, then Rust native TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/npc-meet"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-npc-meet-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for index in 1 2 3 4; do
+              for database in "dnf100_npc_meet_source_${suffix}${index}" "dnf100_npc_meet_rust_${suffix}${index}"; do
+                printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+              done
+            done
+          } | sql
+          index=0
+          for profile in 4873 4875 3153 3155; do
+            index=$((index+1))
+            dir="$evidence/$profile"; mkdir -p "$dir"
+            export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=dnf100_npc_meet_source_${suffix}${index};SSL Mode=None;AllowPublicKeyRetrieval=true"
+            export RUST_AUTH_TEST_PASSWORD="$password" RUST_NPC_MEET_DATABASE="dnf100_npc_meet_rust_${suffix}${index}"
+            export CSHARP_NPC_MEET_JSON="$dir/source.json" RUST_NPC_MEET_EVIDENCE="$dir/rust-evidence.json"
+            dotnet run --project tools/csharp-npc-meet-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_NPC_MEET_JSON" "$profile" 2>&1 | tee "$dir/source.log"
+            grep -F "CSHARP_NPC_MEET_PASS profile=$profile" "$dir/source.log"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test npc_meet --locked --offline -- --ignored --nocapture 2>&1 | tee "$dir/rust.log"
+            grep -F "NATIVE_NPC_MEET_PASS profile=$profile" "$dir/rust.log"
+          done
+          python3 - <<'PY'
+          import base64,hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ['GITHUB_WORKSPACE'])/'artifacts'/'npc-meet'
+          def checksum(data):
+              crc=0xffffffff
+              for b in data:
+                  crc^=b
+                  for _ in range(8):crc=(crc>>1)^(0x4db89129 if crc&1 else 0)
+              return (~crc)&0xffffffff
+          def frame(raw):
+              import zlib
+              f=base64.b64decode(raw);assert len(f)==int.from_bytes(f[3:7],'little')
+              if f[15]==1:
+                  assert f[7:16]==bytes([1,0,0,0,0,0,0,0,1]);return f[:3],zlib.decompress(f[16:])
+              assert checksum(f[11:])==int.from_bytes(f[7:11],'little')
+              return f[:3],f[16:]
+          def opcode(f):return int.from_bytes(f[0][1:3],'little')
+          def own(p):
+              assert len(p['Accounts'])==len(p['Characters'])==1
+              r=json.loads(p['Characters'][0]);assert r['AccountId']=='meeting'
+              return json.loads(r['StateJson'])
+          def ready(p,id):
+              m=own(p).get('npc_quest_ready')
+              return isinstance(m,dict) and m.get(str(id)) is True
+          hashes={}
+          for quest,prior in [(4873,3145),(4875,3148),(3153,3152),(3155,3154)]:
+              profile=str(quest);directory=root/profile
+              paths=[directory/name for name in ('source.json','rust-evidence.json')]
+              src,native=[json.loads(p.read_bytes()) for p in paths]
+              for proof in (src,native):
+                  assert proof['SourceCommit']==os.environ['SOURCE_COMMIT'] and proof['RustCommit']==os.environ['RUST_COMMIT']
+                  assert proof['Complete'] and proof['Profile']==profile and proof['Quest']==quest
+                  assert len(proof['Cases'])==16
+                  assert sum(e['Opcode']==33 for e in proof['Cases'])==7
+                  assert sum(e['Fault'] for e in proof['Cases'])==1
+                  for e in proof['Cases']:
+                      a,b=e['Before'],e['After'];old,new=own(a),own(b);frames=[frame(f) for f in e['Frames']]
+                      if e['Name']=='accept':
+                          assert e['Opcode']==31 and prior in old['completed_quests']
+                          assert quest not in old['accepted_quests'] and quest in new['accepted_quests']
+                          assert not ready(b,quest) and old['completed_quests']==new['completed_quests']
+                      elif e['Name']=='meet':
+                          assert quest in old['accepted_quests'] and quest in new['accepted_quests']
+                          assert prior in old['completed_quests'] and quest not in old['completed_quests']
+                          assert not ready(a,quest) and ready(b,quest)
+                          assert b['Revision']==a['Revision']+1
+                          if not isinstance(old.get('npc_quest_ready'),dict):old['npc_quest_ready']={}
+                          old['npc_quest_ready'][str(quest)]=True
+                          assert old==new
+                          assert all(a[k]==b[k] for k in ('Globals','Accounts','Documents'))
+                          assert [opcode(f) for f in frames]==[33,561]
+                          assert frames[0][1]==bytes([1])+quest.to_bytes(2,'little')+bytes(4)
+                          assert frames[1][1]==bytes([1,0,0,0])+quest.to_bytes(2,'little')+bytes(4)
+                      elif e['Opcode']==33:
+                          assert a==b
+                          if e['Name']=='malformed':assert not frames
+                          elif e['Name'] in ('repeat','reconnect-repeat'):
+                              assert ready(a,quest) and [opcode(f) for f in frames]==[33,561]
+                          else:
+                              assert [opcode(f) for f in frames]==[33] and frames[0][1]==bytes([0,7,0])
+                      elif e['Name']=='reselect':
+                          assert ready(a,quest) and ready(b,quest)
+              for a,b in zip(src['Cases'],native['Cases']):
+                  for k in ('Profile','Quest','Label','Name','Role','Opcode','Body','Fault'):assert a[k]==b[k]
+                  assert [frame(f) for f in a['Frames']]==[frame(f) for f in b['Frames']]
+                  if a['Opcode']==33:assert a['After']['Revision']-a['Before']['Revision']==b['After']['Revision']-b['Before']['Revision']
+              hashes[profile]={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+          proof={'source_commit':os.environ['SOURCE_COMMIT'],'rust_commit':os.environ['RUST_COMMIT'],'profiles':4,'cases':64,'C33':28,'ready_saves':4,'sql_faults':4,'scope':'only original ordinary public NPC meetings for own accepted tasks; no completion, asset or reward action','files':hashes}
+          (root/'independent-evidence.json').write_text(json.dumps(proof,indent=2)+'\n')
+          print('NATIVE_NPC_MEET_INDEPENDENT_PASS',proof)
+          PY
+          printf '%s\n' "NATIVE_NPC_MEET_FOCUSED_PASS source=$SOURCE_COMMIT rust=$RUST_COMMIT" > "$evidence/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-npc-meet-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/npc-meet
+          if-no-files-found: error

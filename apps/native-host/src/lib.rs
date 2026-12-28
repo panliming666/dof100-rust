@@ -83,6 +83,7 @@ pub mod quest_abandon;
 pub mod quest_accept;
 mod quest_arrival;
 pub mod quest_complete;
+mod quest_npc_meet;
 pub mod quest_progress;
 mod quest_shared_cube;
 pub mod quests;
