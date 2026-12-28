@@ -637,4 +637,93 @@ mod scope_tests {
         assert_eq!(projection.next_completed(), &[3145, 4873, 3157, 3054]);
         assert_eq!(snapshot.characters, vec![row]);
     }
+
+    #[test]
+    fn detached_post_terminal_remains_bound_to_the_validated_owner_and_entry() {
+        // Pure in-memory source-shaped validation, not a performed database
+        // save, actual room clear, client event, or granted quest state.
+        let layout = story3146_layout().unwrap();
+        let (before, row, mut runtime) = detached_scope(layout.boss);
+        let enemies = story3146_enemy_ids(layout.boss).unwrap();
+        assert!(!enemies.is_empty());
+        runtime.kills = i32::try_from(enemies.len()).unwrap();
+        runtime.killed_by_map.insert(layout.boss, enemies);
+        let unadopted = verify_target_clear(&before, &row, &runtime, true)
+            .unwrap()
+            .unwrap();
+        assert!(unadopted.into_post_terminal(&before, &row, &runtime, true).is_err());
+        let verified = verify_target_clear(&before, &row, &runtime, true)
+            .unwrap()
+            .unwrap();
+        let active = [QUEST as u16, MAP_STEP as u16];
+        let done = [3145, 4873, SCENE_STEP as u16];
+        let projection = verified
+            .domain_projection(&before, &row, &runtime, true, &active, &done)
+            .unwrap()
+            .unwrap();
+
+        // Represent the expected successful source projection in detached
+        // values only. The actual verifier, never a token constructor,
+        // must distinguish this adjacent revision from the pre-save input.
+        let mut projected_row = row.clone();
+        let mut state = row.state().unwrap();
+        state["accepted_quests"] = json!(projection.next_active());
+        state["completed_quests"] = json!(projection.next_completed());
+        projected_row.state_json = state.to_string();
+        let mut adopted = before.clone();
+        adopted.revision = before.revision.checked_add(1).unwrap();
+        adopted.characters = vec![projected_row.clone()];
+        runtime.accepted_quests = projection.next_active().iter().copied().map(u32::from).collect();
+        runtime.settlement_started = true;
+        let witness = verified
+            .into_post_terminal(&adopted, &projected_row, &runtime, true)
+            .expect("detached projected source state");
+        runtime.story3146_terminal = Some(witness);
+        let witness = runtime.story3146_terminal.as_ref().unwrap();
+        assert!(witness.matches_current(&adopted, &projected_row, &runtime, true).unwrap());
+        assert!(!witness.matches_current(&adopted, &projected_row, &runtime, false).unwrap());
+
+        let mut wrong = adopted.clone();
+        wrong.account.id = "detached-other".into();
+        assert!(!witness.matches_current(&wrong, &projected_row, &runtime, true).unwrap());
+
+        let mut wrong_row = projected_row.clone();
+        wrong_row.level += 1;
+        assert!(!witness.matches_current(&adopted, &wrong_row, &runtime, true).unwrap());
+
+        let mut wrong = adopted.clone();
+        wrong.revision = before.revision;
+        assert!(!witness.matches_current(&wrong, &projected_row, &runtime, true).unwrap());
+
+        let mut wrong = runtime.clone();
+        wrong.dungeon_entered_at_ticks += 1;
+        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+
+        let mut wrong = runtime.clone();
+        wrong.loaded_rooms.clear();
+        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+
+        let mut wrong = runtime.clone();
+        wrong.killed_by_map.clear();
+        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+
+        let mut wrong = runtime.clone();
+        wrong.settlement_published = true;
+        assert!(!witness.matches_current(&adopted, &projected_row, &wrong, true).unwrap());
+
+        let mut wrong_row = projected_row.clone();
+        let mut wrong_state = wrong_row.state().unwrap();
+        wrong_state["dungeon_reward_receipts"]["card:1"] = json!(false);
+        wrong_row.state_json = wrong_state.to_string();
+        let mut wrong = adopted.clone();
+        wrong.characters = vec![wrong_row.clone()];
+        assert!(!witness.matches_current(&wrong, &wrong_row, &runtime, true).unwrap());
+
+        // Even the genuinely returned validator object in this local unit
+        // test cannot be serialized into, or recovered from, runtime data.
+        let encoded = serde_json::to_value(&runtime).unwrap();
+        assert!(encoded.get("Story3146Terminal").is_none());
+        let restored: RoomRuntime = serde_json::from_value(encoded).unwrap();
+        assert!(restored.story3146_terminal.is_none());
+    }
 }
