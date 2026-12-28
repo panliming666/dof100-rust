@@ -5317,6 +5317,45 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                     })?;
                 }
+                // The original closed event 320 replies without entering
+                // any gift/receipt service. Only its two exact ordinary forms
+                // are scoped here; an open, invalid or unknown operator file
+                // does not enter this closed-default compatibility path.
+                1405 | 680
+                    if (packet.key.opcode == 1405 && packet.body.is_empty())
+                        || (packet.key.opcode == 680
+                            && packet.body.as_slice() == [64, 1, 0, 0, 0, 0, 0, 0]) =>
+                {
+                    if session.room_runtime.phase == "Town"
+                        && current_town_owner(&session, services)?
+                        && services.activity_file.as_ref().is_none_or(|path| {
+                            crate::activity_control::ActivityControl::new(path)
+                                .read()
+                                .is_ok_and(|activity| !activity.master_enabled)
+                        })
+                    {
+                        let rejection = if packet.key.opcode == 1405 {
+                            vec![0, 20, 0]
+                        } else {
+                            let mut body = vec![0, 19, 0];
+                            body.extend(320u32.to_le_bytes());
+                            body
+                        };
+                        send(&mut writer, 1, packet.key.opcode, &rejection)?;
+                        for short in [false, true] {
+                            send(
+                                &mut writer,
+                                0,
+                                488,
+                                &crate::town_entry::activity_body(
+                                    "合金战士初上阵当前未开启。",
+                                    short,
+                                )
+                                .map_err(db)?,
+                            )?;
+                        }
+                    }
+                }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),

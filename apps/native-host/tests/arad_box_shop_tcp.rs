@@ -306,8 +306,9 @@ fn source_arad_box_shop() {
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
     let closed_only = source["ClosedOnly"] == true;
+    let assault_closed = closed_only && source["AssaultClosed"] == true;
     if closed_only {
-        assert_eq!(source["Cases"], 7);
+        assert_eq!(source["Cases"], if assault_closed { 6 } else { 7 });
         assert_eq!(source["Settings"]["MasterEnabled"], false);
     } else {
         assert_eq!(source["GiftObtained"], true);
@@ -450,10 +451,28 @@ fn source_arad_box_shop() {
             );
             let actual = clients.get_mut(label).unwrap().exchange(opcode, &body);
             let expected = step["Frames"].as_array().unwrap();
-            assert_eq!(actual.len(), 1, "closed request had extra output");
-            assert_eq!(expected.len(), 1);
-            assert_eq!(&actual[0][16..], &[0, 1, 0], "closed rejection body");
-            compare_frame(&actual[0], &expected[0]);
+            let count = if assault_closed { 3 } else { 1 };
+            assert_eq!(actual.len(), count, "closed request had extra output");
+            assert_eq!(expected.len(), count);
+            if assault_closed {
+                let rejection = if opcode == 1405 {
+                    vec![0, 20, 0]
+                } else {
+                    let mut body = vec![0, 19, 0];
+                    body.extend(320u32.to_le_bytes());
+                    body
+                };
+                assert_eq!(&actual[0][16..], &rejection, "closed rejection body");
+                assert!(actual[1][0] == 0 && op(&actual[1]) == 488);
+                assert!(actual[2][0] == 0 && op(&actual[2]) == 488);
+                assert_eq!(actual[1][16], 2);
+                assert_eq!(actual[2][16], 3);
+            } else {
+                assert_eq!(&actual[0][16..], &[0, 1, 0], "closed rejection body");
+            }
+            for (frame, want) in actual.iter().zip(expected) {
+                compare_frame(frame, want);
+            }
             assert!(snapshot(&mut sql) == before, "native closed request wrote");
             compared += 1;
             continue;
@@ -540,11 +559,15 @@ fn source_arad_box_shop() {
         proof.push(json!({"Name":name,"FramesCompared":true,"FrameCount":actual.len(),"Before":before,"After":after,"Success":step["Success"]}));
     }
     if closed_only {
-        assert_eq!(compared, 7);
+        assert_eq!(compared, if assault_closed { 6 } else { 7 });
         drop(clients);
         drop(game);
         drop(auth);
-        println!("NATIVE_ACCELERATION_CLOSED_PASS cases=7 natural-owner=true no-write=true");
+        if assault_closed {
+            println!("NATIVE_ASSAULT_GIFT_CLOSED_PASS cases=6 natural-owner=true no-write=true");
+        } else {
+            println!("NATIVE_ACCELERATION_CLOSED_PASS cases=7 natural-owner=true no-write=true");
+        }
         return;
     }
     assert_eq!(compared, 10);

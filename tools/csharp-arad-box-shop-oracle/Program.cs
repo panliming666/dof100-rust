@@ -9,7 +9,8 @@ using FreshRoot;
 using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
-bool closedOnly=args.Length==2&&args[1]=="--acceleration-closed";
+bool assaultClosed=args.Length==2&&args[1]=="--assault-gift-closed";
+bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
 if((args.Length!=1&&!closedOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
@@ -193,7 +194,15 @@ async Task ClosedReject(NativeClient client,string label,string name,ushort opco
     if(account["Coins"]!.GetValue<int>()!=0||arad["TutorialGift"]!.GetValue<bool>())
         throw new InvalidDataException("Original closed request had unrelated earned state");
     var frames=await client.Exchange(opcode,body);
-    if(frames.Length!=1||!Key(frames[0],1,opcode)||frames[0][15]!=0||
+    if(assaultClosed){
+        byte[] rejection=opcode==1405?Packets.Fail(20):Packets.Fail(19).Concat(BitConverter.GetBytes(320u)).ToArray();
+        if(frames.Length!=3||!Key(frames[0],1,opcode)||frames[0][15]!=0||
+            !frames[0].AsSpan(16).SequenceEqual(rejection)||
+            !Key(frames[1],0,488)||!Key(frames[2],0,488)||frames[1][15]!=0||frames[2][15]!=0||
+            frames[1].Length<22||frames[2].Length!=frames[1].Length||frames[1][16]!=2||frames[2][16]!=3||
+            !frames[1].AsSpan(17).SequenceEqual(frames[2].AsSpan(17)))
+            throw new InvalidDataException("Original closed gift rejection mismatch");
+    }else if(frames.Length!=1||!Key(frames[0],1,opcode)||frames[0][15]!=0||
         !frames[0].AsSpan(16).SequenceEqual(Packets.Fail(1)))
         throw new InvalidDataException("Original closed rejection mismatch");
     var after=Capture();
@@ -206,29 +215,44 @@ try{
         var initialClosed=Capture();
         using(var current=await Open(0,"closed")){
             await Setup(current,"closed",4,[0,0]);await Setup(current,"closed",1715,new byte[16]);
-            await ClosedReject(current,"closed","convert",1593,[1]);
-            await ClosedReject(current,"closed","prompt",1594,[1,0]);
-            await ClosedReject(current,"closed","guide",1594,[2,1]);
-            await ClosedReject(current,"closed","repeat-convert",1593,[1]);
-            await ClosedReject(current,"closed","repeat-prompt",1594,[1,0]);
+            if(assaultClosed){
+                var legacy=BitConverter.GetBytes(320u).Concat(new byte[4]).ToArray();
+                await ClosedReject(current,"closed","native",1405,[]);
+                await ClosedReject(current,"closed","legacy",680,legacy);
+                await ClosedReject(current,"closed","repeat-native",1405,[]);
+                await ClosedReject(current,"closed","repeat-legacy",680,legacy);
+            }else{
+                await ClosedReject(current,"closed","convert",1593,[1]);
+                await ClosedReject(current,"closed","prompt",1594,[1,0]);
+                await ClosedReject(current,"closed","guide",1594,[2,1]);
+                await ClosedReject(current,"closed","repeat-convert",1593,[1]);
+                await ClosedReject(current,"closed","repeat-prompt",1594,[1,0]);
+            }
             await Exit(current);
         }
         steps.Add(new{Label="closed",Opcode=0,Body=Array.Empty<byte>(),Now=Now(),Disconnect=true});
         using(var current=await Open(0,"rejoin")){
             await Setup(current,"rejoin",4,[0,0]);await Setup(current,"rejoin",1715,new byte[16]);
-            await ClosedReject(current,"rejoin","rejoin-convert",1593,[1]);
-            await ClosedReject(current,"rejoin","rejoin-guide",1594,[2,1]);
+            if(assaultClosed){
+                await ClosedReject(current,"rejoin","rejoin-native",1405,[]);
+                await ClosedReject(current,"rejoin","rejoin-legacy",680,BitConverter.GetBytes(320u).Concat(new byte[4]).ToArray());
+            }else{
+                await ClosedReject(current,"rejoin","rejoin-convert",1593,[1]);
+                await ClosedReject(current,"rejoin","rejoin-guide",1594,[2,1]);
+            }
         }
         int closedCases=steps.Count(s=>JsonSerializer.SerializeToElement(s).TryGetProperty("Before",out _));
         var finalSettings=game.Activities.Read();
-        if(closedCases!=7||finalSettings.MasterEnabled||finalSettings.Revision!=defaults.Revision||
+        if(closedCases!=(assaultClosed?6:7)||finalSettings.MasterEnabled||finalSettings.Revision!=defaults.Revision||
             !finalSettings.Events.SequenceEqual(defaults.Events))
             throw new InvalidDataException("Original closed activity changed");
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
             SourceCommit=Pin,RustCommit=rust,Initial=initialClosed,Settings=settings,Entries=entries,Steps=steps,
-            ClosedOnly=true,Cases=closedCases,Complete=true
+            ClosedOnly=true,AssaultClosed=assaultClosed,Cases=closedCases,Complete=true
         }));
-        Console.WriteLine("CSHARP_ACCELERATION_CLOSED_PASS cases=7 natural-owner=true no-write=true");
+        Console.WriteLine(assaultClosed?
+            "CSHARP_ASSAULT_GIFT_CLOSED_PASS cases=6 natural-owner=true no-write=true":
+            "CSHARP_ACCELERATION_CLOSED_PASS cases=7 natural-owner=true no-write=true");
         return;
     }
     using(var prepared=await Open(0,"prepare")){await AcquireOriginalGift(prepared);await Exit(prepared);}
