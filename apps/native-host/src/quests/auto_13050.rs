@@ -420,5 +420,4 @@ mod auto_13050_tests {
         let capped = q.hunt_kill_13053(&ready, 190, 0, 1, true, true).unwrap();
         assert!(capped.is_none());
     }
-
 }
