@@ -108,14 +108,19 @@ fn actual_csharp_pet_artifact_ordinary_sql() {
             .is_some_and(|v| v.len() == 12 && v.bytes().all(|b| b.is_ascii_hexdigit()))
     );
     assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
-    let store = NativeMysqlStore::initialize_empty(
-        NativeMysqlConfig::local(
-            "127.0.0.1:33360".parse().unwrap(),
-            &db,
-            &db_user,
-            password.clone(),
-        )
-        .unwrap(),
+    let config = NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &db,
+        &db_user,
+        password.clone(),
+    )
+    .unwrap();
+    let store = NativeMysqlStore::initialize_empty(config).unwrap();
+    let reopen_config = NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &db,
+        &db_user,
+        password.clone(),
     )
     .unwrap();
     let mut sql = Conn::new(
@@ -228,7 +233,21 @@ fn actual_csharp_pet_artifact_ordinary_sql() {
         compare(&mut sql, &step["After"], name);
     }
     compare(&mut sql, &source["Final"], "final");
-    assert_eq!(commits, 10);
-    assert_eq!(source["Steps"].as_array().unwrap().len(), 21);
-    eprintln!("NATIVE_PET_ARTIFACT_ORDINARY_SQL_PASS steps=21 commits=10 rules=50");
+    assert_eq!(commits, 20);
+    assert_eq!(source["Steps"].as_array().unwrap().len(), 37);
+    let reopened = NativeMysqlStore::open(reopen_config).unwrap();
+    let snapshot = reopened.account_snapshot(&owner).unwrap();
+    let original = source["Final"]["Characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(row)
+        .find(|v| v.slot == 2)
+        .unwrap();
+    assert_eq!(
+        snapshot.characters.iter().find(|v| v.slot == 2),
+        Some(&original)
+    );
+    compare(&mut sql, &source["Final"], "reopened original role");
+    eprintln!("NATIVE_PET_ARTIFACT_ORDINARY_SQL_PASS steps=37 commits=20 rules=56 low=6");
 }
