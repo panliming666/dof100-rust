@@ -10,6 +10,8 @@ mod local_gold_trade;
 mod native_options;
 mod ordinary3;
 mod rename;
+mod role_delete;
+pub(crate) use role_delete::DeleteRequest;
 mod role_order;
 mod roles;
 mod selection;

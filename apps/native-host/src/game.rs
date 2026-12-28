@@ -4827,6 +4827,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 5, &[0, 20, 0])?;
                     }
                 }
+                6 => {
+                    let Some(account) = session.account.as_deref() else {
+                        continue;
+                    };
+                    let Some(request) = crate::store::DeleteRequest::parse(&packet.body) else {
+                        send(&mut writer, 1, 6, &[0, 20, 0])?;
+                        continue;
+                    };
+                    let removed = if session.selected.is_none() {
+                        let online = services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?;
+                        if online.contains_key(&request.id) {
+                            false
+                        } else if let Some(expected) = session.roster_authority.get(&request.id) {
+                            match services.store.remove_character_confirmed(
+                                account,
+                                &request,
+                                expected,
+                                (now / 1000) as i64,
+                            ) {
+                                Ok(removed) => removed,
+                                Err(crate::store::StoreError::CommitOutcomeUnknown) => {
+                                    return Err(io::Error::other(
+                                        "role removal commit outcome unknown",
+                                    ));
+                                }
+                                Err(_) => false,
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if removed {
+                        let mut body = vec![1];
+                        body.extend(request.id.to_le_bytes());
+                        send(&mut writer, 1, 6, &body)?;
+                    } else {
+                        send(&mut writer, 1, 6, &[0, 20, 0])?;
+                    }
+                    publish_roster(&mut writer, &mut session, services, now)?;
+                }
                 4 => {
                     let Some(account) = session.account.as_deref() else {
                         send(&mut writer, 1, 4, &[0, 1, 0])?;
@@ -7559,8 +7604,12 @@ mod game_character_settings_proof;
 mod game_role_order_proof;
 
 #[cfg(test)]
-#[path = "game_roster_image_proof.rs"]
-mod game_roster_image_proof;
-#[cfg(test)]
 #[path = "game_rename_activation_proof.rs"]
 mod game_rename_activation_proof;
+#[cfg(test)]
+#[path = "game_roster_image_proof.rs"]
+mod game_roster_image_proof;
+
+#[cfg(test)]
+#[path = "game_role_delete_proof.rs"]
+mod game_role_delete_proof;
