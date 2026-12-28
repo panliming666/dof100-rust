@@ -5,6 +5,9 @@ on:
     branches: ['feat/prd-natural-3145-preflight']
     paths:
       - 'apps/native-host/tests/natural_3145_precondition.rs'
+      - 'apps/native-host/src/tutorial_combat.rs'
+      - 'apps/native-host/src/store/session.rs'
+      - 'apps/native-host/src/game.rs'
       - 'tools/csharp-natural-3145-preflight/**'
       - '.github/workflows/rust-native-natural-3145-preflight.yml'
 
@@ -91,16 +94,17 @@ jobs:
           suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
           source_db="dnf100_natural_source_$suffix"
           rust_db="dnf100_natural_rust_$suffix"
+          fault_db="dnf100_natural_fault_$suffix"
           {
             printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$db_password"
-            for database in "$source_db" "$rust_db"; do
+            for database in "$source_db" "$rust_db" "$fault_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
             done
           } | sql >"$evidence/sql.log" 2>&1
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$db_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$db_password"
           export NATURAL_PREFLIGHT_OWNER="$owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$login_secret" NATURAL_PREFLIGHT_MAC="$mac"
-          export NATURAL_PREFLIGHT_RUST_DATABASE="$rust_db" NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source.json"
+          export NATURAL_PREFLIGHT_RUST_DATABASE="$rust_db" NATURAL_PREFLIGHT_FAULT_DATABASE="$fault_db" NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source.json"
           phase=source-natural
           source_status=0
           dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" >"$evidence/source.log" 2>&1 || source_status=$?
@@ -111,8 +115,15 @@ jobs:
           phase=native-natural
           rust_status=0
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3145_precondition actual_source_natural_3145_precondition -- --ignored --exact --nocapture --test-threads=1 >"$evidence/native.log" 2>&1 || rust_status=$?
-          grep -Ex 'NATURAL_3145_PREFLIGHT_CASE [a-z0-9-]{1,80}|NATIVE_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 4 || true
+          grep -Ex 'NATURAL_3145_PREFLIGHT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero)|NATIVE_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 6 || true
           test "$rust_status" = 0
           grep -qxF 'NATIVE_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1' "$evidence/native.log"
           grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/native.log"
+          phase=native-terminal-fault
+          fault_status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3145_precondition actual_native_natural_terminal_completion_fault -- --ignored --exact --nocapture --test-threads=1 >"$evidence/fault.log" 2>&1 || fault_status=$?
+          grep -Ex 'NATURAL_3145_FAULT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero|failure-prefix)|NATIVE_NATURAL_3145_TERMINAL_FAULT_PASS xp-prefix=1 finish=0 n31=0 closed=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/fault.log" | tail -n 6 || true
+          test "$fault_status" = 0
+          grep -qxF 'NATIVE_NATURAL_3145_TERMINAL_FAULT_PASS xp-prefix=1 finish=0 n31=0 closed=1' "$evidence/fault.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/fault.log"
           phase=complete

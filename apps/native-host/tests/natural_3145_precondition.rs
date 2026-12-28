@@ -25,13 +25,16 @@ struct Client {
 }
 impl Client {
     fn frame(&mut self) -> Vec<u8> {
+        self.try_frame().expect("actual native frame")
+    }
+    fn try_frame(&mut self) -> std::io::Result<Vec<u8>> {
         let mut head = [0; 16];
-        self.stream.read_exact(&mut head).unwrap();
+        self.stream.read_exact(&mut head)?;
         let size = u32::from_le_bytes(head[3..7].try_into().unwrap()) as usize;
         assert!((16..=1_048_576).contains(&size));
         let mut frame = vec![0; size];
         frame[..16].copy_from_slice(&head);
-        self.stream.read_exact(&mut frame[16..]).unwrap();
+        self.stream.read_exact(&mut frame[16..])?;
         if frame[15] == 1 {
             assert_eq!(&frame[7..16], &[1, 0, 0, 0, 0, 0, 0, 0, 1]);
         } else {
@@ -45,7 +48,7 @@ impl Client {
                 dof100_wire::checksum(&frame[11..])
             );
         }
-        frame
+        Ok(frame)
     }
     fn send(&mut self, opcode: u16, body: &[u8]) {
         let mut packet = vec![1];
@@ -303,6 +306,16 @@ fn check_fixture(cases: &[Value]) {
 #[test]
 #[ignore = "independent actual source plus genuine native natural precondition, disposable MySQL only"]
 fn actual_source_natural_3145_precondition() {
+    run_precondition(false);
+}
+
+#[test]
+#[ignore = "actual current native terminal completion SQL fault, fresh isolated role only"]
+fn actual_native_natural_terminal_completion_fault() {
+    run_precondition(true);
+}
+
+fn run_precondition(fault: bool) {
     let required = |name| std::env::var(name).expect("missing isolated environment");
     let raw = std::fs::read(required("NATURAL_PREFLIGHT_SOURCE_JSON")).unwrap();
     let source: Value = serde_json::from_slice(&raw).expect("actual same-run source evidence");
@@ -315,7 +328,11 @@ fn actual_source_natural_3145_precondition() {
     assert_eq!(cases.len(), 46);
     check_fixture(cases);
 
-    let database = required("NATURAL_PREFLIGHT_RUST_DATABASE");
+    let database = required(if fault {
+        "NATURAL_PREFLIGHT_FAULT_DATABASE"
+    } else {
+        "NATURAL_PREFLIGHT_RUST_DATABASE"
+    });
     let user = required("NATURAL_PREFLIGHT_SQL_USER");
     let sql_password = required("NATURAL_PREFLIGHT_SQL_PASSWORD");
     let account = required("NATURAL_PREFLIGHT_OWNER");
@@ -323,7 +340,11 @@ fn actual_source_natural_3145_precondition() {
     let mac = required("NATURAL_PREFLIGHT_MAC");
     assert!(
         database
-            .strip_prefix("dnf100_natural_rust_")
+            .strip_prefix(if fault {
+                "dnf100_natural_fault_"
+            } else {
+                "dnf100_natural_rust_"
+            })
             .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
     );
     assert!(
@@ -406,31 +427,119 @@ fn actual_source_natural_3145_precondition() {
     for step in cases {
         let name = step["Name"].as_str().unwrap();
         // check_fixture has already checked every label in the fixed order.
-        println!("NATURAL_3145_PREFLIGHT_CASE {name}");
+        if fault {
+            println!("NATURAL_3145_FAULT_CASE {name}");
+        } else {
+            println!("NATURAL_3145_PREFLIGHT_CASE {name}");
+        }
         let opcode = step["Opcode"].as_u64().unwrap() as u16;
         let before = snapshot(&mut sql);
         let now = (clock.unix_millis().unwrap() / 1000) as i64;
+        println!("NATURAL_3145_PREFLIGHT_CHECK {name} before");
         assert!(
             progress(&before, now) == step["Before"],
             "native original precondition differs"
         );
+        if fault && name == "tutorial-fight-15" {
+            assert_eq!(opcode, 39);
+            assert!(step["Before"]["Tutorial"] == false && step["After"]["Tutorial"] == true);
+            // Reject only the genuine finished-flag transition in this fresh
+            // native schema. The earlier actual experience save must succeed.
+            sql.query_drop(
+                "CREATE TRIGGER natural_tutorial_finish_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF COALESCE(JSON_UNQUOTE(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.tutorial_finished')),'false') <> 'true' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.tutorial_finished')),'false') = 'true' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated tutorial completion failure'; END IF; END",
+            ).unwrap();
+            println!("NATURAL_3145_PREFLIGHT_CHECK {name} failure-prefix");
+            client.send(opcode, &decode(&step["Body"]));
+            // The original genuine SQL exception closes the connection.
+            // Do not send a barrier or replay after the failed completion.
+            let mut frames = Vec::new();
+            let mut closed = false;
+            for _ in 0..512 {
+                match client.try_frame() {
+                    Ok(frame) => frames.push(frame),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::UnexpectedEof
+                                | std::io::ErrorKind::ConnectionReset
+                                | std::io::ErrorKind::BrokenPipe
+                        ) =>
+                    {
+                        closed = true;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+            assert!(closed, "actual terminal save failure must close connection");
+            let expected_prefix = step["Signals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .take_while(|value| !(value["Class"] == 0 && value["Opcode"] == 31))
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(
+                step["Signals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| value["Class"] == 0 && value["Opcode"] == 31)
+            );
+            assert!(!frames.iter().any(|frame| frame[0] == 0 && op(frame) == 31));
+            assert!(
+                signals(&frames) == expected_prefix,
+                "terminal fault lost the original successful combat prefix"
+            );
+            let after = snapshot(&mut sql);
+            sql.query_drop("DROP TRIGGER natural_tutorial_finish_fault")
+                .unwrap();
+            let mut expected_progress = step["After"].clone();
+            // Expected assertion only: the source's actual final XP is
+            // retained, but the failed independent completion flag is absent.
+            expected_progress["Tutorial"] = json!(false);
+            assert!(
+                progress(&after, (clock.unix_millis().unwrap() / 1000) as i64) == expected_progress,
+                "terminal fault did not retain actual combat experience prefix"
+            );
+            assert_eq!(
+                after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                1,
+                "independent first native physical commit only"
+            );
+            for key in ["Accounts", "Globals", "Documents"] {
+                assert!(
+                    before[key] == after[key],
+                    "unrelated physical scope changed"
+                );
+            }
+            drop(client);
+            game.stop();
+            println!("NATIVE_NATURAL_3145_TERMINAL_FAULT_PASS xp-prefix=1 finish=0 n31=0 closed=1");
+            return;
+        }
         let frames = client.exchange(opcode, &decode(&step["Body"]));
+        println!("NATURAL_3145_PREFLIGHT_CHECK {name} signals");
         assert!(
             json!(signals(&frames)) == step["Signals"],
             "native original required response differs"
         );
+        println!("NATURAL_3145_PREFLIGHT_CHECK {name} map");
         verify_map(&frames, step);
         let after = snapshot(&mut sql);
+        println!("NATURAL_3145_PREFLIGHT_CHECK {name} after");
         assert!(
             progress(&after, (clock.unix_millis().unwrap() / 1000) as i64) == step["After"],
             "native natural state differs"
         );
+        println!("NATURAL_3145_PREFLIGHT_CHECK {name} revision");
         assert_eq!(
             after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
             step["AfterRevision"].as_i64().unwrap() - step["BeforeRevision"].as_i64().unwrap(),
             "original independent physical revision delta"
         );
         if step["Zero"] == true {
+            println!("NATURAL_3145_PREFLIGHT_CHECK {name} zero");
             assert!(
                 before == after,
                 "native rejection/replay altered physical state"
@@ -438,6 +547,10 @@ fn actual_source_natural_3145_precondition() {
         }
         checked += 1;
     }
+    assert!(
+        !fault,
+        "terminal negative did not reach fixed legitimate final actor"
+    );
     assert!(
         progress(
             &snapshot(&mut sql),

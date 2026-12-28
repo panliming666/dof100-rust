@@ -6590,6 +6590,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         Err(error) => return Err(db(error)),
                     };
+                    let terminal = result.terminal;
                     let prepared = result.prepared;
                     session.selected = Some(prepared.character);
                     session.owner_snapshot = Some(prepared.snapshot.clone());
@@ -6609,6 +6610,71 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                    }
+                    if let Some(terminal) = terminal {
+                        // The original terminal completion is a separate
+                        // current-owner save after the already sent combat
+                        // prefix. A failing save closes this connection,
+                        // preserving the first commit and withholding N31.
+                        if !current_town_owner(&session, services)? {
+                            return Err(io::Error::other("tutorial completion owner changed"));
+                        }
+                        session.room_runtime = terminal.runtime().clone();
+                        let expected = session
+                            .selected
+                            .as_ref()
+                            .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
+                        let completed = services
+                            .store
+                            .prepare_tutorial_terminal(expected, &terminal)
+                            .map_err(db)?;
+                        session.selected = Some(completed.character);
+                        session.owner_snapshot = Some(completed.snapshot.clone());
+                        session.adopt_roster_snapshot(&completed.snapshot);
+                        if !current_town_owner(&session, services)? {
+                            return Err(io::Error::other("tutorial completion owner changed"));
+                        }
+                        for packet in completed.packets {
+                            observe_full_rest_profile(&mut session, services, &packet)?;
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        if !current_town_owner(&session, services)? {
+                            return Err(io::Error::other("tutorial completion owner changed"));
+                        }
+                        let expected = session
+                            .selected
+                            .as_ref()
+                            .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
+                        let after = services
+                            .store
+                            .prepare_tutorial_terminal_post(expected, &terminal)
+                            .map_err(db)?;
+                        session.selected = Some(after.prepared.character);
+                        session.owner_snapshot = Some(after.prepared.snapshot.clone());
+                        session.adopt_roster_snapshot(&after.prepared.snapshot);
+                        session.room_runtime = after.runtime;
+                        session
+                            .endpoint
+                            .set_adventure(Some(after.adventure))
+                            .map_err(db)?;
+                        for packet in after.prepared.packets {
+                            observe_full_rest_profile(&mut session, services, &packet)?;
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
                     }
                 }
                 40 | 41 => {
