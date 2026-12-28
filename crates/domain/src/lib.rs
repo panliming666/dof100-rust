@@ -579,6 +579,7 @@ pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;
 pub mod native_sky_castle_readiness;
+pub mod native_ordinary_pickup_receipt;
 
 mod trade;
 pub use trade::{Trade, TradeAssets, TradeError, TradeOffer, TradeParty, TradePhase};
