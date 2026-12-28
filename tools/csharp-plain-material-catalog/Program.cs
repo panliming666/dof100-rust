@@ -41,3 +41,30 @@ foreach(var (item,row) in rows)text.Append(item).Append('\t').Append(row.Start).
 var bytes=Encoding.UTF8.GetBytes(text.ToString());
 var path=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllBytes(path,bytes);
 Console.WriteLine($"CSHARP_PLAIN_MATERIAL_CATALOG_PASS rows={rows.Count} sha256={Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()}");
+
+// Additional conservative scope for ordinary item attachments only. Follow
+// the source's ReceiveMail branch exclusion checks and require both source
+// receipt/failure names to match the existing generic renderer. Any specialized
+// attachment, unknown label or instance metadata remains outside this table.
+var receiptName=typeof(GameServer).GetMethod("PassGrantName",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(long)],null)
+    ?? throw new InvalidOperationException("Pinned mail receipt label method unavailable");
+var failureName=typeof(GameServer).GetMethod("FestivalName",BindingFlags.Static|BindingFlags.NonPublic,null,[typeof(long)],null)
+    ?? throw new InvalidOperationException("Pinned mail failure label method unavailable");
+var mailSafe=new List<long>();
+foreach(long item in rows.Keys){
+    if(AdventureRules.Currency(item)!=TeamCurrency.None||JadeInventory.IsJade(item)||JadeInventory.IsCompass(item)||
+        CharStore.IsRune(item)||CharStore.IsTalisman(item)||PetProgress.Known(item)||GiftCatalog.IsCreatureArtifact(item)||
+        GiftCatalog.IsCreatureConsumable(item)||CharStore.AvatarWornSlot(item)>=0||MedalDaphne.Dedicated(item))continue;
+    var generic=$"物品 {item}";
+    if(!string.Equals(receiptName.Invoke(null,[item]) as string,generic,StringComparison.Ordinal)||!string.Equals(failureName.Invoke(null,[item]) as string,generic,StringComparison.Ordinal))continue;
+    mailSafe.Add(item);
+}
+if(!mailSafe.Contains(3030)||!mailSafe.Contains(3142)||mailSafe.Count==0)
+    throw new InvalidOperationException("Existing source-proven ordinary mail templates missing");
+var suffix=Path.GetFileNameWithoutExtension(path); // Separate file for each deterministic repeat.
+var mailPath=Path.Combine(Path.GetDirectoryName(path)!,suffix+".mail.tsv");
+var mailText=new StringBuilder("schema=1\nsource_commit="+sourceCommit+"\nitem\n");
+foreach(long item in mailSafe)mailText.Append(item).Append('\n');
+var mailBytes=Encoding.UTF8.GetBytes(mailText.ToString());
+File.WriteAllBytes(mailPath,mailBytes);
+Console.WriteLine($"CSHARP_PLAIN_MATERIAL_MAIL_CATALOG_PASS rows={mailSafe.Count} sha256={Convert.ToHexString(SHA256.HashData(mailBytes)).ToLowerInvariant()}");
