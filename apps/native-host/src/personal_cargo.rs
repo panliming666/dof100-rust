@@ -1742,6 +1742,64 @@ mod source_auto_withdraw_tests {
         existing_ordinary_personal_move_case(8);
     }
 
+    // Detached existing owner state only. This test never changes cargo
+    // capacity or introduces an acquisition. The source read oracle uses
+    // the same raw array order and same ordinary stored counts.
+    #[test]
+    fn existing_over_capacity_ordinary_row_is_display_only() {
+        let now = 1_800_000_000;
+        let mut digest = 14_695_981_039_346_656_037u64;
+        for item in [8474i64, 1107, 1113, 8] {
+            let mut snapshot = fixture(65, 65, item, item);
+            let row = &mut snapshot.characters[0];
+            let mut state = row.state().unwrap();
+            state["personal_cargo_items"] = json!([[8, item, 2], [7, item, 3]]);
+            row.state_json = state.to_string();
+            let original = snapshot.clone();
+            let row = &snapshot.characters[0];
+            assert_eq!(cargo_capacity(&state), 8);
+            assert_eq!(rows(&state, now).unwrap(), vec![(8, item, 2), (7, item, 3)]);
+            let bytes = personal_cargo_body(row, now).unwrap();
+            assert_eq!(&bytes[..5], &[2, 8, 0, 2, 0]);
+            assert_eq!(bytes.last(), Some(&0));
+            assert_eq!(personal_cargo_body(row, now).unwrap(), bytes);
+            for b in bytes {
+                digest = (digest ^ u64::from(b)).wrapping_mul(1_099_511_628_211);
+            }
+            let withdraw = |slot, target| PersonalRequest {
+                source: 2,
+                source_slot: slot,
+                destination: 0,
+                target,
+                count: 1,
+                item: u32::try_from(item).unwrap(),
+            };
+            for target in [66, u16::MAX] {
+                assert!(
+                    plan_plain_move(&snapshot, row, withdraw(8, target), now)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            let planned = plan_plain_move(&snapshot, row, withdraw(7, 66), now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(planned.target, 66);
+            let after = planned.character.state().unwrap();
+            assert_eq!(cargo_capacity(&after), 8);
+            assert_eq!(rows(&after, now).unwrap(), vec![(7, item, 2), (8, item, 2)]);
+            let mut bag = crate::tutorial_flags::inventory(&after, now);
+            bag.sort_unstable();
+            assert_eq!(bag, vec![(65, item, 1), (66, item, 1)]);
+            assert_eq!(snapshot.characters, original.characters);
+            assert_eq!(snapshot.globals, original.globals);
+            assert_eq!(snapshot.revision, original.revision);
+        }
+        println!(
+            "NATIVE_ORDINARY_LEGACY_CARGO_CAPACITY_PASS templates=4 visible=8 capacity-excess=4 rejected=8 in-range-plans=4 aggregate={digest:016x} commits=0"
+        );
+    }
+
     #[test]
     fn original_auto_withdraw_uses_quickbar_only_for_consumables() {
         let now = 1_800_000_000;
