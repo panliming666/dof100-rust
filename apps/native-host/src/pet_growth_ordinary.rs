@@ -18,6 +18,40 @@ struct Catalog {
     thresholds: Vec<u32>,
     forms: Vec<[u32; 5]>,
 }
+// Exact additional original old forms: already-supported ordinary eggs,
+// start 1 / max 50 and no subsequent evolution or species prerequisite.
+// The pinned original source oracle verifies each form and absence of
+// event, voucher and Mod membership before any actual hosted clear.
+const LEGACY_BATCH: [[u32; 5]; 27] = [
+    [63052, 63051, 31, 1, 50],
+    [63054, 63053, 33, 1, 50],
+    [63056, 63055, 34, 1, 50],
+    [63062, 63061, 37, 1, 50],
+    [63064, 63063, 38, 1, 50],
+    [63066, 63065, 39, 1, 50],
+    [63068, 63067, 40, 1, 50],
+    [63072, 63071, 43, 1, 50],
+    [63074, 63073, 44, 1, 50],
+    [63076, 63075, 45, 1, 50],
+    [63078, 63077, 46, 1, 50],
+    [63080, 63079, 49, 1, 50],
+    [63082, 63081, 48, 1, 50],
+    [63088, 63087, 52, 1, 50],
+    [63090, 63089, 53, 1, 50],
+    [63092, 63091, 54, 1, 50],
+    [63094, 63093, 55, 1, 50],
+    [63096, 63095, 56, 1, 50],
+    [63098, 63097, 57, 1, 50],
+    [63100, 63099, 58, 1, 50],
+    [63102, 63101, 59, 1, 50],
+    [63104, 63103, 60, 1, 50],
+    [63106, 63105, 61, 1, 50],
+    [63108, 63107, 62, 1, 50],
+    [63110, 63109, 65, 1, 50],
+    [63112, 63111, 66, 1, 50],
+    [63114, 63113, 67, 1, 50],
+];
+
 fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -33,6 +67,7 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
                 != (0..5)
                     .map(|i| [63008 + i, 63013 + i, 15 + i, 1, 50])
                     .chain((0..5).map(|i| [63040 + 2 * i, 63039 + 2 * i, 25 + i, 1, 50]))
+                    .chain(LEGACY_BATCH)
                     .collect::<Vec<_>>()
         {
             return Err(invalid());
@@ -448,8 +483,12 @@ mod tests {
         assert_eq!(r.state().unwrap()["pet_inventory"][0]["Exp"], 0);
     }
     #[test]
-    fn exact_five_additional_ordinary_old_forms_keep_same_growth_and_rejections() {
-        for item in [63040, 63042, 63044, 63046, 63048] {
+    fn additional_ordinary_old_forms_keep_same_growth_and_rejections() {
+        assert_eq!(catalog().unwrap().forms.len(), 37);
+        for item in [63040, 63042, 63044, 63046, 63048]
+            .into_iter()
+            .chain(LEGACY_BATCH.into_iter().map(|v| v[0]))
+        {
             let row=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":item,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
             let first = plan_change(&row, 101).unwrap().unwrap().row;
             let second = plan_change(&first, 101).unwrap().unwrap().row;
@@ -458,7 +497,7 @@ mod tests {
             expected["Exp"] = json!(2);
             expected["Level"] = json!(2);
             assert_eq!(second.state().unwrap()["pet_inventory"][0], expected);
-            for unknown in [63000, 63023, 63038, 63050, 63039] {
+            for unknown in [63000, 63023, 63038, 63050, 63039, 63116] {
                 let mut state = row.state().unwrap();
                 state["pet_inventory"][0]["Item"] = json!(unknown);
                 let mut modified = row.clone();

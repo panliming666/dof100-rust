@@ -14,7 +14,13 @@ internal static class NativeOrdinaryPetGrowthOracle
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private static readonly (uint Adult,uint Egg)[] AllowedForms=[
         (63008,63013),(63009,63014),(63010,63015),(63011,63016),(63012,63017),
-        (63040,63039),(63042,63041),(63044,63043),(63046,63045),(63048,63047)
+        (63040,63039),(63042,63041),(63044,63043),(63046,63045),(63048,63047),
+        (63052,63051),(63054,63053),(63056,63055),(63062,63061),(63064,63063),
+        (63066,63065),(63068,63067),(63072,63071),(63074,63073),(63076,63075),
+        (63078,63077),(63080,63079),(63082,63081),(63088,63087),(63090,63089),
+        (63092,63091),(63094,63093),(63096,63095),(63098,63097),(63100,63099),
+        (63102,63101),(63104,63103),(63106,63105),(63108,63107),(63110,63109),
+        (63112,63111),(63114,63113)
     ];
     private static object Metadata()
     {
@@ -22,7 +28,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         var forms=new List<uint[]>();
         foreach(var (item,eggItem) in AllowedForms){
             var adult=PetProgress.Definition(item)!;var egg=PetProgress.Definition(eggItem)!;
-            if(adult is not{Egg:false,Start:1,Max:50,Output:0,At:0,Quest:false}||
+            if(adult is not{Egg:false,Start:1,Max:50,Output:0,At:0,Quest:false,Kind:not(178 or 377)}||
                egg is not{Egg:true,Start:1,Max:50,At:0,Quest:false}||egg.Output!=item||egg.Kind!=adult.Kind||
                ModCatalog.Data.Pets.ContainsKey(item)||ModCatalog.Data.Pets.ContainsKey(eggItem)||
                FestivalSupplies.EventOf(item)!=0||FestivalSupplies.EventOf(eggItem)!=0||
@@ -53,7 +59,7 @@ internal static class NativeOrdinaryPetGrowthOracle
            PetProgress.Grow(row,row.StateJson,101,0)!=row.StateJson)
             throw new InvalidOperationException("Original pure growth rule changed");
         }
-        Console.WriteLine("CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=10 thresholds=55");
+        Console.WriteLine("CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=37 thresholds=55");
     }
     internal static async Task Run(string output)
     {
