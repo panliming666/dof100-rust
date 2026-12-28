@@ -8205,6 +8205,59 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::pet_feed::parse(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        let runtime = &session.room_runtime;
+                        let mut dungeon = runtime.phase == "Dungeon"
+                            && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+                            && runtime.active_dungeon_route.is_none()
+                            && runtime.siroco_chain_quest == 0
+                            && !runtime.player_dead
+                            && !runtime.settlement_started;
+                        if dungeon
+                            && let Some(binding) = session.endpoint.binding().map_err(db)?
+                            && services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town-view lock"))?
+                                .has_multiple_current(&binding)
+                        {
+                            dungeon = false;
+                        }
+                        let context = crate::pet_feed::Context {
+                            current: owner,
+                            legal_phase: runtime.phase == "Town" || dungeon,
+                            now_ms: i64::try_from(now)
+                                .map_err(|_| db(StoreError::InvalidRecord))?,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        let outcome = crate::pet_feed::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            &packet.body,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::pet_hatch::parse(&packet.body).map_err(db)? {
                         let context = crate::pet_hatch::Context {
                             current: owner,
@@ -9387,6 +9440,9 @@ mod game_expert_recipe_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
+#[cfg(test)]
+#[path = "game_pet_feed_proof.rs"]
+mod game_pet_feed_proof;
 #[cfg(test)]
 #[path = "game_pet_hatch_proof.rs"]
 mod game_pet_hatch_proof;
