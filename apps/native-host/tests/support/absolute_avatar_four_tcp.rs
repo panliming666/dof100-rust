@@ -158,7 +158,12 @@ fn native_absolute_four_conserves_inputs_and_rollback() {
             .prefer_socket(false),
     )
     .unwrap();
-    sql.query_drop("CREATE TRIGGER synthetic_absolute_reject BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic fixture rollback'").unwrap();
+    if let Err(error) = sql.query_drop("CREATE TRIGGER synthetic_absolute_reject BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic fixture rollback'") {
+        if let mysql::Error::MySqlError(detail) = error {
+            eprintln!("ABSOLUTE_TRIGGER_ERROR {}", detail.code);
+        }
+        panic!("isolated fixture trigger setup failed");
+    }
     request(&mut stream, &mut seq, 1113, &form());
     assert!(failure(&drain_to_idle(&mut stream)));
     same(&baseline, &snapshot(&store, owner));
