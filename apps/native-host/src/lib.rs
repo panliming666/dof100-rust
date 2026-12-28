@@ -78,6 +78,7 @@ pub mod ordinary3_session;
 pub mod ordinary3_settlement;
 pub mod ordinary3_settlement_session;
 pub mod ordinary_catalog;
+mod ordinary_party;
 pub mod pc_rewards;
 pub(crate) mod pc_weapon;
 pub mod period_inventory;
