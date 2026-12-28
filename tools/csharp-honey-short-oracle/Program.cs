@@ -94,7 +94,10 @@ async Task Select(NativeClient c,byte slot){
     if(!selected.Any(f=>Key(f,1,4)&&f[16]==1))throw new InvalidDataException("Original selected owner");
     var heartbeat=await c.Exchange(1715,new byte[16]);
     var town=await c.Exchange(36,PublicArea());
-    if(!selected.Concat(heartbeat).Concat(town).Any(f=>Key(f,0,1198)))
+    // Source heartbeat acknowledges before its entry-sync/pulse sends.
+    // One further normal probe observes the already queued ready window.
+    var postAck=await c.Probe();
+    if(!selected.Concat(heartbeat).Concat(town).Concat(postAck).Any(f=>Key(f,0,1198)))
         throw new InvalidDataException("Missing original ready Honey window");
 }
 void Toggle(bool enabled){
@@ -158,10 +161,12 @@ var initial=Capture();
 var labels=new List<string>();
 string stage="initial";
 try{
+    stage="empty";
     if(Book().Elapsed!=0)throw new InvalidDataException("Original empty Honey ledger required");
+    stage="open";
     using(var c=await Open(0,"first")){
-        await Select(c,0);
-        var start=await Query(c,true);labels.Add("initial-window");stage="short-accrual";
+        stage="select";await Select(c,0);
+        stage="first-query";var start=await Query(c,true);labels.Add("initial-window");stage="short-accrual";
         string unchanged=Unrelated();long since=Now();
         await Task.Delay(1200);
         var earned=await Query(c,true);Advanced(start,earned,since);

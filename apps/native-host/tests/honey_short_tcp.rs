@@ -366,11 +366,14 @@ fn select(client: &mut Client, slot: u8) {
     area[7..9].copy_from_slice(&196u16.to_le_bytes());
     area[9] = 5;
     let town = client.exchange(36, &area);
+    // The heartbeat ACK precedes source entry-sync/pulse notifications.
+    let post_ack = client.probe();
     assert!(
         selected
             .iter()
             .chain(&heartbeat)
             .chain(&town)
+            .chain(&post_ack)
             .any(|f| f[0] == 0 && op(f) == 1198),
         "missing ready Honey window"
     );
