@@ -232,6 +232,8 @@ fn actual_csharp_collect_box_tcp() {
     )
     .unwrap();
     let (mut socket, mut seq) = join(addr, store.clone(), pending.clone(), "aabbccddee61", now, 0);
+    request(&mut socket, &mut seq, 63, &[]);
+    barrier(&mut socket, &mut seq);
     let steps = source["Steps"].as_array().unwrap();
     assert_eq!(steps.len(), 19);
     let mut commits = 0;
@@ -272,7 +274,9 @@ fn actual_csharp_collect_box_tcp() {
         request(&mut socket, &mut seq, 4, &[index, 0]);
         let entry = barrier(&mut socket, &mut seq);
         assert!(entry.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
-        let boxes = entry
+        request(&mut socket, &mut seq, 63, &[]);
+        let ready = barrier(&mut socket, &mut seq);
+        let boxes = ready
             .into_iter()
             .filter(|f| f[0] == 0 && u16::from_le_bytes([f[1], f[2]]) == 1018)
             .collect::<Vec<_>>();

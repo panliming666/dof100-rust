@@ -70,7 +70,8 @@ var game=new GameServer(config,store,log,new AuthPending());using var wire=new M
 async Task<byte[][]> Select(byte idx){
     var f=await Dispatch(game,actor,wire,4,[idx,0]);
     if(!f.Any(x=>x[0]==1&&BitConverter.ToUInt16(x,1)==4&&x[16]==1))throw new InvalidOperationException("Source C4");
-    return f.Where(x=>x[0]==0&&BitConverter.ToUInt16(x,1)==1018).ToArray();
+    var ready=await Dispatch(game,actor,wire,63,[]);
+    return ready.Where(x=>x[0]==0&&BitConverter.ToUInt16(x,1)==1018).ToArray();
 }
 await Select(0);
 var steps=new List<object>();int commits=0;
