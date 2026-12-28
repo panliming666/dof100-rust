@@ -905,11 +905,15 @@ fn visible_adventure_profile(
         return Ok(None);
     }
     let resolve = || -> io::Result<Option<(u32, crate::online_delivery::OwnerBinding)>> {
-        let subject = services
-            .town_presence
-            .lock()
-            .map_err(|_| io::Error::other("town presence lock"))?
-            .public_subject(session.peer, &viewer, target);
+        let subject = {
+            let presence = services
+                .town_presence
+                .lock()
+                .map_err(|_| io::Error::other("town presence lock"))?;
+            presence
+                .public_subject(session.peer, &viewer, target)
+                .or_else(|| presence.party_public_subject(session.peer, &viewer, target))
+        };
         let Some((peer, binding)) = subject else {
             return Ok(None);
         };
