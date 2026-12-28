@@ -751,6 +751,31 @@ fn membership_run(
     refresh_views(services, &all, result.guild, now)?;
     publish(writer, &feedback(&result.message, true).map_err(db)?)
 }
+fn membership_town_binding(
+    session: &Session,
+    services: &Services,
+) -> io::Result<Option<OwnerBinding>> {
+    if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
+        return Ok(None);
+    }
+    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else {
+        return Ok(None);
+    };
+    if !session
+        .selected
+        .as_ref()
+        .is_some_and(|row| row.id == binding.character && row.account_id == binding.account)
+        || !services
+            .town_presence
+            .lock()
+            .map_err(|_| io::Error::other("town membership lock"))?
+            .current_town_binding(&binding)
+    {
+        return Ok(None);
+    }
+    Ok(Some(binding))
+}
+
 pub(super) fn membership_native(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -758,7 +783,7 @@ pub(super) fn membership_native(
     body: &[u8],
     now: u64,
 ) -> io::Result<()> {
-    if !current_town_owner(session, services)? {
+    if membership_town_binding(session, services)?.is_none() {
         session.guild_creation.clear();
         return send(writer, 1, 153, &[0, 106, 0]);
     }
@@ -779,10 +804,7 @@ pub(super) fn membership_chat(
     command: app::MembershipChat,
     now: u64,
 ) -> io::Result<()> {
-    if !current_town_owner(session, services)? {
-        return Ok(());
-    }
-    let Some(binding) = session.endpoint.binding().map_err(db)? else {
+    let Some(binding) = membership_town_binding(session, services)? else {
         return Ok(());
     };
     let tick = services.clock.monotonic_millis()?;

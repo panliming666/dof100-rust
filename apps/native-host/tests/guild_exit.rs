@@ -248,6 +248,26 @@ fn reapply(client: &mut Client, store: &NativeMysqlStore, case: &Value) {
 fn owner_view(owner: &mut Client, case: &Value) {
     assert_eq!(body(&owner.probe(), 0, 70).unwrap(), decode(&case["Info"]));
 }
+fn enter_ordinary(client: &mut Client) {
+    for (op, body) in [
+        (1715, &[][..]),
+        (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5][..]),
+        (35, &[194, 1, 74, 1, 2, 0, 0][..]),
+        (36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5][..]),
+    ] {
+        let _ = client.exchange(op, body);
+    }
+    let entered = client.exchange(16, &[3, 0, 0, 0, 0]);
+    assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
+    ack(&client.exchange(37, &[]), 37, &[1]);
+}
+fn no_membership_notice(frames: &[Vec<u8>]) {
+    assert!(
+        !frames
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 70 | 127 | 151 | 488))
+    );
+}
 #[test]
 #[ignore = "pinned C# guild exit and grade authority; isolated native TCP/MySQL"]
 fn source_guild_exit_kick_rank_and_service_day_cooldown() {
@@ -324,6 +344,85 @@ fn source_guild_exit_kick_rank_and_service_day_cooldown() {
     let (mut member, _) = open(&auth, address, "guild_member", "aabbccddee14", now);
     let (mut leave, _) = open(&auth, address, "guild_leave", "aabbccddee15", now);
     let (mut chatter, _) = open(&auth, address, "guild_chat", "aabbccddee16", now);
+    // The initial source state permits these ordinary lower-grade expel and
+    // voluntary leave actions (source cases 6, 8, 10). Enter a genuine ordinary
+    // solo dungeon instead, without changing any authority or identity.
+    detail(
+        &chatter.exchange(17, &chat("退出公会")),
+        "次日 6 点前无法重新加入。60 秒内输入“确认退会 青云Guild1”继续。",
+    );
+    for client in [&mut deputy, &mut leave, &mut chatter] {
+        enter_ordinary(client);
+    }
+    for client in [
+        &mut owner,
+        &mut other,
+        &mut deputy,
+        &mut peer,
+        &mut member,
+        &mut leave,
+        &mut chatter,
+    ] {
+        let _ = client.probe();
+    }
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let accounts = [
+        "guild_owner",
+        "guild_other",
+        "guild_deputy",
+        "guild_peer",
+        "guild_member",
+        "guild_leave",
+        "guild_chat",
+    ];
+    let rosters = accounts
+        .iter()
+        .map(|account| {
+            store
+                .account_snapshot_with_all_characters(account)
+                .unwrap()
+                .1
+        })
+        .collect::<Vec<_>>();
+    let rejected = deputy.exchange(153, &request(99, "GuildMember"));
+    ack(&rejected, 153, &[0, 106, 0]);
+    no_membership_notice(&rejected);
+    let rejected = leave.exchange(153, &request(0, ""));
+    ack(&rejected, 153, &[0, 106, 0]);
+    no_membership_notice(&rejected);
+    let frames = deputy.exchange(17, &chat("公会移除 GuildMember"));
+    assert!(body(&frames, 1, 17).is_none());
+    no_membership_notice(&frames);
+    for text in ["确认退会 青云Guild1", "退出公会"] {
+        let frames = chatter.exchange(17, &chat(text));
+        assert!(body(&frames, 1, 17).is_none());
+        no_membership_notice(&frames);
+    }
+    for client in [&mut owner, &mut other, &mut peer, &mut member] {
+        no_membership_notice(&client.probe());
+    }
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
+    for (account, initial) in accounts.iter().zip(rosters) {
+        let (_, roster) = store.account_snapshot_with_all_characters(account).unwrap();
+        assert!(roster == initial);
+    }
+    for client in [&mut deputy, &mut leave, &mut chatter] {
+        let _ = client.exchange(7, &[]);
+        let _ = client.select_town(0);
+    }
+    for client in [
+        &mut owner,
+        &mut other,
+        &mut deputy,
+        &mut peer,
+        &mut member,
+        &mut leave,
+        &mut chatter,
+    ] {
+        let _ = client.probe();
+    }
     let cases = source["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 12);
     ack(
@@ -451,5 +550,7 @@ fn source_guild_exit_kick_rank_and_service_day_cooldown() {
     let _ = leave.probe();
     let _ = leave.probe();
     reapply(&mut leave, &store, &cases[11]);
-    println!("GUILD_EXIT_NATIVE_PASS cases=12 hierarchy=true cooldown=true peer=true");
+    println!(
+        "GUILD_EXIT_NATIVE_PASS cases=12 hierarchy=true cooldown=true peer=true sender_town=true guard_inputs=5"
+    );
 }
