@@ -5723,9 +5723,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     if let Some(request) = crate::avatar_moves::parse(&packet.body) {
                         let context = crate::avatar_moves::Context {
-                            current: session.selected.as_ref().is_some_and(|row| {
-                                session.account.as_deref() == Some(row.account_id.as_str())
-                            }),
+                            current: current_town_owner(&session, services)?,
                             phase: &session.room_runtime.phase,
                             now: (now / 1000) as i64,
                             fixed_revision: session

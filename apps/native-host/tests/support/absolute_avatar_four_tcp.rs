@@ -837,3 +837,190 @@ fn native_skin_current_owner_preserves_visual() {
         "NATIVE_SKIN_OWN_LOCAL_PASS commits=5 denied=7 sql_rollbacks=1 replay_no_write=true own_playbacks=2 beast_preserved=true relogins=1"
     );
 }
+
+// F141: an existing complete set stays in the same character's inventory as
+// its native piece is removed and worn again. No grant or peer fixture.
+fn avatar_move_form(a: (u8, u16, u32), b: (u8, u16, u32)) -> [u8; 28] {
+    let mut body = [0; 28];
+    body[0] = a.0;
+    body[1..3].copy_from_slice(&a.1.to_le_bytes());
+    body[3..7].copy_from_slice(&a.2.to_le_bytes());
+    body[7..11].copy_from_slice(&1u32.to_le_bytes());
+    body[11] = b.0;
+    body[12..14].copy_from_slice(&b.1.to_le_bytes());
+    body[14..18].copy_from_slice(&b.2.to_le_bytes());
+    body
+}
+fn avatar_move_ack(frames: &[Vec<u8>], success: bool) -> bool {
+    frames
+        .iter()
+        .any(|f| f.len() > 16 && f[0] == 1 && opcode(f) == 19 && f[16] == u8::from(success))
+}
+#[test]
+#[ignore = "ordinary isolated existing own avatar move fixture; Actions only"]
+fn native_avatar_move_current_owner() {
+    let database = std::env::var("CN100_AVATAR_MOVE_FIXTURE_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("avatar_move_fixture_")
+            .is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+            })
+    );
+    let username = std::env::var("CN100_AVATAR_MOVE_FIXTURE_DB_USER").unwrap();
+    let password = std::env::var("CN100_AVATAR_MOVE_FIXTURE_DB_PASSWORD").unwrap();
+    let port: u16 = std::env::var("CN100_AVATAR_MOVE_FIXTURE_DB_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let config = NativeMysqlConfig::local(
+        (std::net::Ipv4Addr::LOCALHOST, port).into(),
+        &database,
+        &username,
+        password.clone(),
+    )
+    .unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
+    let now = 1_798_300_800_000u64;
+    let seconds = (now / 1000) as i64;
+    let owner = "wear_fixture_owner";
+    let registration = AuthService::new(store.clone(), Arc::new(PendingLogins::default()));
+    assert_eq!(
+        registration
+            .register(
+                &serde_json::to_vec(
+                    &json!({"account":owner,"password":synthetic_fixture::login_secret()})
+                )
+                .unwrap(),
+                seconds,
+            )
+            .unwrap()
+            .status,
+        200
+    );
+    let name = NativeEncodedRoleName::from_decoded(
+        VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap(),
+        "WearA",
+    )
+    .unwrap();
+    let mut row = store
+        .create_character(owner, &name, 0, 0, 50, seconds)
+        .unwrap()
+        .unwrap();
+    let mut state = row.state().unwrap();
+    let mut equipment = state["equipment"].as_array().cloned().unwrap_or_default();
+    equipment.retain(|entry| entry[0].as_u64().is_none_or(|slot| slot >= 8));
+    equipment.extend(
+        BEAST_PARTS
+            .iter()
+            .enumerate()
+            .map(|(slot, item)| json!([slot, item])),
+    );
+    state["equipment"] = json!(equipment);
+    state["worn_avatars"] = json!(
+        BEAST_PARTS
+            .iter()
+            .enumerate()
+            .map(|(slot, item)| json!([slot, item, 3, 0, 2]))
+            .collect::<Vec<_>>()
+    );
+    state["avatar_inventory"] = json!([
+        [1, 39020, 1, seconds - 7 * 86400, 1, 0],
+        [2, 43000, 3, 0, 1, 0],
+        [3, BEAST_PARTS[1], 3, 0, 1, 2]
+    ]);
+    row.state_json = state.to_string();
+    let before = snapshot(&store, owner);
+    store
+        .save_native_character_no_cera_delta_stage(&before, &row)
+        .unwrap();
+    let account = snapshot(&store, owner).account;
+    let (host, mut stream, mut seq, _) = join(store.clone(), &account, "a00000000001", now);
+    let original = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    let state = original.characters[0].state().unwrap();
+    let head = BEAST_PARTS[0];
+    let worn = state["worn_avatars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a[0] == 0)
+        .unwrap();
+    assert_eq!(worn, &json!([0, head, 3, 0, 2]));
+    let mut action = [0; 20];
+    action[16..20].copy_from_slice(&2i32.to_le_bytes());
+    request(&mut stream, &mut seq, 1786, &action);
+    assert!(
+        drain_to_idle(&mut stream)
+            .iter()
+            .any(|f| own_visual(f, None, 2))
+    );
+    same("avatar_action", &original, &snapshot(&store, owner));
+    for (slot, item) in [(1, 39020), (2, 43000), (3, BEAST_PARTS[1])] {
+        request(
+            &mut stream,
+            &mut seq,
+            19,
+            &avatar_move_form((1, slot, item), (3, 0, head)),
+        );
+        let frames = drain_to_idle(&mut stream);
+        assert!(avatar_move_ack(&frames, false));
+        same("avatar_invalid", &original, &snapshot(&store, owner));
+    }
+    let remove = avatar_move_form((3, 0, head), (1, 4, u32::MAX));
+    request(&mut stream, &mut seq, 19, &remove);
+    let frames = drain_to_idle(&mut stream);
+    assert!(avatar_move_ack(&frames, true));
+    assert!(frames.iter().any(|f| f.len() >= 154
+        && f[0] == 0
+        && opcode(f) == 2
+        && f[16] == 0
+        && f[152..154] == [0, 255]));
+    let removed = snapshot(&store, owner);
+    let moved = removed.characters[0].state().unwrap();
+    assert!(
+        moved["equipment"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a[0] != 0)
+    );
+    assert!(
+        moved["worn_avatars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a[0] != 0)
+    );
+    assert!(
+        moved["avatar_inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == &json!([4, head, 3, 0, 1, 2]))
+    );
+    assert_eq!(removed.revision, original.revision + 1);
+    assert_eq!(removed.globals, original.globals);
+    request(&mut stream, &mut seq, 19, &remove);
+    assert!(avatar_move_ack(&drain_to_idle(&mut stream), false));
+    same("avatar_replay", &removed, &snapshot(&store, owner));
+    let wear = avatar_move_form((1, 4, head), (3, 0, u32::MAX));
+    request(&mut stream, &mut seq, 19, &wear);
+    let frames = drain_to_idle(&mut stream);
+    assert!(avatar_move_ack(&frames, true));
+    assert!(frames.iter().any(|f| own_visual(f, None, 1)));
+    let restored = snapshot(&store, owner);
+    assert_eq!(restored.characters[0].state().unwrap(), state);
+    assert_eq!(restored.revision, removed.revision + 1);
+    assert_eq!(restored.globals, original.globals);
+    drop(stream);
+    host.stop();
+    let (host, mut stream, mut seq, entry) = join(store.clone(), &account, "a00000000002", now);
+    assert!(entry.iter().any(|f| own_visual(f, None, 1)));
+    let reloaded = settle_existing_day(&mut stream, &mut seq, &store, owner, &name);
+    assert_eq!(reloaded.characters[0].state().unwrap(), state);
+    drop(stream);
+    host.stop();
+    println!(
+        "NATIVE_AVATAR_MOVE_OWN_PASS commits=2 denied=4 visual_cleared=true attributes_preserved=true relogins=1"
+    );
+}
