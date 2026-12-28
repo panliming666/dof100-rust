@@ -994,8 +994,16 @@ mod source_display_slot_tests {
             assert_eq!(display_slot(accepted), Some(13));
         }
         for rejected in [
-            "13\u{00a0}", "\u{00a0}13", "13\u{2003}", "13\u{200b}", "13\u{3000}",
-            "\013", "13\0 ", "1\03", "13\0x", "2147483648",
+            "13\u{00a0}",
+            "\u{00a0}13",
+            "13\u{2003}",
+            "13\u{200b}",
+            "13\u{3000}",
+            "\013",
+            "13\0 ",
+            "1\03",
+            "13\0x",
+            "2147483648",
         ] {
             assert_eq!(display_slot(rejected), None);
         }
@@ -1027,7 +1035,12 @@ mod source_display_slot_tests {
         let mut attributes = [0; 143];
         assert!(apply_slot_seal(&mut attributes, &state, 13));
         assert_eq!(
-            (attributes[61], attributes[62], attributes[65], attributes[68]),
+            (
+                attributes[61],
+                attributes[62],
+                attributes[65],
+                attributes[68]
+            ),
             (1, 4, 5, 6)
         );
         assert!(seal_at(&state, 14).is_some());
@@ -1090,9 +1103,11 @@ mod source_auto_withdraw_tests {
         };
         let full = fixture(9, 40, 10401, 10401);
         let original = full.clone();
-        assert!(plan_plain_move(&full, &full.characters[0], request(10401), now)
-            .unwrap()
-            .is_none());
+        assert!(
+            plan_plain_move(&full, &full.characters[0], request(10401), now)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(full.characters, original.characters);
         assert_eq!(full.globals, original.globals);
         assert_eq!(full.revision, original.revision);
