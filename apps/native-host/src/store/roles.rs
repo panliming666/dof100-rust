@@ -124,6 +124,42 @@ impl NativeMysqlStore {
         Ok(rows)
     }
 
+    /// C1468 must not scan other accounts or accept a request-supplied
+    /// account. The caller supplies the already selected owner's exact ID.
+    pub(crate) fn adventure_candidate_roles(
+        &self,
+        account: &str,
+    ) -> Result<Vec<CharacterRecord>, StoreError> {
+        if account.is_empty() {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut sql = Self::connection(&self.config)?;
+        Self::require_schema(&mut sql)?;
+        let rows: Vec<SqlRole> = sql.exec(
+            "SELECT character_id,account_id,slot_value,character_name,snapshot_json FROM cn100_characters WHERE BINARY account_id=BINARY :owner ORDER BY ordinal_value,character_id",
+            params!{"owner"=>account},
+        ).map_err(|_| StoreError::Unavailable)?;
+        rows.into_iter()
+            .map(|(id, owner, slot, name, raw)| {
+                let row: CharacterRecord =
+                    serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
+                if id == 0
+                    || owner != account
+                    || row.id != id
+                    || row.account_id != owner
+                    || row.slot != slot
+                    || row.name != name
+                    || row.job > 15
+                    || row.level == 0
+                {
+                    return Err(StoreError::InvalidRecord);
+                }
+                row.state()?;
+                Ok(row)
+            })
+            .collect()
+    }
+
     pub fn character_name_available(
         &self,
         name: &NativeEncodedRoleName,
