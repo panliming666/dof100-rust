@@ -259,7 +259,19 @@ fn actual_source_ordinary_recovery_tcp_sql() {
         source["SourceCommit"],
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 31);
+    let remy_only = std::env::var("CN100_REMY_ONLY").ok().as_deref() == Some("1");
+    if remy_only {
+        assert_eq!(source["RemyOnly"], true);
+        assert_eq!(source["RustCommit"], required("RUST_COMMIT"));
+        assert_eq!(source["Cases"].as_array().unwrap().len(), 19);
+        for value in source["Initial"]["Characters"].as_array().unwrap() {
+            let role: CharacterRecord = serde_json::from_str(value.as_str().unwrap()).unwrap();
+            assert_eq!(role.level, 1);
+        }
+    } else {
+        assert!(source.get("RemyOnly").is_none());
+        assert_eq!(source["Cases"].as_array().unwrap().len(), 31);
+    }
     let database = required("RUST_ORDINARY_RECOVERY_DATABASE");
     let sql_user = required("RUST_ORDINARY_RECOVERY_SQL_USER");
     let sql_password = required("RUST_AUTH_TEST_PASSWORD");
@@ -350,6 +362,9 @@ fn actual_source_ordinary_recovery_tcp_sql() {
         ),
     );
     let mut compared = 0;
+    let mut remy_consumed = 0;
+    let mut remy_rollback = 0;
+    let mut remy_actual = 0;
     for case in cases {
         let name = case["Name"].as_str().unwrap();
         println!("RECOVERY_CASE {name}");
@@ -379,7 +394,13 @@ fn actual_source_ordinary_recovery_tcp_sql() {
         let setup = case["Setup"].as_bool().unwrap();
         let before = snapshot(&mut sql);
         if case["SqlFault"] == true {
-            sql.query_drop("CREATE TRIGGER ordinary_recovery_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recovery failure'").unwrap();
+            if remy_only {
+                sql.query_drop("CREATE TABLE remy_attempts(marker INT NOT NULL) ENGINE=MyISAM")
+                    .unwrap();
+                sql.query_drop("CREATE TRIGGER ordinary_recovery_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN INSERT INTO remy_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recovery failure'; END").unwrap();
+            } else {
+                sql.query_drop("CREATE TRIGGER ordinary_recovery_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recovery failure'").unwrap();
+            }
         }
         let own = scoped(
             clients
@@ -391,6 +412,15 @@ fn actual_source_ordinary_recovery_tcp_sql() {
         if case["SqlFault"] == true {
             sql.query_drop("DROP TRIGGER ordinary_recovery_fault")
                 .unwrap();
+            if remy_only {
+                let attempts: u64 = sql
+                    .query_first("SELECT COUNT(*) FROM remy_attempts")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(attempts, 1, "actual native remy save attempted");
+                sql.query_drop("DROP TABLE remy_attempts").unwrap();
+                remy_rollback += 1;
+            }
         }
         compared += compare_frames(&own, &case["Own"]);
         for (key, want) in case["Peers"].as_object().unwrap() {
@@ -408,6 +438,11 @@ fn actual_source_ordinary_recovery_tcp_sql() {
                 "source rejected recovery writes no physical state"
             );
         }
+        if remy_only && opcode == 44 && case["Success"] == true {
+            remy_actual +=
+                usize::from(assert_remy_only_consumption(&before, &after, case) == 2660671);
+            remy_consumed += 1;
+        }
         assert_eq!(
             original_assets(&after),
             original_assets(&case["After"]),
@@ -416,5 +451,86 @@ fn actual_source_ordinary_recovery_tcp_sql() {
     }
     drop(clients);
     server.stop();
-    println!("NATIVE_ORDINARY_RECOVERY_PASS cases=31 frames={compared}");
+    if remy_only {
+        assert_eq!((remy_consumed, remy_actual, remy_rollback), (6, 4, 1));
+        println!(
+            "NATIVE_ORDINARY_REMY_PASS cases=19 level=1 consumed=6 remy=4 rollback=1 frames={compared}"
+        );
+    } else {
+        println!("NATIVE_ORDINARY_RECOVERY_PASS cases=31 frames={compared}");
+    }
+}
+
+fn assert_remy_only_consumption(before: &Value, after: &Value, case: &Value) -> i64 {
+    assert_eq!(
+        after["Revision"].as_i64().unwrap(),
+        before["Revision"].as_i64().unwrap() + 1
+    );
+    for key in ["Accounts", "Globals", "Documents"] {
+        assert!(
+            before[key] == after[key],
+            "remy unchanged unrelated physical data"
+        );
+    }
+    let role_id = case["Role"].as_u64().unwrap() as u16;
+    let body = decode(&case["Body"]);
+    let slot = u16::from_le_bytes(body[..2].try_into().unwrap());
+    let rows_before = before["Characters"].as_array().unwrap();
+    let rows_after = after["Characters"].as_array().unwrap();
+    assert_eq!(rows_before.len(), rows_after.len());
+    let mut changed = 0;
+    let mut original_item = 0;
+    for (a, b) in rows_before.iter().zip(rows_after) {
+        let prior: CharacterRecord = serde_json::from_str(a.as_str().unwrap()).unwrap();
+        let mut observed: CharacterRecord = serde_json::from_str(b.as_str().unwrap()).unwrap();
+        if prior.id != role_id {
+            assert!(prior == observed, "remy sibling/other owner row unchanged");
+            continue;
+        }
+        changed += 1;
+        let mut old = prior.state().unwrap();
+        let mut new = observed.state().unwrap();
+        let mut expected = old
+            .as_object_mut()
+            .unwrap()
+            .remove("inventory")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone();
+        let mut actual = new
+            .as_object_mut()
+            .unwrap()
+            .remove("inventory")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(old == new, "remy no other role state effect");
+        observed.state_json = prior.state_json.clone();
+        assert!(
+            prior == observed,
+            "remy level and role attributes unchanged"
+        );
+        let pos = expected
+            .iter()
+            .position(|v| v[0].as_u64() == Some(u64::from(slot)))
+            .unwrap();
+        original_item = expected[pos][1].as_i64().unwrap();
+        let count = expected[pos][2].as_i64().unwrap();
+        assert!(count > 0);
+        if count == 1 {
+            expected.remove(pos);
+        } else {
+            expected[pos][2] = json!(count - 1);
+        }
+        expected.sort_by_key(|v| v[0].as_i64());
+        actual.sort_by_key(|v| v[0].as_i64());
+        assert!(
+            expected == actual,
+            "remy exactly one actual held stack count consumed"
+        );
+    }
+    assert_eq!(changed, 1);
+    original_item
 }
