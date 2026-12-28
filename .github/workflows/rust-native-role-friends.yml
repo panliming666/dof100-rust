@@ -56,7 +56,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           fmt_status=0
-          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/role_friends.rs apps/native-host/src/game_role_friends.rs apps/native-host/src/online_delivery.rs apps/native-host/src/game.rs apps/native-host/tests/role_friends.rs apps/native-host/src/lib.rs > "$evidence/format.log" || fmt_status=$?
+          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/role_friends.rs apps/native-host/src/town_entry.rs apps/native-host/src/game_role_friends.rs apps/native-host/src/online_delivery.rs apps/native-host/src/game.rs apps/native-host/tests/role_friends.rs apps/native-host/src/lib.rs > "$evidence/format.log" || fmt_status=$?
           cat "$evidence/format.log"
 
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea

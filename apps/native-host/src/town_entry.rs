@@ -204,8 +204,10 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "terranium_sale_count",
         // Original N733 is a complete, read-only per-character projection.
         "npc_favor_cn",
+        "role_friends", // validated durable per-role friend IDs
     ];
     crate::character_rename::validate_archive(&state)?;
+    crate::role_friends::ids(row)?;
     if !crate::skins::known_role_choices(&state) || !(1..=100).contains(&row.level) || row.job > 15
     {
         return Err(invalid());
