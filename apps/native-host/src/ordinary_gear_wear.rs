@@ -57,6 +57,9 @@ pub(crate) struct Context<'a> {
 }
 pub(crate) struct Outcome {
     pub(crate) prepared: Option<PreparedSessionCommand>,
+    // Only a real committed non-weapon change supplies its predecessor for
+    // the restricted hero-only suffix. Slot 11 can also change the collection.
+    pub(crate) committed_before: Option<NativeAccountSnapshot>,
     pub(crate) packets: Vec<EntryPacket>,
 }
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
@@ -72,6 +75,7 @@ fn failure(r: Request) -> Outcome {
     body.extend(r.first_code.to_le_bytes());
     Outcome {
         prepared: None,
+        committed_before: None,
         packets: vec![packet(1, 19, body)],
     }
 }
@@ -115,6 +119,19 @@ fn stored_worn(state: &Value) -> Option<Vec<(i32, i64)>> {
         })
         .collect()
 }
+// The source's collectible member branch may publish an additional
+// Adventure profile when the main-hand item changes. Keep all main-hand
+// changes outside the two-notice power-only projection, conservatively.
+fn main_hand_unchanged(before: &CharacterRecord, after: &CharacterRecord) -> bool {
+    let Some(old) = before.state().ok().and_then(|state| stored_worn(&state)) else {
+        return false;
+    };
+    let Some(new) = after.state().ok().and_then(|state| stored_worn(&state)) else {
+        return false;
+    };
+    old.iter().find(|(slot, _)| *slot == 11) == new.iter().find(|(slot, _)| *slot == 11)
+}
+
 fn exact_bag(state: &Value, slot: i32, item: i64) -> bool {
     let Some(raw) = state["inventory"].as_array() else {
         return false;
@@ -551,10 +568,52 @@ pub(crate) fn execute(
             else {
                 return resync(r, &snapshot, physical, c.now);
             };
+            let committed_before = main_hand_unchanged(physical, &row).then_some(snapshot);
             Ok(Outcome {
                 prepared: Some(saved),
+                committed_before,
                 packets,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod hero_suffix_scope_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn row(equipment: Value) -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "wear-scope-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level: 1,
+            job: 0,
+            state_json: json!({"equipment": equipment}).to_string(),
+            other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn hero_suffix_excludes_main_hand_changes() {
+        // Only a raw slot comparison, not admission or actual item creation.
+        let before = row(json!([[11, 1], [12, 2]]));
+        assert!(main_hand_unchanged(
+            &before,
+            &row(json!([[11, 1], [12, 3]]))
+        ));
+        assert!(!main_hand_unchanged(
+            &before,
+            &row(json!([[11, 4], [12, 2]]))
+        ));
+        assert!(!main_hand_unchanged(&before, &row(json!([[12, 2]]))));
+        assert!(!main_hand_unchanged(
+            &before,
+            &row(json!([[11, 1], [11, 1]]))
+        ));
+        assert!(main_hand_unchanged(&row(json!([])), &row(json!([[12, 2]]))));
     }
 }

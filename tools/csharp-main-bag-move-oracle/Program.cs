@@ -233,13 +233,10 @@ async Task<byte[][]> Call(ushort op,byte[] body){
     stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"main-bag-move-source",op,body])!;
     stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();
 }
-byte[] Move(ushort first,uint item,ushort second,uint target,uint count=0){
-    var b=new byte[28];BitConverter.GetBytes(first).CopyTo(b,1);BitConverter.GetBytes(item).CopyTo(b,3);
-    BitConverter.GetBytes(count).CopyTo(b,7);BitConverter.GetBytes(second).CopyTo(b,12);BitConverter.GetBytes(target).CopyTo(b,14);return b;
-}
-byte[] Wear(byte firstList,ushort first,uint item,byte secondList,ushort second,uint target,uint count=0){
-    var b=Move(first,item,second,target,count);b[0]=firstList;b[11]=secondList;return b;
-}
+byte[] Move(ushort first,uint item,ushort second,uint target,uint count=0)=>
+    OrdinaryWearFixture.Move(first,item,second,target,count);
+byte[] Wear(byte firstList,ushort first,uint item,byte secondList,ushort second,uint target,uint count=0)=>
+    OrdinaryWearFixture.Wear(firstList,first,item,secondList,second,target,count);
 bool Frame(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
 (long Item,long Count)[] Totals(JsonNode physical,bool includeWorn=false){
     var r=physical.Deserialize<CharRow>()!;

@@ -881,6 +881,136 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             == Some(&session.peer))
 }
 
+// The C19 hero suffix is deliberately limited to one currently registered
+// ordinary owner, with no other bound same-account peer. The source's shared
+// owner notifications and non-default regions are outside this narrow path.
+fn sole_ordinary_hero_owner(
+    session: &Session,
+    services: &Services,
+    snapshot: Option<&crate::store::NativeAccountSnapshot>,
+) -> Option<crate::online_delivery::OwnerBinding> {
+    if session.room_runtime.phase != "Town"
+        || session.arad_region != 0
+        || session.arad_refresh_at != 0
+        || session.room_runtime.active_dungeon_route.is_some()
+        || session.room_runtime.siroco_chain_quest != 0
+    {
+        return None;
+    }
+    let row = session.selected.as_ref()?;
+    let binding = session.endpoint.binding().ok()??;
+    if session.account.as_deref() != Some(row.account_id.as_str())
+        || binding.account != row.account_id
+        || binding.character != row.id
+    {
+        return None;
+    }
+    // Match the registry's established lock order.
+    let online = services.online.lock().ok()?;
+    let endpoints = services.peer_endpoints.lock().ok()?;
+    if online.get(&binding.character) != Some(&session.peer)
+        || !endpoints
+            .get(&session.peer)
+            .is_some_and(|registered| Arc::ptr_eq(registered, &session.endpoint))
+    {
+        return None;
+    }
+    if let Some(snapshot) = snapshot
+        && (snapshot.account.id != binding.account
+            || snapshot
+                .characters
+                .iter()
+                .any(|other| other.id != binding.character && online.contains_key(&other.id)))
+    {
+        return None;
+    }
+    for (peer, endpoint) in endpoints.iter() {
+        if *peer != session.peer
+            && endpoint
+                .binding()
+                .ok()?
+                .is_some_and(|other| other.account == binding.account)
+        {
+            return None;
+        }
+    }
+    Some(binding)
+}
+
+/// Called under the established global command gate, only after the original
+/// committed C19 reply burst has been sent. Selection/binding changes use the
+/// same gate. Concurrent retirement can remove a binding, never authorize a
+/// replacement command; the post-save registry fence suppresses stale notices.
+/// A rejected projection or stale revision never retries the equipment
+/// operation and never publishes speculative hero state.
+fn post_ordinary_gear_hero(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    before: &crate::store::NativeAccountSnapshot,
+    after: &crate::store::NativeAccountSnapshot,
+    binding: &crate::online_delivery::OwnerBinding,
+    now: i64,
+) -> io::Result<()> {
+    if sole_ordinary_hero_owner(session, services, Some(after)).as_ref() != Some(binding) {
+        return Ok(());
+    }
+    let Ok(Some(cache)) = session.endpoint.adventure() else {
+        return Ok(());
+    };
+    let Ok(Some(globals)) =
+        crate::adventure_day::warm_owned_hero_power_change(before, after, &cache, now)
+    else {
+        return Ok(());
+    };
+    let row = after
+        .characters
+        .iter()
+        .find(|row| row.id == binding.character && row.account_id == binding.account)
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let mut projected = after.clone();
+    projected.globals = globals;
+    let data = projected
+        .globals
+        .get("AdventureAccounts")
+        .and_then(|accounts| accounts.get(&binding.account))
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let state =
+        crate::arad_state::AradAccountState::read_native(data["AradState"].as_str()).map_err(db)?;
+    let progress =
+        crate::adventure_session::AdventureProgress::read(&projected, now).map_err(db)?;
+    let view = crate::arad_packets::AradOverview {
+        state: &state,
+        characters: &projected.characters,
+        team_level: i32::from(progress.level),
+        team_coins: progress.coins,
+        today: crate::journey::service_day(now).map_err(db)?,
+        region: 0,
+    };
+    let catalog = crate::arad_catalog::AradCatalog::pinned().map_err(db)?;
+    let members = view.members(catalog, true, false).map_err(db)?;
+    let presets = view.presets().map_err(db)?;
+    if sole_ordinary_hero_owner(session, services, Some(after)).as_ref() != Some(binding) {
+        return Ok(());
+    }
+    let saved = match services
+        .store
+        .save_ordinary3_adventure(after, row, &projected.globals)
+    {
+        Ok(saved) => saved,
+        Err(StoreError::RevisionConflict) => return Ok(()),
+        Err(error) => return Err(db(error)),
+    };
+    session.owner_snapshot = Some(saved.snapshot.clone());
+    session.adopt_roster_snapshot(&saved.snapshot);
+    if sole_ordinary_hero_owner(session, services, Some(&saved.snapshot)).as_ref() != Some(binding)
+    {
+        return Ok(());
+    }
+    send(writer, 0, 1880, &members)?;
+    send(writer, 0, 1879, &presets)
+}
+
 struct VisibleAdventureProfile {
     challenges: Vec<u8>,
     profile: Vec<u8>,
@@ -5990,6 +6120,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     }
                     if let Some(request) = crate::ordinary_gear_wear::parse(&packet.body) {
+                        let hero_binding = sole_ordinary_hero_owner(&session, services, None);
                         let context = crate::ordinary_gear_wear::Context {
                             current: session.selected.as_ref().is_some_and(|row| {
                                 session.account.as_deref() == Some(row.account_id.as_str())
@@ -6010,7 +6141,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             context,
                         )
                         .map_err(db)?;
+                        let mut hero_after = None;
                         if let Some(saved) = outcome.prepared {
+                            if outcome.committed_before.is_some() {
+                                hero_after = Some(saved.snapshot.clone());
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
                             session.adopt_roster_snapshot(&saved.snapshot);
@@ -6023,6 +6158,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 },
                                 &reply.body,
                                 reply.compressed,
+                            )?;
+                        }
+                        if let (Some(before), Some(after), Some(binding)) =
+                            (outcome.committed_before, hero_after, hero_binding)
+                        {
+                            post_ordinary_gear_hero(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &before,
+                                &after,
+                                &binding,
+                                (now / 1000) as i64,
                             )?;
                         }
                         continue;
