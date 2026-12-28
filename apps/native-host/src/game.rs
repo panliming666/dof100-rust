@@ -4929,6 +4929,37 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 19 => {
+                    if let Some(request) = crate::rune_moves::parse_move(&packet.body) {
+                        let context = crate::rune_moves::Context {
+                            current: session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            }),
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        let outcome = crate::rune_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            19,
+                            Some(request),
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::avatar_moves::parse(&packet.body) {
                         let context = crate::avatar_moves::Context {
                             current: session.selected.as_ref().is_some_and(|row| {
@@ -8000,6 +8031,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                op @ (1651 | 1652) => {
+                    let context = crate::rune_moves::Context {
+                        current: session.selected.as_ref().is_some_and(|row| {
+                            session.account.as_deref() == Some(row.account_id.as_str())
+                        }),
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::rune_moves::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        op,
+                        crate::rune_moves::parse_socket(op, &packet.body),
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 593 => {
                     let context = crate::expert_enchant::Context {
                         current: session.selected.as_ref().is_some_and(|row| {
@@ -8900,6 +8961,9 @@ mod game_expert_recipe_proof;
 #[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
+#[cfg(test)]
+#[path = "game_rune_moves_proof.rs"]
+mod game_rune_moves_proof;
 #[cfg(test)]
 #[path = "game_town_mood_proof.rs"]
 mod game_town_mood_proof;
