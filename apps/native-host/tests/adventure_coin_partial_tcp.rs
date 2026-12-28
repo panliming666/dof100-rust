@@ -378,7 +378,8 @@ fn source_adventure_coin_partial() {
                         Err(error) => panic!("Arad fault connection {error}"),
                     }
                 }
-                sql.query_drop("DROP TRIGGER adventure_coin_partial_fault").unwrap();
+                sql.query_drop("DROP TRIGGER adventure_coin_partial_fault")
+                    .unwrap();
                 assert_eq!(closed, case["Closed"].as_bool().unwrap());
                 frames
             } else {

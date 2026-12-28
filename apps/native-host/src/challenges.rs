@@ -637,13 +637,25 @@ mod coin_display_milestone_tests {
         let mut state = json!({"Finished":{"66":1,"67":1,"68":1,"69":1,"70":1}});
         let data = json!({"ChallengeState":state.to_string()});
         assert!(catalog.has_unclaimed_completed(&data).unwrap());
-        assert!(!catalog.has_unclaimed_outside_coin_milestones(&data).unwrap());
+        assert!(
+            !catalog
+                .has_unclaimed_outside_coin_milestones(&data)
+                .unwrap()
+        );
         state["Finished"]["1"] = json!(1); // unrelated display-only milestone
         let data = json!({"ChallengeState":state.to_string()});
-        assert!(catalog.has_unclaimed_outside_coin_milestones(&data).unwrap());
+        assert!(
+            catalog
+                .has_unclaimed_outside_coin_milestones(&data)
+                .unwrap()
+        );
         state["Finished"].as_object_mut().unwrap().shift_remove("1");
         state["Finished"]["57"] = json!(1); // source capsule emotion reward
         let data = json!({"ChallengeState":state.to_string()});
-        assert!(catalog.has_unclaimed_outside_coin_milestones(&data).unwrap());
+        assert!(
+            catalog
+                .has_unclaimed_outside_coin_milestones(&data)
+                .unwrap()
+        );
     }
 }
