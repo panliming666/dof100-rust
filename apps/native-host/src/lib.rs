@@ -139,6 +139,7 @@ pub mod skins;
 pub mod social_state;
 pub mod store;
 pub mod switch_commands;
+pub(crate) mod town_beast;
 pub(crate) mod town_effect;
 pub mod town_entry;
 pub mod town_exit;
