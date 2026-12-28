@@ -103,6 +103,7 @@ jobs:
           source_root="$(dirname "$source_root")"
           dotnet run --project tools/csharp-guild-invitations-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_GUILD_INVITE_JSON" \
             2>&1 | tee "$evidence/source.log"
+          export RUST_NATIVE_GUILD_INVITE_TEST_DIAGNOSTICS=1
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline \
             --test guild_invite -- --include-ignored --nocapture \
             2>&1 | tee "$evidence/test.log"

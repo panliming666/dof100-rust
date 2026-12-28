@@ -1,9 +1,24 @@
-use base64::{Engine,engine::general_purpose::STANDARD};
-use dof100_domain::native_encoded_name::{VerifiedNativeNameProfile,VERIFIED_NATIVE_NAME_PROFILE_ID};
-use dof100_native_host::{auth::{AuthService,PendingLogins},auth_http::HostClock,game::{NativeGameConfig,NativeGameServer},store::{AccountRecord,CharacterRecord,NativeMysqlConfig,NativeMysqlStore}};
-use mysql::{Conn,OptsBuilder,params,prelude::Queryable};
-use serde_json::{Value,json};
-use std::{io::{self,Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener,TcpStream},sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_encoded_name::{
+    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
+use dof100_native_host::{
+    auth::{AuthService, PendingLogins},
+    auth_http::HostClock,
+    game::{NativeGameConfig, NativeGameServer},
+    store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
+};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 struct Clock(AtomicU64, AtomicU64);
 impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
@@ -19,22 +34,31 @@ fn op(frame: &[u8]) -> u16 {
 struct Client {
     stream: TcpStream,
     outbound: u16,
+    account: String,
+    last_command: u16,
 }
 impl Client {
     fn frame(&mut self) -> Vec<u8> {
         let mut head = [0u8; 16];
-        self.stream.read_exact(&mut head).unwrap();
+        self.stream.read_exact(&mut head).unwrap_or_else(|error| {
+            panic!("{} after C{}: {error}", self.account, self.last_command)
+        });
         let len = u32::from_le_bytes(head[3..7].try_into().unwrap()) as usize;
         assert!((16..=1_048_576).contains(&len));
         let mut f = vec![0; len];
         f[..16].copy_from_slice(&head);
-        self.stream.read_exact(&mut f[16..]).unwrap();
+        self.stream.read_exact(&mut f[16..]).unwrap_or_else(|error| {
+            panic!("{} body after C{}: {error}", self.account, self.last_command)
+        });
         if f[15] == 0 {
             assert_eq!(dof100_wire::checksum(&f[11..]).to_le_bytes(), f[7..11]);
         }
         f
     }
     fn send(&mut self, opcode: u16, body: &[u8]) {
+        if opcode != 637 {
+            self.last_command = opcode;
+        }
         let mut frame = vec![1];
         frame.extend(opcode.to_le_bytes());
         frame.extend((13u32 + body.len() as u32).to_le_bytes());
@@ -100,6 +124,8 @@ fn open(
     let mut c = Client {
         stream,
         outbound: 0,
+        account: account.to_owned(),
+        last_command: 0,
     };
     assert_eq!(&c.frame()[..3], &[1, 1, 0]);
     c.send(585, &[vec![0; 8], mac.as_bytes().to_vec()].concat());
@@ -111,34 +137,67 @@ fn decode(value: &Value) -> Vec<u8> {
     STANDARD.decode(value.as_str().unwrap()).unwrap()
 }
 
-
-fn request(name:&str)->Vec<u8>{
-    let data=VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap().encode_text(name).unwrap();
-    let mut body=vec![99];body.extend((data.len() as u32).to_le_bytes());body.extend(data);body
+fn request(name: &str) -> Vec<u8> {
+    let data = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .unwrap()
+        .encode_text(name)
+        .unwrap();
+    let mut body = vec![99];
+    body.extend((data.len() as u32).to_le_bytes());
+    body.extend(data);
+    body
 }
-fn body(frames:&[Vec<u8>],class:u8,opcode:u16)->Option<&[u8]>{frames.iter().rfind(|f|f[0]==class&&op(f)==opcode).map(|f|&f[16..])}
-fn ack(frames:&[Vec<u8>],opcode:u16,expected:&[u8]){assert_eq!(body(frames,1,opcode).unwrap(),expected);}
-fn invite(owner:&mut Client,target:&mut Client,name:&str,expected:&Value){
-    ack(&owner.exchange(151,&request(name)),151,&[1]);
-    assert_eq!(body(&target.probe(),0,147).unwrap(),decode(expected));
+fn body(frames: &[Vec<u8>], class: u8, opcode: u16) -> Option<&[u8]> {
+    frames
+        .iter()
+        .rfind(|f| f[0] == class && op(f) == opcode)
+        .map(|f| &f[16..])
 }
-fn result(owner:&mut Client,expected:&Value){assert_eq!(body(&owner.probe(),0,148).unwrap(),decode(expected));}
-fn source_join(owner:&mut Client,target:&mut Client,store:&NativeMysqlStore,sql:&mut Conn,name:&str,case:&Value){
-    let before=store.world_revision().unwrap();
-    invite(owner,target,name,&case["Invite"]);
-    if case["Fault"].as_bool().unwrap(){sql.query_drop("CREATE TRIGGER guild_invite_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild invitation fault'").unwrap();}
-    let frames=target.exchange(152,&[1]);
-    if case["Fault"].as_bool().unwrap(){sql.query_drop("DROP TRIGGER guild_invite_fault").unwrap();}
-    ack(&frames,152,&decode(&case["Ack"]));result(owner,&case["Result"]);
-    if !case["Entered"].is_null(){assert_eq!(body(&frames,0,58).unwrap(),decode(&case["Entered"]));}
-    if !case["Info"].is_null(){assert_eq!(body(&frames,0,70).unwrap(),decode(&case["Info"]));}
-    let expected:Value=serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-    assert_eq!(store.world_globals().unwrap()["Guilds"],expected["Guilds"]);
-    assert_eq!(store.world_revision().unwrap()-before,case["After"]["Revision"].as_i64().unwrap()-case["Before"]["Revision"].as_i64().unwrap());
+fn ack(frames: &[Vec<u8>], opcode: u16, expected: &[u8]) {
+    assert_eq!(body(frames, 1, opcode).unwrap(), expected);
+}
+fn invite(owner: &mut Client, target: &mut Client, name: &str, expected: &Value) {
+    ack(&owner.exchange(151, &request(name)), 151, &[1]);
+    assert_eq!(body(&target.probe(), 0, 147).unwrap(), decode(expected));
+}
+fn result(owner: &mut Client, expected: &Value) {
+    assert_eq!(body(&owner.probe(), 0, 148).unwrap(), decode(expected));
+}
+fn source_join(
+    owner: &mut Client,
+    target: &mut Client,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    name: &str,
+    case: &Value,
+) {
+    let before = store.world_revision().unwrap();
+    invite(owner, target, name, &case["Invite"]);
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("CREATE TRIGGER guild_invite_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild invitation fault'").unwrap();
+    }
+    let frames = target.exchange(152, &[1]);
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("DROP TRIGGER guild_invite_fault").unwrap();
+    }
+    ack(&frames, 152, &decode(&case["Ack"]));
+    result(owner, &case["Result"]);
+    if !case["Entered"].is_null() {
+        assert_eq!(body(&frames, 0, 58).unwrap(), decode(&case["Entered"]));
+    }
+    if !case["Info"].is_null() {
+        assert_eq!(body(&frames, 0, 70).unwrap(), decode(&case["Info"]));
+    }
+    let expected: Value = serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
+    assert_eq!(store.world_globals().unwrap()["Guilds"], expected["Guilds"]);
+    assert_eq!(
+        store.world_revision().unwrap() - before,
+        case["After"]["Revision"].as_i64().unwrap() - case["Before"]["Revision"].as_i64().unwrap()
+    );
 }
 #[test]
-#[ignore="pinned C# guild invitations and isolated native TCP/MySQL; GitHub Actions only"]
-fn source_guild_invites_current_roles_reservations_and_join(){
+#[ignore = "pinned C# guild invitations and isolated native TCP/MySQL; GitHub Actions only"]
+fn source_guild_invites_current_roles_reservations_and_join() {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_GUILD_INVITE_JSON").unwrap()).unwrap(),
     )
@@ -200,42 +259,110 @@ fn source_guild_invites_current_roles_reservations_and_join(){
     )
     .unwrap();
 
-
-    let (mut owner,_)=open(&auth,address,"guild_owner","aabbccddee10",now);
-    let (_other,_)=open(&auth,address,"guild_other","aabbccddee11",now);
-    let (mut peer,_)=open(&auth,address,"guild_peer","aabbccddee12",now);
-    let (mut third,_)=open(&auth,address,"guild_third","aabbccddee13",now);
-    let (mut candidate,_)=open(&auth,address,"guild_candidate","aabbccddee14",now);
-    let cases=source["Cases"].as_array().unwrap();assert_eq!(cases.len(),3);
-    let before=store.world_revision().unwrap();let globals=store.world_globals().unwrap();
-    ack(&peer.exchange(151,&request("GuildCandidate")),151,&[0,36,0]);
-    ack(&owner.exchange(151,&request("GuildOther")),151,&[0,39,0]);
-    ack(&owner.exchange(151,&request("guildcandidate")),151,&[0,3,0]);
-    ack(&candidate.exchange(151,&request("GuildThird")),151,&[0,36,0]);
-    let mut bad=request("GuildCandidate");bad[0]=1;ack(&owner.exchange(151,&bad),151,&[0,3,0]);
-    assert!(body(&candidate.exchange(152,&[0]),1,152).is_none());
-    invite(&mut owner,&mut candidate,"GuildCandidate",&source["FirstInvite"]);
-    ack(&owner.exchange(151,&request("GuildThird")),151,&[0,103,0]);
-    ack(&candidate.exchange(152,&[2]),152,&[0,103,0]);
-    assert!(body(&candidate.exchange(152,&[0]),1,152).is_none());
-    result(&mut owner,&source["DeclineCandidate"]);
-    invite(&mut owner,&mut candidate,"GuildCandidate",&source["FirstInvite"]);
-    clock.1.fetch_add(15_001,Ordering::SeqCst);
-    ack(&candidate.exchange(152,&[1]),152,&[0,103,0]);
-    result(&mut owner,&source["DeclineCandidate"]);
-    assert_eq!(store.world_revision().unwrap(),before);
-    invite(&mut owner,&mut third,"GuildThird",&source["FirstInvite"]);
-    let _=third.exchange(7,&[]);let _=third.select_town(0);
-    let after_switch=store.world_revision().unwrap();
-    ack(&third.exchange(152,&[1]),152,&[0,103,0]);
-    assert!(body(&owner.probe(),0,148).is_none(),"old role generation invitation was cleared");
-    assert_eq!(store.world_globals().unwrap()["Guilds"],globals["Guilds"]);
-    assert_eq!(store.world_revision().unwrap(),after_switch);
-    source_join(&mut owner,&mut candidate,&store,&mut sql,"GuildCandidate",&cases[0]);
-    source_join(&mut owner,&mut candidate,&store,&mut sql,"GuildCandidate",&cases[1]);
-    ack(&owner.exchange(151,&request("GuildCandidate")),151,&[0,39,0]);
-    ack(&candidate.exchange(151,&request("GuildThird")),151,&[0,36,0]);
-    source_join(&mut owner,&mut third,&store,&mut sql,"GuildThird",&cases[2]);
-    assert_eq!(body(&third.exchange(352,&[]),1,352).unwrap(),[0,23,0]);
-    println!("GUILD_INVITE_NATIVE_PASS cases=3 reservations=true expiry=true decline=true generation=true");
+    let (mut owner, _) = open(&auth, address, "guild_owner", "aabbccddee10", now);
+    let (_other, _) = open(&auth, address, "guild_other", "aabbccddee11", now);
+    let (mut peer, _) = open(&auth, address, "guild_peer", "aabbccddee12", now);
+    let (mut third, _) = open(&auth, address, "guild_third", "aabbccddee13", now);
+    let (mut candidate, _) = open(&auth, address, "guild_candidate", "aabbccddee14", now);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    ack(
+        &peer.exchange(151, &request("GuildCandidate")),
+        151,
+        &[0, 36, 0],
+    );
+    ack(
+        &owner.exchange(151, &request("GuildOther")),
+        151,
+        &[0, 39, 0],
+    );
+    ack(
+        &owner.exchange(151, &request("guildcandidate")),
+        151,
+        &[0, 3, 0],
+    );
+    ack(
+        &candidate.exchange(151, &request("GuildThird")),
+        151,
+        &[0, 36, 0],
+    );
+    let mut bad = request("GuildCandidate");
+    bad[0] = 1;
+    ack(&owner.exchange(151, &bad), 151, &[0, 3, 0]);
+    assert!(body(&candidate.exchange(152, &[0]), 1, 152).is_none());
+    invite(
+        &mut owner,
+        &mut candidate,
+        "GuildCandidate",
+        &source["FirstInvite"],
+    );
+    ack(
+        &owner.exchange(151, &request("GuildThird")),
+        151,
+        &[0, 103, 0],
+    );
+    ack(&candidate.exchange(152, &[2]), 152, &[0, 103, 0]);
+    assert!(body(&candidate.exchange(152, &[0]), 1, 152).is_none());
+    result(&mut owner, &source["DeclineCandidate"]);
+    invite(
+        &mut owner,
+        &mut candidate,
+        "GuildCandidate",
+        &source["FirstInvite"],
+    );
+    clock.1.fetch_add(15_001, Ordering::SeqCst);
+    ack(&candidate.exchange(152, &[1]), 152, &[0, 103, 0]);
+    result(&mut owner, &source["DeclineCandidate"]);
+    assert_eq!(store.world_revision().unwrap(), before);
+    invite(&mut owner, &mut third, "GuildThird", &source["FirstInvite"]);
+    let _ = third.exchange(7, &[]);
+    let _ = third.select_town(0);
+    let after_switch = store.world_revision().unwrap();
+    ack(&third.exchange(152, &[1]), 152, &[0, 103, 0]);
+    assert!(
+        body(&owner.probe(), 0, 148).is_none(),
+        "old role generation invitation was cleared"
+    );
+    assert_eq!(store.world_globals().unwrap()["Guilds"], globals["Guilds"]);
+    assert_eq!(store.world_revision().unwrap(), after_switch);
+    source_join(
+        &mut owner,
+        &mut candidate,
+        &store,
+        &mut sql,
+        "GuildCandidate",
+        &cases[0],
+    );
+    source_join(
+        &mut owner,
+        &mut candidate,
+        &store,
+        &mut sql,
+        "GuildCandidate",
+        &cases[1],
+    );
+    ack(
+        &owner.exchange(151, &request("GuildCandidate")),
+        151,
+        &[0, 39, 0],
+    );
+    ack(
+        &candidate.exchange(151, &request("GuildThird")),
+        151,
+        &[0, 36, 0],
+    );
+    source_join(
+        &mut owner,
+        &mut third,
+        &store,
+        &mut sql,
+        "GuildThird",
+        &cases[2],
+    );
+    assert_eq!(body(&third.exchange(352, &[]), 1, 352).unwrap(), [0, 23, 0]);
+    println!(
+        "GUILD_INVITE_NATIVE_PASS cases=3 reservations=true expiry=true decline=true generation=true"
+    );
 }

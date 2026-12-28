@@ -277,7 +277,14 @@ impl NativeGameServer {
                         let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         let shared = Arc::clone(&services);
                         clients.push(thread::spawn(move || {
-                            let _ = connection(stream, peer, &shared);
+                            let result = connection(stream, peer, &shared);
+                            if cfg!(debug_assertions)
+                                && std::env::var_os("RUST_NATIVE_GUILD_INVITE_TEST_DIAGNOSTICS")
+                                    .is_some()
+                                && let Err(error) = &result
+                            {
+                                eprintln!("isolated native peer {peer}: {:?}: {error}", error.kind());
+                            }
                         }));
                     }
                     Ok(_) => {}
@@ -1552,7 +1559,8 @@ fn try_staged_selection(
                 session.rename_replay = None;
                 // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
                 session.purify_ready_at.clear();
-                guild_application_delivery::clear_invites(services, session).map_err(|_| StoreError::Unavailable)?;
+                guild_application_delivery::clear_invites(services, session)
+                    .map_err(|_| StoreError::Unavailable)?;
                 session.endpoint.bind(None)?;
                 let logical = session.selected.clone();
                 let physical = if authority_current {
@@ -7363,10 +7371,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                 }
                 151 => {
-                    guild_application_delivery::invite(&mut writer, &mut session, services, &packet.body, now)?;
+                    guild_application_delivery::invite(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
                 }
                 152 => {
-                    guild_application_delivery::answer(&mut writer, &mut session, services, &packet.body, now)?;
+                    guild_application_delivery::answer(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
                 }
                 347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
                     guild_application_delivery::dispatch(

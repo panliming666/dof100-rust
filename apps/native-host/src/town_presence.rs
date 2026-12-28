@@ -145,7 +145,9 @@ fn area_users(owner: &Member, peers: &[&Member]) -> io::Result<Vec<u8>> {
 }
 impl TownPresence {
     pub(crate) fn current_town_binding(&self, binding: &OwnerBinding) -> bool {
-        self.members.values().any(|member| &member.binding == binding && member.current())
+        self.members
+            .values()
+            .any(|member| &member.binding == binding && member.current())
     }
     pub(crate) fn current_party(&self, binding: &OwnerBinding) -> Option<&Party> {
         self.parties.party(binding).filter(|_| {
