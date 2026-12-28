@@ -107,6 +107,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "dungeon_reward_receipts",
         "job",
         "grow_type",
+        "low_level_career_changes", // Original implemented C777 price count.
         "level",
         "town_id",
         "area_id",
