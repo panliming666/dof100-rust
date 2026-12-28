@@ -428,18 +428,13 @@ fn base_quest_scope(
     if dungeon == 3 {
         return Ok(true);
     }
-    if !runtime.accepted_quests.is_empty()
-        || !crate::quests::accepted_ids(&row.state()?)?.is_empty()
-    {
-        return Ok(false);
-    }
-    if matches!(dungeon, 101 | 102) {
-        // Until automatic daily quest 13050 is supported, only admit the
-        // original post-campaign, out-of-offer-range ordinary route.
-        let completed = crate::quests::NativeQuestCatalog::pinned()?.effective_completed(row)?;
-        return Ok(row.level > 84 && completed.contains(&3757));
-    }
-    Ok(true)
+    Ok(crate::ordinary3_combat::ordinary_quest_scope(
+        dungeon,
+        &runtime.accepted_quests,
+    ) && crate::ordinary3_combat::ordinary_quest_scope(
+        dungeon,
+        &crate::quests::accepted_ids(&row.state()?)?,
+    ))
 }
 
 /// The source remembers the valid gate before the independent fatigue debit.
@@ -543,6 +538,14 @@ pub fn plan(
     state["fatigue"] = json!(remaining);
     let mut candidate = row.clone();
     candidate.state_json = state.to_string();
+    if matches!(dungeon, 101 | 102) {
+        if let Some(accepted) = crate::quests::NativeQuestCatalog::pinned()?
+            .auto_entry_13050(&candidate, dungeon)?
+        {
+            candidate = accepted;
+            state = candidate.state()?;
+        }
+    }
     let projected = crate::inventory::runtime_row(snapshot, &candidate, context.now)?;
     let counts = &snapshot.globals["AccountFixedMaterials"][row.account_id.as_str()]["Counts"];
     let before = if counts.as_array().is_some_and(|counts| {
@@ -775,13 +778,13 @@ mod gate19_admission {
             );
             assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
             row.state_json = json!({"completed_quests":[3697],"accepted_quests":[]}).to_string();
-            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            assert!(remember_admitted(&row, &runtime, dungeon, 0).unwrap());
             row.level = 85;
-            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            assert!(remember_admitted(&row, &runtime, dungeon, 0).unwrap());
             row.state_json =
                 json!({"completed_quests":[3697,3757],"accepted_quests":[]}).to_string();
             row.level = 84;
-            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            assert!(remember_admitted(&row, &runtime, dungeon, 0).unwrap());
             row.level = 85;
             for difficulty in 0..5 {
                 assert_eq!(

@@ -55,6 +55,9 @@ void Seed(int variant){
     else if(variant==9){Add(125,3027,2);Add(126,3027,3);Add(127,3030,4);}
     else if(variant==10){Add(68,8474,1);Add(70,8301,1);}
     else if(variant==11){Add(65,8301,1);Add(66,8474,1);}
+    else if(variant==12){Add(125,2680313,995);Add(126,2680313,10);Add(127,3019,4);Add(128,3019,5);}
+    else if(variant==13){Add(235,3227,5);Add(236,3227,7);Add(237,2610013,2);}
+    else if(variant==14){Add(125,10002610,6);Add(126,10002610,4);}
     state["inventory"]=rows;
     row["StateJson"]=state.ToJsonString();Role(role.Id,row);Role(sibling.Id,baseSibling);Exec("DELETE FROM cn100_documents");
 }
@@ -70,14 +73,15 @@ foreach(long item in new long[]{3027,3028,3030,3142,3151,3156})
 var attach=(Lazy<Dictionary<long,string>>)typeof(AccountCargoPolicy).GetField("Attach",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
 var ids=attach.Value.Keys.Concat(ModCatalog.Data.Binding.Keys).Distinct().Order().ToArray();
 var catalog=ids.Where(i=>(bool)plain.Invoke(null,[i])!).Select(i=>i+":"+CharStore.CategoryRange(i).Start+":"+Convert.ToInt64(capacity.Invoke(null,[i]))).ToArray();
+if(catalog.Length!=842)throw new InvalidOperationException("Pinned ordinary sorting catalog count changed");
 Console.WriteLine("MAIN_SORT_CATALOG_COUNT "+catalog.Length);
 foreach(var chunk in catalog.Chunk(100))Console.WriteLine("MAIN_SORT_CATALOG "+string.Join(",",chunk));
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
 var cases=new List<object>();
-for(int variant=0;variant<12;variant++){
+for(int variant=0;variant<15;variant++){
     Seed(variant);
     var source=new CharStore(config,log,dir);
-    if(variant>=9){
+    if(variant is >=9 and <=11){
         var roleRow=source.FindCharacter(role.Id)!;
         var root=JsonNode.Parse(roleRow.StateJson)!.AsObject();
         ((JsonArray)root["inventory"]!).Add(new JsonArray(363,3033,3));
@@ -124,7 +128,22 @@ for(int variant=0;variant<12;variant++){
         else if(variant==8){await Check("empty-no-save",Body(2));}
         else if(variant==9){await Check("positive-shared-merge",Body(3));await Check("positive-shared-no-op",Body(3));}
         else if(variant==10){await Check("same-count-stale-save",Body(2),staleFixed:true);await Check("fresh-after-reselect",Body(2),reselect:true);}
-        else{await Check("same-count-stale-no-op",Body(2),staleFixed:true);await Check("fresh-no-op",Body(2),reselect:true);}
+        else if(variant==11){await Check("same-count-stale-no-op",Body(2),staleFixed:true);await Check("fresh-no-op",Body(2),reselect:true);}
+        else if(variant==12){
+            await Check("catalog-finite-and-unlimited-sort",Body(3));
+            var sorted=CharStore.GetInventory(source.FindCharacter(role.Id)!);
+            if(!sorted.Where(r=>r.ItemId==2680313).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{1000,5})||sorted.Where(r=>r.ItemId==3019).Sum(r=>r.Count)!=9)
+                throw new InvalidOperationException("Source catalog sorting conservation");
+            await Check("catalog-sorted-no-op",Body(3));
+        }else if(variant==13){
+            await Check("catalog-expert-material-sort",Body(10));
+            if(!CharStore.GetInventory(source.FindCharacter(role.Id)!).Where(r=>r.ItemId==3227).Select(r=>r.Count).SequenceEqual(new long[]{12}))
+                throw new InvalidOperationException("Source expert sorting conservation");
+        }else{
+            await Check("known-nonplain-finite-sort",Body(3));
+            if(!CharStore.GetInventory(source.FindCharacter(role.Id)!).Where(r=>r.ItemId==10002610).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{6,4}))
+                throw new InvalidOperationException("Source nonplain stack merged unexpectedly");
+        }
     }finally{session.Stream=null;unregister.Invoke(game,[session]);}
 }
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Cases=cases}));

@@ -1,0 +1,28 @@
+name: Native daily 13050 focused
+on:
+  push:
+    branches: ['feat/prd-quest-auto-13050']
+    paths:
+      - 'apps/native-host/src/quests.rs'
+      - 'apps/native-host/src/quests/auto_13050.rs'
+      - '.github/workflows/rust-native-quest-auto-13050.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-13050-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify native task candidate only
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib quests::auto_13050::auto_13050_tests -- --nocapture
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/quests/auto_13050.rs

@@ -52,7 +52,7 @@ fn plain_state(row: &CharacterRecord) -> Result<Value, StoreError> {
     // Avatar, dye, pet and ordinary seal records use their native layouts.
     // Remaining appearance systems need their codecs before admission;
     // never discard their saved actor fields.
-    if !crate::skins::emote_only_role_choices(&state) {
+    if !crate::skins::known_role_choices(&state) {
         return Err(StoreError::InvalidRecord);
     }
     for key in ["talismans", "worn_talismans", "avatar_tints"] {
@@ -166,7 +166,7 @@ fn scene_from_template(
     team.clear();
     body[95..99].fill(0);
     body[103] = 0;
-    body[125..129].fill(0);
+    body[125..129].copy_from_slice(&crate::skins::weapon_choice(row, &state)?.to_le_bytes());
     body[136] = 0;
     body[137] = 255;
     body[536..540].copy_from_slice(&context.guild_id.to_le_bytes());

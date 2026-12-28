@@ -20,7 +20,9 @@ impl Fixture {
         let id = TEST_ID.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("dof100-activity-{}-{id}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        Self { path: dir.join("activities.json") }
+        Self {
+            path: dir.join("activities.json"),
+        }
     }
 
     fn write(&self, raw: &str) {
@@ -37,7 +39,13 @@ impl Drop for Fixture {
     }
 }
 fn entry(id: u16, name: &str, enabled: bool) -> ActivityEntry {
-    ActivityEntry { id, name: name.to_owned(), enabled, start_utc: None, end_utc: None }
+    ActivityEntry {
+        id,
+        name: name.to_owned(),
+        enabled,
+        start_utc: None,
+        end_utc: None,
+    }
 }
 
 #[test]
@@ -46,14 +54,28 @@ fn reads_missing_configuration_without_creating_it_and_preserves_defaults() {
     let actual = fixture.control().read().unwrap();
     assert_eq!(actual.revision, 0);
     assert!(!actual.master_enabled);
-    let ids = actual.events.iter().map(|event| event.id).collect::<Vec<_>>();
-    assert_eq!(ids, [
-        368, 389, 427, 601, 615, 851, 2107, 2208, 2347, 2365, 2370, 2483, 2484,
-        2520, 2535, 2552, 2557, 2615, 2636, 4171, 4180, 4181, 4182, 4188,
-        10003, 320, 313, 143, 2403, 2637, 2631, 2646,
-    ]);
+    let ids = actual
+        .events
+        .iter()
+        .map(|event| event.id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        [
+            368, 389, 427, 601, 615, 851, 2107, 2208, 2347, 2365, 2370, 2483, 2484, 2520, 2535,
+            2552, 2557, 2615, 2636, 4171, 4180, 4181, 4182, 4188, 10003, 320, 313, 143, 2403, 2637,
+            2631, 2646,
+        ]
+    );
     assert!(!actual.enabled(368));
-    assert!(actual.events.iter().find(|event| event.id == 368).unwrap().enabled);
+    assert!(
+        actual
+            .events
+            .iter()
+            .find(|event| event.id == 368)
+            .unwrap()
+            .enabled
+    );
     assert!(!fixture.path.exists());
 }
 
@@ -67,7 +89,8 @@ fn migrates_legacy_entries_without_rewriting_or_overriding_configuration() {
             {"Id": 320, "Name": "自定义名称", "Enabled": true},
             {"Id": 2403, "Name": "既有祈愿", "Enabled": false},
         ]
-    }).to_string();
+    })
+    .to_string();
     fixture.write(&raw);
     let snapshot = fixture.control().read().unwrap();
     assert_eq!(snapshot.revision, 17);
@@ -93,7 +116,9 @@ fn commits_revision_checked_changes_and_preserves_historical_dates() {
     update.start_utc = Some("2026-01-01T00:00:00Z".into());
     update.end_utc = Some("2026-02-01T00:00:00Z".into());
     let control = fixture.control();
-    let next = control.update(5, true, &[update, entry(60000, "新配置", false)]).unwrap();
+    let next = control
+        .update(5, true, &[update, entry(60000, "新配置", false)])
+        .unwrap();
     assert_eq!(next.revision, 6);
     let weekly = next.events.iter().find(|event| event.id == 2208).unwrap();
     assert_eq!(weekly.name, "累计签到");
@@ -101,13 +126,24 @@ fn commits_revision_checked_changes_and_preserves_historical_dates() {
     assert_eq!(weekly.end_utc.as_deref(), Some(old_end));
     assert!(next.events.windows(2).all(|pair| pair[0].id < pair[1].id));
     assert!(next.enabled(2208));
-    assert_eq!(next.anchor(2208, (2_000_000_000, 0)).unwrap(), (1_704_038_400, 0));
+    assert_eq!(
+        next.anchor(2208, (2_000_000_000, 0)).unwrap(),
+        (1_704_038_400, 0)
+    );
     assert_eq!(next.anchor(2208, (1_000_000_000, 0)).unwrap(), (0, 0));
     assert_eq!(fixture.control().read().unwrap(), next);
     let original = fs::read(&fixture.path).unwrap();
-    assert_eq!(fixture.control().update(5, false, &[]).unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(
+        fixture.control().update(5, false, &[]).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
     assert_eq!(fs::read(&fixture.path).unwrap(), original);
-    assert_eq!(fs::read_dir(fixture.path.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_dir(fixture.path.parent().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -130,7 +166,11 @@ fn rejects_malformed_configuration_at_load_and_rolls_back_invalid_updates() {
     control.update(0, false, &[]).unwrap();
     let original = fs::read(&fixture.path).unwrap();
     assert!(control.update(1, true, &[entry(1, " ", true)]).is_err());
-    assert!(control.update(1, true, &[entry(1, "x", true), entry(1, "x", false)]).is_err());
+    assert!(
+        control
+            .update(1, true, &[entry(1, "x", true), entry(1, "x", false)])
+            .is_err()
+    );
     assert_eq!(fs::read(&fixture.path).unwrap(), original);
 }
 
@@ -165,13 +205,19 @@ fn actual_csharp_activity_control_read_update_and_reopen() {
     let source_snapshot = |field: &str| -> ActivitySnapshot {
         serde_json::from_value(source[field].clone()).unwrap()
     };
-    assert_eq!(fixture.control().read().unwrap(), source_snapshot("Initial"));
+    assert_eq!(
+        fixture.control().read().unwrap(),
+        source_snapshot("Initial")
+    );
     assert!(!fixture.path.exists());
     assert_eq!(source["NoInitialWrite"], true);
 
     let legacy = source["Legacy"].as_str().unwrap();
     fixture.write(legacy);
-    assert_eq!(fixture.control().read().unwrap(), source_snapshot("Migrated"));
+    assert_eq!(
+        fixture.control().read().unwrap(),
+        source_snapshot("Migrated")
+    );
     assert_eq!(fs::read_to_string(&fixture.path).unwrap(), legacy);
     assert_eq!(source["NoMigrationWrite"], true);
 
@@ -183,9 +229,17 @@ fn actual_csharp_activity_control_read_update_and_reopen() {
         serde_json::from_str::<serde_json::Value>(&persisted).unwrap(),
         serde_json::from_str::<serde_json::Value>(source["Persisted"].as_str().unwrap()).unwrap()
     );
-    assert_eq!(fixture.control().read().unwrap(), source_snapshot("Reopened"));
+    assert_eq!(
+        fixture.control().read().unwrap(),
+        source_snapshot("Reopened")
+    );
     assert!(fixture.control().update(17, false, &[]).is_err());
-    assert!(fixture.control().update(18, false, &[entry(1, " ", true)]).is_err());
+    assert!(
+        fixture
+            .control()
+            .update(18, false, &[entry(1, " ", true)])
+            .is_err()
+    );
     assert_eq!(source["StaleRejected"], true);
     assert_eq!(source["InvalidRejected"], true);
     assert_eq!(fs::read_to_string(&fixture.path).unwrap(), persisted);
@@ -222,13 +276,21 @@ fn authorized_local_cli_reads_and_updates_file_without_starting_services() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(body.to_string().as_bytes()).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.to_string().as_bytes())
+            .unwrap();
         child.wait_with_output().unwrap()
     };
-    let updated = apply("0", &json!({
-        "MasterEnabled": true,
-        "Changes": [{"Id": 601, "Name": "像素勇士大创造", "Enabled": true}]
-    }));
+    let updated = apply(
+        "0",
+        &json!({
+            "MasterEnabled": true,
+            "Changes": [{"Id": 601, "Name": "像素勇士大创造", "Enabled": true}]
+        }),
+    );
     assert!(
         updated.status.success(),
         "{}",
@@ -240,14 +302,30 @@ fn authorized_local_cli_reads_and_updates_file_without_starting_services() {
     assert_eq!(fixture.control().read().unwrap(), next);
 
     let saved = fs::read(&fixture.path).unwrap();
-    assert!(!apply("0", &json!({"MasterEnabled": false, "Changes": []})).status.success());
+    assert!(
+        !apply("0", &json!({"MasterEnabled": false, "Changes": []}))
+            .status
+            .success()
+    );
     // This mixed enabled Journey profile is unsupported. Preflight must
     // reject it without changing the existing operator file.
-    assert!(!apply("1", &json!({"MasterEnabled": true, "Changes": [
-        {"Id": 389, "Name": "与土罐携手·阿拉德流浪之旅", "Enabled": true}
-    ]})).status.success());
+    assert!(
+        !apply(
+            "1",
+            &json!({"MasterEnabled": true, "Changes": [
+                {"Id": 389, "Name": "与土罐携手·阿拉德流浪之旅", "Enabled": true}
+            ]})
+        )
+        .status
+        .success()
+    );
     assert_eq!(fs::read(&fixture.path).unwrap(), saved);
-    assert_eq!(fs::read_dir(fixture.path.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_dir(fixture.path.parent().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
 
     let without_path = Command::new(env!("CARGO_BIN_EXE_dof100-native-host"))
         .env_clear()

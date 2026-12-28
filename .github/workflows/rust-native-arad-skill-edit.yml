@@ -1,0 +1,92 @@
+name: Native Arad skill edit focused
+on:
+  push:
+    branches: ['feat/prd-arad-skills-warm']
+    paths:
+      - 'apps/native-host/src/adventure_day.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/tests/arad_skill_edit_tcp.rs'
+      - 'tools/csharp-arad-skill-edit-oracle/**'
+      - '.github/workflows/rust-native-arad-skill-edit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: arad-skill-edit-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Focused Arad skill validation
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib adventure_day::warm_arad_skill_tests -- --nocapture
+      - name: Actual CSharp and native owner Arad skill edits
+        run: |
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid="$(docker run -d -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_arad_skills_source_$suffix"
+          rust_db="dnf100_arad_skills_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          evidence="$GITHUB_WORKSPACE/artifacts/arad-skill-edit"
+          mkdir -p "$evidence"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password" RUST_ARAD_SKILL_EDIT_DATABASE="$rust_db"
+          export CSHARP_ARAD_SKILL_EDIT_JSON="$evidence/source.json"
+          export RUST_ARAD_SKILL_EDIT_EVIDENCE="$evidence/rust.json"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          dotnet run --project tools/csharp-arad-skill-edit-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ARAD_SKILL_EDIT_JSON" > "$evidence/source.log" 2>&1 || { tail -160 "$evidence/source.log"; exit 1; }
+          grep -F "CSHARP_ARAD_SKILL_EDIT_PASS cases=13 ordinary-warm=true fresh-relogin=true" "$evidence/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test arad_skill_edit_tcp --locked -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F "NATIVE_ARAD_SKILL_EDIT_PASS cases=13 ordinary-warm=true fresh-relogin=true" "$evidence/rust.log"
+          (cd "$evidence" && sha256sum source.json rust.json > sums.txt)
+      - name: Focused Rust formatting check
+        if: always()
+        run: |
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/adventure_day.rs apps/native-host/tests/arad_skill_edit_tcp.rs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: arad-skill-edit-${{ github.sha }}
+          path: artifacts/arad-skill-edit
+          if-no-files-found: warn

@@ -50,7 +50,10 @@ fn bad(reason: &'static str) -> io::Error {
 
 fn parse_date(value: Option<&str>) -> io::Result<Option<(i64, u32)>> {
     value
-        .map(|raw| crate::journey_schedule::parse_offset(raw).ok_or_else(|| bad("invalid activity timestamp")))
+        .map(|raw| {
+            crate::journey_schedule::parse_offset(raw)
+                .ok_or_else(|| bad("invalid activity timestamp"))
+        })
         .transpose()
 }
 
@@ -80,7 +83,8 @@ impl ActivitySnapshot {
     /// contents. Existing specialized activity readers can use this as a
     /// common validation step without enabling an unsupported operation.
     pub fn parse(raw: &str) -> io::Result<Self> {
-        let snapshot: Self = serde_json::from_str(raw).map_err(|_| bad("invalid activity configuration"))?;
+        let snapshot: Self =
+            serde_json::from_str(raw).map_err(|_| bad("invalid activity configuration"))?;
         snapshot.validate()?;
         Ok(snapshot)
     }
@@ -118,14 +122,24 @@ impl ActivitySnapshot {
             (4181, "精灵宝戒", false),
             (4182, "精灵传说·世界树", false),
             (4188, "精灵之森大冒险", false),
-        ].into_iter().map(|(id, name, enabled)| ActivityEntry::new(id, name, enabled)).collect();
-        Self { revision: 0, master_enabled: false, events }
+        ]
+        .into_iter()
+        .map(|(id, name, enabled)| ActivityEntry::new(id, name, enabled))
+        .collect();
+        Self {
+            revision: 0,
+            master_enabled: false,
+            events,
+        }
     }
 
     fn migrate(&mut self) -> io::Result<()> {
         // Only fill missing entries; configured switches, dates and names
         // survive except for the two exact, known legacy aliases.
-        let old_online = self.events.iter().any(|entry| entry.id == 2347 && entry.enabled);
+        let old_online = self
+            .events
+            .iter()
+            .any(|entry| entry.id == 2347 && entry.enabled);
         for (id, name, enabled) in [
             (10003, "周年庆世界树城镇与任务", false),
             (320, "合金战士初上阵", false),
@@ -155,23 +169,45 @@ impl ActivitySnapshot {
     /// Historically recorded timestamps are not generic switches. Managed
     /// activities use their own period/anchor rules in addition to this gate.
     pub fn enabled(&self, id: u16) -> bool {
-        self.master_enabled && self.events.iter().any(|entry| entry.id == id && entry.enabled)
+        self.master_enabled
+            && self
+                .events
+                .iter()
+                .any(|entry| entry.id == id && entry.enabled)
     }
 
     /// Compute the original rotation anchor; future or absent anchors use
     /// the Unix epoch. The timestamp tuple retains .NET's 100 ns precision.
     pub fn anchor(&self, id: u16, now: (i64, u32)) -> io::Result<(i64, u32)> {
-        let start = self.events.iter().find(|entry| entry.id == id)
+        let start = self
+            .events
+            .iter()
+            .find(|entry| entry.id == id)
             .and_then(|entry| entry.start_utc.as_deref());
-        Ok(parse_date(start)?.filter(|from| *from <= now).unwrap_or((0, 0)))
+        Ok(parse_date(start)?
+            .filter(|from| *from <= now)
+            .unwrap_or((0, 0)))
     }
 
-    fn changed(&self, revision: i64, master_enabled: bool, changes: &[ActivityEntry]) -> io::Result<Self> {
+    fn changed(
+        &self,
+        revision: i64,
+        master_enabled: bool,
+        changes: &[ActivityEntry],
+    ) -> io::Result<Self> {
         if revision != self.revision {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "activity revision conflict"));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "activity revision conflict",
+            ));
         }
         validate(changes)?;
-        let mut map = self.events.iter().cloned().map(|entry| (entry.id, entry)).collect::<BTreeMap<_, _>>();
+        let mut map = self
+            .events
+            .iter()
+            .cloned()
+            .map(|entry| (entry.id, entry))
+            .collect::<BTreeMap<_, _>>();
         for mut change in changes.iter().cloned() {
             change.name = change.name.trim().into();
             if let Some(old) = map.get(&change.id) {
@@ -182,7 +218,10 @@ impl ActivitySnapshot {
             map.insert(change.id, change);
         }
         let result = Self {
-            revision: self.revision.checked_add(1).ok_or_else(|| bad("activity revision overflow"))?,
+            revision: self
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| bad("activity revision overflow"))?,
             master_enabled,
             events: map.into_values().collect(),
         };
@@ -233,7 +272,10 @@ impl ActivityControl {
         changes: &[ActivityEntry],
         validate_host: impl FnOnce(&ActivitySnapshot) -> io::Result<()>,
     ) -> io::Result<ActivitySnapshot> {
-        let parent = self.path.parent().filter(|path| !path.as_os_str().is_empty())
+        let parent = self
+            .path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent)?;
         let lock_path = self.path.with_extension("activity.lock");
@@ -241,13 +283,16 @@ impl ActivityControl {
         let current = self.read()?;
         let next = current.changed(revision, master_enabled, changes)?;
         validate_host(&next)?;
-        let raw = serde_json::to_vec_pretty(&next).map_err(|_| bad("activity serialization failed"))?;
+        let raw =
+            serde_json::to_vec_pretty(&next).map_err(|_| bad("activity serialization failed"))?;
         // The lock is held for the entirety of this operation. The unique
         // temporary name also guards against stale files after interruption.
         let mut nonce = [0u8; 16];
-        getrandom::fill(&mut nonce).map_err(|_| io::Error::other("cannot allocate temporary activity file"))?;
+        getrandom::fill(&mut nonce)
+            .map_err(|_| io::Error::other("cannot allocate temporary activity file"))?;
         let suffix = nonce.iter().map(|v| format!("{v:02x}")).collect::<String>();
-        let mut temp = WorkFile::create(self.path.with_extension(format!("activity.{suffix}.tmp")))?;
+        let mut temp =
+            WorkFile::create(self.path.with_extension(format!("activity.{suffix}.tmp")))?;
         temp.file.write_all(&raw)?;
         temp.file.sync_all()?;
         fs::rename(&temp.path, &self.path)?;
@@ -263,8 +308,15 @@ struct WorkFile {
 }
 impl WorkFile {
     fn create(path: PathBuf) -> io::Result<Self> {
-        let file = OpenOptions::new().write(true).create_new(true).open(&path)?;
-        Ok(Self { path, file, remove_on_drop: true })
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        Ok(Self {
+            path,
+            file,
+            remove_on_drop: true,
+        })
     }
 }
 impl Drop for WorkFile {

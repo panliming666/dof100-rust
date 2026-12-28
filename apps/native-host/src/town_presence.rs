@@ -376,6 +376,44 @@ impl TownPresence {
         }
         Ok(failures)
     }
+    /// Refresh both actor views only for peers which already know this
+    /// current role in the same public town. No area/member reload.
+    pub(crate) fn refresh_actor(
+        &self,
+        store: &NativeMysqlStore,
+        source: u32,
+        time: (i64, i64),
+    ) -> io::Result<u32> {
+        let Some(member) = self.members.get(&source).filter(|member| member.current()) else {
+            return Ok(0);
+        };
+        let mut packets = None;
+        let mut failures = 0;
+        for (id, target) in &self.members {
+            if !target.current()
+                || !member.shares(target)
+                || !self.views.get(id).is_some_and(|view| {
+                    view.owner == target.binding && view.peers.contains(&member.binding.character)
+                })
+            {
+                continue;
+            }
+            if packets.is_none() {
+                packets = Some(actors(store, member, time.0, time.1).map_err(io::Error::other)?);
+            }
+            for body in packets.as_ref().expect("actor view initialized") {
+                if let Err(error) = target.send(2, body) {
+                    if target.endpoint.writer.retired() {
+                        failures += 1;
+                        break;
+                    } else {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Ok(failures)
+    }
     pub(crate) fn sync(
         &mut self,
         store: &NativeMysqlStore,

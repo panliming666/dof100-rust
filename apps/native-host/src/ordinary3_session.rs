@@ -139,6 +139,8 @@ pub fn plan_arad_refresh(snapshot: &NativeAccountSnapshot, now: i64) -> Result<i
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrdinaryStage {
     Guard,
+    HuntSave,
+    Hunt561,
     Ground38,
     ExperienceSave,
     Experience37,
@@ -706,9 +708,85 @@ where
         result.state.runtime = planned.runtime;
         return publish(result, OrdinaryStage::Ground38, planned.packets, publisher);
     };
+    // Original district hunt credit is committed before N38 and experience.
+    // Only the full planner's newly confirmed enemy branch may reach here.
+    result.state.runtime.kills = planned.runtime.kills;
+    if matches!(original_runtime.dungeon_id, 101 | 102) {
+        let actor = u32::from_le_bytes(
+            context.body[..4]
+                .try_into()
+                .map_err(|_| failure(OrdinaryStage::HuntSave, StoreError::InvalidRecord))?,
+        );
+        if let Some((monster, boss)) =
+            crate::ordinary3_combat::gate19_hunt_target(&original_runtime, actor)
+                .map_err(|error| failure(OrdinaryStage::HuntSave, error))?
+        {
+            let physical = selected_authority(&result.state.snapshot, &before, false)
+                .map_err(|error| failure(OrdinaryStage::HuntSave, error))?;
+            let quests = crate::quests::NativeQuestCatalog::pinned()
+                .map_err(|error| failure(OrdinaryStage::HuntSave, error))?;
+            if let Some(updated) = quests
+                .hunt_kill_13050(
+                    &physical,
+                    original_runtime.dungeon_id,
+                    i32::from(original_runtime.dungeon_difficulty),
+                    monster,
+                    true,
+                    boss,
+                )
+                .map_err(|error| failure(OrdinaryStage::HuntSave, error))?
+            {
+                let now = clock();
+                let candidate = crate::ordinary3_pickup::commit_candidate(
+                    &result.state.snapshot,
+                    &physical,
+                    updated.state().map_err(|e| failure(OrdinaryStage::HuntSave, e))?,
+                    now,
+                )
+                .map_err(|error| failure(OrdinaryStage::HuntSave, error))?;
+                match store.save_native_character_no_cera_delta_stage(
+                    &result.state.snapshot,
+                    &candidate,
+                ) {
+                    Ok(saved) => {
+                        adopt(&mut result.state, saved);
+                        result.state.character = crate::selection_switch::source_selected_runtime(
+                            &result.state.snapshot,
+                            &result.state.character,
+                        )
+                        .map_err(|error| failure(OrdinaryStage::Hunt561, error))?;
+                        let catalog = crate::quest_progress::NativeQuestProgressCatalog::pinned()
+                            .map_err(|error| failure(OrdinaryStage::Hunt561, error))?;
+                        let body = crate::quest_progress::NativeQuestProgressView::new(
+                            &result.state.character,
+                            quests,
+                            catalog,
+                            now,
+                        )
+                        .and_then(|view| view.active561())
+                        .map_err(|error| failure(OrdinaryStage::Hunt561, error))?;
+                        publish(
+                            result,
+                            OrdinaryStage::Hunt561,
+                            vec![EntryPacket {
+                                class: 0,
+                                opcode: 561,
+                                body,
+                                compressed: false,
+                            }],
+                            publisher,
+                        )?;
+                    }
+                    Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                        result.caught.push(failure(OrdinaryStage::HuntSave, error));
+                    }
+                    Err(error) => return Err(failure(OrdinaryStage::HuntSave, error)),
+                }
+            }
+        }
+    }
     // Kills and new ground objects exist when N38 is published. Confirmed dead
     // sets and settlement completion are still the old values at this point.
-    result.state.runtime.kills = planned.runtime.kills;
     result.state.runtime.ground_drops = planned.runtime.ground_drops.clone();
     let prefix = planned.packets.drain(..experience_at).collect();
     publish(result, OrdinaryStage::Ground38, prefix, publisher)?;
@@ -717,8 +795,12 @@ where
     // session still supplied the earlier kill formula and drop calculation.
     // Within the admitted wallet/fixed-view delta those formula inputs agree;
     // reusing the observed loot preserves both draw count and ground keys.
-    let physical_before = selected_authority(&result.state.snapshot, &before, false)
-        .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
+    let physical_before = selected_authority(
+        &result.state.snapshot,
+        &result.state.character,
+        false,
+    )
+    .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
         let loot = planned
             .runtime

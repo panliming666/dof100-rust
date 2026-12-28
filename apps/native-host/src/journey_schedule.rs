@@ -4,7 +4,7 @@ use flate2::{Compression, write::ZlibEncoder};
 use serde::Deserialize;
 use std::{collections::BTreeSet, io::Write};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JourneySchedule {
     pub revision: i64,
     pub enabled: bool,

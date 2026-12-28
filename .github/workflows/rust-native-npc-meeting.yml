@@ -1,0 +1,94 @@
+name: Native ordinary NPC meeting focused
+on:
+  push:
+    branches: ['feat/prd-quest-skills-npc-3']
+    paths:
+      - 'apps/native-host/src/quest_arrival.rs'
+      - 'apps/native-host/src/game.rs'
+      - '.github/workflows/rust-native-npc-meeting.yml'
+      - 'tools/csharp-npc-meeting-oracle/**'
+      - 'apps/native-host/tests/npc_meeting_tcp.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: npc-meeting-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  NPC_MEET_WAVE: ${{ github.event_name == 'push' && '3' || 'all' }}
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run only NPC planning tests
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib quest_arrival::npc_tests -- --nocapture
+      - name: Isolated MySQL transaction, fault and repeat tests
+        run: |
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid="$(docker run -d -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          export RUST_NPC_MEET_DATABASE="dnf100_npc_meet_${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}"
+          export RUST_NPC_MEET_PASSWORD="$password"
+          printf "CREATE DATABASE %s; CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s'; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$RUST_NPC_MEET_DATABASE" "$password" "$RUST_NPC_MEET_DATABASE" | sql
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib quest_arrival::npc_tests::durable_plain_meeting_rejects_wrong_owner_and_old_revision -- --ignored --exact --nocapture
+          echo "Rust revision: $(git rev-parse HEAD)"
+          echo "Source reference: $SOURCE_COMMIT"
+          evidence="$GITHUB_WORKSPACE/artifacts/npc-meeting"
+          mkdir -p "$evidence"
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_npc_meeting_source_$suffix"
+          rust_db="dnf100_npc_meeting_rust_$suffix"
+          for database in "$source_db" "$rust_db"; do
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database" | sql
+          done
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password" RUST_NPC_MEETING_TCP_DATABASE="$rust_db"
+          export CSHARP_NPC_MEETING_JSON="$evidence/source.json"
+          export RUST_NPC_MEETING_EVIDENCE="$evidence/rust.json"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          dotnet run --project tools/csharp-npc-meeting-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_NPC_MEETING_JSON" > "$evidence/source.log" 2>&1 || { tail -200 "$evidence/source.log"; exit 1; }
+          counts="cases=720 sessions=136"
+          if [[ "$NPC_MEET_WAVE" = 3 ]]; then counts="cases=139 sessions=26"; fi
+          grep -F "CSHARP_NPC_MEETING_PASS $counts" "$evidence/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test npc_meeting_tcp --locked -- --ignored --nocapture 2>&1 | tee "$evidence/rust.log"
+          grep -F "NATIVE_NPC_MEETING_TCP_PASS $counts" "$evidence/rust.log"
+          (cd "$evidence" && sha256sum source.json rust.json > sums.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: npc-meeting-${{ github.sha }}
+          path: artifacts/npc-meeting
+          if-no-files-found: warn

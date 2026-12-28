@@ -229,13 +229,15 @@ where
         || context.boosts.joann
         || !combat_supported(&old_snapshot, &before, &base)
             .map_err(|error| fault(OrdinaryStage::Guard, error))?
-        || !crate::quests::accepted_ids(
-            &persisted
-                .state()
-                .map_err(|error| fault(OrdinaryStage::Guard, error))?,
+        || !crate::ordinary3_combat::ordinary_quest_scope(
+            base.dungeon_id,
+            &crate::quests::accepted_ids(
+                &persisted
+                    .state()
+                    .map_err(|error| fault(OrdinaryStage::Guard, error))?,
+            )
+            .map_err(|error| fault(OrdinaryStage::Guard, error))?,
         )
-        .map_err(|error| fault(OrdinaryStage::Guard, error))?
-        .is_empty()
     {
         return Err(fault(OrdinaryStage::Guard, StoreError::InvalidRecord));
     }

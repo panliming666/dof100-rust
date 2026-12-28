@@ -28,6 +28,11 @@ use std::{
     time::Duration,
 };
 
+#[path = "game_live_activity.rs"]
+mod live_activity_delivery;
+#[path = "game_private_chat.rs"]
+mod private_chat_delivery;
+
 #[derive(Clone)]
 pub struct NativeGameConfig {
     pub public_address: Ipv4Addr,
@@ -69,7 +74,7 @@ struct Services {
     pending_mail_headers: Mutex<BTreeSet<(u16, String)>>,
     /// Fixed factory profile, validated before the listener accepts clients.
     pickup_rules: Value,
-    journey_schedule: crate::journey_schedule::JourneySchedule,
+    journey_schedule: crate::live_activity_schedule::LiveActivitySchedule,
     /// The native listener currently admits only the ordinary channel.
     town_resume: &'static crate::town_movement::resume::TownResumeCatalog,
 }
@@ -204,17 +209,10 @@ impl NativeGameServer {
             journey: journey_schedule_override,
         } = activity;
         crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
-        let journey_schedule = if let Some(schedule) = &journey_schedule_override {
-            schedule.clone()
-        } else if let Some(path) = activity_file.as_deref() {
-            match std::fs::read_to_string(path) {
-                Ok(raw) => crate::journey_schedule::JourneySchedule::from_shared_json(&raw)?,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
-                Err(error) => return Err(error),
-            }
-        } else {
-            Default::default()
-        };
+        let journey_schedule = crate::live_activity_schedule::LiveActivitySchedule::new(
+            activity_file.clone(),
+            journey_schedule_override.clone(),
+        )?;
         if !listener.local_addr()?.ip().is_loopback()
             || config.relay_port == 0
             || config.roster_slots > 50
@@ -327,6 +325,7 @@ struct Session {
     selected_resume_view: Option<crate::town_movement::resume::SelectedResumeView>,
     journey_shown: Option<crate::journey::JourneyView>,
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
+    live_activity: crate::live_activity_schedule::ActivitySession,
     journey_sample: Option<(u16, i64, i64)>,
     title_stay: Option<TownTitleStay>,
     arad_refresh_at: i64,
@@ -343,7 +342,9 @@ struct Session {
     paid_skill_cubes: Option<crate::event_skill::Receipt>,
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
+    last_chat_tick: Option<i64>,
     rename_replay: Option<crate::character_rename::Replay>,
+    order_replay: Option<crate::character_order::Replay>,
     terranium_window: Option<crate::terranium_sale::Window>,
 }
 impl Session {
@@ -676,16 +677,21 @@ fn complete_entry_quest_sync(
         send(writer, 0, 21, view.available_quest21())?;
         send(writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
         session.entry_quest_pending = false;
-        // Source RestoreCollectBoxes sends all twelve grids after
-        // task sync, with the selected default theme (12) last.
-        // Pristine admission has no personal/shared box entries.
-        for group in 1..=12 {
-            send(
-                writer,
-                0,
-                1018,
-                &[group, u8::from(group == 12), 0, 0, 0, 0, 1, 0],
-            )?;
+        // Restore all twelve source views, selected theme last.
+        if let Some(view) = crate::collect_box::BoxView::read(row, &snapshot.globals).map_err(db)? {
+            for body in view.restore() {
+                send(writer, 0, 1018, &body)?;
+            }
+        } else {
+            for short in [false, true] {
+                send(
+                    writer,
+                    0,
+                    488,
+                    &crate::town_entry::activity_body("收集箱记录需要核对，已保留原物品。", short)
+                        .map_err(db)?,
+                )?;
+            }
         }
     }
     Ok(())
@@ -1334,23 +1340,20 @@ fn try_staged_selection(
             for mut packet in publication.packets {
                 if packet.class == 0
                     && packet.opcode == 1605
-                    && services.journey_schedule.weekly_enabled
+                    && services.journey_schedule.current().weekly_enabled
                 {
                     let outcome =
                         weekly_publish_locked(writer, session, services, &mut auction, true)
                             .map_err(|_| StoreError::Unavailable);
                     current.auction = auction.clone();
                     outcome?;
+                    session.live_activity.weekly_published();
                 }
-                if packet.class == 0
-                    && packet.opcode == 108
-                    && (services.journey_schedule.enabled
-                        || services.journey_schedule.weekly_enabled)
-                {
-                    packet.body = services
-                        .journey_schedule
-                        .visibility()
-                        .map_err(|_| StoreError::Unavailable)?;
+                if packet.class == 0 && packet.opcode == 108 {
+                    packet.body = crate::live_activity_schedule::visibility_body(
+                        &services.journey_schedule.current(),
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
                 }
                 if crate::town_rest_session::selection_full_profile(publication.stage, &packet) {
                     session.rest_cache = crate::town_rest_session::profile(
@@ -1374,6 +1377,9 @@ fn try_staged_selection(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
+                if packet.class == 0 && packet.opcode == 108 {
+                    session.live_activity.display_published(packet.body.clone());
+                }
                 if publication.stage == SelectionServiceStage::AdventurePublish
                     && packet.class == 0
                     && packet.opcode == 1331
@@ -1411,7 +1417,7 @@ fn try_staged_selection(
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
         session.completion_projection_character = None;
-        if services.journey_schedule.enabled {
+        if services.journey_schedule.current().enabled {
             drop(auction);
             journey_login(session, services, now)?;
             journey_publish(writer, session, services, now)?;
@@ -1881,7 +1887,7 @@ fn run_ordinary_three(
         (session.scene_guild, session.scene_circle),
         session.arad_refresh_at,
     );
-    context.journey_visible = services.journey_schedule.enabled;
+    context.journey_visible = services.journey_schedule.current().enabled;
     if session.room_runtime.phase != "Dungeon" {
         let snapshot = session
             .owner_snapshot
@@ -2221,7 +2227,7 @@ fn run_ordinary_card_dispatch(
     );
     // The full ordinary card dispatcher owns the real C43 route. It must
     // receive the same active Journey authority as the narrow core route.
-    command.journey_visible = services.journey_schedule.enabled;
+    command.journey_visible = services.journey_schedule.current().enabled;
     let context = crate::ordinary3_card_dispatch::CardDispatchContext {
         command,
         free_fatigue: false,
@@ -2414,7 +2420,7 @@ fn journey_time(
     leaving: bool,
     flush: bool,
 ) -> io::Result<()> {
-    if !services.journey_schedule.enabled
+    if !services.journey_schedule.current().enabled
         || !current_town_owner(session, services)?
         || !matches!(
             session.room_runtime.phase.as_str(),
@@ -2482,7 +2488,7 @@ fn journey_time(
     Ok(())
 }
 fn journey_login(session: &mut Session, services: &Services, now: u64) -> io::Result<()> {
-    if !services.journey_schedule.enabled || !current_town_owner(session, services)? {
+    if !services.journey_schedule.current().enabled || !current_town_owner(session, services)? {
         return Ok(());
     }
     let row = session.selected.as_ref().expect("current owner");
@@ -2539,7 +2545,7 @@ fn journey_fatigue(
     before: &CharacterRecord,
     now: u64,
 ) -> io::Result<()> {
-    if !services.journey_schedule.enabled
+    if !services.journey_schedule.current().enabled
         || !crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id)
         || !current_town_owner(session, services)?
     {
@@ -2624,7 +2630,7 @@ fn weekly_publish(
     services: &Services,
     entering: bool,
 ) -> io::Result<()> {
-    if !services.journey_schedule.weekly_enabled {
+    if !services.journey_schedule.current().weekly_enabled {
         return Ok(());
     }
     let mut cache = services
@@ -2640,7 +2646,7 @@ fn weekly_publish_locked(
     cache: &mut Option<crate::store::JourneyDocument>,
     entering: bool,
 ) -> io::Result<()> {
-    if !services.journey_schedule.weekly_enabled
+    if !services.journey_schedule.current().weekly_enabled
         || !current_town_owner(session, services)?
         || session.room_runtime.phase != "Town"
     {
@@ -2692,7 +2698,7 @@ fn weekly_publish_locked(
         row,
         &session.roster,
         day,
-        services.journey_schedule.weekly_start_day,
+        services.journey_schedule.current().weekly_start_day,
         clock.stamp_week,
     )
     .map_err(db)?
@@ -2729,7 +2735,7 @@ fn weekly_claim(
 ) -> io::Result<()> {
     use crate::weekly_attendance::{self, StampResult};
     let current = current_town_owner(session, services)?;
-    let enabled = services.journey_schedule.weekly_enabled;
+    let enabled = services.journey_schedule.current().weekly_enabled;
     let mut send_packet = |packet: &crate::town_entry::EntryPacket| {
         writer.write_packet(
             MessageKey {
@@ -2797,7 +2803,7 @@ fn weekly_claim(
             row,
             &session.roster,
             day,
-            services.journey_schedule.weekly_start_day,
+            services.journey_schedule.current().weekly_start_day,
             now,
         )
         .map_err(db)?;
@@ -2820,7 +2826,7 @@ fn weekly_claim(
             row,
             &session.roster,
             day,
-            services.journey_schedule.weekly_start_day,
+            services.journey_schedule.current().weekly_start_day,
             clock.stamp_week,
         )
         .map_err(db)?
@@ -2839,7 +2845,7 @@ fn journey_publish(
     now: u64,
 ) -> io::Result<()> {
     session.journey_shown = None;
-    if !services.journey_schedule.enabled
+    if !services.journey_schedule.current().enabled
         || !current_town_owner(session, services)?
         || session.room_runtime.phase != "Town"
     {
@@ -2875,7 +2881,7 @@ fn journey_publish(
             cached.document.as_ref(),
             row,
             (now / 1000) as i64,
-            services.journey_schedule.revision,
+            services.journey_schedule.current().revision,
             dismantled,
         )
         .map_err(db)?;
@@ -2899,7 +2905,7 @@ fn journey_rollover(
     services: &Services,
     now: u64,
 ) -> io::Result<()> {
-    if !services.journey_schedule.enabled {
+    if !services.journey_schedule.current().enabled {
         return Ok(());
     }
     journey_time(session, services, now, false, false)?;
@@ -2926,7 +2932,7 @@ fn journey_rollover(
             current_owner: current,
             visible312_389: true,
             shown: session.journey_shown.as_ref(),
-            schedule: services.journey_schedule.revision,
+            schedule: services.journey_schedule.current().revision,
             dismantled,
             rollover: true,
         },
@@ -2953,7 +2959,9 @@ fn journey_request(
     now: u64,
 ) -> io::Result<()> {
     let current = current_town_owner(session, services)?;
-    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let open = current
+        && session.room_runtime.phase == "Town"
+        && services.journey_schedule.current().enabled;
     let valid = open && body.len() == 4;
     if valid {
         journey_time(session, services, now, false, true)?;
@@ -2985,7 +2993,9 @@ fn journey_claim(
     now: u64,
 ) -> io::Result<()> {
     let current = current_town_owner(session, services)?;
-    let open = current && session.room_runtime.phase == "Town" && services.journey_schedule.enabled;
+    let open = current
+        && session.room_runtime.phase == "Town"
+        && services.journey_schedule.current().enabled;
     let mut ok = false;
     let mut notifications = Vec::new();
     if open && body.len() == 8 {
@@ -3017,7 +3027,7 @@ fn journey_claim(
                     row,
                     &crate::journey::JourneyClaimContext {
                         shown,
-                        schedule: services.journey_schedule.revision,
+                        schedule: services.journey_schedule.current().revision,
                         event: u32::from_le_bytes(body[..4].try_into().expect("event")),
                         slot: i32::from_le_bytes(body[4..].try_into().expect("slot")),
                         now: (now / 1000) as i64,
@@ -3073,7 +3083,7 @@ fn journey_claim(
             .map_err(db)?;
         }
     } else if current {
-        let reason = if services.journey_schedule.enabled {
+        let reason = if services.journey_schedule.current().enabled {
             "请在城镇重新打开流浪之旅，选择已完成的任务。"
         } else {
             "阿拉德流浪之旅当前未开启。"
@@ -3130,7 +3140,14 @@ fn sync_peer_binding(session: &Session, services: &Services) -> io::Result<()> {
     let binding = owned
         .filter(|r| online.get(&r.id) == Some(&session.peer))
         .map(|r| (r.account_id.as_str(), r.id));
-    session.endpoint.bind(binding).map_err(db)
+    session.endpoint.bind(binding).map_err(db)?;
+    session
+        .endpoint
+        .set_chat_ready(matches!(
+            session.room_runtime.phase.as_str(),
+            "Town" | "Dungeon"
+        ))
+        .map_err(db)
 }
 
 fn sync_town_presence(
@@ -3413,6 +3430,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         selected_resume_view: None,
         journey_shown: None,
         weekly_clock: None,
+        live_activity: crate::live_activity_schedule::ActivitySession::default(),
         journey_sample: None,
         title_stay: None,
         arad_refresh_at: 0,
@@ -3432,7 +3450,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         paid_skill_cubes: None,
         previous_event_skill: None,
         recent_emotes: Vec::new(),
+        last_chat_tick: None,
         rename_replay: None,
+        order_replay: None,
         terranium_window: None,
     };
     let mut command_guard = None;
@@ -3490,6 +3510,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .command_gate
                     .lock()
                     .map_err(|_| io::Error::other("native command gate"))?;
+                live_activity_delivery::refresh(&mut session, services)?;
                 poll_town_door(&mut writer, &mut session, services, now)?;
                 sync_peer_binding(&session, services)?;
                 sync_town_presence(&session, services, 0, &[], now, false)?;
@@ -3523,6 +3544,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .command_gate
                             .lock()
                             .map_err(|_| io::Error::other("native command gate"))?;
+                        live_activity_delivery::refresh(&mut session, services)?;
                         poll_ordinary_card_locked(&mut writer, &mut session, services)?;
                     }
                     continue;
@@ -3546,6 +3568,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            live_activity_delivery::refresh(&mut session, services)?;
             if run_career_preview(
                 &mut writer,
                 &mut session,
@@ -3591,7 +3614,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 packet.key.opcode,
                 (now / 1000) as i64,
             )?;
-            if services.journey_schedule.enabled
+            if services.journey_schedule.current().enabled
                 && matches!(packet.key.opcode, 16 | 45)
                 && let Some(post) = post_dispatch.as_mut()
             {
@@ -3609,6 +3632,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // The source outer dispatch rejects a retired selected owner
                 // before C393 and skin handlers. Their unselected shapes
                 // remain the responsibility of the command handlers.
+                if matches!(packet.key.opcode, 118 | 119 | 1530)
+                    || (packet.key.opcode == 17 && crate::private_chat::is_named(&packet.body))
+                {
+                    // Account privacy edits are authorized only for the active
+                    // owner. A retired selected socket receives no edit result.
+                    continue;
+                }
                 let denial = if packet.key.opcode == 44 {
                     crate::pet_rename::item_use_rejection(&packet.body)
                 } else if packet.key.opcode == 510 {
@@ -3910,6 +3940,102 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     crate::closed_market::publish(packet.key.opcode, &packet.body, |body| {
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
+                }
+                1795 => {
+                    // Only an already verified warm, solitary account may edit
+                    // this account-scoped skill state. Commit precedes publication.
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_arad_skill_edit(
+                                &services.store,
+                                &snapshot,
+                                row,
+                                &cache,
+                                &packet.body,
+                                (now / 1000) as i64,
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        session.owner_snapshot = Some(change.snapshot.clone());
+                        session.adopt_roster_snapshot(&change.snapshot);
+                        send(&mut writer, 0, 1878, &change.notification.body)?;
+                        send(&mut writer, 1, 1795, &change.acknowledgement.body)?;
+                    } else {
+                        send(&mut writer, 1, 1795, &[0, 1, 0])?;
+                    }
+                }
+                1798 | 1799 => {
+                    // Ordinary owner preset edit uses the same verified warm
+                    // account boundary; other owners cannot provide roster authority.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_arad_preset_edit(
+                                &services.store,
+                                &snapshot,
+                                row,
+                                &cache,
+                                opcode,
+                                &packet.body,
+                                (now / 1000) as i64,
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        session.owner_snapshot = Some(change.snapshot.clone());
+                        session.adopt_roster_snapshot(&change.snapshot);
+                        send(&mut writer, 0, 1879, &change.notification.body)?;
+                        send(&mut writer, 1, opcode, &change.acknowledgement.body)?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
                 }
                 1395 => {
                     // Ordinary C4-initialized warm owner overview. All other
@@ -4948,9 +5074,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     for mut packet in prepared.packets {
                         if packet.class == 0
                             && packet.opcode == 1605
-                            && services.journey_schedule.weekly_enabled
+                            && services.journey_schedule.current().weekly_enabled
                         {
                             weekly_publish(&mut writer, &mut session, services, true)?;
+                            session.live_activity.weekly_published();
                         }
                         if packet.class == 0 && packet.opcode == 23 {
                             town_burst = true;
@@ -4958,12 +5085,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         if town_burst {
                             observe_full_rest_profile(&mut session, services, &packet)?;
                         }
-                        if packet.class == 0
-                            && packet.opcode == 108
-                            && (services.journey_schedule.enabled
-                                || services.journey_schedule.weekly_enabled)
-                        {
-                            packet.body = services.journey_schedule.visibility()?;
+                        if packet.class == 0 && packet.opcode == 108 {
+                            packet.body = crate::live_activity_schedule::visibility_body(
+                                &services.journey_schedule.current(),
+                            )?;
                         }
                         writer.write_packet(
                             MessageKey {
@@ -4973,6 +5098,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                        if packet.class == 0 && packet.opcode == 108 {
+                            session.live_activity.display_published(packet.body.clone());
+                        }
                         if packet.class == 0 && packet.opcode == 1331 {
                             share_account_profile(
                                 &session,
@@ -4982,7 +5110,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             )?;
                         }
                     }
-                    if services.journey_schedule.enabled {
+                    if services.journey_schedule.current().enabled {
                         journey_login(&mut session, services, now)?;
                         journey_publish(&mut writer, &mut session, services, now)?;
                         journey_time(&mut session, services, now, false, false)?;
@@ -5527,7 +5655,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             },
                         )
                         .map_err(db)?;
-                        send(&mut writer, 1, 33, &crate::quest_arrival::ack(&packet.body))?;
+                        let ack = crate::quest_arrival::ack(
+                            &packet.body,
+                            session
+                                .owner_snapshot
+                                .as_ref()
+                                .expect("C33 committed snapshot"),
+                            session.selected.as_ref().expect("C33 committed role"),
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        send(&mut writer, 1, 33, &ack)?;
                         let active = crate::quest_arrival::active(
                             session
                                 .owner_snapshot
@@ -5910,6 +6048,44 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         })?;
                     }
                 }
+                1015..=1018 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let context = crate::collect_box::Context {
+                        current,
+                        phase: &session.room_runtime.phase,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|r| session.roster_authority.get(&r.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::collect_box::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        packet.key.opcode,
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(prepared) = &outcome.prepared {
+                        session.selected = Some(prepared.character.clone());
+                        session.owner_snapshot = Some(prepared.snapshot.clone());
+                        session.adopt_roster_snapshot(&prepared.snapshot);
+                    }
+                    crate::collect_box::publish(
+                        outcome,
+                        packet.key.opcode,
+                        (now / 1000) as i64,
+                        |class, opcode, body| {
+                            send(&mut writer, class, opcode, body)
+                                .map_err(|_| StoreError::Unavailable)
+                        },
+                    )
+                    .map_err(db)?;
+                }
                 507 if crate::instant_emotes::is_voucher_request(&packet.body) => {
                     if let Some(row) = session
                         .selected
@@ -5973,7 +6149,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
-                1565 if packet.body.get(..4) == Some(&3i32.to_le_bytes()) => {
+                1565 => {
                     if let Some(row) = session
                         .selected
                         .as_ref()
@@ -6004,7 +6180,27 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             vec![0, 20, 0]
                         };
                         send(&mut writer, 1, 1565, &ack)?;
-                        send(&mut writer, 0, 1546, &view)?;
+                        if let Some(view) = view {
+                            send(&mut writer, 0, 1546, &view)?;
+                        }
+                        if ok && crate::skins::request_kind(&packet.body) == Some(4) {
+                            let row = session
+                                .selected
+                                .as_ref()
+                                .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                            let snapshot = services
+                                .store
+                                .account_snapshot(&row.account_id)
+                                .map_err(db)?;
+                            let scene = crate::skins::weapon_scene(
+                                &snapshot,
+                                row,
+                                (now / 1000) as i64,
+                                (session.scene_guild, session.scene_circle),
+                            )
+                            .map_err(db)?;
+                            send(&mut writer, 0, 2, &scene)?;
+                        }
                         if !ok {
                             for short in [false, true] {
                                 send(
@@ -6175,6 +6371,41 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                17 if crate::private_chat::is_named(&packet.body) => {
+                    private_chat_delivery::run(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
+                118 | 119 | 1530 if current_town_owner(&session, services)? => {
+                    let owner = session.selected.as_ref().expect("current owner");
+                    let outcome = crate::social_state::execute_block_edit(
+                        &services.store,
+                        owner,
+                        packet.key.opcode,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
                 120 if session.account.is_some() => {
                     if let Some(row) = session.selected.as_ref() {
                         let context = crate::tutorial_bootstrap::TutorialBootstrapContext {
@@ -6253,7 +6484,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &[1, packet.body[13], packet.body[14], packet.body[15], 0],
                     )?;
                     complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
-                    weekly_publish(&mut writer, &mut session, services, false)?;
+                    let activity_current = current_town_owner(&session, services)?
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Town" | "Dungeon" | "DungeonSelect"
+                        );
+                    if activity_current {
+                        live_activity_delivery::publish_changed(
+                            &mut writer,
+                            &mut session,
+                            services,
+                        )?;
+                    }
+                    let weekly_added = activity_current
+                        && session.room_runtime.phase == "Town"
+                        && session.live_activity.weekly_pending()
+                        && services.journey_schedule.current().weekly_enabled;
+                    weekly_publish(&mut writer, &mut session, services, weekly_added)?;
+                    if weekly_added {
+                        session.live_activity.weekly_published();
+                    }
                     journey_rollover(&mut writer, &mut session, services, now)?;
                 }
                 7 if session.account.is_some() => {
@@ -6285,6 +6535,122 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
+                }
+                1724 => {
+                    select_roster_image(&mut writer, &session, services, &packet.body, now)?;
+                }
+                197 | 198 | 368 | 439 | 1932 => {
+                    save_native_settings(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                    )?;
+                }
+                295 => {
+                    let mut success = false;
+                    if session.selected.is_none()
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "Connected" | "Roster" | "CharacterList"
+                        )
+                        && let Some(owner) = session.account.clone()
+                        && let Some(request) =
+                            crate::character_order::OrderRequest::read(&packet.body)
+                    {
+                        if let Some(replay) = &session.order_replay
+                            && replay.sequence == packet.sequence
+                            && replay.account == owner
+                            && replay.request == request
+                        {
+                            success = replay.success;
+                        } else {
+                            let mut cache = true;
+                            match services.store.change_character_order(
+                                &owner,
+                                &session.roster,
+                                &session.roster_authority,
+                                &request,
+                            ) {
+                                Ok(Some(snapshot)) => {
+                                    session.adopt_roster_snapshot(&snapshot);
+                                    session.owner_snapshot = Some(snapshot);
+                                    success = true;
+                                }
+                                Ok(None) => {}
+                                Err(
+                                    StoreError::Unavailable
+                                    | StoreError::RevisionConflict
+                                    | StoreError::InvalidRecord,
+                                ) => cache = false,
+                                Err(error) => return Err(db(error)),
+                            }
+                            if cache {
+                                session.order_replay = Some(crate::character_order::Replay {
+                                    sequence: packet.sequence,
+                                    account: owner,
+                                    request,
+                                    success,
+                                });
+                            }
+                        }
+                    }
+                    send(
+                        &mut writer,
+                        1,
+                        295,
+                        if success {
+                            &[1, 0, 0, 0, 0, 0, 0, 0]
+                        } else {
+                            &[0, 19, 0, 0, 0, 0, 0, 0]
+                        },
+                    )?;
+                }
+                501 => {
+                    let now_seconds = (now / 1000) as i64;
+                    let result = crate::character_rename::activate_ticket(
+                        &services.store,
+                        crate::character_rename::ActivationScope {
+                            selected: session.selected.as_ref(),
+                            account: session.account.as_deref(),
+                            current_owner: current_town_owner(&session, services)?,
+                            phase: &session.room_runtime.phase,
+                            expected: session.owner_snapshot.as_ref(),
+                            now: now_seconds,
+                        },
+                        &packet.body,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = result {
+                        session.selected = Some(saved.prepared.character.clone());
+                        session.owner_snapshot = Some(saved.prepared.snapshot.clone());
+                        session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                            &saved.prepared.character.state().map_err(db)?,
+                        )
+                        .map_err(db)?;
+                        if let Some(row) = session
+                            .roster
+                            .iter_mut()
+                            .find(|row| row.id == saved.prepared.character.id)
+                        {
+                            *row = saved.prepared.character.clone();
+                            session.roster_authority.insert(
+                                row.id,
+                                crate::selection_session::RequestedRoster::from_physical(
+                                    &saved.prepared.snapshot,
+                                    row,
+                                )
+                                .map_err(db)?,
+                            );
+                        }
+                        for body in saved.item_diffs(now_seconds).map_err(db)? {
+                            send(&mut writer, 0, 14, &body)?;
+                        }
+                        send(&mut writer, 1, 501, &[1])?;
+                    } else {
+                        send(&mut writer, 1, 501, &[0, 20, 0])?;
+                    }
                 }
                 135 => {
                     let mut success = false;
@@ -6459,6 +6825,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(replies) = crate::avatar_dye::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        owner,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     let rename = crate::pet_rename::Context {
                         current_owner: owner,
                         phase: &session.room_runtime.phase,
@@ -6579,6 +6959,126 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                23 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let context = crate::equipment_repair::Context {
+                        current,
+                        phase: &session.room_runtime.phase,
+                        dungeon: session.room_runtime.dungeon_id,
+                        map: session.room_runtime.map_id,
+                        alive: !session.room_runtime.player_dead,
+                        settled: session.room_runtime.settlement_published,
+                        battle_pass_open: current
+                            && crate::skin_slot_unlock::visible_configured_events(
+                                services.activity_file.as_deref(),
+                            )
+                            .map_err(db)?
+                            .contains(&2520),
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::equipment_repair::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = &outcome.prepared {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    crate::equipment_repair::publish(outcome, |class, opcode, body| {
+                        send(&mut writer, class, opcode, body).map_err(|_| StoreError::Unavailable)
+                    })
+                    .map_err(db)?;
+                }
+                490 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let fixed_revision = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id))
+                        .and_then(|view| view.fixed_revision);
+                    let outcome = crate::avatar_dye::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        current,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                        fixed_revision,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared.as_ref() {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.replies {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
+                254 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let fixed_revision = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id))
+                        .and_then(|view| view.fixed_revision);
+                    if let Some(outcome) = crate::mood::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        current,
+                        &session.room_runtime.phase,
+                        &packet.body,
+                        (now / 1000) as i64,
+                        fixed_revision,
+                    )
+                    .map_err(db)?
+                    {
+                        if outcome.saved {
+                            session.selected = Some(outcome.row.clone());
+                            session.owner_snapshot = Some(outcome.snapshot.clone());
+                            session.adopt_roster_snapshot(&outcome.snapshot);
+                        }
+                        let mut ack = vec![1];
+                        ack.extend(outcome.id.to_le_bytes());
+                        send(&mut writer, 1, 254, &ack)?;
+                        for body in crate::mood::actor_views(
+                            &outcome,
+                            (now / 1000) as i64,
+                            (session.scene_guild, session.scene_circle),
+                        )
+                        .map_err(db)?
+                        {
+                            send(&mut writer, 0, 2, &body)?;
+                        }
+                        let failures = services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town presence lock"))?
+                            .refresh_actor(
+                                &services.store,
+                                peer,
+                                ((now / 1000) as i64, services.clock.monotonic_millis()?),
+                            )?;
+                        services
+                            .peer_delivery_failures
+                            .fetch_add(failures, Ordering::AcqRel);
+                    }
                 }
                 272 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
@@ -6852,6 +7352,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let _ = live_activity_delivery::refresh(&mut session, services);
     let _ = services
         .clock
         .unix_millis()
@@ -6868,6 +7369,89 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .unix_millis()
         .and_then(|now| sync_town_presence(&session, services, 0, &[], now, true));
     result.and(remembered).and(cleanup).and(presence)
+}
+
+/// Native settings are account-local preferences. Only the authenticated
+/// current owner may modify a selected character's settings, and the roster
+/// may save account-only options after its account profile has been sent.
+fn save_native_settings(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+) -> io::Result<()> {
+    use crate::character_options::SettingsEdit;
+    let Some(owner) = session.account.as_deref().filter(|owner| !owner.is_empty()) else {
+        return Ok(());
+    };
+    let current = current_town_owner(session, services)?;
+    let role = session.selected.as_ref().map(|row| row.id);
+    if role.is_some() {
+        if !current {
+            return Ok(());
+        }
+    } else if matches!(opcode, 198 | 439)
+        || !session.options_sent
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "Connected" | "Roster" | "CharacterList"
+        )
+    {
+        return Ok(());
+    }
+    let feedback = |writer: &mut SharedWriter, text: &str| -> io::Result<()> {
+        for short in [false, true] {
+            send(
+                writer,
+                0,
+                488,
+                &crate::town_entry::activity_body(text, short).map_err(db)?,
+            )?;
+        }
+        Ok(())
+    };
+    let edit = match SettingsEdit::parse(opcode, body) {
+        Ok(Some(edit)) => edit,
+        Ok(None) => return Ok(()),
+        Err(_) => return feedback(writer, "快捷键设置未完整收到，已保留上次设置。请重新保存。"),
+    };
+    let saved = match services.store.save_native_options(owner, role, &edit) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return Ok(()),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return if current {
+                feedback(writer, "游戏设置未能保存，已保留上次设置，请稍后重新保存。")
+            } else {
+                Ok(())
+            };
+        }
+        Err(error) => return Err(db(error)),
+    };
+    // Adopt only this exact committed settings revision. Do not refresh stale
+    // selected or roster rows as a side effect of saving preferences.
+    if let Some(snapshot) = &mut session.owner_snapshot
+        && snapshot.account.id == owner
+        && snapshot.revision == saved.before_revision
+        && snapshot.globals == saved.before
+    {
+        snapshot.globals = saved.globals.clone();
+        snapshot.revision = saved.revision;
+    }
+    if edit.binding_update()
+        && let Some(row) = &session.selected
+    {
+        let profile = saved.globals["NativeOptions"][owner]["Characters"]
+            [row.id.to_string().as_str()]["Bindings"]
+            .as_str()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+        let raw = STANDARD.decode(profile).map_err(io::Error::other)?;
+        let mut message = vec![u8::from(row.job == 10)];
+        message.extend((raw.len() as u32).to_le_bytes());
+        message.extend(raw);
+        send(writer, 0, 440, &message)?;
+    }
+    Ok(())
 }
 
 fn publish_roster(
@@ -6905,7 +7489,7 @@ fn publish_roster(
     .map_err(db)?;
     send(writer, 0, 2, &body)?;
     session.adopt_roster_snapshot(&snapshot);
-    let globals = snapshot.globals;
+    let globals = &snapshot.globals;
     if !session.options_sent {
         send(
             writer,
@@ -6919,13 +7503,8 @@ fn publish_roster(
     // permanent raid IDs 414,462,482,2449, enabled=1, three zero U32s each,
     // followed by zero U8 activity extras. This is one static protocol datum,
     // never a replay of an observed account response sequence.
-    let display = if services.journey_schedule.enabled || services.journey_schedule.weekly_enabled {
-        services.journey_schedule.visibility()?
-    } else {
-        STANDARD
-            .decode("eJxjYZjHyMiABM6hch+hcidyonAZAHHzAvQ=")
-            .map_err(io::Error::other)?
-    };
+    let display =
+        crate::live_activity_schedule::visibility_body(&services.journey_schedule.current())?;
     writer.write_packet(
         MessageKey {
             class: 0,
@@ -6934,6 +7513,7 @@ fn publish_roster(
         &display,
         true,
     )?;
+    session.live_activity.display_published(display);
     send(writer, 0, 1588, &[0, 0, 255, 255, 255, 255, 0, 0, 0])?;
     send(
         writer,
@@ -6944,51 +7524,89 @@ fn publish_roster(
     if !primed {
         send(writer, 0, 1363, &adventure.name_body().map_err(db)?)?;
     }
-    let shared = services
-        .store
-        .native_document("auction-mailbox")
+    // Source roster display itself loads the shared auction cache. Keep the
+    // original version for subsequent preference edits and stale-write checks.
+    let images = {
+        let mut cache = services
+            .auction
+            .lock()
+            .map_err(|_| io::Error::other("shared auction cache"))?;
+        crate::ordinary3_session::initialize_shared_auction_cache(
+            &services.store,
+            &snapshot,
+            &mut cache,
+        )
         .map_err(db)?;
-    let festival = shared
-        .as_ref()
-        .and_then(|v| v.get("Festivals"))
-        .and_then(|v| v.get(&account));
-    send(
-        writer,
-        0,
-        1767,
-        &roster_images(festival, (now / 1000) as i64)?,
-    )
+        crate::roster_image::view(
+            cache.as_ref().and_then(|saved| saved.document.as_ref()),
+            &account,
+            (now / 1000) as i64,
+        )
+        .map_err(db)?
+    };
+    send(writer, 0, 1767, &images)
 }
 
-fn roster_images(festival: Option<&Value>, now: i64) -> io::Result<Vec<u8>> {
-    let number = |key: &str| {
-        festival
-            .and_then(|v| v.get(key))
-            .map_or(Some(0), Value::as_i64)
-            .ok_or_else(|| io::Error::other("roster image record"))
+/// The roster choice is not an unlock. On invalid, duplicate or failed
+/// preference saves, publish the original cached view without a new grant.
+fn select_roster_image(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let Some(owner) = session.account.as_deref().filter(|owner| !owner.is_empty()) else {
+        return Ok(());
     };
-    let until = number("DestinyImageUntil")?;
-    let destiny = until > now && until <= i64::from(i32::MAX);
-    let forest = festival
-        .and_then(|v| v.get("HasForestImage"))
-        .map_or(Some(false), Value::as_bool)
-        .ok_or_else(|| io::Error::other("roster forest image"))?;
-    let group = u8::try_from(number("RosterImageGroup")?).map_err(io::Error::other)?;
-    let image = u16::try_from(number("RosterImageNumber")?).map_err(io::Error::other)?;
-    let mut body = vec![0; 4];
-    if group == 0 && image <= 5 || group == 1 && (image == 5 && destiny || image == 8 && forest) {
-        body[0] = group;
-        body[1..3].copy_from_slice(&image.to_le_bytes());
+    if body.len() != 3
+        || session.selected.is_some()
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "Connected" | "Roster" | "CharacterList"
+        )
+    {
+        return Ok(());
     }
-    for (number, end, include) in [(5u16, until as i32, destiny), (8, i32::MAX, forest)] {
-        if include {
-            body[3] += 1;
-            body.push(1);
-            body.extend(number.to_le_bytes());
-            body.extend(end.to_le_bytes());
+    let snapshot = services.store.account_snapshot(owner).map_err(db)?;
+    let now = (now / 1000) as i64;
+    let images = {
+        let mut cache = services
+            .auction
+            .lock()
+            .map_err(|_| io::Error::other("shared auction cache"))?;
+        crate::ordinary3_session::initialize_shared_auction_cache(
+            &services.store,
+            &snapshot,
+            &mut cache,
+        )
+        .map_err(db)?;
+        let expected = cache
+            .as_ref()
+            .ok_or_else(|| db(StoreError::InvalidRecord))?;
+        if let Some(change) =
+            crate::roster_image::plan(expected.document.as_ref(), owner, body, now).map_err(db)?
+        {
+            match services.store.commit_auction_document(expected, change) {
+                Ok(saved) => *cache = Some(saved),
+                // The Source logs rejected writes and then reads the still
+                // cached original record, not a newly loaded SQL version.
+                Err(
+                    StoreError::Unavailable
+                    | StoreError::RevisionConflict
+                    | StoreError::InvalidRecord,
+                ) => {}
+                Err(error) => return Err(db(error)),
+            }
         }
-    }
-    Ok(body)
+        crate::roster_image::view(
+            cache.as_ref().and_then(|saved| saved.document.as_ref()),
+            owner,
+            now,
+        )
+        .map_err(db)?
+    };
+    send(writer, 0, 1767, &images)
 }
 
 pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
@@ -7089,8 +7707,20 @@ mod game_bag_delete_proof;
 mod game_event_skill_proof;
 
 #[cfg(test)]
+#[path = "game_avatar_dye_proof.rs"]
+mod game_avatar_dye_proof;
+#[cfg(test)]
+#[path = "game_collect_box_proof.rs"]
+mod game_collect_box_proof;
+#[cfg(test)]
+#[path = "game_equipment_repair_proof.rs"]
+mod game_equipment_repair_proof;
+#[cfg(test)]
 #[path = "game_instant_emotes_proof.rs"]
 mod game_instant_emotes_proof;
+#[cfg(test)]
+#[path = "game_town_mood_proof.rs"]
+mod game_town_mood_proof;
 
 #[cfg(test)]
 #[path = "game_native_sale_proof.rs"]
@@ -7127,3 +7757,18 @@ mod game_adventure_candidates_proof;
 #[cfg(test)]
 #[path = "game_weekly_roster_proof.rs"]
 mod game_weekly_roster_proof;
+
+#[cfg(test)]
+#[path = "game_character_settings_proof.rs"]
+mod game_character_settings_proof;
+
+#[cfg(test)]
+#[path = "game_role_order_proof.rs"]
+mod game_role_order_proof;
+
+#[cfg(test)]
+#[path = "game_roster_image_proof.rs"]
+mod game_roster_image_proof;
+#[cfg(test)]
+#[path = "game_rename_activation_proof.rs"]
+mod game_rename_activation_proof;

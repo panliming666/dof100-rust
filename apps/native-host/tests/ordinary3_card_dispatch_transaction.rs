@@ -5051,7 +5051,7 @@ mod host_tcp {
                 b.effective_experience().unwrap() - a.effective_experience().unwrap()
             };
             match (op, name) {
-                (36, "gate19-entrance") => {
+                (36, "gate19-login-departure" | "gate19-entrance") => {
                     assert_eq!(require(&frames, 0, 23), require(&source_frames, 0, 23));
                     assert_eq!(
                         after.state().unwrap()["last_public_town"],
@@ -5144,6 +5144,16 @@ mod host_tcp {
                             - after.state().unwrap()["fatigue"].as_i64().unwrap(),
                         1
                     );
+                    if gate19 {
+                        assert_eq!(
+                            after.state().unwrap()["accepted_quests"],
+                            serde_json::json!([13050])
+                        );
+                        assert_eq!(
+                            require(&frames, 0, 561),
+                            require(&source_frames, 0, 561)
+                        );
+                    }
                     current_map = metadata["FirstMap"].as_u64().unwrap() as u32;
                     visited.insert(current_map);
                 }
@@ -5197,6 +5207,27 @@ mod host_tcp {
                         .unwrap();
                     assert_eq!(actor["Level"], metadata["Level"]);
                     kills += 1;
+                    if gate19 {
+                        let state = after.state().unwrap();
+                        assert_eq!(
+                            state["epic_hunt_counts"]["13050"],
+                            source_after.state().unwrap()["epic_hunt_counts"]["13050"]
+                        );
+                        assert_eq!(state["epic_hunt_counts"]["13050"][0], kills);
+                        assert_eq!(
+                            require(&frames, 0, 561),
+                            require(&source_frames, 0, 561)
+                        );
+                        let quest_at = frames
+                            .iter()
+                            .position(|frame| packet_key(frame) == (0, 561))
+                            .unwrap();
+                        let ground_at = frames
+                            .iter()
+                            .position(|frame| packet_key(frame) == (0, 38))
+                            .unwrap();
+                        assert!(quest_at < ground_at);
+                    }
                     for raw_drop in death[4..4 + count * 161].chunks_exact(161) {
                         let key = u32::from_le_bytes(raw_drop[..4].try_into().unwrap());
                         let item = u32::from_le_bytes(raw_drop[6..10].try_into().unwrap());
@@ -5402,6 +5433,12 @@ mod host_tcp {
             assert_eq!(power_attempts, family["PowerAttempts"].as_i64().unwrap());
             assert_eq!(power_exhausted, family["PowerExhausted"].as_i64().unwrap());
             assert_eq!(power_attempts, if dungeon == 101 { 5 } else { 23 });
+            let saved = read_row(&mut db, id);
+            assert_eq!(
+                saved.state().unwrap()["epic_hunt_counts"]["13050"],
+                serde_json::json!([kills, 1])
+            );
+            println!("NATIVE_GATE19_HUNT_TCP_PASS dungeon={dungeon} kills={kills} boss=1");
             println!(
                 "NATIVE_GATE19_HOST_PASS dungeon={dungeon} attempts={power_attempts} exhausted={power_exhausted} observed-hits={power_hits} actual-tcp=true difficulty=4"
             );

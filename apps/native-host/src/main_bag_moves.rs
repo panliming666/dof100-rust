@@ -15,15 +15,16 @@ const PROTOTYPE: i64 = 10302653;
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
-        3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
+        3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
-        _ => None,
+        _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
     }
 }
 fn merge_material(item: i64) -> bool {
     // Source account-cargo policy has [free] for these six material templates.
     // 3610/3619 have no free/account binding and must not redirect.
     matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+        || crate::plain_material_catalog::lookup(item).is_some()
 }
 type ItemStack = (i32, i64, i64);
 fn allowed_bag(state: &Value, item: i64, slot: i32) -> bool {
@@ -120,7 +121,7 @@ fn merge_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     let key = if cargo { 131072 + stack.0 } else { stack.0 };
     merge_material(stack.1)
         && stack.2 > 0
-        && stack.2 <= i64::from(i32::MAX)
+        && stack.2 <= stack_cap(stack.1)
         && (cargo || allowed_bag(state, stack.1, stack.0))
         && !unmapped(state, cargo)
         && !crate::tutorial_flags::locked(state, key)
@@ -155,10 +156,13 @@ fn supported(item: i64) -> bool {
     item == 0 || plain_range(item).is_some()
 }
 fn stack_cap(item: i64) -> i64 {
-    if item == PROTOTYPE {
-        1
-    } else {
-        i64::from(i32::MAX)
+    match item {
+        PROTOTYPE => 1,
+        // Verified source wedding materials: a finite stack limit, non-plain
+        // binding; count-zero drag retains a swap rather than merging.
+        10002610 | 10002617 => 1000,
+        _ => crate::plain_material_catalog::lookup(item)
+            .map_or(i64::from(i32::MAX), |entry| entry.capacity),
     }
 }
 
@@ -282,6 +286,34 @@ fn plan(
         return Ok(Plan::Reject(true));
     }
     if !supported(a.1) || !supported(b.1) {
+        return Ok(Plan::Unsupported);
+    }
+    // The catalog broadens only ordinary rows without unsupported positional
+    // metadata. Do not infer how an old custom instance or opaque slot map
+    // should be transferred. Existing fully verified explicit families retain
+    // their previous independent behavior.
+    let newly_cataloged = |item| {
+        crate::plain_material_catalog::lookup(item).is_some()
+            && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156)
+    };
+    let clean_slot = |stack: ItemStack| {
+        if stack.1 > 0 {
+            exact_triple(&state, false, stack)
+        } else {
+            state["inventory"].as_array().is_some_and(|rows| {
+                !rows
+                    .iter()
+                    .any(|row| row.get(0).and_then(Value::as_i64) == Some(i64::from(stack.0)))
+            })
+        }
+    };
+    if (newly_cataloged(a.1) || newly_cataloged(b.1))
+        && (unmapped(&state, false)
+            || slot_evidence(&state, first)
+            || slot_evidence(&state, second)
+            || !clean_slot(a)
+            || !clean_slot(b))
+    {
         return Ok(Plan::Unsupported);
     }
     if first < 3

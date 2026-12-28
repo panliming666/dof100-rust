@@ -2,7 +2,8 @@ name: Native entry source metadata
 
 on:
   push:
-    branches: [dev, 'integration/**']
+    # Explicit module checks or final integration; ordinary dev merges do not rerun.
+    branches: ['ci/native-entry-metadata-*', 'integration/prd-final-*']
     paths:
       - 'tools/csharp-auth-oracle/**'
       - '.github/workflows/native-entry-metadata.yml'

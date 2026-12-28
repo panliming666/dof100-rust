@@ -75,6 +75,7 @@ fn actual_csharp_personal_sort_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_PERSONAL_SORT_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 14);
     let name = std::env::var("RUST_PERSONAL_SORT_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_sort_rust_")
@@ -100,7 +101,7 @@ fn actual_csharp_personal_sort_through_tcp() {
     )
     .unwrap();
     let mut compared = 0;
-    for variant in 0..5 {
+    for variant in 0..8 {
         let cases = fixture["Cases"]
             .as_array()
             .unwrap()

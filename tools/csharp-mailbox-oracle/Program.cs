@@ -28,8 +28,10 @@ var role = store.CreateCharacter(account, "邮箱测试", 0, 0, 0)!;
 if(role == null) throw new InvalidOperationException("Source create failed");
 var sibling=store.CreateCharacter(account, "邮箱同账号", 0, 1, 0) ?? throw new InvalidOperationException("Source sibling creation");
 var seed=JsonNode.Parse(role.StateJson)!.AsObject();
-var bag=seed["inventory"]!.AsArray();for(int i=bag.Count-1;i>=0;i--){var slot=bag[i]![0]!.GetValue<int>();if(slot is >=121 and <=152)bag.RemoveAt(i);}
-for(int slot=121;slot<152;slot++)bag.Add(new JsonArray(slot,3142,10));
+var bag=seed["inventory"]!.AsArray();for(int i=bag.Count-1;i>=0;i--){var slot=bag[i]![0]!.GetValue<int>();if(slot is >=121 and <=152 or 235)bag.RemoveAt(i);}
+bag.Add(new JsonArray(121,10002610,997));bag.Add(new JsonArray(122,10002617,990));
+bag.Add(new JsonArray(123,2680313,997));bag.Add(new JsonArray(124,3019,2));bag.Add(new JsonArray(235,3227,4));
+for(int slot=125;slot<152;slot++)bag.Add(new JsonArray(slot,3142,10));
 role=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!.Invoke(store,[role,seed.ToJsonString()])??throw new InvalidOperationException("Full bag setup rejected");
 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 JsonObject Letter(ulong id, int to, long created, long expiry, long gold=0, long cera=0, long item=0, bool claimed=false)
@@ -66,7 +68,18 @@ whole["Items"]!.AsArray().Add(JsonSerializer.SerializeToNode(new{RawItem=(byte[]
 var invalid=Letter(66,role.Id,now-66,now+100000,item:3142);invalid["Items"]![0]!["Count"]=2147483648L;mails.Add(invalid);
 mails.Add(Letter(67,role.Id,now-67,now+100000,item:3027));
 mails.Add(Letter(68,role.Id,now-68,now+100000,item:6002));
+var cap=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
+foreach(long item in new long[]{10002610,10002617})
+    if((long)cap.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.SeparateCopies(item))
+        throw new InvalidOperationException("Source finite material boundary changed "+item);
+foreach(var (id,item,count) in new (ulong Id,long Item,long Count)[]{(69,10002610,3),(70,10002610,1),(71,10002617,10),(72,10002617,1001)}){
+    var message=Letter(id,role.Id,now-(long)id,now+100000,item:item);message["Items"]![0]!["Count"]=count;mails.Add(message);
+}
 
+foreach(var (id,item,count) in new (ulong Id,long Item,long Count)[]{(73,2680313,3),(74,2680313,1),(75,2680313,1001),(76,3019,5),(77,3227,3),(78,3227,1)}){
+    if(!CharStore.IsPlainMoveMaterial(item))throw new InvalidOperationException("Source plain mail representative changed");
+    var message=Letter(id,role.Id,now-(long)id,now+100000,item:item);message["Items"]![0]!["Count"]=count;mails.Add(message);
+}
 var state = new JsonObject {["NextId"]=100,["Mails"]=mails,["BotGoldPool"]=5000000000L};
 if (store.ReadNativeDocument("auction-mailbox") != null) throw new InvalidOperationException("Fresh source mailbox required");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(state));
@@ -149,6 +162,31 @@ await Check("plain-world-fault",95,Extract(68001),worldFault:true);
 await Check("plain-world-retry",95,Extract(68001));
 await Check("plain-reselect-stale",95,Extract(62001,63001,64001,64002,65,68001),reselect:true);
 await Check("plain-bad-request",95,[]);
+await Check("finite-first-exact-cap",95,Extract(69001));
+await Check("finite-first-repeat",95,Extract(69001));
+await Check("finite-first-full-stack",95,Extract(70001));
+await Check("finite-second-exact-cap",95,Extract(71001));
+await Check("finite-second-over-cap",95,Extract(72001));
+await Check("finite-second-reselect-repeat",95,Extract(71001),reselect:true);
+await Check("catalog-finite-exact-cap",95,Extract(73001));
+await Check("catalog-finite-full-remains",95,Extract(74001));
+await Check("catalog-finite-over-cap-remains",95,Extract(75001));
+await Check("catalog-material-existing-stack",95,Extract(76001));
+await Check("catalog-expert-existing-stack",95,Extract(77001));
+await Check("catalog-expert-world-fault",95,Extract(78001),worldFault:true);
+await Check("catalog-expert-world-retry",95,Extract(78001));
+await Check("catalog-reselect-stale",95,Extract(73001,76001,77001,78001),reselect:true);
+var finalRole=store.FindCharacter(role.Id)!;
+if(CharStore.GetInventory(finalRole).Where(r=>r.ItemId==10002610).Sum(r=>r.Count)!=1000||
+   CharStore.GetInventory(finalRole).Where(r=>r.ItemId==10002617).Sum(r=>r.Count)!=1000||
+   CharStore.GetInventory(finalRole).Where(r=>r.ItemId==2680313).Sum(r=>r.Count)!=1000||
+   CharStore.GetInventory(finalRole).Where(r=>r.ItemId==3019).Sum(r=>r.Count)!=7||
+   CharStore.GetInventory(finalRole).Where(r=>r.ItemId==3227).Sum(r=>r.Count)!=8)
+    throw new InvalidOperationException("Source finite attachment conservation changed");
+var finalMails=JsonNode.Parse(Document().GetRawText())!["Mails"]!.AsArray();
+foreach(ulong id in new ulong[]{70,72,74,75})
+    if(finalMails.Single(m=>m!["Id"]!.GetValue<ulong>()==id)!["Items"]![0]!["Claimed"]!.GetValue<bool>())
+        throw new InvalidOperationException("Source failed finite attachment became claimed");
 
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {Role=role,Sibling=sibling,Initial=initial,InitialRevision=initialRevision,Cases=cases}));

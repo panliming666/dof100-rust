@@ -25,10 +25,12 @@ to acquire this control.
 
 Successful writes return the new snapshot and revision. Activities other
 than the previously supported handlers are not implemented simply by
-making their switch visible in this local configuration utility. A live
-host may need a controlled restart for startup-cached switches; there is
-no automatic restart or full activity-directory redispatch in this
-implementation.
+making their switch visible in this local configuration utility. The
+native host refreshes supported Journey/weekly configuration and the
+changed activity directory at command boundaries and the current
+player's heartbeat. Unsupported profiles remain disabled; other handlers
+may still need a controlled restart. No automatic restart or full
+activity-directory redispatch is performed.
 
 Evidence: the dedicated `rust-native-activity-control.yml` compares
 local configuration against the pinned C# `ActivityControl`, validates

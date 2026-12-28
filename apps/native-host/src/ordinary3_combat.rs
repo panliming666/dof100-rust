@@ -553,6 +553,34 @@ pub struct OrdinaryCombatContext<'a> {
 pub type OrdinaryCombatPlan = TutorialCombatPlan;
 /// Initial complete scope is the ordinary six-room route with no active quest
 /// objectives. Story mazes and quest reward callbacks own separate plans.
+pub(crate) fn ordinary_quest_scope(dungeon: u32, quests: &[u32]) -> bool {
+    quests.is_empty()
+        || matches!(dungeon, 101 | 102) && quests.iter().all(|id| *id == 13050)
+}
+
+/// Return only the original normal/boss placement after the combat planner
+/// has established a new confirmed room kill. Never use arbitrary item/body
+/// fields as quest credit.
+pub(crate) fn gate19_hunt_target(
+    runtime: &RoomRuntime,
+    actor: u32,
+) -> Result<Option<(u32, bool)>, StoreError> {
+    if !matches!(runtime.dungeon_id, 101 | 102) {
+        return Ok(None);
+    }
+    Ok(maps(runtime.dungeon_id)?
+        .maps
+        .iter()
+        .find(|map| map.map == runtime.map_id)
+        .and_then(|map| {
+            map.actors.iter().find(|monster| {
+                monster.id == actor && !monster.friend && monster.special == 0
+                    && matches!(monster.kind, 0 | 3)
+            })
+        })
+        .map(|monster| (monster.code, monster.kind == 3)))
+}
+
 pub fn combat_supported(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -561,8 +589,8 @@ pub fn combat_supported(
     Ok(crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
         && runtime.active_dungeon_route.is_none()
         && runtime.siroco_chain_quest == 0
-        && runtime.accepted_quests.is_empty()
-        && crate::quests::accepted_ids(&row.state()?)?.is_empty()
+        && ordinary_quest_scope(runtime.dungeon_id, &runtime.accepted_quests)
+        && ordinary_quest_scope(runtime.dungeon_id, &crate::quests::accepted_ids(&row.state()?)?)
         && snapshot
             .globals
             .get("DevilServices")

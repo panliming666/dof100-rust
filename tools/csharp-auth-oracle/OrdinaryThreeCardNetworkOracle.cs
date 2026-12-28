@@ -814,11 +814,10 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         var fixture=NativeGameOracle.PreviewStore(connection,log,Path.Combine(output,$"ordinary-dungeon-{dungeon}-native"));string sql=Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;var seed=NativeOrdinaryThreeCardClaimOracle.Seed(fixture.Store,prototype,1);if(dungeon!=5)seed=Level(fixture.Store,seed,StoryEntry.ForSelection(null,dungeon)!.Level);
         bool gate19=dungeon is 101 or 102;
         if(gate19){
-            // Test a legitimate post-chapter save; the original auto-daily
-            // mission is validated separately and is not silently suppressed.
-            seed=Level(fixture.Store,seed,85);
+            // Source normal Gate19 admission at the chapter level.
+            seed=Level(fixture.Store,seed,82);
             var state=JsonNode.Parse(seed.StateJson)!.AsObject();
-            state["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{3697,3757});
+            state["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{3697});
             state["accepted_quests"]=new JsonArray();
             state["last_public_town"]=JsonSerializer.SerializeToNode(new TownResume(14,0,600,250,5));
             seed=(CharRow?)typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!.Invoke(fixture.Store,[seed,state.ToJsonString(),seed.Level])??throw new InvalidDataException("Gate19 source lawful town fixture rejected");
@@ -832,7 +831,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
         var steps=new List<JsonElement>();var pickups=new List<object>();int killed=0;bool picked=false;var rooms=Packets.DungeonRooms(dungeon);
         var powerObjects=gate19?JsonSerializer.SerializeToElement(NativeOrdinaryCatalogOracle.MapGate19(dungeon)).GetProperty("PowerObjects").EnumerateArray().ToArray():Array.Empty<JsonElement>();
         var seenPower=new HashSet<(uint Map,uint Code)>();
-        int powerAttempts=0,powerExhausted=0,powerHits=0;
+        int powerAttempts=0,powerExhausted=0,powerHits=0,questBosses=0;
         var objectives=JsonSerializer.SerializeToElement(typeof(EpicQuests).GetProperty("Objectives",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!);var clears=objectives.GetProperty("DungeonClears").Deserialize<EpicQuests.ClearDef[]>()!;
         var entryCandidates=clears.Where(clear=>Enumerable.Range(0,5).Any(difficulty=>clear.AppliesTo(dungeon,difficulty))&&QuestCatalog.IsAutoMission(clear.Quest)).Select(clear=>clear.Quest).Concat(objectives.GetProperty("AutoAccept").EnumerateArray().Where(auto=>auto.GetProperty("Dungeons").EnumerateArray().Any(d=>d.GetUInt32()==dungeon)).Select(auto=>auto.GetProperty("Quest").GetUInt32())).Distinct().ToArray();
         if(gate19){
@@ -846,14 +845,25 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 if(!EpicQuests.OnEntry(offered,dungeon,4,activities).SequenceEqual(new uint[]{13050}))
                     throw new InvalidDataException("Original Gate19 eligible auto daily mission did not appear");
             }
-            if(EpicQuests.OnEntry(seed,dungeon,4,activities).Count!=0)
+            if(!EpicQuests.OnEntry(seed,dungeon,4,activities).SequenceEqual(new uint[]{13050}))
+                throw new InvalidDataException("Original Gate19 chapter base has no auto daily mission");
+            chapter["completed_quests"]=JsonSerializer.SerializeToNode(new uint[]{3697,3757});
+            var post=seed with{Level=85,StateJson=chapter.ToJsonString()};
+            if(EpicQuests.OnEntry(post,dungeon,4,activities).Count!=0)
                 throw new InvalidDataException("Original Gate19 post-chapter base still has automatic entry mission");
             Console.WriteLine($"CSHARP_GATE19_AUTO_ENTRY_CHECK_PASS dungeon={dungeon} eligible=13050 post-chapter-ineligible=true");
         }else if(entryCandidates.Length!=0)throw new InvalidDataException("Native ordinary scope requires no independent auto-entry missions");
         try{
             steps.Add(await Step(4,BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==seed.Id))),"select"));steps.Add(await Step(1715,[],"ready"));
             if(gate19){
-                if(session.Phase!="Town"||session.Town!=14||session.Area!=0)throw new InvalidDataException("Original lawful Gate19 stored town resume failed");
+                if(session.Phase!="Town"||session.Town!=38||session.Area!=1||!session.InLoginRoom)
+                    throw new InvalidDataException($"Original lawful Gate19 expected login room, got {session.Phase} {session.Town}/{session.Area} InLoginRoom={session.InLoginRoom}");
+                var departure=new byte[20];BitConverter.GetBytes(38u).CopyTo(departure,0);
+                BitConverter.GetBytes((ushort)622).CopyTo(departure,5);
+                BitConverter.GetBytes((ushort)196).CopyTo(departure,7);departure[9]=5;
+                steps.Add(await Step(36,departure,"gate19-login-departure"));
+                if(session.Phase!="Town"||session.Town!=14||session.Area!=0)
+                    throw new InvalidDataException($"Original lawful Gate19 stored town resume failed at {session.Phase} {session.Town}/{session.Area} xy={session.X},{session.Y}");
             }else{session.Phase="Town";session.Town=38;session.Area=1;session.X=450;session.Y=234;session.Dir=5;}
             var denied=await Step(16,DungeonRequest(dungeon,0),"wrong-entrance");steps.Add(denied);if(session.Phase!="Town"||denied.GetProperty("Before").GetProperty("Revision").GetInt64()!=denied.GetProperty("After").GetProperty("Revision").GetInt64())throw new InvalidDataException("Original dungeon5 wrong entrance changed authority");
             if(gate19){
@@ -873,7 +883,7 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
             if(dungeon is 9 or 1000 || gate19){await SilentStep(16,DungeonRequest(dungeon,4),"repeat-entry-loading");await SilentStep(39,BitConverter.GetBytes((uint)Packets.BaseRoomMonsters(rooms[0]).First().Item1),"kill-before-ready");}
             steps.Add(await Step(37,[],"load"));
             if(dungeon is 9 or 1000 || gate19)await SilentStep(16,DungeonRequest(dungeon,0),"repeat-entry-dungeon");
-            if(session.DungeonId!=dungeon||session.ActiveDungeonRoute!=null||session.AcceptedQuests.Count!=0||session.Phase!="Dungeon"||session.DungeonDifficulty!=(gate19?4:0))throw new InvalidDataException("Original ordinary base admission rejected");
+            if(session.DungeonId!=dungeon||session.ActiveDungeonRoute!=null||(gate19?!session.AcceptedQuests.SequenceEqual(new uint[]{13050}):session.AcceptedQuests.Count!=0)||session.Phase!="Dungeon"||session.DungeonDifficulty!=(gate19?4:0))throw new InvalidDataException("Original ordinary base admission rejected");
             Packets.TryOrdinaryRoomCoordinates(dungeon,1,rooms[1],out var x1,out var y1);
             var early=await Step(45,[x1,y1],"uncleared-door-denied");steps.Add(early);if(session.MapId!=rooms[0])throw new InvalidDataException("Original dungeon5 admitted uncleared exit");
             bool staleActorChecked=false;
@@ -906,7 +916,17 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 }
                 foreach(var actor in Packets.BaseRoomMonsters(map)){
                     if(session.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;
-                    var prior=session.GroundDrops.Keys.ToHashSet();steps.Add(await Step(39,BitConverter.GetBytes((uint)actor.Item1),"kill"));killed++;
+                    var prior=session.GroundDrops.Keys.ToHashSet();var kill=await Step(39,BitConverter.GetBytes((uint)actor.Item1),"kill");steps.Add(kill);killed++;
+                    if(gate19){
+                        if(actor.Item4==3)questBosses++;
+                        var saved=kill.GetProperty("After").GetProperty("Physical").Deserialize<CharRow>()!;
+                        var progress=JsonNode.Parse(saved.StateJson)?["epic_hunt_counts"]?["13050"]?.AsArray()??throw new InvalidDataException("Original Gate19 hunt counters missing");
+                        if(progress[0]?.GetValue<int>()!=killed||progress[1]?.GetValue<int>()!=questBosses)
+                            throw new InvalidDataException("Original Gate19 kill progress drift");
+                        var ops=stream.Seen.Select(frame=>(frame[0],BitConverter.ToUInt16(frame,1))).ToList();
+                        if(ops.IndexOf((0,561))<0||ops.IndexOf((0,561))>ops.IndexOf((0,38)))
+                            throw new InvalidDataException("Original Gate19 hunt publication order drift");
+                    }
                     if(killed==1){var repeat=await Step(39,BitConverter.GetBytes((uint)actor.Item1),"repeat-kill");steps.Add(repeat);if(repeat.GetProperty("Before").GetProperty("Revision").GetInt64()!=repeat.GetProperty("After").GetProperty("Revision").GetInt64())throw new InvalidDataException("Original repeated kill wrote assets");}
                     if(!picked && session.GroundDrops.Values.FirstOrDefault(d=>!prior.Contains(d.Key)) is {} drop){
                         JsonElement? failedPickup=null;
@@ -949,7 +969,8 @@ internal static class NativeOrdinaryThreeCardNetworkOracle
                 Console.WriteLine("CSHARP_ORDINARY_DUNGEON1000_RELOG_SOURCE_PASS assets-preserved=true");
             }
             if(gate19){
-                if(powerAttempts!=(dungeon==101?5:23)||powerExhausted<=0)throw new InvalidDataException("Original Gate19 power coverage missing");
+                if(powerAttempts!=(dungeon==101?5:23)||powerExhausted<=0||questBosses!=1)throw new InvalidDataException("Original Gate19 power coverage missing");
+                Console.WriteLine($"CSHARP_GATE19_HUNT_SOURCE_PASS dungeon={dungeon} kills={killed} boss=1 auto-quest=13050");
                 Console.WriteLine($"CSHARP_GATE19_POWER_SOURCE_PASS dungeon={dungeon} attempts={powerAttempts} exhausted={powerExhausted} observed-hits={powerHits}");
             }
             Console.WriteLine($"CSHARP_ORDINARY_DUNGEON{dungeon}_TCP_SOURCE_PASS kills={killed} rooms={rooms.Length} actual-pickups={pickups.Count} clear=true repeated=true exit-original-position=true entry-sql-fault-attempts={faultAttempts} pickup-sql-fault-attempts={pickupFaultAttempts} card-sql-fault-attempts={cardFaultAttempts} paid-sql-fault-attempts={paidFaultAttempts}");

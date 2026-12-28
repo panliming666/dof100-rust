@@ -147,8 +147,8 @@ fn local_gold_trade_mysql_atomicity_and_receipt() {
         [75, 35]
     );
     assert_eq!([stored(&store, a), stored(&store, b)], receipt.characters);
-    for i in 0..2 {
-        let mut expected = baseline[i].state().unwrap();
+    for (i, prior) in baseline.iter().enumerate() {
+        let mut expected = prior.state().unwrap();
         expected["gold"] = json!([75, 35][i]);
         assert_eq!(receipt.characters[i].state().unwrap(), expected);
     }
