@@ -15,7 +15,7 @@ const PROTOTYPE: i64 = 10302653;
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | PROTOTYPE => Some(65),
-        3027 | 3028 | 3030 | 3142 | 3151 | 3156 => Some(121),
+        3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => None,
     }
@@ -155,10 +155,12 @@ fn supported(item: i64) -> bool {
     item == 0 || plain_range(item).is_some()
 }
 fn stack_cap(item: i64) -> i64 {
-    if item == PROTOTYPE {
-        1
-    } else {
-        i64::from(i32::MAX)
+    match item {
+        PROTOTYPE => 1,
+        // Verified source wedding materials: a finite stack limit, non-plain
+        // binding; count-zero drag retains a swap rather than merging.
+        10002610 | 10002617 => 1000,
+        _ => i64::from(i32::MAX),
     }
 }
 

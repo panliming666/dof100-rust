@@ -29,6 +29,10 @@ foreach(long item in new long[]{1065,6002,6004,3027,3028,3030,3142,3151,3156,361
         CharStore.IsPlainMoveMaterial(item)!=(item is 3027 or 3028 or 3030 or 3142 or 3151 or 3156))
         throw new InvalidOperationException("Source ordinary stack/merge contract changed "+item);
 }
+foreach(long item in new long[]{10002610,10002617}){
+    if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||CharStore.SeparateCopies(item))
+        throw new InvalidOperationException("Source finite bound material contract changed "+item);
+}
 if((long)capacity.Invoke(null,[(long)prototype])! !=1||CharStore.SeparateCopies(prototype))
     throw new InvalidOperationException("Source prototype split contract changed");
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -44,12 +48,13 @@ var row=Physical(role.Id);var state=State(row);
 var inv=state["inventory"]!.AsArray();
 for(int i=inv.Count-1;i>=0;i--){
     int slot=inv[i]![0]!.GetValue<int>();
-    if(slot is 3 or 4 or >=65 and <=75 or >=121 and <=136 or 153 or 161 or 233 or 234)inv.RemoveAt(i);
+    if(slot is 3 or 4 or >=65 and <=75 or >=121 and <=143 or 153 or 161 or 233 or 234)inv.RemoveAt(i);
 }
 void Add(int slot,long item,long count)=>inv.Add(new JsonArray(slot,item,count));
 Add(121,3027,10);Add(122,3027,5);Add(123,3030,8);Add(124,3028,6);
 Add(125,3027,4);Add(126,3027,6);Add(127,3151,int.MaxValue-2);Add(128,3151,5);
 Add(130,3027,2);Add(131,3027,1);Add(134,3156,1);
+Add(137,10002610,995);Add(138,10002610,10);Add(139,10002617,15);Add(140,10002617,20);
 Add(65,6002,6);Add(66,6004,2);Add(233,3610,4);Add(234,3610,2);
 Add(68,prototype,2);Add(70,prototype,1);Add(71,prototype,1);Add(73,prototype,1);
 state["inventory_expansion_stage"]=1;
@@ -193,6 +198,16 @@ await Check("silent-short-body",[0,0],silent:true);
 await Check("positive-fixed-current",Move(135,3156,136,0),moved:0);
 await Check("positive-fixed-aba-old-token-reject",Move(136,3156,135,0),aba:true);
 await Check("positive-fixed-aba-current-after-reconnect",Move(136,3156,135,0),moved:0,select:true,reconnect:true);
+// These two finite, trade-bound material templates use ordinary explicit
+// bag moves, but must never inherit unrestricted drag merging.
+await Check("finite-material-drag-swap",Move(137,10002610,138,10002610),moved:0);
+if(Count(137,10002610)!=10||Count(138,10002610)!=995)throw new InvalidOperationException("Source finite binding swap contract");
+await Check("finite-material-explicit-at-cap",Move(138,10002610,137,10002610,990),moved:990);
+if(Count(137,10002610)!=1000||Count(138,10002610)!=5)throw new InvalidOperationException("Source finite stack cap contract");
+await Check("finite-material-explicit-over-cap",Move(138,10002610,137,10002610,1));
+await Check("finite-material-empty-slot",Move(139,10002617,141,0),moved:0);
+await Check("finite-material-explicit-split",Move(140,10002617,141,10002617,10),moved:10);
+if(Count(140,10002617)!=10||Count(141,10002617)!=25)throw new InvalidOperationException("Source finite split conservation contract");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");
