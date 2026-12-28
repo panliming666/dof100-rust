@@ -90,6 +90,54 @@ if(armorItems.Count!=1682||!armorCounts.SequenceEqual(new[]{294,299,295,299,300}
     armorItems.Contains(10416)||armorItems.Contains(10420))throw new InvalidOperationException("Original ordinary equipment catalog counts");
 Console.WriteLine($"CSHARP_ORDINARY_ARMOR_CATALOG_PASS templates={armorCounts.Sum()} slots={string.Join(',',armorCounts)}");
 Console.WriteLine($"CSHARP_ORDINARY_ACCESSORY_CATALOG_PASS templates={accessoryCounts.Sum()} slots={string.Join(',',accessoryCounts)}");
+// Explicit original usable-job masks for ordinary weapons. Exclude
+// skill-required and unknown families, rather than assuming job equality
+// or inferring a branch permission. Verify every admitted row against the
+// real source CanWear/CanPutOn across all jobs and two branch states.
+var weaponMasks=new SortedDictionary<int,int>();
+var weaponPath=Path.Combine(Directory.GetCurrentDirectory(),"apps/native-host/resources/native-entry/ordinary-weapon-move-catalog.tsv.gz");
+using(var input=File.OpenRead(weaponPath))
+using(var zip=new System.IO.Compression.GZipStream(input,System.IO.Compression.CompressionMode.Decompress))
+using(var reader=new StreamReader(zip)){
+    if(reader.ReadLine()!="schema=1"||reader.ReadLine()!="source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||
+       reader.ReadLine()!="item\tinternal\tlevel\tdurability\trarity\tjob_mask")throw new InvalidOperationException("Weapon catalog header");
+    long previous=0;
+    var tradeable=typeof(GameServer).GetMethod("IsTradeableItem",BindingFlags.Static|BindingFlags.NonPublic)!;
+    var raid=typeof(CharStore).GetMethod("RaidWeeklyItem",BindingFlags.Static|BindingFlags.NonPublic)!;
+    var shared=typeof(CharStore).GetMethod("SharedStone",BindingFlags.Static|BindingFlags.NonPublic)!;
+    var jobStates=Enumerable.Range(0,16).SelectMany(job=>new[]{0,1}.Select(branch=>
+        role with{Job=job,Level=100,StateJson=new JsonObject{["grow_type"]=branch,["skills"]=new JsonArray()}.ToJsonString()})).ToArray();
+    while(reader.ReadLine() is {} line){
+        var cells=line.Split('\t');
+        if(cells.Length!=6)throw new InvalidOperationException("Invalid weapon catalog row");
+        long item=long.Parse(cells[0]);int slot=int.Parse(cells[1]),level=int.Parse(cells[2]),durability=int.Parse(cells[3]),rarity=int.Parse(cells[4]),mask=int.Parse(cells[5]);
+        if(item<=previous||item<10000||item>=1000000||slot!=11||rarity is <0 or >1||level is <1 or >100||durability<=0||mask is <1 or >65535||
+            !armorItems.Add(item)||!CharStore.IsKnownEquipment(item)||!CharStore.SeparateCopies(item)||
+            CharStore.CategoryRange(item).Start!=9||CharStore.CategoryRange(item).End!=64||
+            EquipmentMetadata.WornSlot(item)!=11||CharStore.WornSlotForEquipment(item)!=11||
+            EquipmentMetadata.Rarity(item)!=rarity||EquipmentMetadata.Level(item)!=level||
+            RepairCatalog.MaxDurability((int)item)!=durability||
+            AccountCargoPolicy.Binding(item)!="[free]"||CharStore.VoucherDays(item)!=0||
+            (bool)raid.Invoke(null,[item])!||(bool)shared.Invoke(null,[item])!||
+            !(bool)tradeable.Invoke(null,new object[]{item,""})!||
+            AdventureRules.Currency(item)!=TeamCurrency.None||JadeInventory.IsJade(item)||JadeInventory.IsCompass(item)||
+            CharStore.IsRune(item)||CharStore.IsTalisman(item)||PetProgress.Known(item)||
+            GiftCatalog.IsCreatureArtifact(item)||GiftCatalog.IsCreatureConsumable(item)||
+            CharStore.AvatarWornSlot(item)>=0||MedalDaphne.Dedicated(item))
+            throw new InvalidOperationException("Original ordinary weapon catalog changed item="+item);
+        foreach(var jobState in jobStates){
+            bool expected=(mask&(1<<jobState.Job))!=0;
+            if(WeaponRules.CanWear(jobState,item,11,out int minimum)!=expected||minimum!=level||
+                seedStore.CanPutOn(jobState,item,11)!=expected)
+                throw new InvalidOperationException("Original weapon job/branch rule differs item="+item+" job="+jobState.Job);
+        }
+        previous=item;weaponMasks[mask]=weaponMasks.GetValueOrDefault(mask)+1;
+    }
+}
+if(armorItems.Count!=2834||weaponMasks.Values.Sum()!=1152||weaponMasks.Count!=7||
+    !weaponMasks.OrderBy(p=>p.Key).Select(p=>p.Value).SequenceEqual(new[]{273,91,261,153,1,223,150})||
+    armorItems.Contains(28200))throw new InvalidOperationException("Original ordinary weapon catalog group counts");
+Console.WriteLine($"CSHARP_ORDINARY_WEAPON_CATALOG_PASS templates={weaponMasks.Values.Sum()} job_masks={weaponMasks.Count} jobs=16 branches=2");
 if((long)capacity.Invoke(null,[(long)prototype])! !=1||CharStore.SeparateCopies(prototype))
     throw new InvalidOperationException("Source prototype split contract changed");
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -105,7 +153,7 @@ var row=Physical(role.Id);var state=State(row);
 var inv=state["inventory"]!.AsArray();
 for(int i=inv.Count-1;i>=0;i--){
     int slot=inv[i]![0]!.GetValue<int>();
-    if(slot is >=3 and <=8 or >=9 and <=30 or >=65 and <=75 or >=121 and <=143 or >=145 and <=147 or 153 or 161 or >=233 and <=236)inv.RemoveAt(i);
+    if(slot is >=3 and <=8 or >=9 and <=40 or >=65 and <=75 or >=121 and <=143 or >=145 and <=147 or 153 or 161 or >=233 and <=236)inv.RemoveAt(i);
 }
 void Add(int slot,long item,long count)=>inv.Add(new JsonArray(slot,item,count));
 Add(121,3027,10);Add(122,3027,5);Add(123,3030,8);Add(124,3028,6);
@@ -119,25 +167,30 @@ Add(9,10401,1);Add(10,10401,1);Add(11,10403,1);Add(12,10419,1);
 Add(15,10425,1);Add(16,10400,1);Add(19,10400,1);
 Add(22,14000,1);Add(23,16000,1);Add(24,12000,1);Add(25,18000,1);Add(26,10000,1);
 Add(27,20000,1);Add(28,22000,1);Add(29,24000,1);Add(30,20261,1);
+Add(31,27001,1);Add(32,29001,1);Add(33,27029,1);Add(34,27000,1);Add(35,27850,1);Add(36,27001,1);
 var worn=state["equipment"]!.AsArray();
-for(int i=worn.Count-1;i>=0;i--)if(worn[i]![0]!.GetValue<int>() is >=12 and <=16 or >=21 and <=23)worn.RemoveAt(i);
-worn.Add(new JsonArray(13,10400));
+for(int i=worn.Count-1;i>=0;i--)if(worn[i]![0]!.GetValue<int>() is >=11 and <=16 or >=21 and <=23)worn.RemoveAt(i);
+worn.Add(new JsonArray(13,10400));worn.Add(new JsonArray(11,27000));
 state["inventory_expansion_stage"]=1;
 state["inventory_locks"]=new JsonObject{["132"]=true,["15"]=true,["14"]=true,["19"]=true};
 state["equipment_lock"]=new JsonObject{["130"]=false};
 state["sort_lock"]=new JsonObject{["131"]=true};
 JsonObject Seal(int id)=>new(){["count"]=1,["ids"]=new JsonArray(id),["w1"]=new JsonArray(2),["w2"]=new JsonArray(3)};
 state["unsealed"]=new JsonObject{["125"]=Seal(1),["9"]=Seal(2),["10"]=Seal(3),["13"]=Seal(4)};
-state["durability"]=new JsonObject{["9"]=10,["10"]=20,["11"]=12,["13"]=8,["12"]=16,["16"]=11,["22"]=13,["23"]=9,["24"]=15,["25"]=7,["26"]=19};
+state["durability"]=new JsonObject{["9"]=10,["10"]=20,["11"]=12,["13"]=8,["12"]=16,["16"]=11,["22"]=13,["23"]=9,["24"]=15,["25"]=7,["26"]=19,["31"]=22,["32"]=30,["33"]=28,["34"]=25,["35"]=19,["36"]=18,["65547"]=17};
 state["equipment_craft"]=new JsonObject{["9"]=new JsonObject{["Item"]=10401,["Upgrade"]=3,["OriginalNote"]=new JsonObject{["keep"]=7}},
   ["10"]=new JsonObject{["Item"]=10401,["Upgrade"]=2,["GrowthUntil"]=deadlineA},
   ["11"]=new JsonObject{["Item"]=10403,["Upgrade"]=1},
   ["22"]=new JsonObject{["Item"]=14000,["Upgrade"]=1,["OriginalNote"]=new JsonObject{["keep"]=15}},
   ["23"]=new JsonObject{["Item"]=16000,["GrowthUntil"]=deadlineB},
   ["27"]=new JsonObject{["Item"]=20000,["GrowthUntil"]=deadlineA,["OriginalNote"]=new JsonObject{["keep"]=19}},
-  ["28"]=new JsonObject{["Item"]=22000,["Upgrade"]=1}};
+  ["28"]=new JsonObject{["Item"]=22000,["Upgrade"]=1},
+  ["31"]=new JsonObject{["Item"]=27001,["Upgrade"]=1,["GrowthUntil"]=deadlineB},
+  ["34"]=new JsonObject{["Item"]=27000,["Upgrade"]=3},
+  ["36"]=new JsonObject{["Item"]=27001,["OriginalNote"]=new JsonObject{["keep"]=36}},
+  ["65547"]=new JsonObject{["Item"]=27000,["Upgrade"]=2,["OriginalNote"]=new JsonObject{["keep"]=47}}};
 state["change_ability"]=new JsonObject{["9"]=new JsonArray(10401,65537),["10"]=new JsonArray(10401,65538)};
-state["skill_switch_cn"]=JsonSerializer.SerializeToNode(new{Skill=0,Parts=new[]{new{Target=14,List=0,Slot=9,Item=10401,Mark=0L,Period=0,Ability=0}}});
+state["skill_switch_cn"]=JsonSerializer.SerializeToNode(new{Skill=0,Parts=new[]{new{Target=14,List=0,Slot=9,Item=10401,Mark=0L,Period=0,Ability=0},new{Target=12,List=3,Slot=12,Item=27000,Mark=0L,Period=0,Ability=0}}});
 state["adventure_item_expiry"]=new JsonObject{["68"]=new JsonArray(prototype,deadlineA),
     ["70"]=new JsonArray(prototype,deadlineB),["71"]=new JsonArray(prototype,expired),["125"]=new JsonArray(3027,deadlineB),["12"]=new JsonArray(10419,deadlineB)};
 state["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,1));
@@ -466,6 +519,39 @@ if(wearState["equipment_craft"]!["28"]!["GrowthUntil"]!.GetValue<long>()!=deadli
    wearState["equipment_craft"]!["27"]!["Upgrade"]!.GetValue<int>()!=1||
    wearState["durability"]?["28"]!=null||wearState["durability"]?["27"]!=null||wearState["durability"]?["29"]!=null)
     throw new InvalidOperationException("Source final jewelry original fields changed");
+// Existing weapons with explicit original job masks. This role is actual
+// job 0 level 1, with the persisted source growth contract. It may own
+// other jobs' weapons, but cannot equip them through the ordinary route.
+await Check("weapon-bag-other-job-owned-swap",Move(31,27001,32,29001,1),moved:0);
+await Check("weapon-wrong-job-even-with-contract",Wear(0,31,29001,3,12,27000,1));
+await Check("weapon-above-actual-contract-level",Wear(0,33,27029,3,12,27000,1));
+await Check("weapon-wrong-actor",Wear(0,32,27001,3,14,0,1));
+await Check("weapon-quantity-two-rejected",Wear(0,32,27001,3,12,27000,2));
+await Check("weapon-correct-job-and-level-contract",Wear(0,32,27001,3,12,27000,1),moved:1);
+var weaponState=State(Physical(role.Id));
+var weaponRef=weaponState["skill_switch_cn"]!["Parts"]!.AsArray().Single(p=>p!["Target"]!.GetValue<int>()==12)!;
+if(weaponState["equipment_craft"]!["65547"]!["GrowthUntil"]!.GetValue<long>()!=deadlineB||
+   weaponState["equipment_craft"]!["32"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=47||
+   weaponState["durability"]!["65547"]!.GetValue<int>()!=22||weaponState["durability"]!["32"]!.GetValue<int>()!=17||
+   weaponRef["List"]!.GetValue<int>()!=0||weaponRef["Slot"]!.GetValue<int>()!=32)
+    throw new InvalidOperationException("Source weapon original instance, deadline or registered reference changed");
+await Check("weapon-equal-template-distinct-copies",Wear(0,36,27001,3,12,27001,1),moved:1);
+weaponState=State(Physical(role.Id));
+if(weaponState["equipment_craft"]!["65547"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=36||
+   weaponState["equipment_craft"]!["36"]!["GrowthUntil"]!.GetValue<long>()!=deadlineB)
+    throw new InvalidOperationException("Source equal weapon instances merged or lost original fields");
+await Check("weapon-different-compatible-job-mask",Wear(0,35,27850,3,12,27001,1),moved:1);
+await Check("weapon-transaction-rollback",Wear(3,12,27850,0,37,0),fault:true,resync:true);
+await Check("weapon-transaction-retry",Wear(3,12,27850,0,37,0),moved:1);
+await Check("weapon-auto-compatible-equip",Wear(0,37,27850,3,ushort.MaxValue,0),moved:1,destination:12);
+await Check("weapon-reverse-empty-bag-unequip",Wear(0,38,0,3,12,27850),moved:1);
+await Check("weapon-stale-after-reselect",Wear(3,12,27850,0,38,0),select:true,resync:true);
+weaponState=State(Physical(role.Id));
+if(weaponState["equipment_craft"]!["32"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=47||
+   weaponState["equipment_craft"]!["36"]!["GrowthUntil"]!.GetValue<long>()!=deadlineB||
+   weaponState["equipment_craft"]!["35"]!["OriginalNote"]!["keep"]!.GetValue<int>()!=36||
+   weaponState["durability"]!["38"]!.GetValue<int>()!=19)
+    throw new InvalidOperationException("Source final weapon original records lost");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases={cases.Count}");

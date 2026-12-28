@@ -1,7 +1,7 @@
 name: Native main bag move source parity
 on:
   push:
-    branches: ['feat/prd-inventory-accessory-catalog', 'feat/prd-inventory-armor-catalog', 'feat/prd-inventory-gear-wear', 'feat/prd-inventory-gear-bag-move', 'feat/prd-inventory-material-catalog', 'feat/prd-inventory-capped-stack', 'feat/prd-m2-main-bag-move', 'feat/prd-m2-main-bag-fixed-token', 'feat/prd-m2-main-bag-fixed-token-d9', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-inventory-weapon-catalog', 'feat/prd-inventory-accessory-catalog', 'feat/prd-inventory-armor-catalog', 'feat/prd-inventory-gear-wear', 'feat/prd-inventory-gear-bag-move', 'feat/prd-inventory-material-catalog', 'feat/prd-inventory-capped-stack', 'feat/prd-m2-main-bag-move', 'feat/prd-m2-main-bag-fixed-token', 'feat/prd-m2-main-bag-fixed-token-d9', 'integration/prd-*-candidate-*']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-main-bag-move-oracle/**'
@@ -83,7 +83,8 @@ jobs:
           dotnet run --project tools/csharp-main-bag-move-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MAIN_BAG_MOVE_SOURCE_JSON" 2>&1 | redact | tee artifacts/main-bag-move/source.log
           grep -q 'CSHARP_ORDINARY_ARMOR_CATALOG_PASS templates=1487' artifacts/main-bag-move/source.log
           grep -q 'CSHARP_ORDINARY_ACCESSORY_CATALOG_PASS templates=195' artifacts/main-bag-move/source.log
-          grep -q 'CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases=103' artifacts/main-bag-move/source.log
+          grep -q 'CSHARP_ORDINARY_WEAPON_CATALOG_PASS templates=1152 job_masks=7 jobs=16 branches=2' artifacts/main-bag-move/source.log
+          grep -q 'CSHARP_MAIN_BAG_MOVE_SOURCE_PASS cases=116' artifacts/main-bag-move/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_moves actual_csharp_main_bag_moves_through_tcp -- --ignored --exact --nocapture 2>&1 | redact | tee artifacts/main-bag-move/rust.log
           grep -q 'NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS' artifacts/main-bag-move/rust.log
           grep -q 'test result: ok. 1 passed' artifacts/main-bag-move/rust.log

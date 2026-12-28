@@ -90,6 +90,14 @@ impl SkillSwitchCatalog {
     pub(crate) fn known_equipment_rule(&self, item: i64) -> Option<[i32; 5]> {
         self.equipment.get(&item).copied()
     }
+    /// Exact pinned original weapon family rule: range, usable jobs,
+    /// skill prerequisite flag and optional minimum-level override.
+    pub(crate) fn known_weapon_rule(&self, item: i64) -> Option<[i32; 5]> {
+        self.weapon_rules
+            .iter()
+            .find(|r| i64::from(r[0]) <= item && item <= i64::from(r[1]))
+            .copied()
+    }
     pub(crate) fn known_equipment_range(&self, item: i64) -> Option<(i32, i32)> {
         self.equipment.get(&item).map(|rule| (rule[2], rule[3]))
     }
