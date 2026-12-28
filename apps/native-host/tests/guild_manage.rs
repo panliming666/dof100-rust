@@ -121,8 +121,7 @@ fn open(
     let password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
     assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -215,14 +214,30 @@ fn exited(frames: &[Vec<u8>]) {
     assert!(body(frames, 0, 151).unwrap().is_empty());
 }
 
-fn manage(client:&mut Client,store:&NativeMysqlStore,sql:&mut Conn,case:&Value,opcode:u16,request:&[u8])->Vec<Vec<u8>>{
-    let before=store.world_revision().unwrap();
-    if case["Fault"].as_bool().unwrap(){sql.query_drop("CREATE TRIGGER guild_manage_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild management fault'").unwrap();}
-    let frames=client.exchange(opcode,request);
-    if case["Fault"].as_bool().unwrap(){sql.query_drop("DROP TRIGGER guild_manage_fault").unwrap();}
-    if opcode==17{assert!(!frames.iter().any(|f|f[0]==1&&op(f)==17));}
-    else{ack(&frames,opcode,&decode(&case["Ack"]));}
-    feedback(&frames,case);physical(store,before,case);frames
+fn manage(
+    client: &mut Client,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    case: &Value,
+    opcode: u16,
+    request: &[u8],
+) -> Vec<Vec<u8>> {
+    let before = store.world_revision().unwrap();
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("CREATE TRIGGER guild_manage_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild management fault'").unwrap();
+    }
+    let frames = client.exchange(opcode, request);
+    if case["Fault"].as_bool().unwrap() {
+        sql.query_drop("DROP TRIGGER guild_manage_fault").unwrap();
+    }
+    if opcode == 17 {
+        assert!(!frames.iter().any(|f| f[0] == 1 && op(f) == 17));
+    } else {
+        ack(&frames, opcode, &decode(&case["Ack"]));
+    }
+    feedback(&frames, case);
+    physical(store, before, case);
+    frames
 }
 #[test]
 #[ignore = "pinned C# guild management authority; isolated native TCP/MySQL"]
@@ -239,9 +254,10 @@ fn source_guild_management_notice_memo_transfer_disband() {
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
     let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
-    assert!(user.strip_prefix("audit_").is_some_and(|id| {
-        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
-    }));
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|id| { id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) })
+    );
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
@@ -292,52 +308,136 @@ fn source_guild_management_notice_memo_transfer_disband() {
     )
     .unwrap();
 
-
-    let (mut owner,_)=open(&auth,address,"guild_owner","aabbccddee10",now);
-    let (mut other,_)=open(&auth,address,"guild_other","aabbccddee11",now);
-    let (mut deputy,_)=open(&auth,address,"guild_deputy","aabbccddee12",now);
-    let (mut member,_)=open(&auth,address,"guild_member","aabbccddee13",now);
-    let (mut solo,_)=open(&auth,address,"guild_solo","aabbccddee14",now);
-    let (mut applicant,_)=open(&auth,address,"guild_apply","aabbccddee15",now);
-    let cases=source["Cases"].as_array().unwrap();assert_eq!(cases.len(),14);
-    let _=manage(&mut member,&store,&mut sql,&cases[0],154,&encoded("公告"));
-    let _=manage(&mut owner,&store,&mut sql,&cases[1],154,&encoded(" "));
-    let _=manage(&mut owner,&store,&mut sql,&cases[2],154,&encoded("失败公告"));
-    assert!(body(&member.probe(),0,141).is_none());
-    let frames=manage(&mut owner,&store,&mut sql,&cases[3],154,&encoded("今日欢迎"));
-    let announcement=decode(&cases[3]["Notification"]);
-    assert_eq!(body(&frames,0,141).unwrap(),announcement);
-    assert_eq!(body(&member.probe(),0,141).unwrap(),announcement);
-    assert_eq!(body(&deputy.probe(),0,141).unwrap(),announcement);
-    assert!(body(&other.probe(),0,141).is_none());
-    let _=manage(&mut member,&store,&mut sql,&cases[4],224,&encoded(&"x".repeat(29)));
-    let frames=manage(&mut member,&store,&mut sql,&cases[5],17,&chat("公会留言 你好朋友"));
-    let memo=decode(&cases[5]["Notification"]);
-    assert_eq!(body(&frames,0,197).unwrap(),memo);
-    assert_eq!(body(&owner.probe(),0,197).unwrap(),memo);
-    assert_eq!(body(&deputy.probe(),0,197).unwrap(),memo);
-    assert!(body(&other.probe(),0,197).is_none());
-    let _=manage(&mut deputy,&store,&mut sql,&cases[6],155,&request(99,"GuildMember"));
-    let _=manage(&mut owner,&store,&mut sql,&cases[7],155,&request(99,"GuildOther"));
-    let _=manage(&mut owner,&store,&mut sql,&cases[8],155,&request(99,"GuildDeputy"));
-    assert!(body(&deputy.probe(),0,127).is_none());
-    let frames=manage(&mut owner,&store,&mut sql,&cases[9],155,&request(99,"GuildDeputy"));
-    assert_ne!(body(&frames,0,127).unwrap(),[1]);
-    assert_eq!(body(&deputy.probe(),0,127).unwrap(),[1]);
-    assert!(body(&member.probe(),0,70).is_some());
-    let _=manage(&mut owner,&store,&mut sql,&cases[10],303,&[]);
-    let _=manage(&mut deputy,&store,&mut sql,&cases[11],303,&[]);
-    let frames=manage(&mut other,&store,&mut sql,&cases[12],303,&[]);exited(&frames);
-    assert_eq!(body(&applicant.probe(),0,308).unwrap(),[0]);
-    let before=store.world_revision().unwrap();
-    detail(&solo.exchange(17,&chat("解散公会 错误会名")),"请核对所在公会的名称。");
-    detail(&solo.exchange(17,&chat("解散公会 晨星Guild3")),"次日 6 点前无法重新加入。60 秒内输入“确认解散 晨星Guild3”继续。");
-    detail(&solo.exchange(17,&chat("确认解散 错误会名")),"确认已失效，请重新核对公会名。");
-    let _=solo.exchange(17,&chat("解散公会 晨星Guild3"));
-    clock.1.fetch_add(60_001,Ordering::SeqCst);
-    detail(&solo.exchange(17,&chat("确认解散 晨星Guild3")),"确认已失效，请重新核对公会名。");
-    assert_eq!(store.world_revision().unwrap(),before);
-    let _=solo.exchange(17,&chat("解散公会 晨星Guild3"));
-    let frames=manage(&mut solo,&store,&mut sql,&cases[13],17,&chat("确认解散 晨星Guild3"));exited(&frames);
+    let (mut owner, _) = open(&auth, address, "guild_owner", "aabbccddee10", now);
+    let (mut other, _) = open(&auth, address, "guild_other", "aabbccddee11", now);
+    let (mut deputy, _) = open(&auth, address, "guild_deputy", "aabbccddee12", now);
+    let (mut member, _) = open(&auth, address, "guild_member", "aabbccddee13", now);
+    let (mut solo, _) = open(&auth, address, "guild_solo", "aabbccddee14", now);
+    let (mut applicant, _) = open(&auth, address, "guild_apply", "aabbccddee15", now);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 14);
+    let _ = manage(
+        &mut member,
+        &store,
+        &mut sql,
+        &cases[0],
+        154,
+        &encoded("公告"),
+    );
+    let _ = manage(&mut owner, &store, &mut sql, &cases[1], 154, &encoded(" "));
+    let _ = manage(
+        &mut owner,
+        &store,
+        &mut sql,
+        &cases[2],
+        154,
+        &encoded("失败公告"),
+    );
+    assert!(body(&member.probe(), 0, 141).is_none());
+    let frames = manage(
+        &mut owner,
+        &store,
+        &mut sql,
+        &cases[3],
+        154,
+        &encoded("今日欢迎"),
+    );
+    let announcement = decode(&cases[3]["Notification"]);
+    assert_eq!(body(&frames, 0, 141).unwrap(), announcement);
+    assert_eq!(body(&member.probe(), 0, 141).unwrap(), announcement);
+    assert_eq!(body(&deputy.probe(), 0, 141).unwrap(), announcement);
+    assert!(body(&other.probe(), 0, 141).is_none());
+    let _ = manage(
+        &mut member,
+        &store,
+        &mut sql,
+        &cases[4],
+        224,
+        &encoded(&"x".repeat(29)),
+    );
+    let frames = manage(
+        &mut member,
+        &store,
+        &mut sql,
+        &cases[5],
+        17,
+        &chat("公会留言 你好朋友"),
+    );
+    let memo = decode(&cases[5]["Notification"]);
+    assert_eq!(body(&frames, 0, 197).unwrap(), memo);
+    assert_eq!(body(&owner.probe(), 0, 197).unwrap(), memo);
+    assert_eq!(body(&deputy.probe(), 0, 197).unwrap(), memo);
+    assert!(body(&other.probe(), 0, 197).is_none());
+    let _ = manage(
+        &mut deputy,
+        &store,
+        &mut sql,
+        &cases[6],
+        155,
+        &request(99, "GuildMember"),
+    );
+    let _ = manage(
+        &mut owner,
+        &store,
+        &mut sql,
+        &cases[7],
+        155,
+        &request(99, "GuildOther"),
+    );
+    let _ = manage(
+        &mut owner,
+        &store,
+        &mut sql,
+        &cases[8],
+        155,
+        &request(99, "GuildDeputy"),
+    );
+    assert!(body(&deputy.probe(), 0, 127).is_none());
+    let frames = manage(
+        &mut owner,
+        &store,
+        &mut sql,
+        &cases[9],
+        155,
+        &request(99, "GuildDeputy"),
+    );
+    assert_ne!(body(&frames, 0, 127).unwrap(), [1]);
+    assert_eq!(body(&deputy.probe(), 0, 127).unwrap(), [1]);
+    assert!(body(&member.probe(), 0, 70).is_some());
+    let _ = manage(&mut owner, &store, &mut sql, &cases[10], 303, &[]);
+    let _ = manage(&mut deputy, &store, &mut sql, &cases[11], 303, &[]);
+    let frames = manage(&mut other, &store, &mut sql, &cases[12], 303, &[]);
+    exited(&frames);
+    assert_eq!(body(&applicant.probe(), 0, 308).unwrap(), [0]);
+    let before = store.world_revision().unwrap();
+    detail(
+        &solo.exchange(17, &chat("解散公会 错误会名")),
+        "请核对所在公会的名称。",
+    );
+    detail(
+        &solo.exchange(17, &chat("解散公会 晨星Guild3")),
+        "次日 6 点前无法重新加入。60 秒内输入“确认解散 晨星Guild3”继续。",
+    );
+    detail(
+        &solo.exchange(17, &chat("确认解散 错误会名")),
+        "确认已失效，请重新核对公会名。",
+    );
+    let _ = solo.exchange(17, &chat("解散公会 晨星Guild3"));
+    clock.1.fetch_add(60_001, Ordering::SeqCst);
+    detail(
+        &solo.exchange(17, &chat("确认解散 晨星Guild3")),
+        "确认已失效，请重新核对公会名。",
+    );
+    assert_eq!(store.world_revision().unwrap(), before);
+    let _ = solo.exchange(17, &chat("解散公会 晨星Guild3"));
+    let frames = manage(
+        &mut solo,
+        &store,
+        &mut sql,
+        &cases[13],
+        17,
+        &chat("确认解散 晨星Guild3"),
+    );
+    exited(&frames);
     println!("GUILD_MANAGE_NATIVE_PASS cases=14 authority=true privacy=true confirmation=true");
 }
