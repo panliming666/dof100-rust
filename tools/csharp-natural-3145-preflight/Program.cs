@@ -231,7 +231,7 @@ try
             if(name=="next-scene-door-rejected"){
                 int denied=Array.FindIndex(frames,f=>f.Length>16&&f[0]==1&&Opcode(f)==45&&f[16]==0);
                 int feedback=Array.FindIndex(frames,f=>f.Length>16&&f[0]==0&&Opcode(f)==488);
-                Need(denied>=0&&feedback>denied&&frames.Count(f=>f.Length>16&&f[0]==0&&Opcode(f)==488)==1);
+                Need(denied>=0&&feedback>denied&&frames.Count(f=>f.Length>16&&f[0]==0&&Opcode(f)==488)==2);
             }
             if(name=="meeting-handin-4873"||name=="meeting-handin-reselect-role"){
                 var actualRow=Role(after)??throw new InvalidOperationException();

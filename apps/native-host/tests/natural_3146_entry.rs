@@ -147,7 +147,7 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
         let expected = step["Signals"].as_array().unwrap();
         let mut actual = Vec::new();
         for frame in &frames {
-            // The one original pending-scene business notice distinguishes
+            // The two original pending-scene business notices distinguish
             // a real storyline door denial from a generic topology failure.
             if name == "next-scene-door-rejected"
                 && frame.len() > 16
@@ -165,14 +165,14 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
                     .iter()
                     .filter(|signal| signal["Class"] == 0 && signal["Opcode"] == 488)
                     .count(),
-                1
+                2
             );
             assert_eq!(
                 actual
                     .iter()
                     .filter(|signal| signal["Class"] == 0 && signal["Opcode"] == 488)
                     .count(),
-                1
+                2
             );
         }
         if expected != &actual {
