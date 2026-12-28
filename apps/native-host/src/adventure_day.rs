@@ -123,8 +123,7 @@ pub fn arad_globals(
         }
         None => crate::arad_progress::advance_campaign(&state.campaign, catalog, now, true),
     }?;
-    next["AradState"] =
-        json!(serde_json::to_string(&state).map_err(|_| StoreError::InvalidRecord)?);
+    next["AradState"] = json!(state.write_native()?);
     next = account_challenges(previous, &next, now)?;
     Ok(if previous != Some(&next) {
         globals(snapshot, next)
@@ -301,8 +300,7 @@ pub fn warm_arad_skill_edit(
     };
     state.skills = points;
     let mut next_data = data;
-    next_data["AradState"] =
-        json!(serde_json::to_string(&state).map_err(|_| StoreError::InvalidRecord)?);
+    next_data["AradState"] = json!(state.write_native()?);
     next_data = account_challenges(Some(previous), &next_data, now)?;
     let next = globals(snapshot, next_data);
     let physical = snapshot
@@ -371,6 +369,68 @@ mod warm_arad_skill_tests {
             Some([0; 4])
         );
     }
+}
+
+pub struct PreparedWarmAradPresetEdit {
+    pub snapshot: NativeAccountSnapshot,
+    pub notification: EntryPacket,
+    pub acknowledgement: EntryPacket,
+}
+
+/// Like the skill editor, reuse the verified warm owner account and preserve
+/// all unrelated storage. The source emits the new preset view before ACK.
+pub fn warm_arad_preset_edit(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    cache: &AdventureSession,
+    opcode: u16,
+    body: &[u8],
+    now: i64,
+) -> Result<Option<PreparedWarmAradPresetEdit>, StoreError> {
+    if warm_owner_overview(snapshot, row, cache, now)?.is_none() {
+        return Ok(None);
+    }
+    let previous = account(snapshot).ok_or(StoreError::InvalidRecord)?;
+    let data = normalized_account(Some(previous), now)?;
+    let state = AradAccountState::read_native(data["AradState"].as_str())?;
+    let Some(state) =
+        crate::arad_roster::preset_edit(&state, opcode, body, AradCatalog::pinned()?)?
+    else {
+        return Ok(None);
+    };
+    let mut next_data = data;
+    next_data["AradState"] = json!(state.write_native()?);
+    next_data = account_challenges(Some(previous), &next_data, now)?;
+    let next = globals(snapshot, next_data);
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == row.id && r.account_id == row.account_id)
+        .ok_or(StoreError::InvalidRecord)?;
+    let notification = packet(
+        1879,
+        AradOverview {
+            state: &state,
+            characters: &snapshot.characters,
+            team_level: i32::from(cache.progress.level),
+            team_coins: cache.progress.coins,
+            today: crate::journey::service_day(now)?,
+            region: 0,
+        }
+        .presets()?,
+    );
+    let saved = store.save_ordinary3_adventure(snapshot, physical, &next)?;
+    Ok(Some(PreparedWarmAradPresetEdit {
+        snapshot: saved.snapshot,
+        notification,
+        acknowledgement: EntryPacket {
+            class: 1,
+            opcode,
+            body: vec![1],
+            compressed: false,
+        },
+    }))
 }
 
 /// Source NoteAdventureLogin, complete favor list, PublishAdventure

@@ -166,6 +166,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         "sort_lock",
         "worn_avatars",
         "avatar_dyes",
+        "avatar_locks", // Historical avatar-slot locks constrain dye and related operations.
         "avatar_expansion_stage",
         "pet_inventory",
         "pet_supply_until",

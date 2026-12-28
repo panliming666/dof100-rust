@@ -3930,6 +3930,55 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 1795, &[0, 1, 0])?;
                     }
                 }
+                1798 | 1799 => {
+                    // Ordinary owner preset edit uses the same verified warm
+                    // account boundary; other owners cannot provide roster authority.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_arad_preset_edit(
+                                &services.store,
+                                &snapshot,
+                                row,
+                                &cache,
+                                opcode,
+                                &packet.body,
+                                (now / 1000) as i64,
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        session.owner_snapshot = Some(change.snapshot.clone());
+                        session.adopt_roster_snapshot(&change.snapshot);
+                        send(&mut writer, 0, 1879, &change.notification.body)?;
+                        send(&mut writer, 1, opcode, &change.acknowledgement.body)?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
                 1395 => {
                     // Ordinary C4-initialized warm owner overview. All other
                     // C1395 paths remain unimplemented rather than imply a
@@ -4856,6 +4905,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         send(&mut writer, 1, 5, &[0, 20, 0])?;
                     }
+                }
+                6 => {
+                    let Some(account) = session.account.as_deref() else {
+                        continue;
+                    };
+                    let Some(request) = crate::store::DeleteRequest::parse(&packet.body) else {
+                        send(&mut writer, 1, 6, &[0, 20, 0])?;
+                        continue;
+                    };
+                    let removed = if session.selected.is_none() {
+                        let online = services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?;
+                        if online.contains_key(&request.id) {
+                            false
+                        } else if let Some(expected) = session.roster_authority.get(&request.id) {
+                            match services.store.remove_character_confirmed(
+                                account,
+                                &request,
+                                expected,
+                                (now / 1000) as i64,
+                            ) {
+                                Ok(removed) => removed,
+                                Err(crate::store::StoreError::CommitOutcomeUnknown) => {
+                                    return Err(io::Error::other(
+                                        "role removal commit outcome unknown",
+                                    ));
+                                }
+                                Err(_) => false,
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if removed {
+                        let mut body = vec![1];
+                        body.extend(request.id.to_le_bytes());
+                        send(&mut writer, 1, 6, &body)?;
+                    } else {
+                        send(&mut writer, 1, 6, &[0, 20, 0])?;
+                    }
+                    publish_roster(&mut writer, &mut session, services, now)?;
                 }
                 4 => {
                     let Some(account) = session.account.as_deref() else {
@@ -6654,10 +6748,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .and_then(|raw| NativeEncodedRoleName::new(profile().ok()?, raw).ok());
                     let allowed = if session.account.is_some() {
                         if let Some(name) = name {
+                            // Availability is advisory and read-only. A read
+                            // failure must never report a name as free or expose
+                            // any persisted role, even to an authenticated user.
                             services
                                 .store
                                 .character_name_available(&name, (now / 1000) as i64)
-                                .map_err(db)?
+                                .unwrap_or(false)
                         } else {
                             false
                         }
@@ -6722,6 +6819,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &reply.body,
                                 reply.compressed,
                             )?;
+                        }
+                        continue;
+                    }
+                    if let Some(replies) = crate::avatar_dye::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        owner,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                         }
                         continue;
                     }
@@ -6886,6 +6997,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, class, opcode, body).map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                490 => {
+                    let current = session.selected.as_ref().is_some_and(|row| {
+                        session.account.as_deref() == Some(row.account_id.as_str())
+                    });
+                    let fixed_revision = session
+                        .selected
+                        .as_ref()
+                        .and_then(|row| session.roster_authority.get(&row.id))
+                        .and_then(|view| view.fixed_revision);
+                    let outcome = crate::avatar_dye::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        current,
+                        &session.room_runtime.phase,
+                        (now / 1000) as i64,
+                        fixed_revision,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared.as_ref() {
+                        session.selected = Some(saved.character.clone());
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.replies {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
                 }
                 254 => {
                     let current = session.selected.as_ref().is_some_and(|row| {
@@ -7573,6 +7712,9 @@ mod game_bag_delete_proof;
 mod game_event_skill_proof;
 
 #[cfg(test)]
+#[path = "game_avatar_dye_proof.rs"]
+mod game_avatar_dye_proof;
+#[cfg(test)]
 #[path = "game_collect_box_proof.rs"]
 mod game_collect_box_proof;
 #[cfg(test)]
@@ -7635,3 +7777,11 @@ mod game_rename_activation_proof;
 #[cfg(test)]
 #[path = "game_roster_image_proof.rs"]
 mod game_roster_image_proof;
+
+#[cfg(test)]
+#[path = "game_role_delete_proof.rs"]
+mod game_role_delete_proof;
+
+#[cfg(test)]
+#[path = "game_name_check_proof.rs"]
+mod game_name_check_proof;
