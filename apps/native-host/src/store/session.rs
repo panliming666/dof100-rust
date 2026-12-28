@@ -14,6 +14,329 @@ pub struct PreparedSessionCommand {
 /// entry transaction commits. The historical baseline is data, not a live
 /// proof; no constructor or deserializer is available outside this module.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStory3149Entry {
+    account: String,
+    character: u16,
+    revision: i64,
+    entered_ticks: i64,
+    previous_clear_entry: i64,
+    abandoned_history: Option<Value>,
+    baseline: dof100_domain::native_ordinary_pickup_receipt::fifth_visit::ClosedFourVisitBaseline,
+}
+
+struct Story3149EntryDraft {
+    before: NativeAccountSnapshot,
+    candidate: CharacterRecord,
+    observation: crate::story3149_entry::EntryObservation,
+}
+
+impl VerifiedStory3149Entry {
+    fn after_saved(
+        draft: Story3149EntryDraft,
+        saved: &PreparedSessionCommand,
+        runtime: &crate::room_loading::RoomRuntime,
+        entered_ticks: i64,
+    ) -> Result<Self, StoreError> {
+        use dof100_domain::native_ordinary_pickup_receipt::{
+            CardReceiptPhase, ReceiptVisit, fifth_visit::receipts_match,
+        };
+        let invalid = StoreError::InvalidRecord;
+        let mut expected = draft.before.characters.clone();
+        let index = expected
+            .iter()
+            .position(|row| row.id == draft.candidate.id)
+            .ok_or(invalid)?;
+        expected[index] = draft.candidate.clone();
+        let before_account = &draft.before.account;
+        let account = &saved.snapshot.account;
+        let next_revision = draft.before.revision.checked_add(1).ok_or(invalid)?;
+        if saved.snapshot.revision != next_revision
+            || saved.character != draft.candidate
+            || saved.snapshot.characters != expected
+            || saved.snapshot.globals != draft.before.globals
+            || account.id != before_account.id
+            || account.created != before_account.created
+            || account.password_hash != before_account.password_hash
+            || account.other != before_account.other
+            || runtime.story3149_entry.is_some()
+            || runtime.story3149_terminal.is_some()
+            || runtime.story3149_settled.is_some()
+            || runtime.story3149_pickup_ledger.is_some()
+            || runtime.story3148_entry.is_some()
+            || runtime.story3148_terminal.is_some()
+            || runtime.story3148_settled.is_some()
+            || runtime.story3148_pickup_ledger.is_some()
+        {
+            return Err(invalid);
+        }
+        let current = ReceiptVisit::from_ticks(entered_ticks).ok_or(invalid)?;
+        let state = saved.character.state()?;
+        let previous_clear_entry = state["story_clear_entry"].as_i64().ok_or(invalid)?;
+        if previous_clear_entry <= 0 || previous_clear_entry >= entered_ticks {
+            return Err(invalid);
+        }
+        let witness = Self {
+            account: account.id.clone(),
+            character: saved.character.id,
+            revision: next_revision,
+            entered_ticks,
+            previous_clear_entry,
+            abandoned_history: state.get("story3147_abandoned_visits").cloned(),
+            baseline: draft.observation.baseline,
+        };
+        let receipts = state
+            .get("dungeon_reward_receipts")
+            .and_then(Value::as_object)
+            .ok_or(invalid)?;
+        if witness.account != saved.character.account_id
+            || witness.character != saved.character.id
+            || witness.revision != saved.snapshot.revision
+            || witness.entered_ticks != runtime.dungeon_entered_at_ticks
+            || !receipts_match(
+                &witness.baseline,
+                current,
+                CardReceiptPhase::BeforeCurrentClaim,
+                receipts
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bool())),
+                &std::collections::BTreeSet::new(),
+            )
+        {
+            return Err(invalid);
+        }
+        Ok(witness)
+    }
+
+    // The original entry identity and source route remain independent of
+    // subsequent room/ready/settlement observations. No raw map can supply
+    // this opaque value, and every live phase additionally checks receipts
+    // against the actual successful-CAS pickup ledger.
+    pub(crate) fn current_route_matches(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if !current_owner
+            || self.account != snapshot.account.id
+            || self.account != row.account_id
+            || self.character != row.id
+            || snapshot.revision < self.revision
+            || !snapshot.characters.iter().any(|physical| physical == row)
+            || snapshot
+                .characters
+                .iter()
+                .filter(|physical| physical.id == row.id)
+                .count()
+                != 1
+            || runtime.story3149_entry.as_ref() != Some(self)
+            || runtime.dungeon_entered_at_ticks != self.entered_ticks
+            || !matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+            || row.job != 9
+            || !(11..70).contains(&row.level)
+            || runtime.dungeon_id != 7
+            || runtime.dungeon_difficulty != 0
+            || runtime.siroco_chain_quest != 3149
+            || runtime.pre_dungeon_town != 38
+            || runtime.pre_dungeon_area != 2
+            || !runtime.material_run_paid
+            || runtime.entry_pet_serial != 0
+            || runtime.pet_fatigue_paid != 0
+            || runtime.player_dead
+            || runtime.pending_story_object.is_some()
+            || runtime.pending_story_walk.is_some()
+            || runtime.accepted_quests.as_slice() != [3149]
+        {
+            return Ok(false);
+        }
+        let state = row.state()?;
+        if state.get("story3147_abandoned_visits") != self.abandoned_history.as_ref()
+            || state["accepted_quests"] != serde_json::json!([3149])
+            || state["completed_quests"]
+                != serde_json::json!([3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875])
+            || state["tutorial_finished"].as_bool() != Some(true)
+        {
+            return Ok(false);
+        }
+        let layout = crate::story3149_room::layout()?;
+        Ok(runtime.active_dungeon_route.as_ref()
+            == Some(&serde_json::to_value(layout).map_err(|_| StoreError::InvalidRecord)?)
+            && usize::try_from(runtime.room)
+                .ok()
+                .and_then(|i| layout.rooms.get(i))
+                .is_some_and(|room| room.id == runtime.map_id))
+    }
+
+    fn receipt_phase_matches(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
+        phase: dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase,
+    ) -> Result<bool, StoreError> {
+        use dof100_domain::native_ordinary_pickup_receipt::{
+            ReceiptVisit, fifth_visit::receipts_match,
+        };
+        let Some(confirmed) =
+            crate::story3149_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
+            return Ok(false);
+        };
+        let Some(current) = ReceiptVisit::from_ticks(self.entered_ticks) else {
+            return Ok(false);
+        };
+        let state = row.state()?;
+        let Some(receipts) = state
+            .get("dungeon_reward_receipts")
+            .and_then(Value::as_object)
+        else {
+            return Ok(false);
+        };
+        Ok(receipts_match(
+            &self.baseline,
+            current,
+            phase,
+            receipts
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
+            &confirmed,
+        ))
+    }
+
+    /// Strictly the pre-readiness live loading/movement scope. It is never
+    /// broadened to allow a ready or settled run.
+    pub(crate) fn matches_room_scope(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if !self.current_route_matches(snapshot, row, runtime, current_owner)?
+            || runtime.settlement_started
+            || runtime.settlement_published
+        {
+            return Ok(false);
+        }
+        let state = row.state()?;
+        Ok(crate::story3149_archive::pre_ready_shape(&state, self.previous_clear_entry)
+            && self.receipt_phase_matches(
+                snapshot, row, runtime, current_owner,
+                dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
+            )?)
+    }
+    /// Recheck the same entry after the independent original readiness
+    /// save and terminal transition. A caller still needs its private
+    /// actual-source terminal proof; this method supplies no such token.
+    pub(crate) fn matches_terminal_scope(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if !self.current_route_matches(snapshot, row, runtime, current_owner)?
+            || runtime.phase != "Dungeon"
+            || runtime.pending_room.is_some()
+            || runtime.room_load
+            || !runtime.settlement_started
+            || runtime.settlement_published
+        {
+            return Ok(false);
+        }
+        let layout = crate::story3149_room::layout()?;
+        let state = row.state()?;
+        Ok(runtime.map_id == layout.target
+            && layout.target == layout.boss
+            && crate::story3149_archive::before_clear_save(
+                &state,
+                self.previous_clear_entry,
+                self.entered_ticks,
+            )
+            && self.receipt_phase_matches(
+                snapshot,
+                row,
+                runtime,
+                current_owner,
+                dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
+            )?)
+    }
+
+    /// The actual clear-save candidate has the current marker and the
+    /// original frozen reservation. The private post-terminal/settled
+    /// witness must independently validate the full source actor proof.
+    pub(crate) fn matches_pending_scope(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
+        actual_draw: &crate::ordinary3_settlement::CardDraw,
+    ) -> Result<bool, StoreError> {
+        if !self.current_route_matches(snapshot, row, runtime, current_owner)?
+            || runtime.phase != "Dungeon"
+            || runtime.pending_room.is_some()
+            || runtime.room_load
+            || !runtime.settlement_started
+        {
+            return Ok(false);
+        }
+        let layout = crate::story3149_room::layout()?;
+        let state = row.state()?;
+        Ok(runtime.map_id == layout.target
+            && crate::story3149_archive::pending_current_card_observed(
+                &state,
+                self.entered_ticks,
+                Some(actual_draw),
+            )
+            && self.receipt_phase_matches(
+                snapshot,
+                row,
+                runtime,
+                current_owner,
+                dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
+            )?)
+    }
+
+    /// The actual current free claim has committed. Still not a return
+    /// credential: the retained settled token and actual card owner must
+    /// independently authorize the original return path.
+    pub(crate) fn matches_claimed_scope(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if !self.current_route_matches(snapshot, row, runtime, current_owner)?
+            || runtime.phase != "Dungeon"
+            || runtime.pending_room.is_some()
+            || runtime.room_load
+            || !runtime.settlement_started
+            || !runtime.settlement_published
+        {
+            return Ok(false);
+        }
+        let layout = crate::story3149_room::layout()?;
+        let state = row.state()?;
+        Ok(runtime.map_id == layout.target
+            && crate::story3149_archive::return_archive_observed(&state, self.entered_ticks)
+            && self.receipt_phase_matches(
+                snapshot,
+                row,
+                runtime,
+                current_owner,
+                dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::AfterCurrentClaim,
+            )?)
+    }
+}
+
+/// Connection-local authority signed only below after the actual ordinary
+/// entry transaction commits. The historical baseline is data, not a live
+/// proof; no constructor or deserializer is available outside this module.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedStory3148Entry {
     account: String,
     character: u16,
@@ -881,6 +1204,7 @@ impl NativeMysqlStore {
         let mut next = runtime.clone();
         let mut third_draft = None;
         let mut fourth_draft = None;
+        let mut fifth_draft = None;
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
             let story3147 = if let Some(dungeon) = body.get(..4) {
                 crate::story3147_entry::requested(
@@ -893,6 +1217,15 @@ impl NativeMysqlStore {
             };
             let story3148 = if let Some(dungeon) = body.get(..4) {
                 crate::story3148_entry::requested(
+                    row,
+                    runtime,
+                    u32::from_le_bytes(dungeon.try_into().map_err(|_| StoreError::InvalidRecord)?),
+                )?
+            } else {
+                false
+            };
+            let story3149 = if let Some(dungeon) = body.get(..4) {
+                crate::story3149_entry::requested(
                     row,
                     runtime,
                     u32::from_le_bytes(dungeon.try_into().map_err(|_| StoreError::InvalidRecord)?),
@@ -920,6 +1253,23 @@ impl NativeMysqlStore {
             let fourth_observation = if story3148 && guild == (0, 0) {
                 if let Some(&difficulty) = body.get(4) {
                     crate::story3148_entry::preflight(
+                        snapshot,
+                        row,
+                        runtime,
+                        true,
+                        difficulty,
+                        now,
+                        entered_ticks,
+                    )?
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let fifth_observation = if story3149 && guild == (0, 0) {
+                if let Some(&difficulty) = body.get(4) {
+                    crate::story3149_entry::preflight(
                         snapshot,
                         row,
                         runtime,
@@ -1003,6 +1353,24 @@ impl NativeMysqlStore {
                     observation,
                 });
             }
+            if story3149 && plan.admitted {
+                let observation = fifth_observation.ok_or(StoreError::InvalidRecord)?;
+                if !crate::story3149_entry::candidate_matches(
+                    &observation,
+                    row,
+                    &plan.character,
+                    &plan.runtime,
+                    entered_ticks,
+                    now,
+                )? {
+                    return Err(StoreError::InvalidRecord);
+                }
+                fifth_draft = Some(Story3149EntryDraft {
+                    before: snapshot.clone(),
+                    candidate: plan.character.clone(),
+                    observation,
+                });
+            }
             next = plan.runtime;
             Ok((snapshot.globals.clone(), plan.character, plan.packets))
         })?;
@@ -1016,6 +1384,14 @@ impl NativeMysqlStore {
         }
         if let Some(draft) = fourth_draft {
             next.story3148_entry = Some(VerifiedStory3148Entry::after_saved(
+                draft,
+                &prepared,
+                &next,
+                entered_ticks,
+            )?);
+        }
+        if let Some(draft) = fifth_draft {
+            next.story3149_entry = Some(VerifiedStory3149Entry::after_saved(
                 draft,
                 &prepared,
                 &next,
@@ -1440,10 +1816,13 @@ impl NativeMysqlStore {
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
             let story3147 = runtime.siroco_chain_quest == 3147;
             let story3148 = runtime.siroco_chain_quest == 3148;
+            let story3149 = runtime.siroco_chain_quest == 3149;
             if (story3147
                 && !crate::story3147_movement::loading_scope(snapshot, row, runtime, true)?)
                 || (story3148
                     && !crate::story3148_movement::loading_scope(snapshot, row, runtime, true)?)
+                || (story3149
+                    && !crate::story3149_movement::loading_scope(snapshot, row, runtime, true)?)
             {
                 return Ok((
                     snapshot.globals.clone(),
@@ -1487,6 +1866,13 @@ impl NativeMysqlStore {
                     {
                         return Err(StoreError::InvalidRecord);
                     }
+                } else if story3149 {
+                    // The target display friend is not an enemy,
+                    // and no non-target loading may create readiness or clear.
+                    if !crate::story3149_movement::loaded_scope(snapshot, row, &plan.runtime, true)?
+                    {
+                        return Err(StoreError::InvalidRecord);
+                    }
                 } else {
                     let complete =
                         crate::tutorial_combat::complete_native_room(row, &plan.runtime)?;
@@ -1522,6 +1908,12 @@ impl NativeMysqlStore {
             if runtime.siroco_chain_quest == 3148 {
                 let plan =
                     crate::story3148_movement::plan_move(snapshot, row, body, runtime, true)?;
+                next = plan.runtime;
+                return Ok((snapshot.globals.clone(), plan.character, plan.packets));
+            }
+            if runtime.siroco_chain_quest == 3149 {
+                let plan =
+                    crate::story3149_movement::plan_move(snapshot, row, body, runtime, true)?;
                 next = plan.runtime;
                 return Ok((snapshot.globals.clone(), plan.character, plan.packets));
             }

@@ -594,11 +594,13 @@ where
     let story3146_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3146;
     let story3147_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3147;
     let story3148_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3148;
+    let story3149_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3149;
     let receipt_reader = if context.opcode == 43
         && context.body.len() >= 4
         && !story3146_pickup
         && !story3147_pickup
         && !story3148_pickup
+        && !story3149_pickup
     {
         let key = u32::from_le_bytes([
             context.body[0],
@@ -659,6 +661,8 @@ where
             ),
             Err(error) => Err(failure(OrdinaryStage::Guard, error)),
         }
+    } else if story3149_pickup {
+        pickup_story3149(store, &mut result, context, &mut clock, &mut publisher)
     } else if story3148_pickup {
         pickup_story3148(store, &mut result, context, &mut clock, &mut publisher)
     } else if story3147_pickup {
@@ -791,7 +795,9 @@ where
         && original_runtime.active_dungeon_route.is_some();
     let story3148 = original_runtime.siroco_chain_quest == 3148
         && original_runtime.active_dungeon_route.is_some();
-    let before = if story3145 || story3146 || story3147 || story3148 {
+    let story3149 = original_runtime.siroco_chain_quest == 3149
+        && original_runtime.active_dungeon_route.is_some();
+    let before = if story3145 || story3146 || story3147 || story3148 || story3149 {
         // Only the current physical selected role and real production entropy.
         if observed.is_some() {
             return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
@@ -850,6 +856,13 @@ where
             &no_wear,
             &mut TrustedLootRandom,
         ),
+        None if story3149 => crate::ordinary3_combat::plan39_story3149(
+            &result.state.snapshot,
+            &before,
+            context.body,
+            &no_wear,
+            &mut TrustedLootRandom,
+        ),
         None => plan39(
             &result.state.snapshot,
             &before,
@@ -872,6 +885,7 @@ where
     result.state.runtime.kills = planned.runtime.kills;
     if !story3147
         && !story3148
+        && !story3149
         && let Some(district) = crate::ordinary_catalog::district(original_runtime.dungeon_id)
     {
         let actor = u32::from_le_bytes(
@@ -972,7 +986,7 @@ where
         selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
-        if story3145 || story3146 || story3147 || story3148 {
+        if story3145 || story3146 || story3147 || story3148 || story3149 {
             return Err(failure(
                 OrdinaryStage::ExperienceSave,
                 StoreError::RevisionConflict,
@@ -1445,6 +1459,94 @@ where
             }
         }
     }
+    if story3149 {
+        let current = selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+        if let Some(proof) = crate::story3149_combat::verify_target_clear(
+            &result.state.snapshot,
+            &current,
+            &result.state.runtime,
+            context.current_owner,
+        )
+        .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
+        {
+            if let Some((candidate, ready_packet)) = crate::story3149_ready::plan_ready(
+                &proof,
+                &result.state.snapshot,
+                &current,
+                &result.state.runtime,
+                context.current_owner,
+                clock(),
+            )
+            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
+            {
+                let before_revision = result.state.snapshot.revision;
+                match store
+                    .save_native_character_no_cera_delta_stage(&result.state.snapshot, &candidate)
+                {
+                    Ok(saved) => {
+                        adopt(&mut result.state, saved);
+                        result.state.character = crate::selection_switch::source_selected_runtime(
+                            &result.state.snapshot,
+                            &result.state.character,
+                        )
+                        .map_err(|error| failure(OrdinaryStage::StoryReady561, error))?;
+                        let persisted = selected_authority(
+                            &result.state.snapshot,
+                            &result.state.character,
+                            false,
+                        )
+                        .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                        if before_revision.checked_add(1) != Some(result.state.snapshot.revision)
+                            || persisted != candidate
+                            || !crate::story3149_ready::ready_transition_observed(
+                                &current, &persisted,
+                            )
+                            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
+                        {
+                            return Err(failure(
+                                OrdinaryStage::StoryReadySave,
+                                StoreError::InvalidRecord,
+                            ));
+                        }
+                        publish(
+                            result,
+                            OrdinaryStage::StoryReady561,
+                            vec![ready_packet],
+                            publisher,
+                        )?;
+                        result.state.runtime.settlement_started = true;
+                        publish(
+                            result,
+                            OrdinaryStage::RoomClear,
+                            vec![EntryPacket {
+                                class: 0,
+                                opcode: 31,
+                                body: vec![0],
+                                compressed: false,
+                            }],
+                            publisher,
+                        )?;
+                        let terminal = proof
+                            .into_post_terminal(
+                                &result.state.snapshot,
+                                &persisted,
+                                &result.state.runtime,
+                                context.current_owner,
+                            )
+                            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+                        result.state.runtime.story3149_terminal = Some(terminal);
+                    }
+                    Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                        result
+                            .caught
+                            .push(failure(OrdinaryStage::StoryReadySave, error));
+                    }
+                    Err(error) => return Err(failure(OrdinaryStage::StoryReadySave, error)),
+                }
+            }
+        }
+    }
     if !planned.packets.is_empty() {
         publish(result, OrdinaryStage::RoomClear, planned.packets, publisher)?;
     }
@@ -1771,6 +1873,119 @@ where
                     .caught
                     .push(failure(OrdinaryStage::PickupSave, error));
                 plan = crate::ordinary3_pickup::plan43_story3148_grant(
+                    &result.state.snapshot,
+                    &row,
+                    context.body,
+                    &OrdinaryPickupContext {
+                        store_ok: false,
+                        ..planning
+                    },
+                )
+                .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+            }
+            Err(error) => return Err(failure(OrdinaryStage::PickupSave, error)),
+        }
+    }
+    // The verified narrow original profile has no independently enabled
+    // Journey pickup document. Do not enqueue a fact beyond this scope.
+    result.state.runtime = plan.runtime;
+    publish(result, OrdinaryStage::PickedAdopted, Vec::new(), publisher)?;
+    publish(result, OrdinaryStage::Core43, plan.packets, publisher)
+}
+
+/// Separate original same-entry 3149 pickup stage; no historical replay restoration.
+fn pickup_story3149<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut OrdinarySessionResult,
+    context: &OrdinaryCommandContext<'_>,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), OrdinaryServiceFault>
+where
+    P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    let row = selected_authority(&result.state.snapshot, &result.state.character, false)
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    let original = result.state.runtime.clone();
+    let planning = OrdinaryPickupContext {
+        runtime: &original,
+        current_owner: context.current_owner,
+        now: clock(),
+        journey_visible: context.journey_visible,
+        pickup_rules: context.pickup_rules,
+        store_ok: true,
+    };
+    let mut plan = crate::ordinary3_pickup::plan43_story3149_grant(
+        &result.state.snapshot,
+        &row,
+        context.body,
+        &planning,
+    )
+    .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+    if let Some(candidate) = plan.candidate.as_ref() {
+        let key = u32::from_le_bytes(
+            context
+                .body
+                .get(..4)
+                .ok_or_else(|| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?
+                .try_into()
+                .map_err(|_| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?,
+        );
+        if !plan
+            .packets
+            .iter()
+            .any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body == [1])
+            || plan
+                .packets
+                .iter()
+                .any(|packet| packet.class == 1 && packet.opcode == 43 && packet.body != [1])
+        {
+            return Err(failure(
+                OrdinaryStage::PickupSave,
+                StoreError::InvalidRecord,
+            ));
+        }
+        crate::story3149_pickup::confirm_plan(
+            &result.state.snapshot,
+            &row,
+            &original,
+            context.current_owner,
+            key,
+            candidate,
+            &plan.runtime,
+        )
+        .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+        let globals = plan
+            .candidate_globals
+            .as_ref()
+            .ok_or_else(|| failure(OrdinaryStage::PickupSave, StoreError::InvalidRecord))?;
+        match store.save_ordinary3_pickup(&result.state.snapshot, candidate, globals) {
+            Ok(saved) => {
+                let ledger = crate::story3149_pickup::confirm_saved(
+                    &result.state.snapshot,
+                    &row,
+                    &original,
+                    context.current_owner,
+                    key,
+                    &saved.snapshot,
+                    candidate,
+                    &plan.runtime,
+                )
+                .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+                adopt(&mut result.state, saved);
+                result.state.character = crate::selection_switch::source_selected_runtime(
+                    &result.state.snapshot,
+                    &result.state.character,
+                )
+                .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+                plan.runtime.story3149_pickup_ledger = Some(ledger);
+            }
+            Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                result
+                    .caught
+                    .push(failure(OrdinaryStage::PickupSave, error));
+                plan = crate::ordinary3_pickup::plan43_story3149_grant(
                     &result.state.snapshot,
                     &row,
                     context.body,

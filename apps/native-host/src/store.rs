@@ -29,6 +29,7 @@ pub(crate) use roles::fatigue_day;
 pub use selection::PreparedSelectionStage;
 pub use session::{
     PreparedSessionCommand, TownRestOperation, VerifiedStory3147Entry, VerifiedStory3148Entry,
+    VerifiedStory3149Entry,
 };
 pub use validation::{NativeDatabaseValidationError, NativeDatabaseValidationReport};
 

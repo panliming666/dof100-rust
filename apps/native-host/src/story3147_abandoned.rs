@@ -5,6 +5,9 @@
 use crate::store::{CharacterRecord, NativeAccountSnapshot, StoreError};
 use dof100_domain::native_ordinary_pickup_receipt::{
     GroundReceiptKey, ReceiptVisit,
+    fifth_visit::{
+        ClosedFourVisitBaseline, observe_after_abandoned as observe_fifth_after_abandoned,
+    },
     fourth_visit::{ClosedThreeVisitBaseline, observe_after_abandoned},
     third_visit::{
         AbandonedVisitObservation, ClosedTwoVisitBaseline, observe_abandoned_visit,
@@ -56,6 +59,42 @@ impl HistoricalAbandonedVisits {
             current,
             receipts
                 .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
+        )
+    }
+    /// Read only actual historical closed third and fourth visits following
+    /// the durable abandoned attempts. The proposed fifth entry remains
+    /// independently authorized and paid by its actual source C16.
+    pub(super) fn fifth_baseline(
+        &self,
+        state: &Value,
+        current: ReceiptVisit,
+    ) -> Option<ClosedFourVisitBaseline> {
+        let fourth = state.get("story_clear_entry")?.as_i64()?;
+        if !crate::story3148_archive::closed_four_receipts_observed(self.source_shape(), fourth) {
+            return None;
+        }
+        let clean = self.source_shape()["dungeon_reward_receipts"].as_object()?;
+        let mut cards = BTreeSet::new();
+        for name in clean.keys().filter(|key| key.starts_with("card:")) {
+            let value = name.strip_prefix("card:")?.parse::<i64>().ok()?;
+            if name.as_str() != format!("card:{value}") || !cards.insert(value) {
+                return None;
+            }
+        }
+        if cards.len() != 4 || cards.last().copied() != Some(fourth) {
+            return None;
+        }
+        let third = cards.iter().nth(2).copied()?;
+        let full = state["dungeon_reward_receipts"].as_object()?;
+        observe_fifth_after_abandoned(
+            &self.latest,
+            [
+                ReceiptVisit::from_ticks(third)?,
+                ReceiptVisit::from_ticks(fourth)?,
+            ],
+            current,
+            full.iter()
                 .map(|(name, value)| (name.as_str(), value.as_bool())),
         )
     }
@@ -271,7 +310,9 @@ pub(super) fn reselect_archive_observed(row: &CharacterRecord) -> Result<bool, S
         crate::story3146_archive::reselect_archive_observed(clean, row.job, row.level)
             || crate::story3147_archive::reselect_archive_observed(clean, row.job, row.level)
             || crate::story3148_entry::reselect_archive_observed(clean, row.job, row.level)
-            || crate::story3148_archive::reselect_archive_observed(clean, row.job, row.level),
+            || crate::story3148_archive::reselect_archive_observed(clean, row.job, row.level)
+            || crate::story3149_entry::reselect_archive_observed(clean, row.job, row.level)
+            || crate::story3149_archive::reselect_archive_observed(clean, row.job, row.level),
     )
 }
 

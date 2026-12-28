@@ -1282,6 +1282,25 @@ mod ordinary_10100_reward_tests {
         assert!(row.fix.is_empty() && row.sel.is_empty());
         assert_eq!(catalog.gold_table[8], 317);
     }
+    #[test]
+    fn original_3149_fixed_job9_reward_is_existing_source_catalog_only() {
+        let data = catalog().unwrap();
+        let row = data.quests.get(&3149).unwrap().as_ref().unwrap();
+        assert_eq!(row.lv, 11);
+        assert_eq!(row.exp, 6680);
+        assert_eq!(row.epic, 1);
+        assert_eq!(row.ign, 0);
+        assert_eq!(row.gold, -1);
+        assert_eq!(row.fix.len(), 378);
+        assert!(row.sel.is_empty());
+        let branch: Vec<_> = row.fix.iter().filter(|r| r[2] == 9 && r[3] == -1).collect();
+        assert_eq!(branch.len(), 6);
+        assert!(
+            branch
+                .iter()
+                .all(|r| r[1] == 1 && data.item_cats.get(&r[0]) == Some(&1))
+        );
+    }
 }
 
 #[cfg(test)]

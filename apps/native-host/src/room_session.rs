@@ -120,6 +120,10 @@ impl RoomRuntime {
         next.story3148_terminal = None;
         next.story3148_settled = None;
         next.story3148_pickup_ledger = None;
+        next.story3149_entry = None;
+        next.story3149_terminal = None;
+        next.story3149_settled = None;
+        next.story3149_pickup_ledger = None;
         // DispatchAsync/serialized wrapper and UnregisterOnline apply these
         // even though the retained dungeon/card data belongs to an older run.
         next.room_load = false;
@@ -167,6 +171,10 @@ impl RoomRuntime {
         next.story3148_terminal = None;
         next.story3148_settled = None;
         next.story3148_pickup_ledger = None;
+        next.story3149_entry = None;
+        next.story3149_terminal = None;
+        next.story3149_settled = None;
+        next.story3149_pickup_ledger = None;
         next.room_load = false;
         next.seria_entry_town = 0;
         next.seria_door_sent_until = 0;
@@ -236,6 +244,10 @@ impl RoomRuntime {
             self.story3148_terminal = None;
             self.story3148_settled = None;
             self.story3148_pickup_ledger = None;
+            self.story3149_entry = None;
+            self.story3149_terminal = None;
+            self.story3149_settled = None;
+            self.story3149_pickup_ledger = None;
         }
         self.phase = view.phase;
         self.dungeon_id = view.dungeon_id;
@@ -290,6 +302,10 @@ impl RoomRuntime {
             self.story3148_terminal = None;
             self.story3148_settled = None;
             self.story3148_pickup_ledger = None;
+            self.story3149_entry = None;
+            self.story3149_terminal = None;
+            self.story3149_settled = None;
+            self.story3149_pickup_ledger = None;
         }
         if view.phase != "Dungeon"
             || view.dungeon_id != self.dungeon_id
