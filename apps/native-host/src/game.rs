@@ -28,6 +28,8 @@ use std::{
     time::Duration,
 };
 
+#[path = "game_account_cargo_delivery.rs"]
+mod account_cargo_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -5707,9 +5709,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
-                    let result = if let Some(request) =
-                        crate::account_cargo_moves::parse_request(&packet.body)
-                    {
+                    let account_request = crate::account_cargo_moves::parse_request(&packet.body);
+                    let account_route = account_request.is_some();
+                    let result = if let Some(request) = account_request {
                         crate::account_cargo_moves::execute(
                             &services.store,
                             session.selected.as_ref(),
@@ -5753,7 +5755,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         None
                     };
                     if let Some(result) = result {
+                        // Only a newly committed positive account move may publish a
+                        // shared view. A rejection/resync never fans out.
+                        let shared_commit = account_route
+                            && result.packets.first().is_some_and(|p| {
+                                p.class == 1 && p.opcode == 19 && p.body.first() == Some(&1)
+                            });
+                        let mut shared_snapshot = None;
                         if let Some(saved) = result.prepared {
+                            if shared_commit {
+                                shared_snapshot = Some(saved.snapshot.clone());
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
                             session.adopt_roster_snapshot(&saved.snapshot);
@@ -5767,6 +5779,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &response.body,
                                 response.compressed,
                             )?;
+                            if response.class == 0
+                                && response.opcode == 13
+                                && response.body.first() == Some(&12)
+                                && let Some(snapshot) = shared_snapshot.take()
+                            {
+                                account_cargo_delivery::publish(
+                                    &session,
+                                    services,
+                                    &snapshot,
+                                    (now / 1000) as i64,
+                                )?;
+                            }
                         }
                     }
                 }
