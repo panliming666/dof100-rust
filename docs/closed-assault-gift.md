@@ -1,0 +1,11 @@
+# A025 — default-closed assault gift response (ordinary current owner only)
+
+This is the negative compatibility path only. Event 320, the gift, the claim ledger/mail, eligibility, acquisition and rewards stay unsupported. No activity configuration is changed and no receipt lookup or grant path is created.
+
+Pinned original `68d38fbd5e2a26e6cbef6a500325a27299ddac1f`: `GameServer.cs` dispatches the native empty request and the precisely formed legacy event request via `GameServer.AssaultGift.cs:51–95`. In the existing default closed state it returns before consulting the claim ledger, returns the appropriate original rejected acknowledgement and, for the current player, the closed feedback detail and short notices (see `GameServer.ActivityReceipts.cs:15–25`). No event-info notification is produced for the closed activity. The prior native implementation silently ignored these valid requests.
+
+The new native ordinary handler only addresses those two valid request forms with a current authenticated town owner and the default-disabled activity master. It uses the already existing local read-only activity configuration reader (invalid/open files do not enter this scoped compatibility path), and the existing text builder. Nothing is saved; no other event, malformed form, non-owner context or positive operation is added.
+
+Independent opt-in source/native isolation mode reuses the already verified normal account/role login and private snapshots from the existing sealed-shop and closed-acceleration oracle. Fresh ordinary synthetic role, source master initially closed and unchanged, no gift, income, earned asset or special qualification is manufactured or obtained. The dedicated test verifies six actual source/native closed requests (normal, repeat, and rejoin for each valid form), original rejection and exactly the two private feedback frames, no other notifications, unchanged full physical snapshots and no activity configuration change. All temporary runner identities, snapshots and logs remain private and cleaned; no artifacts are exported. The prior oracle modes are unmodified in behavior.
+
+Targeted branch-only workflow `rust-native-assault-gift-closed.yml`. This proves a narrow A025 closed refusal, not A024/A025 functionality or actual reward activity completeness.
