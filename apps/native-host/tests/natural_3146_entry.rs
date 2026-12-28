@@ -6,12 +6,20 @@ fn next_entry_fixture(source: &Value) {
     assert!(source["MeetingCaseCount"] == 4 && source["SceneCaseCount"] == 6);
     assert!(source["ArchivePreserved"] == true);
     let meeting = &source["MeetingHandIn"];
-    assert!(meeting["HandIn"] == 1 && meeting["Duplicate"] == 1 &&
-        meeting["Reselect"] == 1 && meeting["Archive"] == 1 && meeting["NextAvailable"] == true);
+    assert!(
+        meeting["HandIn"] == 1
+            && meeting["Duplicate"] == 1
+            && meeting["Reselect"] == 1
+            && meeting["Archive"] == 1
+            && meeting["NextAvailable"] == true
+    );
     let scene = &source["SceneEntry"];
     assert!(
-        scene["Accepted"] == 1 && scene["Entered"] == 1 && scene["Loaded"] == 1
-            && scene["DoorRejected"] == 1 && scene["FirstStepPending"] == true
+        scene["Accepted"] == 1
+            && scene["Entered"] == 1
+            && scene["Loaded"] == 1
+            && scene["DoorRejected"] == 1
+            && scene["FirstStepPending"] == true
             && scene["ParentPending"] == true
     );
     let labels = [
@@ -68,13 +76,20 @@ fn next_scene_facts(row: &CharacterRecord, fact: &Value, now: i64) {
     let state = row.state().unwrap();
     let raw = state["accepted_quests"].as_array().unwrap();
     let view = NativeQuestProgressView::new(
-        row, catalog, NativeQuestProgressCatalog::pinned().unwrap(), now,
-    ).unwrap();
+        row,
+        catalog,
+        NativeQuestProgressCatalog::pinned().unwrap(),
+        now,
+    )
+    .unwrap();
     assert!(fact["NextStepAccepted"] == raw.iter().any(|value| value.as_u64() == Some(3054)));
     assert!(fact["NextStepActive"] == active.contains(&3054));
     for (quest, field) in [(3146, "ParentRemaining"), (3157, "FirstStepRemaining")] {
         if active.contains(&quest) {
-            assert_eq!(u64::from(view.remaining(quest).unwrap()), fact[field].as_u64().unwrap());
+            assert_eq!(
+                u64::from(view.remaining(quest).unwrap()),
+                fact[field].as_u64().unwrap()
+            );
         } else {
             assert!(fact[field].is_null());
         }
@@ -98,9 +113,11 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
     let source_archive = HandInArchive::from_source(&facts[0]["Before"]);
     let native_worn = hand_in_worn(&state);
     let source_worn = facts[0]["Before"]["WornDurability"].clone();
-    assert!(state["accepted_quests"] == json!([4873]) &&
-        state["completed_quests"] == json!([3145]) &&
-        state["npc_quest_ready"] == json!({"4873":true}));
+    assert!(
+        state["accepted_quests"] == json!([4873])
+            && state["completed_quests"] == json!([3145])
+            && state["npc_quest_ready"] == json!({"4873":true})
+    );
     let mut checked = 0;
     for (step, observation) in cases.iter().zip(facts) {
         let name = step["Name"].as_str().unwrap();
@@ -112,8 +129,15 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
         assert!(prior.id == own_id && prior.account_id == own_account);
         println!("NATURAL_3146_ENTRY_CHECK {name} before");
         story_projection(&before_view, &step["Before"], true);
-        hand_in_facts(&prior, &observation["Before"], &native_archive, &source_archive,
-            &native_worn, &source_worn, now);
+        hand_in_facts(
+            &prior,
+            &observation["Before"],
+            &native_archive,
+            &source_archive,
+            &native_worn,
+            &source_worn,
+            now,
+        );
         next_scene_facts(&prior, &observation["SceneBefore"], now);
 
         // Only the fixed, actual current-source steps above may reach this
@@ -125,8 +149,10 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
         for frame in &frames {
             // The one original pending-scene business notice distinguishes
             // a real storyline door denial from a generic topology failure.
-            if name == "next-scene-door-rejected" && frame.len() > 16 &&
-                frame[0] == 0 && op(frame) == 488
+            if name == "next-scene-door-rejected"
+                && frame.len() > 16
+                && frame[0] == 0
+                && op(frame) == 488
             {
                 actual.push(json!({"Class":0,"Opcode":488,"Success":Value::Null}));
             } else {
@@ -134,17 +160,33 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
             }
         }
         if name == "next-scene-door-rejected" {
-            assert_eq!(expected.iter().filter(|signal| signal["Class"] == 0 &&
-                signal["Opcode"] == 488).count(), 1);
-            assert_eq!(actual.iter().filter(|signal| signal["Class"] == 0 &&
-                signal["Opcode"] == 488).count(), 1);
+            assert_eq!(
+                expected
+                    .iter()
+                    .filter(|signal| signal["Class"] == 0 && signal["Opcode"] == 488)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                actual
+                    .iter()
+                    .filter(|signal| signal["Class"] == 0 && signal["Opcode"] == 488)
+                    .count(),
+                1
+            );
         }
         if expected != &actual {
-            println!("NATURAL_3146_ENTRY_SIGNALS source={} native={}",
-                hand_in_signal_labels(expected), hand_in_signal_labels(&actual));
+            println!(
+                "NATURAL_3146_ENTRY_SIGNALS source={} native={}",
+                hand_in_signal_labels(expected),
+                hand_in_signal_labels(&actual)
+            );
         }
         println!("NATURAL_3146_ENTRY_CHECK {name} signals");
-        assert!(expected == &actual, "exact actual original continuation signals");
+        assert!(
+            expected == &actual,
+            "exact actual original continuation signals"
+        );
         verify_map(&frames, step);
         println!("NATURAL_3146_ENTRY_CHECK {name} after");
         let after = snapshot(sql);
@@ -153,8 +195,15 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
         let after_view = progress(&after, now);
         assert!(role.id == own_id && role.account_id == own_account);
         story_projection(&after_view, &step["After"], true);
-        hand_in_facts(&role, &observation["After"], &native_archive, &source_archive,
-            &native_worn, &source_worn, now);
+        hand_in_facts(
+            &role,
+            &observation["After"],
+            &native_archive,
+            &source_archive,
+            &native_worn,
+            &source_worn,
+            now,
+        );
         next_scene_facts(&role, &observation["SceneAfter"], now);
 
         println!("NATURAL_3146_ENTRY_CHECK {name} conservation");
@@ -163,13 +212,18 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
         assert!(before_view["Inventory"] == after_view["Inventory"]);
         assert!(step["Before"]["Inventory"] == step["After"]["Inventory"]);
         for key in ["Cera", "Equipment"] {
-            assert!(before_view[key] == after_view[key] && step["Before"][key] == step["After"][key]);
+            assert!(
+                before_view[key] == after_view[key] && step["Before"][key] == step["After"][key]
+            );
         }
         let delta = |old: &Value, new: &Value, key: &str| {
             new[key].as_i64().unwrap() - old[key].as_i64().unwrap()
         };
         for key in ["Exp", "Gold", "Fatigue"] {
-            assert_eq!(delta(&before_view, &after_view, key), delta(&step["Before"], &step["After"], key));
+            assert_eq!(
+                delta(&before_view, &after_view, key),
+                delta(&step["Before"], &step["After"], key)
+            );
         }
         let xp = delta(&step["Before"], &step["After"], "Exp");
         let gold = delta(&step["Before"], &step["After"], "Gold");
@@ -179,32 +233,45 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
         match name {
             "meeting-handin-4873" => {
                 assert!(xp > 0 && fatigue == 0);
-                assert!(current_state["accepted_quests"] == json!([])
-                    && current_state["completed_quests"] == json!([3145,4873])
-                    && current_state["wisdom_map_ready"] == json!({})
-                    && current_state["npc_quest_ready"] == json!({}));
-                let ack = frames.iter().find(|frame| frame[0] == 1 && op(frame) == opcode &&
-                    frame.get(16) == Some(&1)).expect("actual original award ACK");
+                assert!(
+                    current_state["accepted_quests"] == json!([])
+                        && current_state["completed_quests"] == json!([3145, 4873])
+                        && current_state["wisdom_map_ready"] == json!({})
+                        && current_state["npc_quest_ready"] == json!({})
+                );
+                let ack = frames
+                    .iter()
+                    .find(|frame| frame[0] == 1 && op(frame) == opcode && frame.get(16) == Some(&1))
+                    .expect("actual original award ACK");
                 assert!(ack.len() >= 24);
                 assert_eq!(u16::from_le_bytes(ack[17..19].try_into().unwrap()), 4873);
-                assert_eq!(u64::from(u32::from_le_bytes(ack[20..24].try_into().unwrap())), xp as u64);
+                assert_eq!(
+                    u64::from(u32::from_le_bytes(ack[20..24].try_into().unwrap())),
+                    xp as u64
+                );
                 assert!(scene["ParentAvailable"] == true);
             }
             "meeting-handin-reselect-role" => {
                 assert!(xp == 0 && gold == 0 && fatigue == 0);
-                assert!(current_state["accepted_quests"] == json!([])
-                    && current_state["completed_quests"] == json!([3145,4873])
-                    && current_state["wisdom_map_ready"] == json!({})
-                    && current_state["npc_quest_ready"] == json!({}));
+                assert!(
+                    current_state["accepted_quests"] == json!([])
+                        && current_state["completed_quests"] == json!([3145, 4873])
+                        && current_state["wisdom_map_ready"] == json!({})
+                        && current_state["npc_quest_ready"] == json!({})
+                );
                 assert!(scene["ParentAvailable"] == true);
             }
             "next-scene-accept" => {
                 assert!(xp == 0 && gold == 0 && fatigue == 0);
                 assert!(observation["SceneBefore"]["ParentAvailable"] == true);
-                assert!(scene["ParentAvailable"] == false && scene["FirstStepPending"] == true &&
-                    scene["ParentPending"] == true);
-                assert!(frames.iter().any(|frame| frame[0] == 1 && op(frame) == opcode &&
-                    frame.get(16) == Some(&1)));
+                assert!(
+                    scene["ParentAvailable"] == false
+                        && scene["FirstStepPending"] == true
+                        && scene["ParentPending"] == true
+                );
+                assert!(frames.iter().any(|frame| frame[0] == 1
+                    && op(frame) == opcode
+                    && frame.get(16) == Some(&1)));
             }
             "next-scene-gate" => {
                 assert!(xp == 0 && gold == 0 && fatigue == 0);
@@ -215,19 +282,28 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
                 assert!(xp == 0 && gold == 0 && fatigue == -1);
                 assert!(scene["FirstStepPending"] == true && scene["ParentPending"] == true);
                 assert!(scene["Runtime"]["Quest"] == 3146);
-                assert!(frames.iter().any(|frame| frame[0] == 1 && op(frame) == opcode &&
-                    frame.get(16) == Some(&1)));
+                assert!(frames.iter().any(|frame| frame[0] == 1
+                    && op(frame) == opcode
+                    && frame.get(16) == Some(&1)));
             }
             "next-scene-load" | "next-scene-door-rejected" => {
                 assert!(xp == 0 && gold == 0 && fatigue == 0);
                 assert!(scene["FirstStepPending"] == true && scene["ParentPending"] == true);
                 let runtime = &scene["Runtime"];
-                assert!(runtime["Loaded"] == true && runtime["Quest"] == 3146 &&
-                    runtime["NoPendingObject"] == true && runtime["Kills"] == 0 &&
-                    runtime["DestroyedCount"] == 0 && runtime["GroundCount"] == 0 &&
-                    runtime["SettlementStarted"] == false && runtime["SettlementPublished"] == false);
+                assert!(
+                    runtime["Loaded"] == true
+                        && runtime["Quest"] == 3146
+                        && runtime["NoPendingObject"] == true
+                        && runtime["Kills"] == 0
+                        && runtime["DestroyedCount"] == 0
+                        && runtime["GroundCount"] == 0
+                        && runtime["SettlementStarted"] == false
+                        && runtime["SettlementPublished"] == false
+                );
                 if name == "next-scene-door-rejected" {
-                    assert!(scene["Runtime"]["MapId"] == observation["SceneBefore"]["Runtime"]["MapId"]);
+                    assert!(
+                        scene["Runtime"]["MapId"] == observation["SceneBefore"]["Runtime"]["MapId"]
+                    );
                 }
             }
             _ => assert!(xp == 0 && gold == 0 && fatigue == 0),
@@ -239,10 +315,16 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
             assert_eq!(delta(&before, &after, "Revision"), 1);
         }
         println!("NATURAL_3146_ENTRY_CHECK {name} revision");
-        assert_eq!(delta(&before, &after, "Revision"), step["AfterRevision"].as_i64().unwrap() - step["BeforeRevision"].as_i64().unwrap());
+        assert_eq!(
+            delta(&before, &after, "Revision"),
+            step["AfterRevision"].as_i64().unwrap() - step["BeforeRevision"].as_i64().unwrap()
+        );
         if step["Zero"] == true {
             println!("NATURAL_3146_ENTRY_CHECK {name} zero");
-            assert!(before == after, "actual original duplicate or pending-door zero write");
+            assert!(
+                before == after,
+                "actual original duplicate or pending-door zero write"
+            );
         }
         checked += 1;
     }
@@ -250,10 +332,12 @@ fn actual_next_entry(client: &mut Client, sql: &mut Conn, clock: &SystemHostCloc
     let last = story_role(&snapshot(sql));
     let state = last.state().unwrap();
     assert!(last.id == own_id && last.account_id == own_account);
-    assert!(state["completed_quests"] == json!([3145,4873]));
+    assert!(state["completed_quests"] == json!([3145, 4873]));
     assert!(state["accepted_quests"] == facts[9]["After"]["Accepted"]);
     native_archive.check_native(&state);
-    println!("NATIVE_NATURAL_3146_ENTRY_PASS cases=10 handin=1 duplicate=1 reselect=1 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1");
+    println!(
+        "NATIVE_NATURAL_3146_ENTRY_PASS cases=10 handin=1 duplicate=1 reselect=1 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1"
+    );
 }
 
 fn actual_story_hand_in_and_entry(
