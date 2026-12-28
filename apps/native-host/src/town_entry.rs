@@ -249,6 +249,13 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
             }
             continue;
         }
+        if key == "story_clear_entry" {
+            // Only the proven ordinary 3145 consumed-card archive can be
+            // displayed on a legitimate subsequent selection. Do not whitelist
+            // other story markers or recover a pending card here.
+            crate::story3145_exit::validate_reselect_archive(row)?;
+            continue;
+        }
         if !KNOWN.contains(&key.as_str()) && reserved_character_key(key)? {
             return Err(invalid());
         }

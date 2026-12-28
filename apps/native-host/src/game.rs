@@ -2712,7 +2712,14 @@ fn run_ordinary_card_dispatch(
     body: &[u8],
     now: u64,
 ) -> io::Result<bool> {
-    if !ordinary_card_scope(session)
+    // This is a separately admitted source story settlement/return, not
+    // an expansion of the ordinary base card scope or other story commands.
+    let story3145 = session.selected.is_some()
+        && session.room_runtime.siroco_chain_quest == 3145
+        && session.room_runtime.active_dungeon_route.is_some()
+        && session.room_runtime.phase == "Dungeon"
+        && (opcode == 46 || opcode == 42 && session.room_runtime.settlement_started);
+    if (!ordinary_card_scope(session) && !story3145)
         || !matches!(opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
         || matches!(opcode, 39 | 43) && session.room_runtime.phase != "Dungeon"
         || opcode == 1715 && !body.is_empty()
@@ -2766,47 +2773,60 @@ fn run_ordinary_card_dispatch(
         settlement,
     };
     let initial_clock = ordinary_card_clock(services)?;
-    let result = crate::ordinary3_card_dispatch::execute(
-        &services.store,
-        crate::ordinary3_card_dispatch::CardDispatchState {
-            ordinary: state,
-            rest: session.rest_cache.clone(),
-        },
-        &context,
-        || ordinary_card_clock(services).unwrap_or(initial_clock),
-        |publication| {
-            adopt_ordinary(session, &publication.state.ordinary)?;
-            session.rest_cache = publication.state.rest;
-            if let crate::ordinary3_card_dispatch::CardDispatchStage::Common(
-                crate::ordinary3_session::OrdinaryStage::AdventureDay(stage),
-            ) = publication.stage
-            {
-                share_adventure_day_stage(
-                    session,
-                    services,
-                    stage,
-                    &publication.state.ordinary.snapshot,
-                    &publication.state.ordinary.adventure,
-                    (now / 1000) as i64,
+    let dispatch_state = crate::ordinary3_card_dispatch::CardDispatchState {
+        ordinary: state,
+        rest: session.rest_cache.clone(),
+    };
+    let clock = || ordinary_card_clock(services).unwrap_or(initial_clock);
+    let publish = |publication: crate::ordinary3_card_dispatch::CardDispatchPublication| {
+        adopt_ordinary(session, &publication.state.ordinary)?;
+        session.rest_cache = publication.state.rest;
+        if let crate::ordinary3_card_dispatch::CardDispatchStage::Common(
+            crate::ordinary3_session::OrdinaryStage::AdventureDay(stage),
+        ) = publication.stage
+        {
+            share_adventure_day_stage(
+                session,
+                services,
+                stage,
+                &publication.state.ordinary.snapshot,
+                &publication.state.ordinary.adventure,
+                (now / 1000) as i64,
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        }
+        *auction = publication.state.ordinary.auction;
+        for packet in publication.packets {
+            writer
+                .write_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
                 )
                 .map_err(|_| StoreError::Unavailable)?;
-            }
-            *auction = publication.state.ordinary.auction;
-            for packet in publication.packets {
-                writer
-                    .write_packet(
-                        MessageKey {
-                            class: packet.class,
-                            opcode: packet.opcode,
-                        },
-                        &packet.body,
-                        packet.compressed,
-                    )
-                    .map_err(|_| StoreError::Unavailable)?;
-            }
-            Ok(())
-        },
-    );
+        }
+        Ok(())
+    };
+    let result = if story3145 {
+        crate::ordinary3_card_dispatch::execute_story3145(
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
+        )
+    } else {
+        crate::ordinary3_card_dispatch::execute(
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
+        )
+    };
     adopt_ordinary(session, &result.state.ordinary).map_err(db)?;
     session.rest_cache = result.state.rest;
     *auction = result.state.ordinary.auction;
@@ -6666,39 +6686,74 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             packet.compressed,
                         )?;
                     }
-                    if let Some(terminal) = terminal {
-                        // The original terminal completion is a separate
-                        // current-owner save after the already sent combat
-                        // prefix. A failing save closes this connection,
-                        // preserving the first commit and withholding N31.
-                        if !current_town_owner(&session, services)? {
-                            return Err(io::Error::other("tutorial completion owner changed"));
+                    if let Some(mut terminal) = terminal {
+                        // Source optional first-room wear runs only after the
+                        // actual XP commit and its original N37/skill prefix.
+                        if terminal.requires_wear() {
+                            if !current_town_owner(&session, services)? {
+                                return Err(io::Error::other("tutorial wear owner changed"));
+                            }
+                            let expected = session
+                                .selected
+                                .as_ref()
+                                .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
+                            if let Some(wear) = services
+                                .store
+                                .prepare_tutorial_wear(expected, &mut terminal)
+                                .map_err(db)?
+                            {
+                                session.selected = Some(wear.character);
+                                session.owner_snapshot = Some(wear.snapshot.clone());
+                                session.adopt_roster_snapshot(&wear.snapshot);
+                                if !current_town_owner(&session, services)? {
+                                    return Err(io::Error::other("tutorial wear owner changed"));
+                                }
+                                for packet in wear.packets {
+                                    observe_full_rest_profile(&mut session, services, &packet)?;
+                                    writer.write_packet(
+                                        MessageKey {
+                                            class: packet.class,
+                                            opcode: packet.opcode,
+                                        },
+                                        &packet.body,
+                                        packet.compressed,
+                                    )?;
+                                }
+                            }
                         }
-                        session.room_runtime = terminal.runtime().clone();
-                        let expected = session
-                            .selected
-                            .as_ref()
-                            .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
-                        let completed = services
-                            .store
-                            .prepare_tutorial_terminal(expected, &terminal)
-                            .map_err(db)?;
-                        session.selected = Some(completed.character);
-                        session.owner_snapshot = Some(completed.snapshot.clone());
-                        session.adopt_roster_snapshot(&completed.snapshot);
-                        if !current_town_owner(&session, services)? {
-                            return Err(io::Error::other("tutorial completion owner changed"));
-                        }
-                        for packet in completed.packets {
-                            observe_full_rest_profile(&mut session, services, &packet)?;
-                            writer.write_packet(
-                                MessageKey {
-                                    class: packet.class,
-                                    opcode: packet.opcode,
-                                },
-                                &packet.body,
-                                packet.compressed,
-                            )?;
+                        if terminal.requires_completion() {
+                            // Original terminal completion is a separate
+                            // current-owner save after XP and optional wear.
+                            // A failing save closes without N31.
+                            if !current_town_owner(&session, services)? {
+                                return Err(io::Error::other("tutorial completion owner changed"));
+                            }
+                            session.room_runtime = terminal.runtime().clone();
+                            let expected = session
+                                .selected
+                                .as_ref()
+                                .ok_or_else(|| io::Error::other("missing current tutorial role"))?;
+                            let completed = services
+                                .store
+                                .prepare_tutorial_terminal(expected, &mut terminal)
+                                .map_err(db)?;
+                            session.selected = Some(completed.character);
+                            session.owner_snapshot = Some(completed.snapshot.clone());
+                            session.adopt_roster_snapshot(&completed.snapshot);
+                            if !current_town_owner(&session, services)? {
+                                return Err(io::Error::other("tutorial completion owner changed"));
+                            }
+                            for packet in completed.packets {
+                                observe_full_rest_profile(&mut session, services, &packet)?;
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: packet.class,
+                                        opcode: packet.opcode,
+                                    },
+                                    &packet.body,
+                                    packet.compressed,
+                                )?;
+                            }
                         }
                         if !current_town_owner(&session, services)? {
                             return Err(io::Error::other("tutorial completion owner changed"));

@@ -15,7 +15,8 @@ try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
-    bool storyOnly=args.Length==2&&args[1]=="--story-only";
+    bool storyCompare=args.Length==2&&args[1]=="--story-compare";
+    bool storyOnly=storyCompare||args.Length==2&&args[1]=="--story-only";
     if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
@@ -71,6 +72,7 @@ try
     var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(game)!;
     using var client=new NativeClient();
     var cases=new List<object>();
+    var storyReadiness=new List<object>();
     static ushort Opcode(byte[] frame)=>BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1));
     static bool Has(byte[][] frames,ushort op)=>frames.Any(f=>f[0]==0&&Opcode(f)==op);
     static bool Reply(byte[][] frames,ushort op,bool ok=true)=>frames.Any(f=>f[0]==1&&Opcode(f)==op&&f.Length>16&&f[16]==(ok?1:0));
@@ -92,16 +94,71 @@ try
     object[] Signals(byte[][] frames)=>frames.Where(f=>f.Length>16&&
         (f[0]==0&&observedNotifications.Contains(Opcode(f))||f[0]==1&&observedReplies.Contains(Opcode(f))))
         .Select(f=>(object)new {Class=(int)f[0],Opcode=Opcode(f),Success=f[0]==1?(int?)f[16]:null}).ToArray();
+    var tutorialWear=new List<object>();int tutorialWearEligible=0;
+    object ObserveTutorialWear(string name,Physical before,Physical after,bool eligible,byte[][] frames){
+        var prior=Role(before)!;var current=Role(after)!;
+        Need(prior.Id==current.Id&&prior.AccountId==current.AccountId&&prior.Job==9&&current.Job==9);
+        var a=JsonNode.Parse(prior.StateJson)!.AsObject();var b=JsonNode.Parse(current.StateJson)!.AsObject();
+        Need(JsonNode.DeepEquals(a["equipment"],b["equipment"])&&JsonNode.DeepEquals(a["inventory"],b["inventory"])&&
+            CharStore.GetGold(prior)==CharStore.GetGold(current)&&CharStore.GetCera(prior)==CharStore.GetCera(current));
+        Need(before.Accounts.SequenceEqual(after.Accounts)&&before.Documents.SequenceEqual(after.Documents));
+        var worn=CharStore.GetEquipment(prior).Where(e=>e.ItemId is >0 and <=int.MaxValue&&
+            (e.EquipSlot is >=11 and <=16||e.EquipSlot==CharStore.OffHandSlot)).OrderBy(e=>e.EquipSlot).ToArray();
+        Need(worn.Select(e=>e.EquipSlot).SequenceEqual(Enumerable.Range(11,6)));
+        var limits=worn.Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)}).ToArray();
+        Need(limits.All(e=>e.Max is >=20 and <=45));
+        var oldRaw=a["durability"];var newRaw=b["durability"];
+        Need(oldRaw==null||oldRaw is JsonObject);Need(newRaw==null||newRaw is JsonObject);
+        var oldMap=oldRaw as JsonObject??new JsonObject();var newMap=newRaw as JsonObject??new JsonObject();
+        int changed=0,armor=0;
+        foreach(string key in oldMap.Select(p=>p.Key).Concat(newMap.Select(p=>p.Key)).Distinct()){
+            bool oldPresent=oldMap.TryGetPropertyValue(key,out var oldValue);
+            bool newPresent=newMap.TryGetPropertyValue(key,out var newValue);
+            if(oldPresent==newPresent&&JsonNode.DeepEquals(oldValue,newValue))continue;
+            var limit=limits.SingleOrDefault(e=>(65536+e.Part).ToString()==key)??throw new InvalidOperationException();
+            Need(eligible&&newPresent&&newValue is JsonValue);
+            int previous=oldPresent?oldValue!.GetValue<int>():limit.Max;
+            int next=newValue!.GetValue<int>();
+            Need(previous>0&&previous<=limit.Max&&next==previous-1);
+            changed++;if(limit.Part is >=12 and <=16)armor++;
+        }
+        Need(armor<=1&&changed<=2&&(changed>0||JsonNode.DeepEquals(oldRaw,newRaw)));
+        Need(frames.Count(f=>f[0]==0&&Opcode(f)==14)==changed);
+        bool xp=CharStore.GetExp(current)>CharStore.GetExp(prior);
+        bool finish=!CharStore.IsTutorialFinished(prior)&&CharStore.IsTutorialFinished(current);
+        Need(xp==(name!="tutorial-repeat")&&finish==(name=="tutorial-fight-15"));
+        if(eligible)Need(after.Revision-before.Revision==(xp?1:0)+(changed>0?1:0)+(finish?1:0));
+        else Need(changed==0);
+        return new{Name=name,Eligible=eligible,Before=oldRaw?.DeepClone(),After=newRaw?.DeepClone(),
+            Limits=limits,XpCommit=xp,FinishCommit=finish,WearCommit=changed>0};
+    }
     async Task<byte[][]> Step(string name,ushort op,byte[] body,bool zero=false){
         phase=name;
         bool settlementDiagnostic=storyOnly&&name=="story-settlement";
         if(settlementDiagnostic)phase="story-settlement-before-capture";
         var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+        bool tutorialKill=op==39&&(name.StartsWith("tutorial-fight-",StringComparison.Ordinal)||name=="tutorial-repeat");
+        bool eligible=false;
+        if(tutorialKill){
+            var owner=Current(before)??throw new InvalidOperationException();
+            var role=Role(before)??throw new InvalidOperationException();
+            var layout=TutorialCatalog.Routes.Single(r=>r.Job==9&&!r.EventOnly);
+            Need(role.Job==9&&owner.Phase=="Dungeon"&&owner.DungeonId==layout.Dungeon&&
+                TutorialCatalog.Find(layout.Dungeon)!.Rooms.Any(r=>r.Id==owner.MapId)&&!owner.PlayerDead&&
+                !owner.SettlementStarted&&!owner.SettlementPublished);
+            eligible=name!="tutorial-repeat"&&(owner.KilledByMap.GetValueOrDefault(owner.MapId)?.Count??0)==0;
+        }
         if(settlementDiagnostic)phase="story-settlement-dispatch";
         var frames=await client.Exchange(op,body);
         if(settlementDiagnostic)phase="story-settlement-after-capture";
         var after=Capture();
         if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
+        if(tutorialKill){phase=name+"-wear";tutorialWear.Add(ObserveTutorialWear(name,before,after,eligible,frames));if(eligible)tutorialWearEligible++;phase=name;}
+        if(storyCompare&&name.StartsWith("story-",StringComparison.Ordinal)){
+            var priorRole=Role(before);var nextRole=Role(after);
+            storyReadiness.Add(new{Name=name,Before=priorRole!=null&&CharStore.WisdomReady(priorRole,3145),
+                After=nextRole!=null&&CharStore.WisdomReady(nextRole,3145)});
+        }
         cases.Add(new{Name=name,Opcode=op,Body=body,Now=now,Zero=zero,BeforeRevision=before.Revision,AfterRevision=after.Revision,
             Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(frames)});
         return frames;
@@ -174,6 +231,7 @@ try
         }
         var completed=Role(Capture())!;
         Need(kills==16&&notices==1&&completed.Level==2&&CharStore.IsTutorialFinished(completed)&&CharStore.GetExp(completed)==1248);
+        Need(tutorialWear.Count==17&&tutorialWearEligible==6);
         var settle=await Step("tutorial-finish",46,new byte[16]);
         Need(!Has(settle,34)&&!Has(settle,35)&&!Reply(settle,46)&&CharStore.GetExp(Role(Capture())!)==1248);
         var catchup=await Step("tutorial-level-confirm",475,[]);
@@ -210,6 +268,7 @@ try
         Need(Reply(entered,16)&&Has(entered,29)&&current.Phase=="DungeonSelect"&&current.DungeonId==storyDungeon&&
             current.MapId==story.First&&current.ActiveDungeonRoute?.Quest==quest&&CharStore.GetFatigue(Role(Capture())!)==priorFatigue-1);
         if(storyOnly){
+            var preconditionFinal=storyCompare?Progress(Capture()):null;
             // Continue from the real natural entry. The source owns the
             // route, enemy placements, random wear/loot and card draw.
             // No persistent row, runtime field or clock is assigned here.
@@ -358,6 +417,7 @@ try
                 CharStore.GetCera(returnedRow)==CharStore.GetCera(settled)&&CharStore.GetGold(returnedRow)==CharStore.GetGold(settled)+cardGold&&
                 Held(returnedRow,cardItem)==Held(settled,cardItem)+1&&OtherAssets(returnedRow)==OtherAssets(settled)&&
                 returnedState[CharStore.StoryCards]?[cardKey]==null&&returnedState["dungeon_reward_receipts"]?[cardKey]!=null);
+            var storyReturnLocation=storyCompare?new{Role=returnedRow.Id,home.Town,home.Area,home.X,home.Y,home.Dir}:null;
             Need((await Step("story-reselect-list",7,[])).Any(f=>f[0]==1&&Opcode(f)==7)&&Current(Capture())==null);
             Need(Reply(await Step("story-reselect-role",4,[0,0]),4));
             var selected=Role(Capture())!;
@@ -366,7 +426,17 @@ try
                 CharStore.GetGold(selected)==CharStore.GetGold(returnedRow)&&CharStore.GetCera(selected)==CharStore.GetCera(returnedRow)&&Assets(selected)==Assets(returnedRow)&&
                 JsonNode.Parse(selected.StateJson)?["dungeon_reward_receipts"]?[cardKey]!=null);
             phase="story-private-summary";
-            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,
+            if(storyCompare){
+                Need(storyReadiness.Count==cases.Count-46);
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
+                    InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
+                    StoryCases=cases.Skip(46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,Rooms=normalRooms.Length,
+                    Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                    ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
+                        .Where(e=>e.ItemId is >0 and <=int.MaxValue)
+                        .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)})}));
+            }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,
                 Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
                 NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,ClearExperience=clearExp}));
             Console.WriteLine($"CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops={dropCount} wear={wearCount}");
@@ -374,7 +444,7 @@ try
         }
         phase="private-evidence";
         Need(cases.Count==46);
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,InitialCharacters=initial.Characters.Length,Cases=cases,Final=Progress(Capture())}));
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new {SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,InitialCharacters=initial.Characters.Length,Cases=cases,Final=Progress(Capture()),TutorialWear=tutorialWear}));
         Console.WriteLine("CSHARP_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1");
     }finally{
         client.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;

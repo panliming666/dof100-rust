@@ -115,14 +115,14 @@ jobs:
           phase=native-natural
           rust_status=0
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3145_precondition actual_source_natural_3145_precondition -- --ignored --exact --nocapture --test-threads=1 >"$evidence/native.log" 2>&1 || rust_status=$?
-          grep -Ex 'NATURAL_3145_PREFLIGHT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero)|NATIVE_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 6 || true
+          grep -Ex 'NATURAL_3145_PREFLIGHT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero|source-wear|native-wear)|NATIVE_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 6 || true
           test "$rust_status" = 0
           grep -qxF 'NATIVE_NATURAL_3145_PREFLIGHT_PASS cases=46 kills=16 level=2 story-entry=1' "$evidence/native.log"
           grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/native.log"
           phase=native-terminal-fault
           fault_status=0
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3145_precondition actual_native_natural_terminal_completion_fault -- --ignored --exact --nocapture --test-threads=1 >"$evidence/fault.log" 2>&1 || fault_status=$?
-          grep -Ex 'NATURAL_3145_FAULT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero|failure-prefix)|NATIVE_NATURAL_3145_TERMINAL_FAULT_PASS xp-prefix=1 finish=0 n31=0 closed=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/fault.log" | tail -n 6 || true
+          grep -Ex 'NATURAL_3145_FAULT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero|source-wear|native-wear|failure-prefix)|NATIVE_NATURAL_3145_TERMINAL_FAULT_PASS xp-prefix=1 finish=0 n31=0 closed=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/fault.log" | tail -n 6 || true
           test "$fault_status" = 0
           grep -qxF 'NATIVE_NATURAL_3145_TERMINAL_FAULT_PASS xp-prefix=1 finish=0 n31=0 closed=1' "$evidence/fault.log"
           grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/fault.log"
