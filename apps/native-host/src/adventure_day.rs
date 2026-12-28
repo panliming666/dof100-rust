@@ -15,7 +15,9 @@ use crate::{
 use serde_json::{Value, json};
 
 mod warm_arad_reward;
+mod warm_gem_shop;
 pub use warm_arad_reward::{WarmAradRewardScope, warm_arad_reward};
+pub use warm_gem_shop::{WarmGemShopScope, ordinary_gem_request, warm_gem_shop};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
