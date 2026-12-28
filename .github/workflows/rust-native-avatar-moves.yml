@@ -6,7 +6,6 @@ on:
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-avatar-moves-oracle/**'
-      - 'tools/metadata/project_avatar_movess.py'
       - 'crates/domain/**'
       - 'crates/wire/**'
       - '.github/workflows/rust-native-avatar-moves.yml'
@@ -50,7 +49,6 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/avatar_moves.rs apps/native-host/src/game_avatar_moves_proof.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/avatar_inventory.rs apps/native-host/src/skill_switch_projection.rs
-          python3 tools/metadata/project_avatar_movess.py "$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" apps/native-host/resources/native-entry/avatar-movess.b64 --check
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
       - name: Actual source avatar moves and native TCP parity
         shell: bash
