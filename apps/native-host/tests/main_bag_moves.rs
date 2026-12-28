@@ -317,7 +317,7 @@ fn actual_csharp_main_bag_moves_through_tcp() {
     }
     drop(stream);
     server.stop();
-    assert_eq!(compared, 84);
-    assert_eq!(selected_frames, 3);
+    assert_eq!(compared, 108);
+    assert_eq!(selected_frames, 4);
     println!("NATIVE_MAIN_BAG_MOVE_TCP_CSHARP_PASS frames={compared} reselect={selected_frames}");
 }
