@@ -1,0 +1,10 @@
+# R187 native costume option source scope
+
+Pinned public source: `panliming666/dof100@68d38fbd5e2a26e6cbef6a500325a27299ddac1f`.
+
+- `AvatarChangeCN.Pvf.cs` contributes the 474 primary groups (24,477 exact native templates). These remain authoritative before any supplemental lookup.
+- `AvatarServices.Pvf.g.cs` supplies exact grade, part, and original job masks. `AvatarServices.Adjustments.g.cs` supplies the exact ID intervals and per-option job masks. For each supplemental ID, the derived table intersects its original grade/part/job entry and each option's job mask with the already pinned native SkillSwitch avatar rule. It excludes primary IDs and the source `MayRewardsCN.Pvf.cs` Panda set. It does not infer from a similar costume or optional Mod.
+- Supplemental derived catalog: 413 groups, 58,218 templates (grade 1: 395; grade 2: 55,044; grade 3: 2,779). Options preserve their individual job masks, not a union across all jobs. Canonical decoded UTF-8 JSON: 626,480 bytes, SHA-256 `19f03db2e6a27dc9d9fd33f7102791e14c96c950dce8f00119ef68f56ccc8def`. The runtime verifies these bounds, digest, identity uniqueness, primary exclusion, and the pinned existing part rule.
+- `AvatarChangeCN.Tool` and `FestivalSupplies.EventOf` establish the nine native non-event adjustment tickets. C44 only opens a selection window. C451 must find the currently held selected item and correct ticket, validate class/option/expiry/slot/lock/CAS, consume one existing ticket and modify only the selected costume option and matching existing switch reference.
+
+No fixture credentials, raw source archive, external login mechanism, reward/source grant, Panda, optional Mod, or activity entitlement is part of this derived catalog. The native primary and supplemental tables total 82,695 distinct verified templates. The dedicated local synthetic test reuses the existing ordinary session fixture for all nine ticket IDs, three supplemental grades, wrong-grade and wrong-job option rejections, and persistent state conservation.
