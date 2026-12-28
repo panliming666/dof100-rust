@@ -9,6 +9,7 @@ using FreshRoot;
 using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
+bool weekly=Environment.GetEnvironmentVariable("ARAD_DUAL_WEEKLY_MODE")=="1";
 if(args.Length!=1||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
@@ -135,7 +136,7 @@ void RenameExpected(JsonObject state,uint index,string name){
     var found=state["Roster"]!["Presets"]!.AsArray().Single(p=>p!["Index"]!.GetValue<uint>()==index)!;
     found["Name"]=name;
 }
-byte[][] Scoped(byte[][] all,ushort opcode)=>all.Where(f=>Key(f,0,1878)||Key(f,0,1879)||Key(f,1,opcode)).ToArray();
+byte[][] Scoped(byte[][] all,ushort opcode)=>all.Where(f=>Key(f,0,1878)||Key(f,0,1879)||weekly&&Key(f,0,708)||Key(f,1,opcode)).ToArray();
 int peerNotices=0,cases=0;
 async Task EditCase(NativeClient c,string label,NativeClient? other,string? peerLabel,bool notifyPeer,
                     string name,ushort opcode,byte[] body,Action<JsonObject>? expect){
@@ -172,13 +173,43 @@ async Task EditCase(NativeClient c,string label,NativeClient? other,string? peer
     steps.Add(new{Label=label,PeerLabel=peerLabel,Name=name,Opcode=opcode,Body=body,Now=at,Success=expect!=null,Frames=frames,PeerFrames=peerFrames,Before=before,After=after,Fault=false});
     cases++;
 }
+async Task WeeklyCase(NativeClient c,string label,NativeClient? other,string? peerLabel,bool notifyPeer,string name,byte[] body,bool success){
+    if(other!=null)await other.Probe();
+    var before=Capture();var oldWorld=World(before);var oldAccount=Account(oldWorld);
+    string? oldValue=oldAccount["WeeklyDungeons"]?.GetValue<string>();
+    string? expected=success?Convert.ToBase64String(body):oldValue;
+    long at=Now();var frames=Scoped(await c.Exchange(783,body),783);
+    byte[][] peerFrames=other==null?[]:await other.Probe();
+    if(success){
+        if(frames.Length!=1||!Key(frames[0],0,708)||!frames[0].AsSpan(16).SequenceEqual(body))
+            throw new InvalidDataException("Original weekly owner frame "+name);
+        if(notifyPeer){
+            if(peerFrames.Length!=1||!Key(peerFrames[0],0,708)||!peerFrames[0].AsSpan(16).SequenceEqual(body))
+                throw new InvalidDataException("Original weekly peer frame "+name);
+            peerNotices++;
+        }else if(peerFrames.Length!=0)throw new InvalidDataException("Original weekly unexpected peer frame "+name);
+    }else if(frames.Length!=1||!Key(frames[0],1,783)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,1,0})||peerFrames.Length!=0)
+        throw new InvalidDataException("Original weekly rejected frame "+name);
+    var after=Capture();var nextWorld=World(after);
+    var priorPhysical=JsonSerializer.SerializeToNode(before)!;var nextPhysical=JsonSerializer.SerializeToNode(after)!;
+    if(Account(nextWorld)["WeeklyDungeons"]?.GetValue<string>()!=expected||
+       nextPhysical["Revision"]!.GetValue<long>()-priorPhysical["Revision"]!.GetValue<long>()!=(oldValue!=expected?1:0))
+        throw new InvalidDataException("Original weekly state or revision "+name);
+    oldAccount["WeeklyDungeons"]=Account(nextWorld)["WeeklyDungeons"]?.DeepClone();
+    if(!JsonNode.DeepEquals(oldWorld,nextWorld)||new[]{"Characters","Accounts","Documents"}.Any(k=>!JsonNode.DeepEquals(priorPhysical[k],nextPhysical[k]))||
+       oldValue==expected&&!JsonNode.DeepEquals(priorPhysical,nextPhysical))
+        throw new InvalidDataException("Original weekly unrelated state "+name);
+    steps.Add(new{Label=label,PeerLabel=peerLabel,Name=name,Opcode=783,Body=body,Now=at,Success=success,Frames=frames,PeerFrames=peerFrames,Before=before,After=after,Fault=false});
+    cases++;
+}
 async Task<bool> FaultCase(NativeClient c,NativeClient other,string label,string peerLabel,int id){
     await other.Probe();var before=Capture();long at=Now();bool closed=false,barrier=false;var frames=new List<byte[]>();
-    byte[] body=Rename(1,"故障重试");
+    ushort opcode=weekly?(ushort)783:(ushort)1799;
+    byte[] body=weekly?[255,0,17,27,255]:Rename(1,"故障重试");
     Sql("CREATE TRIGGER arad_dual_pref_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated preference save failure'");
     try{
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await c.Send(1799,body,timeout.Token);
+        await c.Send(opcode,body,timeout.Token);
         try{
             await c.Send(637,[],timeout.Token);
             for(int i=0;i<512;i++){
@@ -192,15 +223,15 @@ async Task<bool> FaultCase(NativeClient c,NativeClient other,string label,string
         c.Dispose();for(int i=0;i<100&&game.IsOnline(id);i++)await Task.Delay(20);
         if(game.IsOnline(id))throw new InvalidDataException("Original preference fault owner not retired");
     }
-    var scoped=Scoped(frames.ToArray(),1799);
+    var scoped=Scoped(frames.ToArray(),opcode);
     // A real transport failure may also publish established town departure
     // messages. Observe only the affected preference notice on this path.
-    var peerFrames=(await other.Probe()).Where(f=>Key(f,0,1878)||Key(f,0,1879)).ToArray();
+    var peerFrames=(await other.Probe()).Where(f=>Key(f,0,1878)||Key(f,0,1879)||weekly&&Key(f,0,708)).ToArray();
     var after=Capture();
-    if(scoped.Any(f=>Key(f,0,1878)||Key(f,0,1879)||Key(f,1,1799)&&f.Length>16&&f[16]==1)||peerFrames.Length!=0||
+    if(scoped.Any(f=>Key(f,0,1878)||Key(f,0,1879)||weekly&&Key(f,0,708)||Key(f,1,opcode)&&f.Length>16&&f[16]==1)||peerFrames.Length!=0||
        JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))
         throw new InvalidDataException("Original preference fault published or changed storage");
-    steps.Add(new{Label=label,PeerLabel=peerLabel,Name="sql-fault",Opcode=1799,Body=body,Now=at,Success=false,Frames=scoped,PeerFrames=peerFrames,Before=before,After=after,Fault=true,Closed=closed});
+    steps.Add(new{Label=label,PeerLabel=peerLabel,Name="sql-fault",Opcode=opcode,Body=body,Now=at,Success=false,Frames=scoped,PeerFrames=peerFrames,Before=before,After=after,Fault=true,Closed=closed});
     cases++;return closed;
 }
 // The initial account is made warm only by ordinary authenticated selection
@@ -257,6 +288,32 @@ try{
     using var v=await Open(0,"first");await Select(v,"first",0);
     using var t=await Open(1,"second");await Select(t,"second",1);
     if(!game.IsOnline(first.Id)||!game.IsOnline(second.Id))throw new InvalidDataException("Original dual authenticated owners not online");
+    if(weekly){
+        await WeeklyCase(v,"first",t,"second",true,"initial-default",[27,26,19,22,24],true);
+        await WeeklyCase(t,"second",v,"first",true,"choose-columns",[0,17,255,27,255],true);
+        await WeeklyCase(v,"first",t,"second",true,"repeat-columns",[0,17,255,27,255],true);
+        await WeeklyCase(v,"first",t,"second",true,"clear-columns",[255,255,255,255,255],true);
+        await WeeklyCase(t,"second",v,"first",false,"duplicate-column",[0,0,255,255,255],false);
+        await WeeklyCase(t,"second",v,"first",false,"retired-column",[2,255,255,255,255],false);
+        await WeeklyCase(v,"first",t,"second",false,"short-selection",[255,255,255,255],false);
+        bool faultClosed=await FaultCase(t,v,"second","first",second.Id);
+        NativeClient current=t;string label="second";
+        if(faultClosed){current=await Open(1,"second-fresh");label="second-fresh";await Select(current,label,1);}
+        try{
+            await WeeklyCase(current,label,v,"first",true,"retry-after-fault",[255,0,17,27,255],true);
+            await Setup(current,label,7,[]);
+            await WeeklyCase(v,"first",current,label,false,"roster-solitary",[27,26,19,22,24],true);
+            await Select(current,label,1);
+            if(!game.IsOnline(first.Id)||!game.IsOnline(second.Id))throw new InvalidDataException("Original dual reselected owners not online");
+            await WeeklyCase(current,label,v,"first",true,"reselected-repeat",[27,26,19,22,24],true);
+            await Exit(current,second.Id);
+            steps.Add(new{Label=label,Opcode=0,Body=Array.Empty<byte>(),Now=Now(),Disconnect=true});
+        }finally{if(faultClosed)current.Dispose();}
+        await WeeklyCase(v,"first",null,null,false,"disconnected-repeat",[27,26,19,22,24],true);
+        if(cases!=12||peerNotices!=6)throw new InvalidDataException("Missing real source weekly cases");
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Entries=entries,Steps=steps,Cases=cases,PeerNotices=peerNotices,Weekly=true,SkillScope=false,SkillBudget=0,PrewarmNoRewards=true,Complete=true}));
+        Console.WriteLine($"CSHARP_ARAD_DUAL_WEEKLY_PASS cases={cases} peer-notices={peerNotices} warm-source=true no-reward=true");
+    }else{
     int budget=store.AdventureFor(viewer).Level;
     bool skillScope=budget is >=1 and <=40 && Arad(World(Capture()))["Skills"]!.Deserialize<int[]>()!.All(point=>point==0);
     if(skillScope){
@@ -291,6 +348,7 @@ try{
     if(cases!=(skillScope?17:12)||peerNotices!=(skillScope?9:6))throw new InvalidDataException("Missing real source preference cases");
     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Entries=entries,Steps=steps,Cases=cases,PeerNotices=peerNotices,SkillScope=skillScope,SkillBudget=budget,PrewarmNoRewards=true,Complete=true}));
     Console.WriteLine($"CSHARP_ARAD_DUAL_PREFS_PASS cases={cases} peer-notices={peerNotices} skill-source={skillScope.ToString().ToLowerInvariant()} warm-source=true no-reward=true");
+    }
 }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class NativeClient:IDisposable
 {

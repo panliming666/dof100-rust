@@ -267,7 +267,8 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
 }
 
 fn scope(frame: &[u8], opcode: u16) -> bool {
-    frame[0] == 1 && op(frame) == opcode || frame[0] == 0 && matches!(op(frame), 1878 | 1879)
+    frame[0] == 1 && op(frame) == opcode
+        || peer_notice(frame, opcode == 783)
 }
 
 fn peer_notice(frame: &[u8]) -> bool {
@@ -338,6 +339,8 @@ fn source_arad_dual_prefs() {
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
+    let weekly = source["Weekly"] == true;
+    assert_eq!(weekly, std::env::var("ARAD_DUAL_WEEKLY_MODE").as_deref() == Ok("1"));
     let skill_scope = source["SkillScope"].as_bool().unwrap();
     let budget = source["SkillBudget"].as_i64().unwrap();
     if skill_scope {
@@ -510,7 +513,7 @@ fn source_arad_dual_prefs() {
         if let Some(other) = peer_label {
             let all = clients.get_mut(other).unwrap().probe();
             let actual_peer: Vec<_> = if step["Fault"] == true {
-                all.into_iter().filter(|frame| peer_notice(frame)).collect()
+                all.into_iter().filter(|frame| peer_notice(frame, weekly)).collect()
             } else {
                 all
             };
@@ -523,7 +526,7 @@ fn source_arad_dual_prefs() {
             for (frame, want) in actual_peer.iter().zip(expected_peer) {
                 compare_frame(frame, want, name);
                 assert!(
-                    peer_notice(frame),
+                    peer_notice(frame, weekly),
                     "unexpected preference peer frame {name}"
                 );
                 peer_notices += 1;
@@ -534,6 +537,17 @@ fn source_arad_dual_prefs() {
         let next_world = snapshot_world(&after);
         let expected_old = snapshot_world(&step["Before"]);
         let expected_new = snapshot_world(&step["After"]);
+        if weekly {
+            for (actual, expected) in [(&prior_world, &expected_old), (&next_world, &expected_new)] {
+                assert!(
+                    actual["AdventureAccounts"][&owner]["WeeklyDungeons"]
+                        == expected["AdventureAccounts"][&owner]["WeeklyDungeons"],
+                    "exact source preference state {name}"
+                );
+            }
+            prior_world["AdventureAccounts"][&owner]["WeeklyDungeons"] =
+                next_world["AdventureAccounts"][&owner]["WeeklyDungeons"].clone();
+        } else {
         assert!(
             arad_state(&prior_world, &owner) == arad_state(&expected_old, &owner)
                 && arad_state(&next_world, &owner) == arad_state(&expected_new, &owner),
@@ -541,6 +555,7 @@ fn source_arad_dual_prefs() {
         );
         prior_world["AdventureAccounts"][&owner]["AradState"] =
             next_world["AdventureAccounts"][&owner]["AradState"].clone();
+        }
         assert!(prior_world == next_world, "unrelated account change {name}");
         for key in ["Characters", "Accounts", "Documents"] {
             assert!(before[key] == after[key], "unrelated physical state {name}");
@@ -573,7 +588,11 @@ fn source_arad_dual_prefs() {
         serde_json::to_vec(&json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Compared":compared,"PeerNotices":peer_notices,"SkillScope":skill_scope,"Cases":proof})).unwrap(),
     )
     .unwrap();
+    if weekly {
+        println!("NATIVE_ARAD_DUAL_WEEKLY_PASS cases={compared} peer-notices={peer_notices} warm-source=true no-reward=true");
+    } else {
     println!(
         "NATIVE_ARAD_DUAL_PREFS_PASS cases={compared} peer-notices={peer_notices} skill-source={skill_scope} warm-source=true no-reward=true"
     );
+    }
 }
