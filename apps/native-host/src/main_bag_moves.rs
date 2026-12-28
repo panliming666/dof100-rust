@@ -22,7 +22,7 @@ fn plain_range(item: i64) -> Option<i32> {
 }
 // Independently source-confirmed [free], low-rarity ordinary equipment
 // group. Sealed, specialized or unidentified equipment remains unsupported.
-fn ordinary_gear(item: i64) -> bool {
+pub(crate) fn ordinary_gear(item: i64) -> bool {
     matches!(item,10400..=10415|10417..=10419|10421..=10425)
         && crate::skill_switch_projection::SkillSwitchCatalog::pinned()
             .is_ok_and(|c| c.known_equipment_range(item) == Some((9, 64)))
@@ -263,7 +263,7 @@ enum Plan {
         merged: bool,
     },
 }
-fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64) -> bool {
+pub(crate) fn gear_positions_known(state: &Value, slots: &[i32]) -> bool {
     // Other position-indexed records are deliberately not interpreted.
     let mut opaque = state.clone();
     let Some(root) = opaque.as_object_mut() else {
@@ -282,7 +282,10 @@ fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64)
     ] {
         root.shift_remove(name);
     }
-    if unmapped(state, false) || slot_evidence(&opaque, a.0) || slot_evidence(&opaque, b.0) {
+    !unmapped(state, false) && slots.iter().all(|&slot| !slot_evidence(&opaque, slot))
+}
+fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64) -> bool {
+    if !gear_positions_known(state, &[a.0, b.0]) {
         return false;
     }
     for (slot, item, count) in [a, b] {
@@ -686,6 +689,20 @@ pub fn execute(
             move_value,
             merged,
         } => {
+            let switch_delta = if phase == "Town"
+                && row.state_json.contains("\"skill_switch_cn\"")
+                && row.state_json != character.state_json
+            {
+                let growth =
+                    crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?
+                        .active(22, now);
+                let prior = crate::skill_switch_projection::active_switch(row, now, growth)?;
+                let current =
+                    crate::skill_switch_projection::active_switch(&character, now, growth)?;
+                crate::skill_switch_projection::change_packet(&prior, &current)?
+            } else {
+                None
+            };
             let Ok(saved) =
                 store.save_native_world_stage(&snapshot, &character, &snapshot.globals, true)
             else {
@@ -717,6 +734,9 @@ pub fn execute(
                 if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
                     packets.push(packet(0, 561, view));
                 }
+            }
+            if let Some((opcode, body)) = switch_delta {
+                packets.push(packet(0, opcode, body));
             }
             Ok(Some(PersonalMoveResult {
                 prepared: Some(saved),

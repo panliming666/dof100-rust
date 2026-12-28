@@ -5015,6 +5015,44 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::ordinary_gear_wear::parse(&packet.body) {
+                        let context = crate::ordinary_gear_wear::Context {
+                            current: session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            }),
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            guild: (session.scene_guild, session.scene_circle),
+                        };
+                        let outcome = crate::ordinary_gear_wear::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: reply.class,
+                                    opcode: reply.opcode,
+                                },
+                                &reply.body,
+                                reply.compressed,
+                            )?;
+                        }
+                        continue;
+                    }
                     let result = if let Some(request) =
                         crate::account_cargo_moves::parse_request(&packet.body)
                     {
