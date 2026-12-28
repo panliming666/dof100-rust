@@ -91,7 +91,7 @@ fn http_login(address: SocketAddr, body: &[u8]) -> Vec<u8> {
 fn career_barrier(client: &mut Client, opcode: u16, body: &[u8], notices: usize) -> Vec<Vec<u8>> {
     client.send(opcode, body);
     client.send(469, &[]);
-    let mut frames = Vec::new();
+    let mut frames: Vec<Vec<u8>> = Vec::new();
     let mut seen = 0;
     for _ in 0..500 {
         let f = client.try_frame().unwrap_or_else(|error| {

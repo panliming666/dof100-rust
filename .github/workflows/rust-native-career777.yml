@@ -44,6 +44,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 clippy --locked --manifest-path apps/native-host/Cargo.toml --lib -- -D warnings
           cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib career_change::tests -- --nocapture
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --test career777_tcp --no-run
       - name: Actual CSharp and native owner career edits
         run: |
           set -euo pipefail
