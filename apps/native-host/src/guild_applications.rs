@@ -853,3 +853,185 @@ pub(crate) fn exit_packet(name: &str, target: &str) -> Result<Vec<u8>, StoreErro
     put_text(&mut body, target, 30)?;
     Ok(body)
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ManagementAction {
+    Announce(String),
+    Memo(String),
+    Delegate(String),
+    Disband,
+}
+pub(crate) enum ManagementChat {
+    Direct(ManagementAction),
+    PrepareDisband(String),
+    ConfirmDisband(String),
+}
+pub(crate) fn parse_management(
+    opcode: u16,
+    body: &[u8],
+) -> Result<Option<ManagementAction>, StoreError> {
+    if opcode == 303 {
+        return Ok(body.is_empty().then_some(ManagementAction::Disband));
+    }
+    let mut at = usize::from(opcode == 155);
+    let maximum = if opcode == 154 { 160 } else { 30 };
+    let Some(value) = read_text(body, &mut at, maximum)?.filter(|_| at == body.len()) else {
+        return Ok(None);
+    };
+    Ok(match opcode {
+        154 => Some(ManagementAction::Announce(value)),
+        155 => Some(ManagementAction::Delegate(value)),
+        224 => Some(ManagementAction::Memo(value)),
+        _ => None,
+    })
+}
+pub(crate) fn management_chat(body: &[u8]) -> Result<Option<ManagementChat>, StoreError> {
+    if body.len() < 11 || !matches!(body[0], 2 | 3) {
+        return Ok(None);
+    }
+    let mut at = 7;
+    let Some(line) = read_text(body, &mut at, 154)?.filter(|_| at == body.len()) else {
+        return Ok(None);
+    };
+    let mut parts = line.trim().splitn(2, ' ');
+    let command = parts.next().unwrap_or_default().trim();
+    let argument = parts.next().unwrap_or_default().trim().to_owned();
+    Ok(match command {
+        "公会公告" => Some(ManagementChat::Direct(ManagementAction::Announce(argument))),
+        "公会留言" => Some(ManagementChat::Direct(ManagementAction::Memo(argument))),
+        "公会转让" => Some(ManagementChat::Direct(ManagementAction::Delegate(argument))),
+        "解散公会" => Some(ManagementChat::PrepareDisband(argument)),
+        "确认解散" => Some(ManagementChat::ConfirmDisband(argument)),
+        _ => None,
+    })
+}
+pub(crate) struct ManagementOutcome {
+    pub saved: PreparedSessionCommand,
+    pub guild: i64,
+    pub target: Option<CharacterRecord>,
+    pub message: String,
+    pub action: ManagementAction,
+}
+fn valid_line(value: &str, maximum: usize) -> Result<bool, StoreError> {
+    Ok(!value.trim().is_empty()
+        && !value.chars().any(char::is_control)
+        && codec()?
+            .encode_text(value)
+            .is_ok_and(|raw| raw.len() <= maximum))
+}
+pub(crate) fn management(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    roster: &[CharacterRecord],
+    action: ManagementAction,
+    now: i64,
+) -> Result<Result<ManagementOutcome, String>, StoreError> {
+    let reject = |message: &str| Ok(Err(message.to_owned()));
+    if !current(snapshot, row) {
+        return reject("角色资料已更新，请重新操作。");
+    }
+    let Some(mut book) = book(snapshot)? else {
+        return reject("请先加入公会。");
+    };
+    let mut actor_member = member(&book, row, now)?;
+    let (day, week, month) = period(now)?;
+    if n(&actor_member, "Week")? > week
+        || n(&actor_member, "Month")? > month
+        || n(&actor_member, "Login")? > day
+        || n(&actor_member, "Speech")? > day
+    {
+        return reject("请检查本机日期。");
+    }
+    let id = n(&actor_member, "Guild")?;
+    let Some(mut group) = book["Groups"].get(id.to_string()).cloned() else {
+        return reject("请先加入公会。");
+    };
+    let owner = n(&group, "Leader")? == i64::from(row.id);
+    let people = map(&book["People"])?
+        .iter()
+        .filter(|(_, m)| n(m, "Guild") == Ok(id))
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    let mut target = None;
+    let message = match &action {
+        ManagementAction::Announce(text) => {
+            if authorized_group(&book, row, 1 << 4)?.is_none() || !valid_line(text, 160)? {
+                return reject("需要公告权限，公告最多 80 个汉字。");
+            }
+            group["Notice"] = json!(text);
+            "公会公告已更新。".to_owned()
+        }
+        ManagementAction::Memo(text) => {
+            if !valid_line(text, 28)? {
+                return reject("留言请控制在 14 个汉字内。");
+            }
+            actor_member["Memo"] = json!(text);
+            "个人留言已更新。".to_owned()
+        }
+        ManagementAction::Delegate(name) => {
+            if !owner {
+                return reject("当前职位没有该项权限。");
+            }
+            let Some(candidate) = roster
+                .iter()
+                .find(|r| r.id != row.id && r.name == *name && people.contains(&r.id.to_string()))
+                .cloned()
+            else {
+                return reject("请选择本公会的另一名角色。");
+            };
+            group["Leader"] = json!(candidate.id);
+            target = Some(candidate);
+            format!("已转让给 {name}。")
+        }
+        ManagementAction::Disband => {
+            if !owner {
+                return reject("只有会长可以解散。");
+            }
+            if people.len() != 1 {
+                return reject("请先转让会长或移除其他角色。");
+            }
+            actor_member = exit_member(actor_member, day, true);
+            book["Groups"]
+                .as_object_mut()
+                .ok_or_else(invalid)?
+                .remove(&id.to_string());
+            apps_mut(&mut book)?.retain(|_, application| n(application, "Guild") != Ok(id));
+            "公会已解散，次日早上 6 点后可以重新建会。".to_owned()
+        }
+    };
+    book["People"][row.id.to_string()] = actor_member;
+    if !matches!(&action, ManagementAction::Disband) {
+        roll_group(&mut group, now)?;
+        book["Groups"][id.to_string()] = group;
+    }
+    let _ = apps_mut(&mut book)?;
+    let Some(saved) = save(store, snapshot, row, roster, book, now)? else {
+        return reject(create::SAVE_FAILED);
+    };
+    Ok(Ok(ManagementOutcome {
+        saved,
+        guild: id,
+        target,
+        message,
+        action,
+    }))
+}
+pub(crate) fn management_notice(
+    action: &ManagementAction,
+    actor: &str,
+) -> Result<Option<(u16, Vec<u8>)>, StoreError> {
+    let mut body = Vec::new();
+    match action {
+        ManagementAction::Announce(text) => {
+            put_text(&mut body, text, 255)?;
+            Ok(Some((141, body)))
+        }
+        ManagementAction::Memo(text) => {
+            put_text(&mut body, actor, 30)?;
+            put_text(&mut body, text, 30)?;
+            Ok(Some((197, body)))
+        }
+        _ => Ok(None),
+    }
+}

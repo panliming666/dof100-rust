@@ -7752,6 +7752,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                154 | 155 | 224 | 303 => {
+                    guild_application_delivery::management_native(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
                     guild_application_delivery::dispatch(
                         &mut writer,
@@ -7797,6 +7807,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(db)?
                         .expect("checked guild membership command");
                     guild_application_delivery::membership_chat(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        command,
+                        now,
+                    )?;
+                }
+                17 if current_town_owner(&session, services)?
+                    && crate::guild::application::management_chat(&packet.body)
+                        .map_err(db)?
+                        .is_some() =>
+                {
+                    let command = crate::guild::application::management_chat(&packet.body)
+                        .map_err(db)?
+                        .expect("checked guild management command");
+                    guild_application_delivery::management_chat(
                         &mut writer,
                         &mut session,
                         services,
