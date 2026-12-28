@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--ordinary-pet-growth-pure"){NativeOrdinaryPetGrowthOracle.Pure(args[1]);return;}
+if(args.Length==2&&args[0]=="--ordinary-pet-growth"){await NativeOrdinaryPetGrowthOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--career-preview-fault"){await NativeCareerPreviewFaultOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--journey-grave-interop"){await NativeJourneyGraveInteropOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--career-preview-return"){await NativeCareerPreviewReturnOracle.Run(args[1]);return;}

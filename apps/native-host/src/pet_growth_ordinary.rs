@@ -1,0 +1,449 @@
+//! Original paid ordinary dungeon-3 pet growth, only in the natural hosted
+//! settlement stage. No EXP command, donor, artifact bonus or form evolution.
+use crate::{
+    room_loading::RoomRuntime,
+    store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError},
+    town_entry::EntryPacket,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::OnceLock};
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Catalog {
+    source_commit: String,
+    thresholds: Vec<u32>,
+    forms: Vec<[u32; 5]>,
+}
+fn catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let c: Catalog = serde_json::from_str(include_str!(
+            "../resources/native-entry/ordinary-pet-growth.json"
+        ))
+        .map_err(|_| invalid())?;
+        if c.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            || c.thresholds.len() != 55
+            || c.thresholds.first() != Some(&2)
+            || c.thresholds.windows(2).any(|v| v[0] >= v[1])
+            || c.forms
+                != (0..5)
+                    .map(|i| [63008 + i, 63013 + i, 15 + i, 1, 50])
+                    .collect::<Vec<_>>()
+        {
+            return Err(invalid());
+        }
+        Ok(c)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Growth {
+    level: u8,
+    exp: u32,
+    remainder: u8,
+}
+fn grow(old: Growth, satiety: u8) -> Result<Growth, StoreError> {
+    let c = catalog()?;
+    let level = usize::from(old.level);
+    if !(1..=50).contains(&level) || old.remainder >= 100 || satiety > 100 {
+        return Err(invalid());
+    }
+    let floor = if level == 1 {
+        0
+    } else {
+        c.thresholds[level - 2]
+    };
+    let cap = c.thresholds[48];
+    if old.exp < floor || old.exp > cap || (level < 50 && old.exp >= c.thresholds[level - 1]) {
+        return Err(invalid());
+    }
+    if satiety == 0 {
+        return Ok(old);
+    }
+    if level == 50 {
+        return Ok(Growth {
+            remainder: 0,
+            ..old
+        });
+    }
+    // Exactly one real ordinary-3 entry debit. The proved simple forms have no
+    // worn experience artifact, and source retains the already earned fraction.
+    let exp = old.exp.checked_add(1).ok_or_else(invalid)?.min(cap);
+    let level = if exp >= c.thresholds[level - 1] {
+        old.level + 1
+    } else {
+        old.level
+    };
+    Ok(Growth {
+        level,
+        exp,
+        remainder: if exp == cap { 0 } else { old.remainder },
+    })
+}
+struct PetChange {
+    row: CharacterRecord,
+    old: Growth,
+    new: Growth,
+}
+pub(crate) struct Pending {
+    owner: String,
+    role: u16,
+    serial: u32,
+    changed: Option<PetChange>,
+}
+/// Only core46 may consume a pending, which was built from the selected role
+/// and real entry ledger, with the original non-pet guards already accepted.
+pub(crate) struct Resolved {
+    owner: String,
+    role: u16,
+    serial: u32,
+}
+impl Resolved {
+    pub(crate) fn matches(&self, row: &CharacterRecord, r: &RoomRuntime) -> bool {
+        row.account_id == self.owner
+            && row.id == self.role
+            && r.dungeon_id == 3
+            && r.entry_pet_serial == self.serial
+            && r.pet_fatigue_paid == 1
+            && r.material_run_paid
+    }
+}
+pub(crate) struct ResultStage {
+    pub(crate) token: Resolved,
+    pub(crate) snapshot: NativeAccountSnapshot,
+    pub(crate) row: CharacterRecord,
+    pub(crate) packets: Vec<EntryPacket>,
+    pub(crate) save_failure: Option<StoreError>,
+}
+fn packet(opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class: 0,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn plan_change(row: &CharacterRecord, serial: u32) -> Result<Option<PetChange>, StoreError> {
+    let mut state = row.state()?;
+    // No opaque slot-scoped pet maps, no automatic evolution/quest form, no
+    // experience artifact (including an unknown worn artifact).
+    if state.as_object().ok_or_else(invalid)?.keys().any(|k| {
+        k.to_ascii_lowercase().starts_with("pet")
+            && !matches!(
+                k.as_str(),
+                "pet_inventory" | "pet_quest_serial" | "pet_supply_until"
+            )
+    }) {
+        return Err(invalid());
+    }
+    let typed = crate::pet_inventory::read_pets(row)?;
+    let Some(raw) = state.get_mut("pet_inventory").and_then(Value::as_array_mut) else {
+        return Err(invalid());
+    };
+    if raw.len() != typed.len()
+        || raw.len() > 277
+        || typed.iter().map(|p| p.slot).collect::<BTreeSet<_>>().len() != typed.len()
+        || typed
+            .iter()
+            .filter(|p| (0..=159).contains(&p.slot) || matches!(p.slot, 1000 | 1001))
+            .count()
+            != typed
+                .iter()
+                .filter(|p| (0..=159).contains(&p.slot) || matches!(p.slot, 1000 | 1001))
+                .map(|p| p.serial)
+                .collect::<BTreeSet<_>>()
+                .len()
+    {
+        return Err(invalid());
+    }
+    let mut index = None;
+    for (i, (entry, p)) in raw.iter().zip(&typed).enumerate() {
+        let Some(map) = entry.as_object() else {
+            return Err(invalid());
+        };
+        if p.serial == 0
+            || p.item == 0
+            || !((0..=271).contains(&p.slot) || matches!(p.slot, 1000 | 1001))
+            || map.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "Slot"
+                        | "Item"
+                        | "Serial"
+                        | "Name"
+                        | "Level"
+                        | "Exp"
+                        | "Satiety"
+                        | "EnchantCard"
+                        | "EnchantStage"
+                        | "ExpHundredths"
+                )
+            })
+            || [
+                "Slot",
+                "Item",
+                "Serial",
+                "Name",
+                "Level",
+                "Exp",
+                "Satiety",
+                "EnchantCard",
+                "EnchantStage",
+            ]
+            .iter()
+            .any(|k| !map.contains_key(*k))
+            || map
+                .get("ExpHundredths")
+                .is_some_and(|v| v.as_u64().is_none_or(|n| n == 0 || n >= 100))
+        {
+            return Err(invalid());
+        }
+        if p.slot == 1000 {
+            if p.serial != serial
+                || !catalog()?.forms.iter().any(|v| v[0] == p.item)
+                || !crate::pet_moves::known_adult(p.item)?
+            {
+                return Err(invalid());
+            }
+            index = Some(i);
+        }
+    }
+    let i = index.ok_or_else(invalid)?;
+    let p = &typed[i];
+    let old = Growth {
+        level: p.level,
+        exp: p.exp,
+        remainder: raw[i]
+            .get("ExpHundredths")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u8,
+    };
+    let new = grow(old, p.satiety)?;
+    if old == new {
+        return Ok(None);
+    }
+    raw[i]["Level"] = json!(new.level);
+    raw[i]["Exp"] = json!(new.exp);
+    if new.remainder == 0 {
+        raw[i]
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .shift_remove("ExpHundredths");
+    } else {
+        raw[i]["ExpHundredths"] = json!(new.remainder);
+    }
+    let mut candidate = row.clone();
+    candidate.state_json = crate::pet_artifact_moves::source_state(&state)?;
+    let checked = crate::pet_inventory::read_pets(&candidate)?;
+    if checked[i].slot != 1000
+        || checked[i].serial != serial
+        || checked[i].item != p.item
+        || checked[i].level != new.level
+        || checked[i].exp != new.exp
+    {
+        return Err(invalid());
+    }
+    Ok(Some(PetChange {
+        row: candidate,
+        old,
+        new,
+    }))
+}
+pub(crate) fn prepare(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    r: &RoomRuntime,
+) -> Result<Option<Pending>, StoreError> {
+    if r.entry_pet_serial == 0 {
+        return Ok(None);
+    }
+    if r.dungeon_id != 3
+        || r.phase != "Dungeon"
+        || !r.settlement_started
+        || r.settlement_published
+        || r.player_dead
+        || r.active_dungeon_route.is_some()
+        || r.siroco_chain_quest != 0
+        || !r.material_run_paid
+        || r.pet_fatigue_paid != 1
+        || !crate::ordinary_catalog::base_boss(r.dungeon_id, r.map_id)?
+        || !r.accepted_quests.is_empty()
+        || !crate::quests::accepted_ids(&row.state()?)?.is_empty()
+        || snapshot.account.id != row.account_id
+    {
+        return Err(invalid());
+    }
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|v| v.id == row.id && v.account_id == row.account_id)
+        .ok_or_else(invalid)?;
+    if crate::selection_switch::source_selected_physical(snapshot, row)? != *physical {
+        return Err(invalid());
+    }
+    let changed = plan_change(row, r.entry_pet_serial)?;
+    Ok(Some(Pending {
+        owner: row.account_id.clone(),
+        role: row.id,
+        serial: r.entry_pet_serial,
+        changed,
+    }))
+}
+pub(crate) fn apply(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    pending: Pending,
+    now: i64,
+) -> Result<ResultStage, StoreError> {
+    if pending.owner != before.account_id
+        || pending.role != before.id
+        || snapshot.account.id != before.account_id
+    {
+        return Err(invalid());
+    }
+    let token = Resolved {
+        owner: pending.owner,
+        role: pending.role,
+        serial: pending.serial,
+    };
+    let mut out = ResultStage {
+        token,
+        snapshot: snapshot.clone(),
+        row: before.clone(),
+        packets: vec![],
+        save_failure: None,
+    };
+    let Some(change) = pending.changed else {
+        return Ok(out);
+    };
+    let prior = snapshot
+        .characters
+        .iter()
+        .find(|v| v.id == before.id && v.account_id == before.account_id)
+        .ok_or_else(invalid)?;
+    let physical = crate::selection_switch::source_selected_physical(snapshot, &change.row)?;
+    let mut next = crate::selection_switch::commit_projection(snapshot, prior, &physical, now)?;
+    // No unrelated skill or inventory edits in this pet progress save.
+    if next.state()?.get("skill_switch_cn") != physical.state()?.get("skill_switch_cn") {
+        return Err(invalid());
+    }
+    next.state_json = crate::pet_artifact_moves::source_state(&next.state()?)?;
+    let saved = match store.save_native_character_no_cera_delta_stage(snapshot, &next) {
+        Ok(v) => v,
+        Err(
+            e
+            @ (StoreError::InvalidRecord | StoreError::RevisionConflict | StoreError::Unavailable),
+        ) => {
+            // Original RecordSettlementProgress null is caught while the
+            // ordinary clear (already marked published) continues once.
+            out.save_failure = Some(e);
+            return Ok(out);
+        }
+        Err(e) => return Err(e),
+    };
+    out.row = crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;
+    out.snapshot = saved.snapshot;
+    let mut exp = vec![change.new.level, 0];
+    exp.extend(change.new.exp.to_le_bytes());
+    out.packets.push(packet(102, exp));
+    let quests = crate::quests::NativeQuestCatalog::pinned()?;
+    if change.old.level != change.new.level {
+        let events = BTreeSet::new();
+        let environment = crate::quests::QuestEnvironment {
+            visible_events: &events,
+            sanctuary_week: -1,
+        };
+        out.packets.push(packet(
+            21,
+            quests
+                .entry_view(&out.row, &environment)?
+                .available_quest21()
+                .to_vec(),
+        ));
+    }
+    out.packets.push(packet(
+        561,
+        crate::quest_progress::NativeQuestProgressView::new(
+            &out.row,
+            quests,
+            crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?
+        .active561()?,
+    ));
+    Ok(out)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn source_cumulative_thresholds_and_no_artifact_earned_fraction() {
+        let start = Growth {
+            level: 1,
+            exp: 0,
+            remainder: 0,
+        };
+        let first = grow(start, 100).unwrap();
+        assert_eq!(
+            first,
+            Growth {
+                level: 1,
+                exp: 1,
+                remainder: 0
+            }
+        );
+        assert_eq!(
+            grow(first, 100).unwrap(),
+            Growth {
+                level: 2,
+                exp: 2,
+                remainder: 0
+            }
+        );
+        assert_eq!(grow(first, 0).unwrap(), first);
+        let cap = catalog().unwrap().thresholds[48];
+        let nearing = Growth {
+            level: 49,
+            exp: cap - 1,
+            remainder: 37,
+        };
+        assert_eq!(
+            grow(nearing, 100).unwrap(),
+            Growth {
+                level: 50,
+                exp: cap,
+                remainder: 0
+            }
+        );
+        assert!(
+            grow(
+                Growth {
+                    level: 50,
+                    exp: 0,
+                    remainder: 0
+                },
+                100
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn no_direct_serial_substitution_or_artifact_growth() {
+        let r=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":63008,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
+        assert!(plan_change(&r, 102).is_err());
+        let mut worn = r.clone();
+        let mut state = r.state().unwrap();
+        state["pet_inventory"].as_array_mut().unwrap().push(json!({"Slot":1027,"Item":1234,"Serial":1,"Name":"","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}));
+        worn.state_json = state.to_string();
+        assert!(plan_change(&worn, 101).is_err());
+        let p = plan_change(&r, 101).unwrap().unwrap();
+        assert_eq!(p.row.state().unwrap()["pet_inventory"][0]["Exp"], 1);
+        assert_eq!(r.state().unwrap()["pet_inventory"][0]["Exp"], 0);
+    }
+}

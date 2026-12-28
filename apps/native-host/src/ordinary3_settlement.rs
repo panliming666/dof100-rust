@@ -533,6 +533,28 @@ pub fn plan46(
     context: &OrdinarySettlementContext<'_>,
     random: &mut impl LootRandom,
 ) -> Result<OrdinarySettlementPlan, StoreError> {
+    plan46_inner(snapshot, selected, body, context, random, None)
+}
+/// Only a completed source-compatible pet progression stage may admit this
+/// otherwise closed entry marker. The original public planner remains closed.
+pub(crate) fn plan46_after_pet(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinarySettlementContext<'_>,
+    random: &mut impl LootRandom,
+    resolved: &crate::pet_growth_ordinary::Resolved,
+) -> Result<OrdinarySettlementPlan, StoreError> {
+    plan46_inner(snapshot, selected, body, context, random, Some(resolved))
+}
+fn plan46_inner(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinarySettlementContext<'_>,
+    random: &mut impl LootRandom,
+    pet: Option<&crate::pet_growth_ordinary::Resolved>,
+) -> Result<OrdinarySettlementPlan, StoreError> {
     let mut out = OrdinarySettlementPlan {
         globals: snapshot.globals.clone(),
         character: selected.clone(),
@@ -554,7 +576,8 @@ pub fn plan46(
     }
     if out.runtime.phase != "Dungeon"
         || !crate::ordinary_catalog::base_boss(out.runtime.dungeon_id, out.runtime.map_id)?
-        || out.runtime.entry_pet_serial != 0
+        || (out.runtime.entry_pet_serial != 0
+            && !pet.is_some_and(|resolved| resolved.matches(selected, &out.runtime)))
         || context.activities_master_enabled
         || context.guild_present
         || context.opal_active
@@ -576,8 +599,9 @@ pub fn plan46(
         return Err(invalid());
     }
     // Base3 has neither a matching specific-clear challenge nor a recommended
-    // dungeon counter. No weekly-special/quest/pet/guild clear is eligible in
-    // this explicit scope. The real source exports verify the whole world.
+    // dungeon counter. No weekly-special/quest/guild clear is eligible in
+    // this scope; any admitted ordinary pet stage is resolved separately above.
+    // The real source exports verify the whole world.
     if out.runtime.player_dead {
         out.runtime.player_dead = false;
         let mut life = selected.id.to_le_bytes().to_vec();

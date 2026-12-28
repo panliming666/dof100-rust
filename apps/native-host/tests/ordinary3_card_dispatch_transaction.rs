@@ -5670,4 +5670,254 @@ mod host_tcp {
             before.level
         );
     }
+    #[test]
+    #[ignore = "actual pinned C# ordinary pet acquisition, natural paid clears and native host TCP; dedicated Actions database only"]
+    fn actual_source_ordinary_pet_growth_tcp() {
+        struct RealClock(u64, Instant);
+        impl HostClock for RealClock {
+            fn unix_millis(&self) -> io::Result<u64> {
+                Ok(self.0 + self.1.elapsed().as_millis() as u64)
+            }
+            fn monotonic_millis(&self) -> io::Result<i64> {
+                Ok(self.1.elapsed().as_millis() as i64)
+            }
+        }
+        let source: Value = serde_json::from_slice(
+            &std::fs::read(std::env::var("ORDINARY_PET_GROWTH_SOURCE_JSON").unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+        );
+        assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+        assert_eq!(source["Paid"], 3);
+        assert_eq!(source["Kills"], 96);
+        let metadata: Value = serde_json::from_str(include_str!(
+            "../resources/native-entry/ordinary-pet-growth.json"
+        ))
+        .unwrap();
+        assert_eq!(source["Metadata"], metadata);
+        let database = std::env::var("RUST_PET_GROWTH_DATABASE").unwrap();
+        assert!(
+            database
+                .strip_prefix("dnf100_pet_growth_rust_")
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let user = std::env::var("CN100_DB_USER").unwrap();
+        let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+        assert!(
+            user.strip_prefix("audit_")
+                .is_some_and(|v| v.len() == 12 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        );
+        assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
+        let store = Arc::new(
+            NativeMysqlStore::initialize_empty(
+                NativeMysqlConfig::local(
+                    "127.0.0.1:33360".parse().unwrap(),
+                    &database,
+                    &user,
+                    password.clone(),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        let mut db = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database))
+                .user(Some(user))
+                .pass(Some(password)),
+        )
+        .unwrap();
+        let initial = &source["Initial"];
+        for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
+            db.query_drop(format!("DELETE FROM {table}")).unwrap();
+        }
+        let mut owner = None;
+        for (ordinal, raw) in initial["Accounts"].as_array().unwrap().iter().enumerate() {
+            let account: AccountRecord = serde_json::from_value(raw.clone()).unwrap();
+            db.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ord,:row)",params!{"id"=>&account.id,"ord"=>ordinal as i32,"row"=>raw.to_string()}).unwrap();
+            if account.id == std::env::var("ORDINARY_PET_GROWTH_TEST_OWNER").unwrap() {
+                owner = Some(account);
+            }
+        }
+        let account = owner.unwrap();
+        let mut id = None;
+        for (ordinal, raw) in initial["Characters"].as_array().unwrap().iter().enumerate() {
+            let character: CharacterRecord = serde_json::from_value(raw.clone()).unwrap();
+            db.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ord,:row)",params!{"id"=>character.id,"owner"=>&character.account_id,"slot"=>character.slot,"name"=>&character.name,"ord"=>ordinal as i32,"row"=>raw.to_string()}).unwrap();
+            if character.account_id == account.id {
+                assert!(id.replace(character.id).is_none());
+            }
+        }
+        let id = id.unwrap();
+        db.exec_drop("UPDATE cn100_world SET revision=:rev,globals_json=:world WHERE singleton=1",params!{"rev"=>initial["Revision"].as_i64().unwrap(),"world"=>initial["Globals"].to_string()}).unwrap();
+        for document in initial["Documents"].as_array().unwrap() {
+            db.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,:rev,:payload)",params!{"key"=>document["Key"].as_str().unwrap(),"rev"=>document["Revision"].as_i64().unwrap(),"payload"=>document["Payload"].to_string()}).unwrap();
+        }
+        let serial = source["Serial"].as_u64().unwrap();
+        let pet = |db: &mut Conn| -> Value {
+            read_row(db, id).state().unwrap()["pet_inventory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["Serial"].as_u64() == Some(serial))
+                .unwrap()
+                .clone()
+        };
+        db.query_drop(
+            "CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM",
+        )
+        .unwrap();
+        let clock = Arc::new(RealClock(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            Instant::now(),
+        ));
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let host = NativeGameServer::start_with_clock(
+            listener,
+            store,
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        let (mut peer, _) =
+            connect_roster_peer(address, &auth, &account, clock.unix_millis().unwrap());
+        let mut paid = 0;
+        let mut killed = 0;
+        let mut growth = 0;
+        let mut fault_attempts = 0;
+        for step in source["Steps"].as_array().unwrap() {
+            let name = step["Name"].as_str().unwrap();
+            let op = step["Opcode"].as_u64().unwrap() as u16;
+            assert_eq!(pet(&mut db), step["Before"], "{name}: original pet before");
+            if name == "settle-1" {
+                db.query_drop(format!("CREATE TRIGGER ordinary_pet_growth_write_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') <> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') THEN INSERT INTO ordinary_pet_growth_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pet growth save failure'; END IF; END")).unwrap();
+            }
+            let before = read_row(&mut db, id);
+            let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+            let frames = peer.command(op, &body);
+            if name == "settle-1" {
+                db.query_drop("DROP TRIGGER ordinary_pet_growth_write_fault")
+                    .unwrap();
+                fault_attempts = db
+                    .query_first::<u64, _>("SELECT COUNT(*) FROM ordinary_pet_growth_attempts")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    fault_attempts, 1,
+                    "actual pet-only save must roll back once"
+                );
+            }
+            assert_eq!(
+                pet(&mut db),
+                step["After"],
+                "{name}: actual native pet instance and all original fields"
+            );
+            if name == "existing-egg-hatch" || name == "existing-pet-wear" {
+                assert_eq!(
+                    require(&frames, 1, op)[0],
+                    1,
+                    "{name}: actual legal acquisition"
+                );
+            }
+            if name.starts_with("entry-") {
+                assert_eq!(require(&frames, 1, 16)[0], 1);
+                let after = read_row(&mut db, id);
+                assert_eq!(
+                    before.state().unwrap()["fatigue"].as_i64().unwrap()
+                        - after.state().unwrap()["fatigue"].as_i64().unwrap(),
+                    1,
+                    "actual paid entry"
+                );
+                assert_eq!(
+                    step["FatigueBefore"].as_i64().unwrap()
+                        - step["FatigueAfter"].as_i64().unwrap(),
+                    1
+                );
+                paid += 1;
+            }
+            if name == "kill" {
+                assert!(
+                    frames.iter().any(|f| packet_key(f) == (0, 38)),
+                    "actual ordinary actor death"
+                );
+                killed += 1;
+            }
+            if name.starts_with("settle-") {
+                let source_frames = step["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| STANDARD.decode(v.as_str().unwrap()).unwrap())
+                    .collect::<Vec<_>>();
+                let original = source_frames.iter().position(|f| packet_key(f) == (0, 102));
+                let actual = frames.iter().position(|f| packet_key(f) == (0, 102));
+                assert_eq!(
+                    actual.is_some(),
+                    original.is_some(),
+                    "{name}: growth publication"
+                );
+                if let (Some(i), Some(j)) = (original, actual) {
+                    growth += 1;
+                    let count = if name == "settle-3" { 3 } else { 2 };
+                    for offset in 0..count {
+                        assert_eq!(
+                            packet_key(&frames[j + offset]),
+                            packet_key(&source_frames[i + offset]),
+                            "{name}: pet notice order"
+                        );
+                        assert_eq!(
+                            &frames[j + offset][16..],
+                            &source_frames[i + offset][16..],
+                            "{name}: actual source pet notice"
+                        );
+                    }
+                }
+                if name != "settle-repeat" {
+                    assert!(
+                        frames.iter().any(|f| packet_key(f) == (0, 35)),
+                        "actual normal result retained"
+                    );
+                }
+            }
+            if name == "exit" {
+                assert_eq!(require(&frames, 1, 42)[0], 1);
+            }
+        }
+        assert_eq!((paid, killed, growth, fault_attempts), (3, 96, 2, 1));
+        let final_pet = pet(&mut db);
+        assert_eq!(
+            (
+                final_pet["Item"].as_u64(),
+                final_pet["Slot"].as_i64(),
+                final_pet["Serial"].as_u64(),
+                final_pet["Exp"].as_u64(),
+                final_pet["Level"].as_u64()
+            ),
+            (Some(63008), Some(1000), Some(serial), Some(2), Some(2))
+        );
+        db.query_drop("DROP TABLE ordinary_pet_growth_attempts")
+            .unwrap();
+        drop(peer);
+        host.stop();
+        println!(
+            "NATIVE_ORDINARY_PET_GROWTH_TCP_PASS paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1"
+        );
+    }
 }

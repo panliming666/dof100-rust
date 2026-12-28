@@ -126,6 +126,7 @@ mod pet_artifact_moves;
 pub mod pet_bead;
 mod pet_feed;
 mod pet_food_moves;
+mod pet_growth_ordinary;
 mod pet_hatch;
 pub mod pet_inventory;
 mod pet_moves;
