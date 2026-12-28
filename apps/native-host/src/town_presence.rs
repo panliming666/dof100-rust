@@ -208,6 +208,51 @@ impl TownPresence {
         Some((peer, target.binding.clone()))
     }
 
+    // Source permits a current ordinary party member to inspect public adventure
+    // information even when they stand in different public towns/areas.
+    // Keep the existing published-town privacy boundary: no private Seria rooms,
+    // stale actor views, dungeon sessions or party membership supplied by a client.
+    pub(crate) fn party_public_subject(
+        &self,
+        viewer_peer: u32,
+        viewer: &OwnerBinding,
+        character: u16,
+    ) -> Option<(u32, OwnerBinding)> {
+        let current_public_member = |peer: &u32, member: &Member| {
+            member.public()
+                && member.current()
+                && self.views.get(peer).is_some_and(|view| {
+                    view.owner == member.binding
+                        && view.town == member.town
+                        && view.area == member.area
+                })
+                && self.party_peers.get(peer).is_some_and(|published| {
+                    published.binding == member.binding && published.current()
+                })
+        };
+        let source = self.members.get(&viewer_peer)?;
+        if source.binding != *viewer || !current_public_member(&viewer_peer, source) {
+            return None;
+        }
+        let party = self.current_party(viewer)?;
+        let mut targets = self.members.iter().filter(|(peer, target)| {
+            target.binding.character == character
+                && target.binding.character != viewer.character
+                && target.binding.account != viewer.account
+                && !source.shares(target)
+                && current_public_member(peer, target)
+                && party.members.contains(&target.binding)
+                && self
+                    .current_party(&target.binding)
+                    .is_some_and(|other| other.id == party.id)
+        });
+        let (&peer, target) = targets.next()?;
+        if targets.next().is_some() {
+            return None;
+        }
+        Some((peer, target.binding.clone()))
+    }
+
     pub(crate) fn current_town_binding(&self, binding: &OwnerBinding) -> bool {
         self.members
             .values()
