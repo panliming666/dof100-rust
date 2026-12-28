@@ -18,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 env:
   CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
   RUST_COMMIT: ${{ github.sha }}
   SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
 jobs:

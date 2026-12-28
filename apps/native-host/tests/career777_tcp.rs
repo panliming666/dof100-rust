@@ -51,6 +51,7 @@ impl Client {
         }
         Ok(frame)
     }
+    #[track_caller]
     fn frame(&mut self) -> Vec<u8> {
         self.try_frame().unwrap()
     }
@@ -93,7 +94,12 @@ fn career_barrier(client: &mut Client, opcode: u16, body: &[u8], notices: usize)
     let mut frames = Vec::new();
     let mut seen = 0;
     for _ in 0..500 {
-        let f = client.frame();
+        let f = client.try_frame().unwrap_or_else(|error| {
+            panic!(
+                "career barrier opcode {opcode}, received {:?}: {error}",
+                frames.iter().map(|f| op(f)).collect::<Vec<_>>()
+            )
+        });
         let hit = f[0] == 0 && op(&f) == 402;
         frames.push(f);
         if hit {
@@ -321,6 +327,7 @@ fn source_career777() {
         ("cap", 10, 11),
         ("fresh", 11, 12),
     ] {
+        eprintln!("source career session {label}");
         let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
         let login = entries.iter().find(|e| e["Label"] == label).unwrap();
         let entered = entries
@@ -370,6 +377,7 @@ fn source_career777() {
         let mut closed = false;
         for case in &cases[start..end] {
             let name = case["Label"].as_str().unwrap();
+            eprintln!("source career request {name}");
             let opcode = case["Opcode"].as_u64().unwrap() as u16;
             assert_eq!(opcode, 777);
             clock
@@ -441,6 +449,7 @@ fn source_career777() {
             }
             evidence
                 .push(json!({"Label":name,"Frames":encode(&actual),"Before":before,"After":after}));
+            eprintln!("verified career request {name}");
         }
         if !closed {
             client.send(3, &[0]);
