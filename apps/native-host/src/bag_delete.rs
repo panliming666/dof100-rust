@@ -266,6 +266,123 @@ fn preserve_order(before: &Value, after: &mut Value) {
         *new = ordered;
     }
 }
+// Protect existing gear deletion from loss of opaque or mixed instance data.
+// 20195 is the precise old source-tested legacy C18 template, not an
+// admission of its whole rarity group.
+fn ordinary_delete_instance_safe(state: &Value, slot: i32, item: i64, count: i64) -> bool {
+    let legacy = item == 20195;
+    if (!legacy && crate::ordinary_armor_catalog::lookup(item).is_none())
+        || count != 1
+        || !crate::personal_cargo_sort::exact_triple(state, false, (slot, item, count))
+        || !crate::main_bag_moves::gear_positions_known(state, &[slot])
+    {
+        return false;
+    }
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+    ] {
+        if state
+            .get(name)
+            .is_some_and(|v| !v.is_null() && !v.is_object())
+        {
+            return false;
+        }
+    }
+    let key = slot.to_string();
+    if state["adventure_item_expiry"]
+        .get(&key)
+        .is_some_and(|v| !v.is_null())
+    {
+        return false;
+    }
+    if let Some(craft) = state["equipment_craft"].get(&key).filter(|v| !v.is_null())
+        && (craft["Item"].as_i64() != Some(item)
+            || !craft["Fusion"].is_null()
+            || ["Myth", "Gems"].iter().any(|name| {
+                craft
+                    .get(*name)
+                    .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+            })
+            || craft
+                .get("Emblems")
+                .is_some_and(|v| !v.is_null() && !v.as_array().is_some_and(Vec::is_empty))
+            || [
+                "GrowthUntil",
+                "PrivilegeLease",
+                "Reinforce11",
+                "Reinforce12",
+            ]
+            .iter()
+            .any(|name| {
+                craft
+                    .get(*name)
+                    .is_some_and(|v| !v.is_null() && v.as_i64() != Some(0))
+            })
+            || [
+                "PurifiedSoul",
+                "Inherited",
+                "BoundByWear",
+                "NoDisassembly",
+                "NoEpicExchange",
+            ]
+            .iter()
+            .any(|name| {
+                craft
+                    .get(*name)
+                    .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false))
+            })
+            || craft.as_object().is_none_or(|m| {
+                m.keys().any(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "Item"
+                            | "Type"
+                            | "Value"
+                            | "Upgrade"
+                            | "Quality"
+                            | "Myth"
+                            | "Gems"
+                            | "Emblems"
+                            | "EnchantCard"
+                            | "EnchantStage"
+                            | "Forge"
+                            | "NoDisassembly"
+                            | "NoEpicExchange"
+                            | "GrowthUntil"
+                            | "PurifiedSoul"
+                            | "Reinforce11"
+                            | "Reinforce12"
+                            | "PrivilegeLease"
+                            | "Inherited"
+                            | "BoundByWear"
+                            | "Fusion"
+                    )
+                })
+            }))
+    {
+        return false;
+    }
+    if let Some(change) = state["change_ability"].get(&key).filter(|v| !v.is_null())
+        && !(change.as_array().is_some_and(|v| {
+            v.len() == 2 && v[0].as_i64() == Some(item) && v[1].as_u64().is_some()
+        }) || legacy && change.as_object().is_some_and(serde_json::Map::is_empty))
+    {
+        return false;
+    }
+    if let Some(seal) = state["unsealed"].get(&key).filter(|v| !v.is_null())
+        && !(seal.as_object().is_some_and(|m| {
+            m.keys()
+                .all(|k| matches!(k.as_str(), "count" | "ids" | "w1" | "w2"))
+        }) || legacy && seal.as_array().is_some_and(Vec::is_empty))
+    {
+        return false;
+    }
+    true
+}
 fn plan(
     snapshot: &NativeAccountSnapshot,
     before: &CharacterRecord,
@@ -291,6 +408,14 @@ fn plan(
         }) else {
             return Ok(None);
         };
+        let (slot, item, count) = bag[index];
+        if ((9..=64).contains(&slot)
+            || (3..=8).contains(&slot)
+                && (item == 20195 || crate::ordinary_armor_catalog::lookup(item).is_some()))
+            && (line.count != 1 || !ordinary_delete_instance_safe(&state, slot, item, count))
+        {
+            return Ok(None);
+        }
         bag[index].2 -= i64::from(line.count);
         if bag[index].2 == 0 {
             bag.remove(index);
@@ -429,4 +554,34 @@ pub fn publish(
         send(packet)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod ordinary_delete_guard_tests {
+    use super::*;
+    #[test]
+    fn exact_owned_ordinary_instance_metadata_boundary() {
+        let original = json!({"inventory":[[9,14000,1],[10,14000,1]],"equipment_craft":{"9":{"Item":14000,"Upgrade":2}},
+          "durability":{"9":11,"10":12}});
+        assert!(ordinary_delete_instance_safe(&original, 9, 14000, 1));
+        assert!(!ordinary_delete_instance_safe(&original, 9, 14000, 2));
+        assert!(!ordinary_delete_instance_safe(&original, 9, 10416, 1));
+        for (name, value) in [
+            ("unknown_slot_metadata", json!({"9":{"opaque":1}})),
+            (
+                "equipment_craft",
+                json!({"9":{"Item":14000,"Myth":"unknown"}}),
+            ),
+            ("change_ability", json!({"9":[20000,65537]})),
+            ("adventure_item_expiry", json!({"9":[14000,1900000000]})),
+            (
+                "inventory",
+                json!([[9, 14000, 1, "unknown"], [10, 14000, 1]]),
+            ),
+        ] {
+            let mut bad = original.clone();
+            bad[name] = value;
+            assert!(!ordinary_delete_instance_safe(&bad, 9, 14000, 1), "{name}");
+        }
+    }
 }
