@@ -58,7 +58,10 @@ fn actual_source_existing_actor_durability_display() {
             candidate.state_json = state.to_string();
         }
         let before = candidate.clone();
-        assert_eq!(detailed_actor(&candidate, &context, false, 0).unwrap(), initial);
+        assert_eq!(
+            detailed_actor(&candidate, &context, false, 0).unwrap(),
+            initial
+        );
         for worn in [
             detailed_actor(&candidate, &context, true, 0).unwrap(),
             dungeon_detailed_actor(&candidate, &context, 0).unwrap(),
@@ -71,5 +74,7 @@ fn actual_source_existing_actor_durability_display() {
         assert!(candidate == before);
     }
     assert_eq!(format!("{:x}", digest.finalize()), expected);
-    println!("NATIVE_ACTOR_DURABILITY_DISPLAY_PASS cases=10 worn_views=2 select=empty no_state=true");
+    println!(
+        "NATIVE_ACTOR_DURABILITY_DISPLAY_PASS cases=10 worn_views=2 select=empty no_state=true"
+    );
 }

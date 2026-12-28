@@ -217,10 +217,14 @@ mod tests {
             None,
             Some(Value::Null),
             Some(json!({"id":0,"giveups":2})),
-            Some(json!({"id":1,"exp":500,"level":6,"machine_level":6,"durability":100,
-                "giveups":1,"recipes":[10015129]})),
+            Some(
+                json!({"id":1,"exp":500,"level":6,"machine_level":6,"durability":100,
+                "giveups":1,"recipes":[10015129]}),
+            ),
             Some(json!({"id":2,"exp":500,"level":6,"giveups":1,"recipes":[2600149]})),
-            Some(json!({"id":3,"exp":700,"level":8,"machine_level":7,"durability":100,"giveups":0})),
+            Some(
+                json!({"id":3,"exp":700,"level":8,"machine_level":7,"durability":100,"giveups":0}),
+            ),
             Some(json!({"id":4,"exp":500,"level":6,"giveups":0,"recipes":[2600083]})),
         ];
         let mut digest = Sha256::new();
