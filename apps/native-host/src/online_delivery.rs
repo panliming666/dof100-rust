@@ -266,22 +266,47 @@ impl PeerEndpoint {
         packets: &[EntryPacket],
         update: Option<GuildPeerUpdate>,
     ) -> io::Result<bool> {
-        let mut state = self.state.lock().map_err(|_| io::Error::other("online guild state"))?;
-        if state.binding.as_ref()!=Some(binding)||self.writer.retired(){return Ok(false);}
-        if let Some(update)=update{
-            if update.row.id!=binding.character||update.row.account_id!=binding.account||update.snapshot.account.id!=binding.account||!update.snapshot.characters.iter().any(|row|row==&update.row){
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online guild state"))?;
+        if state.binding.as_ref() != Some(binding) || self.writer.retired() {
+            return Ok(false);
+        }
+        if let Some(update) = update {
+            if update.row.id != binding.character
+                || update.row.account_id != binding.account
+                || update.snapshot.account.id != binding.account
+                || !update
+                    .snapshot
+                    .characters
+                    .iter()
+                    .any(|row| row == &update.row)
+            {
                 return Err(io::Error::other("guild update owner mismatch"));
             }
-            state.guild_update=Some(update);
+            state.guild_update = Some(update);
         }
-        for packet in packets{
-            self.writer.write_packet(MessageKey{class:packet.class,opcode:packet.opcode},&packet.body,packet.compressed)?;
+        for packet in packets {
+            self.writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )?;
         }
         Ok(true)
     }
-    pub(crate) fn take_guild_update(&self,binding:&OwnerBinding)->Result<Option<GuildPeerUpdate>,StoreError>{
-        let mut state=self.state.lock().map_err(|_|StoreError::Unavailable)?;
-        if state.binding.as_ref()!=Some(binding)||self.writer.retired(){return Ok(None);}
+    pub(crate) fn take_guild_update(
+        &self,
+        binding: &OwnerBinding,
+    ) -> Result<Option<GuildPeerUpdate>, StoreError> {
+        let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        if state.binding.as_ref() != Some(binding) || self.writer.retired() {
+            return Ok(None);
+        }
         Ok(state.guild_update.take())
     }
     /// Friend lists belong to the watcher, not the character being watched.

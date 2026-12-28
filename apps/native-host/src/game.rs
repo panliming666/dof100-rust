@@ -28,10 +28,10 @@ use std::{
     time::Duration,
 };
 
-#[path = "game_guild_creation.rs"]
-mod guild_creation_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
+#[path = "game_guild_creation.rs"]
+mod guild_creation_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "game_private_chat.rs"]
@@ -5308,12 +5308,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         // following N2 must describe the same real roster.
                         // Never read a newer list after constructing the ACK.
                         let snapshot = services.store.account_snapshot(account).map_err(db)?;
-                        let index = snapshot
-                            .characters
-                            .iter()
-                            .position(|r| {
-                                r.id == row.id && r.account_id == account && r.name == row.name
-                            });
+                        let index = snapshot.characters.iter().position(|r| {
+                            r.id == row.id && r.account_id == account && r.name == row.name
+                        });
                         if let Some(index) = index {
                             let ack = NativeCreation5Reply::Accepted(
                                 NativeCreation5Accepted::new(
@@ -6111,11 +6108,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
                             let hero_saved = services
                                 .store
-                                .save_ordinary3_adventure(
-                                    &saved.snapshot,
-                                    physical,
-                                    &hero_globals,
-                                )
+                                .save_ordinary3_adventure(&saved.snapshot, physical, &hero_globals)
                                 .map_err(db)?;
                             session.owner_snapshot = Some(hero_saved.snapshot.clone());
                             session.adopt_roster_snapshot(&hero_saved.snapshot);

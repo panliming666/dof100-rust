@@ -1,9 +1,24 @@
-use base64::{Engine,engine::general_purpose::STANDARD};
-use dof100_domain::native_encoded_name::{VerifiedNativeNameProfile,VERIFIED_NATIVE_NAME_PROFILE_ID};
-use dof100_native_host::{auth::{AuthService,PendingLogins},auth_http::HostClock,game::{NativeGameConfig,NativeGameServer},store::{AccountRecord,CharacterRecord,NativeMysqlConfig,NativeMysqlStore}};
-use mysql::{Conn,OptsBuilder,params,prelude::Queryable};
-use serde_json::{Value,json};
-use std::{io::{self,Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener,TcpStream},sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dof100_domain::native_encoded_name::{
+    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+};
+use dof100_native_host::{
+    auth::{AuthService, PendingLogins},
+    auth_http::HostClock,
+    game::{NativeGameConfig, NativeGameServer},
+    store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
+};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 struct Clock(AtomicU64, AtomicU64);
 impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
@@ -111,58 +126,135 @@ fn decode(value: &Value) -> Vec<u8> {
     STANDARD.decode(value.as_str().unwrap()).unwrap()
 }
 
-
-fn encoded(text:&str)->Vec<u8>{
-    let data=VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap().encode_text(text).unwrap();
-    let mut body=(data.len() as u32).to_le_bytes().to_vec();body.extend(data);body
+fn encoded(text: &str) -> Vec<u8> {
+    let data = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
+        .unwrap()
+        .encode_text(text)
+        .unwrap();
+    let mut body = (data.len() as u32).to_le_bytes().to_vec();
+    body.extend(data);
+    body
 }
-fn body(frames:&[Vec<u8>],class:u8,opcode:u16)->Option<&[u8]>{
-    frames.iter().rfind(|f|f[0]==class&&op(f)==opcode).map(|f|&f[16..])
+fn body(frames: &[Vec<u8>], class: u8, opcode: u16) -> Option<&[u8]> {
+    frames
+        .iter()
+        .rfind(|f| f[0] == class && op(f) == opcode)
+        .map(|f| &f[16..])
 }
-fn ack(frames:&[Vec<u8>],opcode:u16,case:&Value){assert_eq!(body(frames,1,opcode).unwrap(),decode(&case["Ack"]),"{}",case["Label"]);}
-fn pending(frames:&[Vec<u8>],case:&Value){
-    if !case["Pending"].is_null(){assert_eq!(body(frames,0,308).unwrap(),decode(&case["Pending"]),"{}",case["Label"]);}
+fn ack(frames: &[Vec<u8>], opcode: u16, case: &Value) {
+    assert_eq!(
+        body(frames, 1, opcode).unwrap(),
+        decode(&case["Ack"]),
+        "{}",
+        case["Label"]
+    );
 }
-fn applications(frames:&[Vec<u8>],case:&Value){
-    if !case["List"].is_null(){assert_eq!(body(frames,1,352).unwrap(),decode(&case["List"]),"{}",case["Label"]);}
-}
-fn feedback(frames:&[Vec<u8>],case:&Value){
-    if case["Feedback"].is_null(){return;}
-    let data=decode(&case["Feedback"]);let mut detail=vec![2];detail.extend((data.len() as u32).to_le_bytes());detail.extend(data);
-    let mut short=detail.clone();short[0]=3;
-    let got=frames.iter().filter(|f|f[0]==0&&op(f)==488).map(|f|f[16..].to_vec()).collect::<Vec<_>>();
-    assert_eq!(got,vec![detail,short],"{}",case["Label"]);
-}
-fn physical(store:&NativeMysqlStore,before:i64,case:&Value){
-    let expected:Value=serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-    assert_eq!(store.world_globals().unwrap()["Guilds"],expected["Guilds"],"{}",case["Label"]);
-    assert_eq!(store.world_revision().unwrap()-before,case["After"]["Revision"].as_i64().unwrap()-case["Before"]["Revision"].as_i64().unwrap(),"{}",case["Label"]);
-}
-fn apply(client:&mut Client,leader:&mut Client,store:&NativeMysqlStore,case:&Value){
-    let before=store.world_revision().unwrap();
-    let mut request=encoded(case["Name"].as_str().unwrap());request.extend(encoded(case["Message"].as_str().unwrap()));
-    let frames=client.exchange(348,&request);ack(&frames,348,case);pending(&frames,case);feedback(&frames,case);
-    applications(&leader.probe(),case);physical(store,before,case);
-}
-fn decide(client:&mut Client,target:Option<&mut Client>,store:&NativeMysqlStore,sql:&mut Conn,case:&Value,actor:u16,approve:bool){
-    let before=store.world_revision().unwrap();
-    let fault=case["Label"]=="sql fault";
-    if fault{sql.query_drop("CREATE TRIGGER guild_app_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild application fault'").unwrap();}
-    let mut request=u32::from(actor).to_le_bytes().to_vec();
-    if approve{request.push(99);}else{request.extend(99u32.to_le_bytes());}
-    let opcode=if approve{350}else{351};let frames=client.exchange(opcode,&request);
-    if fault{sql.query_drop("DROP TRIGGER guild_app_fault").unwrap();}
-    ack(&frames,opcode,case);applications(&frames,case);feedback(&frames,case);
-    if let Some(target)=target{
-        let updates=target.probe();pending(&updates,case);
-        if !case["Entered"].is_null(){assert_eq!(body(&updates,0,58).unwrap(),decode(&case["Entered"]));}
-        if !case["Info"].is_null(){assert_eq!(body(&updates,0,70).unwrap(),decode(&case["Info"]));}
+fn assert_pending(frames: &[Vec<u8>], case: &Value) {
+    if !case["Pending"].is_null() {
+        assert_eq!(
+            body(frames, 0, 308).unwrap(),
+            decode(&case["Pending"]),
+            "{}",
+            case["Label"]
+        );
     }
-    physical(store,before,case);
+}
+fn applications(frames: &[Vec<u8>], case: &Value) {
+    if !case["List"].is_null() {
+        assert_eq!(
+            body(frames, 1, 352).unwrap(),
+            decode(&case["List"]),
+            "{}",
+            case["Label"]
+        );
+    }
+}
+fn feedback(frames: &[Vec<u8>], case: &Value) {
+    if case["Feedback"].is_null() {
+        return;
+    }
+    let data = decode(&case["Feedback"]);
+    let mut detail = vec![2];
+    detail.extend((data.len() as u32).to_le_bytes());
+    detail.extend(data);
+    let mut short = detail.clone();
+    short[0] = 3;
+    let got = frames
+        .iter()
+        .filter(|f| f[0] == 0 && op(f) == 488)
+        .map(|f| f[16..].to_vec())
+        .collect::<Vec<_>>();
+    assert_eq!(got, vec![detail, short], "{}", case["Label"]);
+}
+fn physical(store: &NativeMysqlStore, before: i64, case: &Value) {
+    let expected: Value = serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        store.world_globals().unwrap()["Guilds"],
+        expected["Guilds"],
+        "{}",
+        case["Label"]
+    );
+    assert_eq!(
+        store.world_revision().unwrap() - before,
+        case["After"]["Revision"].as_i64().unwrap() - case["Before"]["Revision"].as_i64().unwrap(),
+        "{}",
+        case["Label"]
+    );
+}
+fn apply(client: &mut Client, leader: &mut Client, store: &NativeMysqlStore, case: &Value) {
+    let before = store.world_revision().unwrap();
+    let mut request = encoded(case["Name"].as_str().unwrap());
+    request.extend(encoded(case["Message"].as_str().unwrap()));
+    let frames = client.exchange(348, &request);
+    ack(&frames, 348, case);
+    assert_pending(&frames, case);
+    feedback(&frames, case);
+    applications(&leader.probe(), case);
+    physical(store, before, case);
+}
+fn decide(
+    client: &mut Client,
+    target: Option<&mut Client>,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    case: &Value,
+    actor: u16,
+    approve: bool,
+) {
+    let before = store.world_revision().unwrap();
+    let fault = case["Label"] == "sql fault";
+    if fault {
+        sql.query_drop("CREATE TRIGGER guild_app_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild application fault'").unwrap();
+    }
+    let mut request = u32::from(actor).to_le_bytes().to_vec();
+    if approve {
+        request.push(99);
+    } else {
+        request.extend(99u32.to_le_bytes());
+    }
+    let opcode = if approve { 350 } else { 351 };
+    let frames = client.exchange(opcode, &request);
+    if fault {
+        sql.query_drop("DROP TRIGGER guild_app_fault").unwrap();
+    }
+    ack(&frames, opcode, case);
+    applications(&frames, case);
+    feedback(&frames, case);
+    if let Some(target) = target {
+        let updates = target.probe();
+        assert_pending(&updates, case);
+        if !case["Entered"].is_null() {
+            assert_eq!(body(&updates, 0, 58).unwrap(), decode(&case["Entered"]));
+        }
+        if !case["Info"].is_null() {
+            assert_eq!(body(&updates, 0, 70).unwrap(), decode(&case["Info"]));
+        }
+    }
+    physical(store, before, case);
 }
 #[test]
-#[ignore="pinned C# guild applications and isolated native TCP/MySQL; GitHub Actions only"]
-fn source_applications_decisions_live_and_offline_ownership(){
+#[ignore = "pinned C# guild applications and isolated native TCP/MySQL; GitHub Actions only"]
+fn source_applications_decisions_live_and_offline_ownership() {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_GUILD_APP_JSON").unwrap()).unwrap(),
     )
@@ -224,36 +316,75 @@ fn source_applications_decisions_live_and_offline_ownership(){
     )
     .unwrap();
 
-
-    let (mut owner,_)=open(&auth,address,"guild_owner","aabbccddee10",now);
-    let (mut other,_)=open(&auth,address,"guild_other","aabbccddee11",now);
-    let (mut peer,_)=open(&auth,address,"guild_peer","aabbccddee12",now);
-    let (mut third,_)=open(&auth,address,"guild_third","aabbccddee13",now);
-    let peer_id=source["PeerId"].as_u64().unwrap() as u16;let third_id=source["ThirdId"].as_u64().unwrap() as u16;
-    let cases=source["Cases"].as_array().unwrap();assert_eq!(cases.len(),14);
-    assert_eq!(body(&peer.exchange(347,&encoded("苍月Guild2")),1,347).unwrap(),decode(&source["InitialDirectory"]));
-    assert_eq!(body(&peer.exchange(737,&encoded("苍月Guild2")),1,737).unwrap(),decode(&source["Detail"]));
-    assert_eq!(body(&peer.exchange(352,&[]),1,352).unwrap(),[0,23,0]);
-    assert_eq!(body(&peer.exchange(365,&[]),0,308).unwrap(),[0]);
-    apply(&mut peer,&mut owner,&store,&cases[0]);apply(&mut peer,&mut owner,&store,&cases[1]);apply(&mut peer,&mut other,&store,&cases[2]);
-    decide(&mut peer,None,&store,&mut sql,&cases[3],third_id,true);
-    let before=store.world_revision().unwrap();let frames=peer.exchange(349,&2i32.to_le_bytes());ack(&frames,349,&cases[4]);pending(&frames,&cases[4]);physical(&store,before,&cases[4]);
-    decide(&mut owner,Some(&mut peer),&store,&mut sql,&cases[5],peer_id,false);
-    apply(&mut third,&mut owner,&store,&cases[6]);
-    decide(&mut owner,None,&store,&mut sql,&cases[7],third_id,true);
-    decide(&mut owner,Some(&mut third),&store,&mut sql,&cases[8],third_id,true);
-    assert_eq!(body(&third.exchange(352,&[]),1,352).unwrap(),[0,23,0]);
-    assert_eq!(body(&third.exchange(365,&[]),0,308).unwrap(),[0]);
-    apply(&mut peer,&mut owner,&store,&cases[9]);
-    decide(&mut third,None,&store,&mut sql,&cases[10],peer_id,true);
-    let _=peer.exchange(7,&[]);drop(peer);
-    decide(&mut owner,None,&store,&mut sql,&cases[11],peer_id,true);
-    let (mut peer,selected)=open(&auth,address,"guild_peer","aabbccddee12",now);
-    assert!(body(&selected,0,58).is_some());
-    let expected:Value=serde_json::from_str(source["AfterLogin"]["Globals"].as_str().unwrap()).unwrap();
-    assert_eq!(store.world_globals().unwrap()["Guilds"],expected["Guilds"]);
-    apply(&mut peer,&mut owner,&store,&cases[12]);
-    apply(&mut peer,&mut other,&store,&cases[13]);
-    assert_eq!(body(&peer.exchange(352,&[]),1,352).unwrap(),[0,23,0]);
-    println!("GUILD_APP_NATIVE_PASS cases=14 online=true offline=true permissions=true durable=true");
+    let (mut owner, _) = open(&auth, address, "guild_owner", "aabbccddee10", now);
+    let (mut other, _) = open(&auth, address, "guild_other", "aabbccddee11", now);
+    let (mut peer, _) = open(&auth, address, "guild_peer", "aabbccddee12", now);
+    let (mut third, _) = open(&auth, address, "guild_third", "aabbccddee13", now);
+    let peer_id = source["PeerId"].as_u64().unwrap() as u16;
+    let third_id = source["ThirdId"].as_u64().unwrap() as u16;
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 14);
+    assert_eq!(
+        body(&peer.exchange(347, &encoded("苍月Guild2")), 1, 347).unwrap(),
+        decode(&source["InitialDirectory"])
+    );
+    assert_eq!(
+        body(&peer.exchange(737, &encoded("苍月Guild2")), 1, 737).unwrap(),
+        decode(&source["Detail"])
+    );
+    assert_eq!(body(&peer.exchange(352, &[]), 1, 352).unwrap(), [0, 23, 0]);
+    assert_eq!(body(&peer.exchange(365, &[]), 0, 308).unwrap(), [0]);
+    apply(&mut peer, &mut owner, &store, &cases[0]);
+    apply(&mut peer, &mut owner, &store, &cases[1]);
+    apply(&mut peer, &mut other, &store, &cases[2]);
+    decide(&mut peer, None, &store, &mut sql, &cases[3], third_id, true);
+    let before = store.world_revision().unwrap();
+    let frames = peer.exchange(349, &2i32.to_le_bytes());
+    ack(&frames, 349, &cases[4]);
+    assert_pending(&frames, &cases[4]);
+    physical(&store, before, &cases[4]);
+    decide(
+        &mut owner,
+        Some(&mut peer),
+        &store,
+        &mut sql,
+        &cases[5],
+        peer_id,
+        false,
+    );
+    apply(&mut third, &mut owner, &store, &cases[6]);
+    decide(
+        &mut owner, None, &store, &mut sql, &cases[7], third_id, true,
+    );
+    decide(
+        &mut owner,
+        Some(&mut third),
+        &store,
+        &mut sql,
+        &cases[8],
+        third_id,
+        true,
+    );
+    assert_eq!(body(&third.exchange(352, &[]), 1, 352).unwrap(), [0, 23, 0]);
+    assert_eq!(body(&third.exchange(365, &[]), 0, 308).unwrap(), [0]);
+    apply(&mut peer, &mut owner, &store, &cases[9]);
+    decide(
+        &mut third, None, &store, &mut sql, &cases[10], peer_id, true,
+    );
+    let _ = peer.exchange(7, &[]);
+    drop(peer);
+    decide(
+        &mut owner, None, &store, &mut sql, &cases[11], peer_id, true,
+    );
+    let (mut peer, selected) = open(&auth, address, "guild_peer", "aabbccddee12", now);
+    assert!(body(&selected, 0, 58).is_some());
+    let expected: Value =
+        serde_json::from_str(source["AfterLogin"]["Globals"].as_str().unwrap()).unwrap();
+    assert_eq!(store.world_globals().unwrap()["Guilds"], expected["Guilds"]);
+    apply(&mut peer, &mut owner, &store, &cases[12]);
+    apply(&mut peer, &mut other, &store, &cases[13]);
+    assert_eq!(body(&peer.exchange(352, &[]), 1, 352).unwrap(), [0, 23, 0]);
+    println!(
+        "GUILD_APP_NATIVE_PASS cases=14 online=true offline=true permissions=true durable=true"
+    );
 }
