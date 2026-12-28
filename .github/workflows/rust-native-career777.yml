@@ -6,6 +6,7 @@ on:
       - 'apps/native-host/src/career_change.rs'
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/selection_packets.rs'
+      - 'apps/native-host/src/town_entry.rs'
       - 'apps/native-host/src/lib.rs'
       - 'apps/native-host/tests/career777_tcp.rs'
       - 'tools/csharp-career777-oracle/**'
