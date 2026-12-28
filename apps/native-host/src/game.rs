@@ -4456,6 +4456,23 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
+                166 if session.room_runtime.phase == "Town" => {
+                    if let Some(binding) = session.endpoint.chat_binding().map_err(db)?
+                        && session.selected.as_ref().is_some_and(|row| {
+                            row.id == binding.character && row.account_id == binding.account
+                        })
+                    {
+                        let body = services
+                            .town_presence
+                            .lock()
+                            .map_err(|_| io::Error::other("town-view lock"))?
+                            .party_realtime(&binding, session.peer, &session.endpoint);
+                        if let Some(body) = body {
+                            send(&mut writer, 0, 153, &body)?;
+                        }
+                    }
+                }
+                166 => {}
                 10 | 11 | 12 | 13 | 105
                     if !matches!(packet.key.opcode, 10 | 11)
                         || (packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))

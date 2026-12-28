@@ -98,9 +98,9 @@ fn open(
     mac: &str,
     now: u64,
 ) -> (Client, Vec<Vec<u8>>) {
+    let game_password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":"social-test-only","mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":game_password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -168,6 +168,19 @@ fn update(client: &mut Client, expected: &Value) {
         .expect("party state publication");
     assert_eq!(&seen[16..], decode(expected));
 }
+fn realtime(client: &mut Client, request: &[u8], expected: &Value, store: &NativeMysqlStore) {
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let frames = client.exchange(166, request);
+    let replies = frames
+        .iter()
+        .filter(|f| f[0] == 0 && op(f) == 153)
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(&replies[0][16..], decode(expected));
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
+}
 #[test]
 #[ignore = "pinned C# ordinary party views and isolated native TCP/MySQL; GitHub Actions only"]
 fn source_views_and_authorized_local_party_lifecycle() {
@@ -182,10 +195,11 @@ fn source_views_and_authorized_local_party_lifecycle() {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
-        "cn100_audit",
+        &user,
         password.clone(),
     )
     .unwrap();
@@ -196,7 +210,7 @@ fn source_views_and_authorized_local_party_lifecycle() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(database))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password)),
     )
     .unwrap();
@@ -244,6 +258,9 @@ fn source_views_and_authorized_local_party_lifecycle() {
     let (mut d, _) = open(&auth, address, "party_player3", "aabbccddee13", now);
     let (mut e, _) = open(&auth, address, "party_player4", "aabbccddee14", now);
     view(&mut a, &source["Solo"]);
+    let locations = &source["Realtime"];
+    assert_eq!(locations.as_object().unwrap().len(), 12);
+    realtime(&mut a, &[], &locations["Solo"], &store);
     ack(&e.exchange(11, &decision(ids[0], 0)), 11, &[0, 21, 0, 0]);
     ack(&a.exchange(10, &request(ids[4])), 10, &[1]);
     invited(&mut e, ids[0]);
@@ -265,12 +282,19 @@ fn source_views_and_authorized_local_party_lifecycle() {
     create[2] = 4;
     ack(&a.exchange(12, &create), 12, &[1]);
     view(&mut a, &source["Created"]);
+    realtime(&mut a, &[], &locations["Created"], &store);
     ack(&a.exchange(10, &request(ids[1])), 10, &[1]);
     invited(&mut b, ids[0]);
     let accepted = [vec![1], ids[0].to_le_bytes().to_vec(), vec![0]].concat();
     ack(&b.exchange(11, &decision(ids[0], 0)), 11, &accepted);
     update(&mut a, &source["Pair"]);
     view(&mut b, &source["Pair"]);
+    realtime(&mut a, &[], &locations["Pair"], &store);
+    let mut movement = [194, 1, 74, 1, 2, 0, 0];
+    movement[..2].copy_from_slice(&625u16.to_le_bytes());
+    movement[2..4].copy_from_slice(&200u16.to_le_bytes());
+    let _ = b.exchange(35, &movement);
+    realtime(&mut b, &[], &locations["PairMoved"], &store);
     ack(&b.exchange(10, &request(ids[4])), 10, &[0, 18, 0, 0]);
     ack(&c.exchange(10, &request(ids[1])), 10, &[1]);
     invited(&mut a, ids[2]);
@@ -284,6 +308,12 @@ fn source_views_and_authorized_local_party_lifecycle() {
     ack(&d.exchange(11, &decision(ids[0], 0)), 11, &accepted);
     update(&mut a, &source["Full"]);
     view(&mut d, &source["Full"]);
+    realtime(&mut a, &[], &locations["Full"], &store);
+    ack(&e.exchange(12, &create), 12, &[1]);
+    realtime(&mut e, &[], &locations["Other"], &store);
+    realtime(&mut a, &[1, 2, 3], &locations["FullAgainstOther"], &store);
+    assert!(!e.probe().iter().any(|f| f[0] == 0 && op(f) == 153));
+    ack(&e.exchange(13, &[0; 4]), 13, &[1]);
     ack(&a.exchange(10, &request(ids[4])), 10, &[0, 18, 0, 0]);
     view(&mut e, &source["Solo"]);
     let left = a.exchange(13, &u32::from(ids[1]).to_le_bytes());
@@ -294,6 +324,8 @@ fn source_views_and_authorized_local_party_lifecycle() {
     );
     update(&mut b, &source["Promoted"]);
     view(&mut a, &source["Solo"]);
+    realtime(&mut a, &[], &locations["AfterLeave"], &store);
+    realtime(&mut b, &[], &locations["Promoted"], &store);
     let left = d.exchange(13, &[0; 4]);
     ack(&left, 13, &[1]);
     assert_eq!(
@@ -315,6 +347,9 @@ fn source_views_and_authorized_local_party_lifecycle() {
     }
     assert!(offline, "offline party member removed");
     view(&mut b, &source["Last"]);
+    realtime(&mut b, &[], &locations["Last"], &store);
+    let (mut c, _) = open(&auth, address, "party_player2", "aabbccddee22", now);
+    realtime(&mut c, &[], &locations["Retired"], &store);
     let left = b.exchange(13, &[0; 4]);
     ack(&left, 13, &[1]);
     assert_eq!(
@@ -327,6 +362,7 @@ fn source_views_and_authorized_local_party_lifecycle() {
     ack(&a.exchange(11, &decision(ids[4], 0)), 11, &accepted);
     update(&mut e, &source["NewPair"]);
     view(&mut a, &source["NewPair"]);
+    realtime(&mut e, &[], &locations["NewPair"], &store);
     // Reuse the proven isolated ordinary3 public-town entrance sequence.
     let _ = a.exchange(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
     let _ = a.exchange(35, &[194, 1, 74, 1, 2, 0, 0]);
@@ -351,10 +387,13 @@ fn source_views_and_authorized_local_party_lifecycle() {
         "previously admitted solitary ordinary entry"
     );
     assert_eq!(fatigue(), before - 1);
+    ack(&a.exchange(37, &[]), 37, &[1]);
+    assert!(!a.exchange(166, &[]).iter().any(|f| f[0] == 0 && op(f) == 153));
     let _ = e.exchange(7, &[]);
+    assert!(!e.exchange(166, &[]).iter().any(|f| f[0] == 0 && op(f) == 153));
     let _ = e.select_town(0);
     view(&mut e, &source["Solo"]);
     println!(
-        "ORDINARY_PARTY_NATIVE_PASS source_views=12 lifecycle=true capacity=true disconnect=true entry_guard=true"
+        "ORDINARY_PARTY_NATIVE_PASS source_views=12 lifecycle=true capacity=true disconnect=true entry_guard=true realtime=12"
     );
 }
