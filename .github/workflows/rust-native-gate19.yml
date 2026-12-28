@@ -1,0 +1,72 @@
+name: Gate19 ordinary source catalog focused
+
+on:
+  push:
+    branches: ['feat/prd-gate19']
+    paths:
+      - 'tools/csharp-auth-oracle/Gate19CatalogOracle.cs'
+      - 'tools/csharp-auth-oracle/Program.cs'
+      - '.github/workflows/rust-native-gate19.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: gate19-catalog-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  gate19-source-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Export only original Gate19 map and admission observations
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/gate19
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          dotnet run --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --gate19-catalog "$GITHUB_WORKSPACE/artifacts/gate19/catalog.json" 2>&1 | tee artifacts/gate19/source.log
+          grep -F 'CSHARP_GATE19_CATALOG_PASS maps=2 admission-checks=18 original-source=true read-only=true' artifacts/gate19/source.log
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          data = json.loads(Path('artifacts/gate19/catalog.json').read_bytes())
+          assert data['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert data['Schema'] == 1
+          assert (data['Town'], data['Area']) == (14, 2)
+          assert [m['Dungeon'] for m in data['Maps']] == [101, 102]
+          for m in data['Maps']:
+              assert m['Gate']['Id'] == m['Door']['Gate'] == 19
+              assert m['Gate']['Finished'] == 3697
+              assert [c['Denial'] for c in m['Checks'][:4]] == ['character','gate','level','area-quest']
+              assert all(c['Denial'] is None for c in m['Checks'][4:])
+              assert m['Rooms'] and len(m['Checks']) == 9
+          PY
+          sha256sum artifacts/gate19/catalog.json > artifacts/gate19/catalog.sha256
+          printf '%s\n' "$SOURCE_COMMIT" > artifacts/gate19/source-commit.txt
+          printf '%s\n' "$RUST_COMMIT" > artifacts/gate19/rust-commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gate19-source-${{ github.sha }}
+          path: artifacts/gate19/
+          if-no-files-found: error
