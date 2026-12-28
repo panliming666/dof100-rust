@@ -235,6 +235,23 @@ impl TownPresence {
                 .any(|peer| &peer.binding == binding && peer.current())
         })
     }
+    pub(crate) fn party_chat_bindings(&self, binding: &OwnerBinding) -> Vec<OwnerBinding> {
+        let Some(party) = self.current_party(binding) else {
+            return Vec::new();
+        };
+        party
+            .members
+            .iter()
+            .filter(|member| {
+                *member != binding
+                    && self
+                        .party_peers
+                        .values()
+                        .any(|peer| &peer.binding == *member && peer.current())
+            })
+            .cloned()
+            .collect()
+    }
     pub(crate) fn has_multiple_current(&self, binding: &OwnerBinding) -> bool {
         self.current_party(binding).is_some_and(|party| {
             party
