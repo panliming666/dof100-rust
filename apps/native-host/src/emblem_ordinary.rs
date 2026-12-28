@@ -496,7 +496,7 @@ mod tests {
             emblems: Some(vec![2052, 2052]),
             ..old.states[&9].clone()
         };
-        assert_eq!(new.states[&9], expected);
+        assert!(new.states[&9] == expected);
         assert_eq!(state["durability"], before["durability"]);
         assert_eq!(state["change_ability"], before["change_ability"]);
         assert_eq!(state["gold"], before["gold"]);
