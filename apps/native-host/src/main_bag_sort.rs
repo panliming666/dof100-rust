@@ -470,7 +470,14 @@ pub fn execute(
             }
             merged = did_merge;
             let candidate =
-                crate::ordinary3_pickup::commit_candidate(&snapshot, &before, next, now)?;
+                match crate::ordinary3_pickup::commit_candidate(&snapshot, &before, next, now) {
+                    Ok(candidate) => candidate,
+                    Err(StoreError::InvalidRecord) if cat == 1 => return Ok(reject()),
+                    Err(err) => return Err(err),
+                };
+            if cat == 1 && crate::inventory::main_bag_body(&snapshot, &candidate, now).is_err() {
+                return Ok(reject());
+            }
             match store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true) {
                 Ok(saved) => Some(saved),
                 Err(_) => return Ok(reject()),

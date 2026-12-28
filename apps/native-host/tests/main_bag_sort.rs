@@ -39,7 +39,12 @@ fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut head = [0u8; 16];
     stream.read_exact(&mut head)?;
     let size = u32::from_le_bytes(head[3..7].try_into().unwrap()) as usize;
-    assert!((16..=1_048_576).contains(&size));
+    if !(16..=1_048_576).contains(&size) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid frame size",
+        ));
+    }
     let mut out = vec![0; size];
     out[..16].copy_from_slice(&head);
     stream.read_exact(&mut out[16..])?;
@@ -216,7 +221,13 @@ fn actual_csharp_main_sort_through_tcp() {
             for exp in frames {
                 let exp = decode(exp);
                 println!("MAIN_SORT_PHASE frame-read");
-                let got = frame(&mut stream).unwrap();
+                let got = match frame(&mut stream) {
+                    Ok(got) => got,
+                    Err(err) => {
+                        println!("MAIN_SORT_READ_FAILURE {:?}", err.kind());
+                        panic!("response read failed");
+                    }
+                };
                 println!("MAIN_SORT_PHASE frame-key");
                 assert!(got[..7] == exp[..7], "frame key/length");
                 println!("MAIN_SORT_PHASE frame-body");
