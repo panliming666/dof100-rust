@@ -1020,7 +1020,16 @@ mod tests {
             plan46_story3148(&snapshot, &row, &[], &fourth_context, &mut NoDraw),
             Err(StoreError::InvalidRecord)
         ));
-        let mut encoded = serde_json::to_value(&fourth_runtime).unwrap();
+        let fourth_exit_runtime = crate::room_loading::RoomRuntime {
+            dungeon_id: 9,
+            siroco_chain_quest: 3148,
+            ..exit_runtime.clone()
+        };
+        assert!(crate::story3145_exit::ordinary_story_return_location(
+            &row,
+            &fourth_exit_runtime
+        ));
+        let mut encoded = serde_json::to_value(&fourth_exit_runtime).unwrap();
         assert!(encoded.get("Story3148Settled").is_none());
         encoded["Story3148Settled"] = json!({"untrusted": true});
         let restored: crate::room_loading::RoomRuntime = serde_json::from_value(encoded).unwrap();
