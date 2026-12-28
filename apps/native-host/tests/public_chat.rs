@@ -121,8 +121,7 @@ fn open(
     let password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
     assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -144,17 +143,27 @@ fn decode(value: &Value) -> Vec<u8> {
     STANDARD.decode(value.as_str().unwrap()).unwrap()
 }
 
-
 fn notices(frames: &[Vec<u8>], reserved: bool) -> Vec<(u16, Vec<u8>)> {
-    frames.iter().filter(|frame| frame[0] == 0 && (op(frame) == 12 || !reserved && op(frame) == 488))
-        .map(|frame| (op(frame), frame[16..].to_vec())).collect()
+    frames
+        .iter()
+        .filter(|frame| frame[0] == 0 && (op(frame) == 12 || !reserved && op(frame) == 488))
+        .map(|frame| (op(frame), frame[16..].to_vec()))
+        .collect()
 }
 fn compare(frames: &[Vec<u8>], case: &Value, account: &str) {
     let reserved = case["Reserved"].as_bool().unwrap();
-    let expected = case["Expected"][account].as_array().unwrap().iter().map(|row| {
-        (row["Opcode"].as_u64().unwrap() as u16, decode(&row["Body"]))
-    }).collect::<Vec<_>>();
-    assert_eq!(notices(frames, reserved), expected, "{} receiver {account}", case["Label"]);
+    let expected = case["Expected"][account]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["Opcode"].as_u64().unwrap() as u16, decode(&row["Body"])))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        notices(frames, reserved),
+        expected,
+        "{} receiver {account}",
+        case["Label"]
+    );
 }
 #[test]
 #[ignore = "pinned C# ordinary local chat and area privacy; isolated native TCP/MySQL"]
@@ -171,9 +180,10 @@ fn source_public_chat_area_identity_privacy_and_rate() {
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
     let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
-    assert!(user.strip_prefix("audit_").is_some_and(|id| {
-        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
-    }));
+    assert!(
+        user.strip_prefix("audit_")
+            .is_some_and(|id| { id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) })
+    );
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
@@ -224,10 +234,25 @@ fn source_public_chat_area_identity_privacy_and_rate() {
     )
     .unwrap();
 
-
     let mut clients = std::collections::BTreeMap::new();
-    for (index, account) in ["chat_origin", "chat_near", "chat_block", "chat_room", "chat_muted"].into_iter().enumerate() {
-        let (client, _) = open(&auth, address, account, &format!("aabbccddee{}", 10 + index), now, account != "chat_room");
+    for (index, account) in [
+        "chat_origin",
+        "chat_near",
+        "chat_block",
+        "chat_room",
+        "chat_muted",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (client, _) = open(
+            &auth,
+            address,
+            account,
+            &format!("aabbccddee{}", 10 + index),
+            now,
+            account != "chat_room",
+        );
         clients.insert(account, client);
     }
     let cases = source["Cases"].as_array().unwrap();
@@ -242,22 +267,36 @@ fn source_public_chat_area_identity_privacy_and_rate() {
                 let (client, _) = open(&auth, address, "chat_room", "aabbccddee13", now, true);
                 clients.insert("chat_room", client);
             }
-            "roster" => { let _ = clients.get_mut(account).unwrap().exchange(7, &[]); }
+            "roster" => {
+                let _ = clients.get_mut(account).unwrap().exchange(7, &[]);
+            }
             _ => {}
         }
         // Drain any unrelated reentry/scene frames before the actual speech case.
-        for client in clients.values_mut() { let _ = client.probe(); }
-        if !case["Rate"].as_bool().unwrap() { clock.1.fetch_add(1000, Ordering::SeqCst); }
+        for client in clients.values_mut() {
+            let _ = client.probe();
+        }
+        if !case["Rate"].as_bool().unwrap() {
+            clock.1.fetch_add(1000, Ordering::SeqCst);
+        }
         let before = store.world_revision().unwrap();
         let globals = store.world_globals().unwrap();
         let (_, roster) = store.account_snapshot_with_all_characters(account).unwrap();
-        let frames = clients.get_mut(account).unwrap().exchange(17, &decode(&case["Body"]));
+        let frames = clients
+            .get_mut(account)
+            .unwrap()
+            .exchange(17, &decode(&case["Body"]));
         compare(&frames, case, account);
         for (&name, client) in &mut clients {
-            if name != account { compare(&client.probe(), case, name); }
+            if name != account {
+                compare(&client.probe(), case, name);
+            }
         }
         assert_eq!(store.world_revision().unwrap(), before, "{}", case["Label"]);
-        assert!(store.world_globals().unwrap() == globals, "ordinary chat modified globals");
+        assert!(
+            store.world_globals().unwrap() == globals,
+            "ordinary chat modified globals"
+        );
         let (_, after) = store.account_snapshot_with_all_characters(account).unwrap();
         assert!(after == roster, "ordinary chat modified roles");
     }

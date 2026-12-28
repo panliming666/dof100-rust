@@ -215,10 +215,18 @@ impl TownPresence {
     }
 
     pub(crate) fn nearby_chat_bindings(&self, binding: &OwnerBinding) -> Vec<OwnerBinding> {
-        let Some(origin) = self.members.values().find(|member| &member.binding == binding && member.current()) else {
+        let Some(origin) = self
+            .members
+            .values()
+            .find(|member| &member.binding == binding && member.current())
+        else {
             return Vec::new();
         };
-        self.members.values().filter(|member| origin.shares(member) && member.current()).map(|member| member.binding.clone()).collect()
+        self.members
+            .values()
+            .filter(|member| origin.shares(member) && member.current())
+            .map(|member| member.binding.clone())
+            .collect()
     }
     pub(crate) fn current_party(&self, binding: &OwnerBinding) -> Option<&Party> {
         self.parties.party(binding).filter(|_| {

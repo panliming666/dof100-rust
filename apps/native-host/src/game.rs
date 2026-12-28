@@ -834,9 +834,11 @@ fn visible_adventure_profile(
     let Some(viewer) = session.endpoint.binding().map_err(db)? else {
         return Ok(None);
     };
-    if session.selected.as_ref().is_none_or(|row| {
-        row.id != viewer.character || row.account_id != viewer.account
-    }) {
+    if session
+        .selected
+        .as_ref()
+        .is_none_or(|row| row.id != viewer.character || row.account_id != viewer.account)
+    {
         return Ok(None);
     }
     let resolve = || -> io::Result<Option<(u32, crate::online_delivery::OwnerBinding)>> {
@@ -866,9 +868,10 @@ fn visible_adventure_profile(
         return Ok(None);
     };
     if snapshot.account.id != subject.account
-        || !snapshot.characters.iter().any(|row| {
-            row.id == subject.character && row.account_id == subject.account
-        })
+        || !snapshot
+            .characters
+            .iter()
+            .any(|row| row.id == subject.character && row.account_id == subject.account)
     {
         return Ok(None);
     }
@@ -4648,8 +4651,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 1395 => {
-                    let target = <[u8; 2]>::try_from(packet.body.as_slice())
-                        .map(u16::from_le_bytes);
+                    let target =
+                        <[u8; 2]>::try_from(packet.body.as_slice()).map(u16::from_le_bytes);
                     if let Ok(target) = target
                         && !matches!(target, 0 | u16::MAX)
                         && session.selected.as_ref().is_none_or(|row| row.id != target)

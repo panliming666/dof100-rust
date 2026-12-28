@@ -35,6 +35,7 @@ foreach(var (account,name) in new[]{("chat_origin","ChatOrigin"),("chat_near","C
     state["created"]=DateTimeOffset.UtcNow.AddDays(-40).ToUnixTimeSeconds();
     row=(CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),20])??
         throw new InvalidDataException("Source role state rejected");
+    store.SetAdventureGroup(account,"chatteam"+players.Count);
     players[account]=row;
 }
 Physical Capture()

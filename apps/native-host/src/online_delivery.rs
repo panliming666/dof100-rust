@@ -305,12 +305,18 @@ impl PeerEndpoint {
         binding: &OwnerBinding,
         body: &[u8],
     ) -> io::Result<bool> {
-        let state = self.state.lock().map_err(|_| io::Error::other("online chat state"))?;
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online chat state"))?;
         if !state.chat_ready || state.binding.as_ref() != Some(binding) || self.writer.retired() {
             return Ok(false);
         }
         self.writer.write_packet(
-            MessageKey { class: 0, opcode: crate::private_chat::ORDINARY_NOTICE },
+            MessageKey {
+                class: 0,
+                opcode: crate::private_chat::ORDINARY_NOTICE,
+            },
             body,
             false,
         )?;

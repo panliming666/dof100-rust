@@ -273,18 +273,42 @@ pub(crate) fn public_request(body: &[u8]) -> Result<Option<PublicChat>, StoreErr
     if message.trim().is_empty() || body.len() - at > 16 || body[at..].iter().any(|&b| b != 0) {
         return Ok(None);
     }
-    let command = message.trim().split(' ').find(|word| !word.is_empty()).unwrap_or_default();
+    let command = message
+        .trim()
+        .split(' ')
+        .find(|word| !word.is_empty())
+        .unwrap_or_default();
     // Unimplemented source-local commands must never be sent to nearby players.
     // Existing supported guild commands are handled before this ordinary route.
     let reserved_command = if body[0] == 0 {
         matches!(command, "循环商店" | "兑换" | "回收")
     } else {
-        at == body.len() && at - 11 <= 154
-            && matches!(command,
-                "公会帮助" | "创建公会" | "取消建会" | "确认建会" | "公会成员" |
-                "解散公会" | "退出公会" | "确认解散" | "确认退会" | "公会商店" |
-                "公会加入" | "公会信息" | "公会公告" | "公会留言" | "公会发言" |
-                "公会转让" | "公会移除" | "公会捐款" | "公会晋阶" | "公会协作" | "公会领奖")
+        at == body.len()
+            && at - 11 <= 154
+            && matches!(
+                command,
+                "公会帮助"
+                    | "创建公会"
+                    | "取消建会"
+                    | "确认建会"
+                    | "公会成员"
+                    | "解散公会"
+                    | "退出公会"
+                    | "确认解散"
+                    | "确认退会"
+                    | "公会商店"
+                    | "公会加入"
+                    | "公会信息"
+                    | "公会公告"
+                    | "公会留言"
+                    | "公会发言"
+                    | "公会转让"
+                    | "公会移除"
+                    | "公会捐款"
+                    | "公会晋阶"
+                    | "公会协作"
+                    | "公会领奖"
+            )
     };
     Ok(Some(PublicChat {
         mode: body[0],
