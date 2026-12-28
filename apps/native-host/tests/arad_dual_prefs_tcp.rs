@@ -468,6 +468,9 @@ fn source_arad_dual_prefs() {
             );
             for (f, want) in selected.iter().zip(expected) {
                 compare_frame(f, want, &format!("setup-{label}-{opcode}"));
+                if opcode == 4 {
+                    check_heroes(f, 0);
+                }
             }
             continue;
         }
