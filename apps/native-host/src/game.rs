@@ -9573,6 +9573,40 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 44 => {
+                    if let Some(request) = crate::ordinary_fatigue_416::parse(&packet.body) {
+                        let context = crate::ordinary_fatigue_416::Context {
+                            current: story3147_current_town_owner(&session, services)?,
+                            legal: session.room_runtime.phase == "Town"
+                                && session.room_runtime.active_dungeon_route.is_none()
+                                && session.room_runtime.pending_story_walk.is_none()
+                                && session.room_runtime.siroco_chain_quest == 0
+                                && !session.room_runtime.player_dead,
+                            // The already-read trustworthy host clock is used
+                            // once for the original day and cooldown receipt.
+                            now_ms: now,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|r| session.roster_authority.get(&r.id))
+                                .and_then(|v| v.fixed_revision),
+                        };
+                        let outcome = crate::ordinary_fatigue_416::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::ordinary_cargo_tool::parse(&packet.body) {
                         // Reuse the established current endpoint/Arc ownership
                         // check before this ordinary owner-bound source save.
@@ -9864,6 +9898,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     }
                     if let Some(replies) = crate::avatar_c99::open_dialog(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        owner
+                            && session.room_runtime.phase == "Town"
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && services.activity_file.is_none(),
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
+                    if let Some(replies) = crate::absolute_avatar_four::open_dream_dialog(
                         session.selected.as_ref(),
                         &packet.body,
                         owner

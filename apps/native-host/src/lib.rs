@@ -119,6 +119,7 @@ pub mod ordinary3_settlement_session;
 mod ordinary_armor_catalog;
 mod ordinary_cargo_tool;
 pub mod ordinary_catalog;
+mod ordinary_fatigue_416;
 mod ordinary_gear_wear;
 mod ordinary_party;
 mod ordinary_recovery;
