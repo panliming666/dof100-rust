@@ -25,6 +25,7 @@ mod branch_select;
 mod career_change;
 pub mod career_preview;
 pub mod cera_package;
+mod carve_ordinary;
 pub mod challenges;
 pub mod character_options;
 pub(crate) mod character_order;

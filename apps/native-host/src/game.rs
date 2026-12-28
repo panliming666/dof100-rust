@@ -9338,6 +9338,42 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .fetch_add(failures, Ordering::AcqRel);
                     }
                 }
+                1721 => {
+                    let context = crate::carve_ordinary::Context {
+                        current: current_town_owner(&session, services)?
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0,
+                        phase: &session.room_runtime.phase,
+                        position: crate::town_movement::resume::Position {
+                            town: session.room_runtime.town,
+                            area: session.room_runtime.area,
+                            x: session.room_runtime.x,
+                            y: session.room_runtime.y,
+                            dir: session.room_runtime.dir,
+                        },
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::carve_ordinary::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 1722 => {
                     let context = crate::inherit_ordinary::Context {
                         current: current_town_owner(&session, services)?
@@ -10000,6 +10036,9 @@ mod game_avatar_dye_proof;
 #[cfg(test)]
 #[path = "game_avatar_moves_proof.rs"]
 mod game_avatar_moves_proof;
+#[cfg(test)]
+#[path = "game_carve_ordinary_proof.rs"]
+mod game_carve_ordinary_proof;
 #[cfg(test)]
 #[path = "game_collect_box_proof.rs"]
 mod game_collect_box_proof;
