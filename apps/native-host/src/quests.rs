@@ -826,3 +826,5 @@ impl NativeQuestCatalog {
         })
     }
 }
+
+mod auto_13050;
