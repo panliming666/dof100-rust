@@ -108,17 +108,31 @@ byte[] Move(byte from,ushort first,uint item,byte to,ushort second,uint other){
 }
 byte[] Unlock(ushort target)=>BitConverter.GetBytes((ushort)121).Concat(BitConverter.GetBytes(target)).ToArray();
 CharRow Current()=>store.FindCharacter(owner.Id)!;
-void CheckAuras(int main,int secondary,int bagFirst,int bagSecond,bool unlocked){
+void CheckAuras(int main,int secondary,int bagFirst,int bagSecond,bool unlocked,string? phase=null){
+    void Mark(string item){if(phase!=null)Console.WriteLine("AURA_CASE "+phase+"-"+item);}
+    Mark("physical-current");
     var r=Current();var bag=CharStore.GetAvatarInventory(r);var worn=CharStore.GetWornAvatars(r);var equipment=CharStore.GetEquipment(r);
-    if(((CharStore.GetEquipSlotStat(r)&8)!=0)!=unlocked||
-       equipment.FirstOrDefault(v=>v.EquipSlot==9).ItemId!=main||
-       equipment.FirstOrDefault(v=>v.EquipSlot==24).ItemId!=secondary||
-       CharStore.GetInventory(r).Where(v=>v.ItemId==coupon).Sum(v=>v.Count)!=(unlocked?0:1)||
-       bag.Count+worn.Count!=2)
-        throw new InvalidDataException("Original aura ownership/slot/coupon conservation");
+    if(r.Id!=owner.Id||r.AccountId!=owner.AccountId)
+        throw new InvalidDataException("Original actual current owner");
+    Mark("physical-slotbit");
+    if(((CharStore.GetEquipSlotStat(r)&8)!=0)!=unlocked)
+        throw new InvalidDataException("Original aura slot bit");
+    Mark("physical-primary");
+    if(equipment.FirstOrDefault(v=>v.EquipSlot==9).ItemId!=main)
+        throw new InvalidDataException("Original primary aura");
+    Mark("physical-secondary");
+    if(equipment.FirstOrDefault(v=>v.EquipSlot==24).ItemId!=secondary)
+        throw new InvalidDataException("Original secondary aura");
+    Mark("physical-coupon");
+    if(CharStore.GetInventory(r).Where(v=>v.ItemId==coupon).Sum(v=>v.Count)!=(unlocked?0:1))
+        throw new InvalidDataException("Original aura coupon conservation");
+    Mark("physical-instance-count");
+    if(bag.Count+worn.Count!=2)
+        throw new InvalidDataException("Original aura instance count");
     foreach(var (id,start,slot,part) in new (uint,long,int,int)[]{
         (firstAura,101,bagFirst,main==firstAura?9:secondary==firstAura?24:-1),
         (secondAura,102,bagSecond,main==secondAura?9:secondary==secondAura?24:-1)}){
+        Mark(id==firstAura?"physical-first-instance":"physical-second-instance");
         if(part>=0){
             var item=worn.Single(v=>v.ItemId==id);
             if(slot!=-1||item.Slot!=part||item.Period!=3||item.PurchasedAt!=start||item.Ability!=0)
@@ -133,14 +147,25 @@ void CheckAuras(int main,int secondary,int bagFirst,int bagSecond,bool unlocked)
 int commits=0,rollbacks=0;
 async Task Select(string label,string name,int index){
     Console.WriteLine("AURA_CASE "+name);
+    Console.WriteLine("AURA_CASE "+name+"-before");
     var before=Capture();
+    Console.WriteLine("AURA_CASE "+name+"-exchange");
     var frames=await clients[label].Exchange(4,[(byte)index,0]);
+    Console.WriteLine("AURA_CASE "+name+"-ack-count");
     var ack=frames.Single(f=>f[0]==1&&Opcode(f)==4);
-    if(ack[16]!=1||BitConverter.ToUInt16(ack,25)!=(ushort)(index==0?owner.Id:sibling.Id))
+    Console.WriteLine("AURA_CASE "+name+"-ack-status");
+    if(ack.Length<=16||ack[16]!=1)throw new InvalidDataException("Original select status");
+    Console.WriteLine("AURA_CASE "+name+"-ack-owner");
+    if(ack.Length<27||BitConverter.ToUInt16(ack,25)!=(ushort)(index==0?owner.Id:sibling.Id))
         throw new InvalidDataException("Original actual selected role");
     var inventory=SelectedInventory(frames);
-    if(inventory.Count(f=>f[16]==1)!=1||inventory.Count(f=>f[16]==3)!=1)
-        throw new InvalidDataException("Original avatar/worn view");
+    Console.WriteLine("AURA_CASE "+name+"-inventory-avatar");
+    if(inventory.Count(f=>f[16]==1)!=1)
+        throw new InvalidDataException("Original avatar view");
+    Console.WriteLine("AURA_CASE "+name+"-inventory-worn");
+    if(inventory.Count(f=>f[16]==3)!=1)
+        throw new InvalidDataException("Original worn view");
+    Console.WriteLine("AURA_CASE "+name+"-capture");
     cases.Add(new{Name=name,Label=label,Opcode=(ushort)4,Body=new byte[]{(byte)index,0},Frames=inventory,Before=before,After=Capture(),Selection=true,Fault=false,Saved=false});
 }
 async Task Action(string name,ushort opcode,byte[] body,bool saved,int main,int secondary,int bagFirst,int bagSecond,bool unlocked,bool fault=false){
@@ -192,7 +217,7 @@ async Task Roster(string name){
 }
 try{
     await Open("owner",0,account,password);
-    await Select("owner","owner-select",0);CheckAuras(0,0,0,1,false);
+    await Select("owner","owner-select",0);CheckAuras(0,0,0,1,false,phase:"owner-select");
     await Action("second-before-unlock",19,Move(1,0,firstAura,3,11,0),false,0,0,0,1,false);
     await Action("wrong-unlock-target",857,Unlock(33),false,0,0,0,1,false);
     await Action("ordinary-coupon-unlock",857,Unlock(11),true,0,0,0,1,true);
