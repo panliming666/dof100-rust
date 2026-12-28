@@ -4402,6 +4402,71 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, opcode, &[0, 1, 0])?;
                     }
                 }
+                1802 => {
+                    // Only existing owned heroes below the reward milestone;
+                    // no recruitment, mercenary mutation or prize route.
+                    let opcode = packet.key.opcode;
+                    let change = if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_owned_hero_capsule(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure_day::WarmHeroCapsuleScope {
+                                    row,
+                                    cache: &cache,
+                                    opcode,
+                                    body: &packet.body,
+                                    now: (now / 1000) as i64,
+                                    runtime: &session.room_runtime,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        if let Some((snapshot, cache)) = change.saved {
+                            session.owner_snapshot = Some(snapshot.clone());
+                            session.adopt_roster_snapshot(&snapshot);
+                            session.endpoint.set_adventure(Some(cache)).map_err(db)?;
+                        }
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
+
                 1406 if crate::adventure_day::ordinary_gem_request(&packet.body) => {
                     // The verified account gem purchase spends only already
                     // available in-game coins. Other shop offers remain closed.

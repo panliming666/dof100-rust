@@ -17,9 +17,11 @@ use serde_json::{Value, json};
 mod warm_arad_reward;
 mod warm_gem_shop;
 mod warm_growth_capsule;
+mod warm_hero_capsule;
 pub use warm_arad_reward::{WarmAradRewardScope, warm_arad_reward};
 pub use warm_gem_shop::{WarmGemShopScope, ordinary_gem_request, warm_gem_shop};
 pub use warm_growth_capsule::{WarmCapsuleScope, warm_growth_capsule};
+pub use warm_hero_capsule::{WarmHeroCapsuleScope, warm_owned_hero_capsule};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
