@@ -731,9 +731,13 @@ pub struct MailClaim {
 // Verified untimed ordinary-source families and the separately screened
 // ordinary-mail material catalog. Arbitrary item IDs, specialized inventory
 // and unverified receipt-name families remain outside this path.
+fn ordinary_recovery(item: i64) -> bool {
+    matches!(item, 8474 | 1107 | 1113)
+}
 fn plain_range(item: i64) -> Option<i32> {
     match item {
         1065 | 6002 | 6004 | 490022652..=490022658 | 490022661 | 490022662 => Some(65),
+        _ if ordinary_recovery(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
         _ => crate::plain_material_catalog::mail_lookup(item).map(|entry| entry.start),
@@ -1012,10 +1016,55 @@ fn place_plain_gear(state: &Value, bag: &mut Vec<(i32, i64, i64)>, item: i64, co
     bag.extend(free.into_iter().map(|slot| (slot, item, 1)));
     true
 }
+fn plain_recovery_attachment(mail: &Value, i: usize) -> bool {
+    let a = &items(mail)[i];
+    items(mail).len() == 1
+        && !string(mail, "ToAccount").is_empty()
+        && mail["Gold"].as_i64() == Some(0)
+        && mail["Cera"].as_i64() == Some(0)
+        && !online_mail(mail)
+        && mail.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "FruitBox"
+                        | "OnlineProof"
+                        | "Id"
+                        | "ToCharId"
+                        | "ToAccount"
+                        | "Sender"
+                        | "Title"
+                        | "Body"
+                        | "Gold"
+                        | "Cera"
+                        | "Items"
+                        | "CreatedAt"
+                        | "ExpiresAt"
+                        | "Read"
+                        | "Claimed"
+                        | "GoldClaimed"
+                        | "Saved"
+                )
+            })
+        })
+        && a.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "RawItem" | "Transfer" | "GmGear" | "ItemId" | "Count" | "Claimed"
+                )
+            })
+        })
+        && a["Claimed"].as_bool() == Some(false)
+        && a["ItemId"].as_i64().is_some_and(ordinary_recovery)
+        && a["Count"].as_i64().is_some()
+}
 fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
     let item = number(a, "ItemId");
-    ((plain_range(item).is_some() && attendance_item(item).is_none())
+    ((plain_range(item).is_some()
+        && attendance_item(item).is_none()
+        && (!ordinary_recovery(item) || plain_recovery_attachment(mail, i)))
         || attendance_letter(mail, i)
         || journey_coin_letter(mail, i))
         && a["RawItem"].is_null()
@@ -1049,6 +1098,66 @@ fn bag_tab(slot: i32) -> &'static str {
         _ => "背包",
     }
 }
+// Reject ambiguous recovery destinations instead of overwriting a raw
+// expired row, opaque positional metadata or a nonordinary old instance.
+fn recovery_slot_clean(state: &Value, slot: i32, expected: Option<(i64, i64)>) -> bool {
+    let Some(rows) = state["inventory"].as_array() else {
+        return false;
+    };
+    let slots = rows
+        .iter()
+        .filter(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(slot)))
+        .collect::<Vec<_>>();
+    let raw_matches = match (expected, slots.as_slice()) {
+        (None, []) => true,
+        (Some((item, count)), [raw]) => raw.as_array().is_some_and(|row| {
+            row.len() == 3 && row[1].as_i64() == Some(item) && row[2].as_i64() == Some(count)
+        }),
+        _ => false,
+    };
+    fn has_slot(value: &Value, slot: i32) -> bool {
+        match value {
+            Value::Object(map) => map
+                .iter()
+                .any(|(key, val)| key.parse::<i32>().ok() == Some(slot) || has_slot(val, slot)),
+            Value::Array(values) => values.iter().any(|val| has_slot(val, slot)),
+            _ => {
+                value.as_i64() == Some(i64::from(slot))
+                    || value
+                        .as_str()
+                        .is_some_and(|v| v.parse::<i32>().ok() == Some(slot))
+            }
+        }
+    }
+    raw_matches
+        && state.as_object().is_some_and(|root| {
+            root.iter().all(|(name, value)| {
+                let normalized = name.to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "inventory"
+                        | "equipment"
+                        | "skills"
+                        | "pet_inventory"
+                        | "avatar_inventory"
+                        | "talisman_inventory"
+                        | "accepted_quests"
+                        | "completed_quests"
+                        | "personal_cargo_items"
+                ) {
+                    return true;
+                }
+                !normalized.contains("unknown_slot")
+                    && !normalized.ends_with("_slot_metadata")
+                    && (name == "inventory_expansion_stage"
+                        || name == "inventory_locks"
+                        || !normalized.starts_with("inventory_"))
+                    && !normalized.starts_with("bag_")
+                    && !((value.is_array() || value.is_object()) && has_slot(value, slot))
+                    && name.parse::<i32>().ok() != Some(slot)
+            })
+        })
+}
 fn plain_place(
     state: &Value,
     bag: &mut Vec<(i32, i64, i64)>,
@@ -1070,10 +1179,20 @@ fn plain_place(
     if !(1..=capacity).contains(&count) {
         return false;
     }
+    let recovery = ordinary_recovery(item);
+    if recovery
+        && (crate::period_inventory::classify(item) != 0
+            || bag.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != bag.len())
+    {
+        return false;
+    }
     if let Some(old) = bag
         .iter_mut()
         .find(|r| r.1 == item && r.2 <= capacity - count && allowed(r.0))
     {
+        if recovery && !recovery_slot_clean(state, old.0, Some((old.1, old.2))) {
+            return false;
+        }
         old.2 += count;
         return true;
     }
@@ -1088,6 +1207,9 @@ fn plain_place(
     else {
         return false;
     };
+    if recovery && !recovery_slot_clean(state, slot, None) {
+        return false;
+    }
     bag.push((slot, item, count));
     true
 }
@@ -1690,6 +1812,22 @@ fn claim_mail_inner(
 #[cfg(test)]
 mod gear_mail_tests {
     use super::*;
+    #[test]
+    fn recovery_attachment_preserves_original_state() {
+        let mut state = json!({"inventory":[[90,1107,7]],"inventory_locks":{"91":true}});
+        assert!(recovery_slot_clean(&state, 90, Some((1107, 7))));
+        assert!(!recovery_slot_clean(&state, 90, None));
+        assert!(!recovery_slot_clean(&state, 91, None));
+        state["inventory"][0] = json!([90, 1107, 7, 1]);
+        assert!(!recovery_slot_clean(&state, 90, Some((1107, 7))));
+        state["inventory"][0] = json!([90, 1107, 7]);
+        state["unknown_slot_metadata"] = json!({"90":{"opaque":1}});
+        assert!(!recovery_slot_clean(&state, 90, Some((1107, 7))));
+        let mut mail = json!({"ToAccount":"synthetic","Gold":0,"Cera":0,"Items":[{"ItemId":1107,"Count":1,"Claimed":false}]});
+        assert!(allowed_plain_attachment(&mail, 0));
+        mail["Items"][0]["opaque"] = json!(1);
+        assert!(!allowed_plain_attachment(&mail, 0));
+    }
     #[test]
     fn ordinary_gear_mail_catalog() {
         let admitted = gear_mail_catalog().expect("validated ordinary attachment catalog");
