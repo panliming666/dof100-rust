@@ -56,7 +56,7 @@ for(int i=0;i<roles.Length;i++){
     void Add(int slot,uint item,uint[]? emblems){
       inv.Add(new JsonArray(slot,item,1));
       craft[slot.ToString()]=JsonSerializer.SerializeToNode(new CharStore.CraftState(item,Upgrade:7,Quality:66,Emblems:emblems));
-      dur[slot.ToString()]=Math.Max(0,RepairCatalog.MaxDurability(item)-1);
+      dur[slot.ToString()]=Math.Max(0,RepairCatalog.MaxDurability(checked((int)item))-1);
     }
     void Material(int slot,long item,int count)=>inv.Add(new JsonArray(slot,item,count));
     if(i==0){
