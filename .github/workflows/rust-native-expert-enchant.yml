@@ -1,6 +1,3 @@
-.github/workflows/rust-native-expert-machine.yml
-.github/workflows/rust-native-expert-enchant.yml
-.github/workflows/rust-native-expert-recipe.yml
 name: Native expert enchant source parity
 
 on:
