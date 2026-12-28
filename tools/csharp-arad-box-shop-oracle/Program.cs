@@ -9,7 +9,8 @@ using FreshRoot;
 using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
-if(args.Length!=1||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+bool closedOnly=args.Length==2&&args[1]=="--acceleration-closed";
+if((args.Length!=1&&!closedOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
@@ -45,7 +46,9 @@ var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);
-var defaults=game.Activities.Read();var settings=game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
+var defaults=game.Activities.Read();
+if(closedOnly&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
+var settings=closedOnly?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
 var entries=new List<object>();var steps=new List<object>();
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
@@ -179,7 +182,55 @@ async Task Case(NativeClient c,string label,string name,ushort opcode,byte[] bod
     }
     steps.Add(new{Label=label,Name=name,Opcode=opcode,Body=body,Now=at,Success=success,Frames=frames,Before=before,After=after,Fault=fault});
 }
+async Task ClosedReject(NativeClient client,string label,string name,ushort opcode,byte[] body){
+    if(!game.IsOnline(first.Id))throw new InvalidDataException("Original current ordinary role missing");
+    var before=Capture();long at=Now();
+    var roleBefore=Role(before);
+    var state=JsonNode.Parse(roleBefore.StateJson)!;
+    if(roleBefore.Level!=1||state["blade_song"]!=null)throw new InvalidDataException("Original ordinary closed state missing");
+    var account=Account(Globals(before));
+    var arad=Arad(Globals(before));
+    if(account["Coins"]!.GetValue<int>()!=0||arad["TutorialGift"]!.GetValue<bool>())
+        throw new InvalidDataException("Original closed request had unrelated earned state");
+    var frames=await client.Exchange(opcode,body);
+    if(frames.Length!=1||!Key(frames[0],1,opcode)||frames[0][15]!=0||
+        !frames[0].AsSpan(16).SequenceEqual(Packets.Fail(1)))
+        throw new InvalidDataException("Original closed rejection mismatch");
+    var after=Capture();
+    if(!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(before),JsonSerializer.SerializeToNode(after)))
+        throw new InvalidDataException("Original closed request wrote state");
+    steps.Add(new{Label=label,Name=name,Opcode=opcode,Body=body,Now=at,Before=before,After=after,Frames=frames});
+}
 try{
+    if(closedOnly){
+        var initialClosed=Capture();
+        using(var current=await Open(0,"closed")){
+            await Setup(current,"closed",4,[0,0]);await Setup(current,"closed",1715,new byte[16]);
+            await ClosedReject(current,"closed","convert",1593,[1]);
+            await ClosedReject(current,"closed","prompt",1594,[1,0]);
+            await ClosedReject(current,"closed","guide",1594,[2,1]);
+            await ClosedReject(current,"closed","repeat-convert",1593,[1]);
+            await ClosedReject(current,"closed","repeat-prompt",1594,[1,0]);
+            await Exit(current);
+        }
+        steps.Add(new{Label="closed",Opcode=0,Body=Array.Empty<byte>(),Now=Now(),Disconnect=true});
+        using(var current=await Open(0,"rejoin")){
+            await Setup(current,"rejoin",4,[0,0]);await Setup(current,"rejoin",1715,new byte[16]);
+            await ClosedReject(current,"rejoin","rejoin-convert",1593,[1]);
+            await ClosedReject(current,"rejoin","rejoin-guide",1594,[2,1]);
+        }
+        int closedCases=steps.Count(s=>JsonSerializer.SerializeToElement(s).TryGetProperty("Before",out _));
+        var finalSettings=game.Activities.Read();
+        if(closedCases!=7||finalSettings.MasterEnabled||finalSettings.Revision!=defaults.Revision||
+            !finalSettings.Events.SequenceEqual(defaults.Events))
+            throw new InvalidDataException("Original closed activity changed");
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+            SourceCommit=Pin,RustCommit=rust,Initial=initialClosed,Settings=settings,Entries=entries,Steps=steps,
+            ClosedOnly=true,Cases=closedCases,Complete=true
+        }));
+        Console.WriteLine("CSHARP_ACCELERATION_CLOSED_PASS cases=7 natural-owner=true no-write=true");
+        return;
+    }
     using(var prepared=await Open(0,"prepare")){await AcquireOriginalGift(prepared);await Exit(prepared);}
     entries.Clear();var initial=Capture();
     if(Role(initial).Level!=1||Count(Role(initial))!=0||Account(Globals(initial))["Coins"]!.GetValue<int>()!=0)

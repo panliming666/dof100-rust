@@ -305,9 +305,15 @@ fn source_arad_box_shop() {
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
-    assert_eq!(source["GiftObtained"], true);
-    assert_eq!(source["Cases"], 10);
-    assert_eq!(source["NaturalIncome"], true);
+    let closed_only = source["ClosedOnly"] == true;
+    if closed_only {
+        assert_eq!(source["Cases"], 7);
+        assert_eq!(source["Settings"]["MasterEnabled"], false);
+    } else {
+        assert_eq!(source["GiftObtained"], true);
+        assert_eq!(source["Cases"], 10);
+        assert_eq!(source["NaturalIncome"], true);
+    }
     let database = std::env::var("RUST_ARAD_BOX_SHOP_DATABASE").unwrap();
     assert!(
         database
@@ -342,12 +348,14 @@ fn source_arad_box_shop() {
     let owner = std::env::var("CN100_TEST_GAME_OWNER").unwrap();
     let initial_world: Value =
         serde_json::from_str(source["Initial"]["Globals"].as_str().unwrap()).unwrap();
-    let data = initial_world["AdventureAccounts"].get(&owner).unwrap();
-    let arad: Value = serde_json::from_str(data["AradState"].as_str().unwrap()).unwrap();
-    assert_eq!(arad["TutorialGift"], true);
-    assert_eq!(data["Materials"]["Ticket"], 10);
-    assert_eq!(data["Coins"], 0);
-    assert_eq!(count_box(&role_state(&source["Initial"])), 0);
+    if !closed_only {
+        let data = initial_world["AdventureAccounts"].get(&owner).unwrap();
+        let arad: Value = serde_json::from_str(data["AradState"].as_str().unwrap()).unwrap();
+        assert_eq!(arad["TutorialGift"], true);
+        assert_eq!(data["Materials"]["Ticket"], 10);
+        assert_eq!(data["Coins"], 0);
+        assert_eq!(count_box(&role_state(&source["Initial"])), 0);
+    }
     let entries = source["Entries"].as_array().unwrap();
     let first_time = entries[0]["Now"].as_u64().unwrap();
     let path = std::path::PathBuf::from(std::env::var("RUST_ARAD_BOX_SHOP_EVIDENCE").unwrap())
@@ -429,6 +437,24 @@ fn source_arad_box_shop() {
         }
         let name = step["Name"].as_str().unwrap();
         let before = snapshot(&mut sql);
+        if closed_only {
+            let before_world = world(&before);
+            let data = &before_world["AdventureAccounts"][&owner];
+            let arad: Value = serde_json::from_str(data["AradState"].as_str().unwrap()).unwrap();
+            assert_eq!(data["Coins"], 0, "no unrelated currency");
+            assert_eq!(arad["TutorialGift"], false, "no unrelated gift");
+            assert!(role_state(&before)["blade_song"].is_null());
+            assert!(step["Before"] == step["After"], "source closed request wrote");
+            let actual = clients.get_mut(label).unwrap().exchange(opcode, &body);
+            let expected = step["Frames"].as_array().unwrap();
+            assert_eq!(actual.len(), 1, "closed request had extra output");
+            assert_eq!(expected.len(), 1);
+            assert_eq!(&actual[0][16..], &[0, 1, 0], "closed rejection body");
+            compare_frame(&actual[0], &expected[0]);
+            assert!(snapshot(&mut sql) == before, "native closed request wrote");
+            compared += 1;
+            continue;
+        }
         if step["Fault"] == true {
             sql.query_drop("CREATE TRIGGER ordinary_box_shop_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated sealed purchase fault'").unwrap();
         }
@@ -509,6 +535,14 @@ fn source_arad_box_shop() {
         );
         compared += 1;
         proof.push(json!({"Name":name,"FramesCompared":true,"FrameCount":actual.len(),"Before":before,"After":after,"Success":step["Success"]}));
+    }
+    if closed_only {
+        assert_eq!(compared, 7);
+        drop(clients);
+        drop(game);
+        drop(auth);
+        println!("NATIVE_ACCELERATION_CLOSED_PASS cases=7 natural-owner=true no-write=true");
+        return;
     }
     assert_eq!(compared, 10);
     let final_state = snapshot(&mut sql);
