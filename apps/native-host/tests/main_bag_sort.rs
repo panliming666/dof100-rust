@@ -207,6 +207,7 @@ fn actual_csharp_main_sort_through_tcp() {
             if case["Fault"].as_bool().unwrap() {
                 sql.query_drop("CREATE TRIGGER main_sort_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='sort rollback fixture'").unwrap();
             }
+            println!("MAIN_SORT_PHASE command");
             client(&mut stream, 20, &decode(&case["Body"]));
             let frames = case["Frames"].as_array().unwrap();
             assert!(!frames.is_empty());
@@ -214,15 +215,20 @@ fn actual_csharp_main_sort_through_tcp() {
             // Compare every real TCP frame and durable row for all source cases.
             for exp in frames {
                 let exp = decode(exp);
+                println!("MAIN_SORT_PHASE frame-read");
                 let got = frame(&mut stream).unwrap();
-                assert_eq!(&got[..7], &exp[..7], "frame key/length {}", case["Name"]);
-                assert_eq!(&got[13..], &exp[13..], "frame body {}", case["Name"]);
-                assert_eq!(dof100_wire::checksum(&got[11..]).to_le_bytes(), got[7..11]);
+                println!("MAIN_SORT_PHASE frame-key");
+                assert!(&got[..7] == &exp[..7], "frame key/length");
+                println!("MAIN_SORT_PHASE frame-body");
+                assert!(&got[13..] == &exp[13..], "frame body");
+                println!("MAIN_SORT_PHASE checksum");
+                assert!(dof100_wire::checksum(&got[11..]).to_le_bytes() == got[7..11]);
                 compared += 1;
             }
             if case["Fault"].as_bool().unwrap() {
                 sql.query_drop("DROP TRIGGER main_sort_fault").unwrap();
             }
+            println!("MAIN_SORT_PHASE world");
             assert_eq!(
                 store.world_revision().unwrap() - world_before,
                 case["After"]["Revision"].as_i64().unwrap()
@@ -230,16 +236,55 @@ fn actual_csharp_main_sort_through_tcp() {
                 "world delta {}",
                 case["Name"]
             );
+            println!("MAIN_SORT_PHASE rows");
             let rows = store.characters(&test_account).unwrap();
             for (slot, key) in [(0, "Role"), (1, "Sibling")] {
                 let expected: CharacterRecord =
                     serde_json::from_value(case["After"][key].clone()).unwrap();
                 let actual = rows.iter().find(|r| r.slot == slot).unwrap();
-                assert_eq!(
-                    actual.state().unwrap(),
-                    expected.state().unwrap(),
-                    "complete persisted sort state {key} {}",
-                    case["Name"]
+                let actual_state = actual.state().unwrap();
+                let expected_state = expected.state().unwrap();
+                println!("MAIN_SORT_PHASE persisted-state");
+                if actual_state != expected_state {
+                    for field in [
+                        "inventory",
+                        "equipment",
+                        "unsealed",
+                        "durability",
+                        "equipment_craft",
+                        "change_ability",
+                        "adventure_item_expiry",
+                        "skill_switch_cn",
+                        "skills",
+                        "gold",
+                        "cera",
+                        "inventory_locks",
+                        "mail_receipts",
+                        "accepted_quests",
+                        "completed_quests",
+                        "personal_cargo_items",
+                        "pet_inventory",
+                        "avatar_inventory",
+                        "talisman_inventory",
+                        "skill_slots",
+                        "quick_slots",
+                        "quickbar",
+                        "level",
+                        "grow_type",
+                        "sp",
+                        "tp",
+                        "qp",
+                        "experience",
+                        "fatigue",
+                    ] {
+                        if actual_state[field] != expected_state[field] {
+                            println!("MAIN_SORT_FIELD {field}");
+                        }
+                    }
+                }
+                assert!(
+                    actual_state == expected_state,
+                    "complete persisted sort state"
                 );
                 for field in [
                     "inventory",

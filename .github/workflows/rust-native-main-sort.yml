@@ -82,7 +82,7 @@ jobs:
           echo 'CSHARP_MAIN_SORT_SOURCE_PASS cases=27'
           grep -q '^MAIN_SORT_CATALOG_COUNT 842$' "$fixture_dir/source.log"
           echo 'MAIN_SORT_CATALOG_COUNT 842'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_sort actual_csharp_main_sort_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^MAIN_SORT_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test main_bag_sort actual_csharp_main_sort_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^MAIN_SORT_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; grep -E '^MAIN_SORT_PHASE [a-z-]+$' "$fixture_dir/rust.log" | tail -1 || true; grep -E '^MAIN_SORT_FIELD [a-z_]+$' "$fixture_dir/rust.log" | sort -u || true; exit 1; }
           grep -E '^NATIVE_MAIN_SORT_TCP_CSHARP_PASS frames=[0-9]+$' "$fixture_dir/rust.log"
           grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
           echo 'test result: ok. 1 passed'
