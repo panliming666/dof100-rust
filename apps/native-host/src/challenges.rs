@@ -246,6 +246,15 @@ impl ChallengeCatalog {
         out.extend(int(data, "FeaturedChallenge")?.to_le_bytes());
         Ok(out)
     }
+    /// An overview restricted to already claimed challenges cannot assume an
+    /// award-free completed row has no persisted claim or runtime effect.
+    pub(crate) fn has_unclaimed_completed(&self, data: &Value) -> Result<bool, StoreError> {
+        let state = ledger(data)?;
+        Ok(self
+            .rules
+            .iter()
+            .any(|rule| state.finished.contains_key(&rule.id) && !state.claimed.contains(&rule.id)))
+    }
     pub fn has_unclaimed_awards(&self, data: &Value) -> Result<bool, StoreError> {
         let state = ledger(data)?;
         Ok(self.rules.iter().any(|rule| {

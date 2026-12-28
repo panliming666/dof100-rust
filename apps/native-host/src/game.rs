@@ -3827,6 +3827,57 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, packet.key.opcode, body)
                     })?;
                 }
+                1395 => {
+                    // Ordinary C4-initialized warm owner overview. All other
+                    // C1395 paths remain unimplemented rather than imply a
+                    // mail, challenge or campaign write was performed.
+                    if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache)), Ok(target)) = (
+                            session.selected.as_ref(),
+                            session.endpoint.adventure(),
+                            <[u8; 2]>::try_from(packet.body.as_slice()),
+                        )
+                        && (u16::from_le_bytes(target) == row.id
+                            || matches!(u16::from_le_bytes(target), 0 | u16::MAX))
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        // The source also shares the challenge page with live
+                        // account peers. That part is outside this solo UI.
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary
+                            && let Ok(Some(packets)) = crate::adventure_day::warm_owner_overview(
+                                &snapshot,
+                                row,
+                                &cache,
+                                (now / 1000) as i64,
+                            )
+                        {
+                            for p in packets {
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: p.class,
+                                        opcode: p.opcode,
+                                    },
+                                    &p.body,
+                                    p.compressed,
+                                )?;
+                            }
+                        }
+                    }
+                }
                 1468 => {
                     // Original C1468 is an owner-only display query, not the
                     // display edit or shop paths. The request carries no ID.

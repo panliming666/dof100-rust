@@ -1210,3 +1210,295 @@ fn run_roster_status_transport(case: &Value) {
         "NATIVE_ROSTER_STATUS_TRANSPORT_CSHARP_PASS mode={mode} frames={compared} checkpoints={checkpoints} received-prefix=0 actual-write-error={observed_error:?} actual-sql-attempts=0 fresh-host=true"
     );
 }
+
+const WARM_OVERVIEW_TRIGGERS: [(&str, &str); 5] = [
+    ("overview_world", "UPDATE ON cn100_world"),
+    ("overview_role", "UPDATE ON cn100_characters"),
+    ("overview_account", "UPDATE ON cn100_accounts"),
+    ("overview_doc_update", "UPDATE ON cn100_documents"),
+    ("overview_doc_insert", "INSERT ON cn100_documents"),
+];
+
+struct WarmOverviewCleanup(Conn);
+impl WarmOverviewCleanup {
+    fn clear(&mut self) {
+        for (name, _) in WARM_OVERVIEW_TRIGGERS {
+            self.0
+                .query_drop(format!("DROP TRIGGER IF EXISTS {name}"))
+                .unwrap();
+        }
+        self.0
+            .query_drop("DROP TABLE IF EXISTS overview_attempts")
+            .unwrap();
+    }
+}
+impl Drop for WarmOverviewCleanup {
+    fn drop(&mut self) {
+        for (name, _) in WARM_OVERVIEW_TRIGGERS {
+            let _ = self.0.query_drop(format!("DROP TRIGGER IF EXISTS {name}"));
+        }
+        let _ = self.0.query_drop("DROP TABLE IF EXISTS overview_attempts");
+    }
+}
+fn overview_request(stream: &mut TcpStream, seq: &mut u16, opcode: u16, body: &[u8]) {
+    let mut packet = vec![0; 13 + body.len()];
+    packet[0] = 1;
+    packet[1..3].copy_from_slice(&opcode.to_le_bytes());
+    packet[3..7].copy_from_slice(&((13 + body.len()) as u32).to_le_bytes());
+    packet[11..13].copy_from_slice(&seq.to_le_bytes());
+    *seq = seq.wrapping_add(1);
+    packet[13..].copy_from_slice(body);
+    let checksum = dof100_wire::checksum(&packet[11..]);
+    packet[7..11].copy_from_slice(&checksum.to_le_bytes());
+    stream.write_all(&packet).unwrap();
+}
+fn overview_barrier(
+    stream: &mut TcpStream,
+    seq: &mut u16,
+    opcode: u16,
+    body: &[u8],
+    notices: usize,
+) -> Vec<Vec<u8>> {
+    overview_request(stream, seq, opcode, body);
+    overview_request(stream, seq, 469, &[]);
+    let mut seen = 0;
+    let mut frames = Vec::new();
+    for _ in 0..500 {
+        let packet = frame(stream);
+        let hit = packet[..3] == [0, 146, 1];
+        frames.push(packet);
+        if hit {
+            seen += 1;
+            if seen == notices {
+                return frames;
+            }
+        }
+    }
+    panic!("actual C469 warm overview barrier missing");
+}
+fn overview_compare(actual: &[u8], expected: &[u8], label: &str) {
+    assert_eq!(&actual[..7], &expected[..7], "exact frame header {label}");
+    assert_eq!(actual[15], 0, "warm UI source/native is uncompressed");
+    for packet in [actual, expected] {
+        assert_eq!(
+            dof100_wire::checksum(&packet[11..]).to_le_bytes(),
+            packet[7..11],
+            "actual checksum {label}"
+        );
+    }
+    // The C4 initial frame counts are covered by their own gate. Relative
+    // sequence within this separately delimited real UI transaction is checked
+    // independently below; the command body and every other header byte is exact.
+    assert_eq!(&actual[13..], &expected[13..], "exact frame body {label}");
+}
+
+#[test]
+#[ignore = "actual own-account ordinary C4 initialized C1395 overview; Actions only"]
+fn actual_csharp_warm_adventure_overview_tcp() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("WARM_ADVENTURE_OVERVIEW_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    let id = source["TargetId"].as_u64().unwrap() as u16;
+    let hero = source["HeroId"].as_u64().unwrap() as u16;
+    assert_ne!(id, hero);
+    assert_eq!(
+        source["QueueKeys"],
+        serde_json::json!([
+            "pending_arad_conquest_mail",
+            "pending_adventure_weekly_mail",
+            "pending_title_section_mail"
+        ])
+    );
+    let (store, mut sql) = database();
+    let mut cleanup = WarmOverviewCleanup(database().1);
+    let (initial, all) = seed(&mut sql, &source);
+    assert_eq!(all.len(), 2);
+    let owner = initial.account.id;
+    assert_eq!(owner, source["Owner"].as_str().unwrap());
+    assert!(all.iter().all(|r| r.account_id == owner));
+    let clock = Arc::new(Clock {
+        now: AtomicU64::new(0),
+        tick: AtomicI64::new(0),
+    });
+    let entries = source["Entries"].as_array().unwrap();
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 5);
+    for (case, (label, target)) in cases.iter().zip([
+        ("self", id),
+        ("zero", 0),
+        ("all-ones", u16::MAX),
+        ("repeat", id),
+        ("fresh-host", 0),
+    ]) {
+        assert_eq!(case["Label"], label);
+        assert_eq!(case["Target"], target);
+        assert_eq!(case["Attempts"], 0);
+        assert_eq!(case["RawBefore"], case["RawAfter"]);
+    }
+    let mut all_frames = 0;
+    let mut compared = 0;
+    let mut current_store = Arc::new(store);
+    for (entry, start, end) in [("first", 0, 4), ("fresh", 4, 5)] {
+        let login = entries.iter().find(|e| e["Label"] == entry).unwrap();
+        let entered = entries
+            .iter()
+            .find(|e| e["Label"] == format!("{entry}-entry"))
+            .unwrap();
+        assert_eq!(entered["SourceWarm"], true);
+        clock
+            .now
+            .store(login["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let pending = Arc::new(PendingLogins::default());
+        let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_address = auth_listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            auth_listener,
+            Arc::new(AuthService::new(current_store.clone(), pending.clone())),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            current_store.clone(),
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            http(auth_address, &bytes(&login["Body"])),
+            bytes(&login["Response"])
+        );
+        let mut stream = connect(address);
+        assert_eq!(frame(&mut stream)[..3], [1, 1, 0]);
+        let mut seq = 0;
+        let login_body: Value = serde_json::from_slice(&bytes(&login["Body"])).unwrap();
+        let mac = login_body["mac"].as_str().unwrap();
+        overview_request(
+            &mut stream,
+            &mut seq,
+            585,
+            &[&[0u8; 8][..], mac.as_bytes()].concat(),
+        );
+        overview_request(&mut stream, &mut seq, 8, &[]);
+        let mut roster_seen = false;
+        for _ in 0..30 {
+            let f = frame(&mut stream);
+            if f[..3] == [0, 2, 0] {
+                roster_seen = true;
+            }
+            if f[..3] == [0, 231, 6] {
+                break;
+            }
+        }
+        assert!(roster_seen, "native original own C8");
+        let mut mid = Vec::new();
+        mid.extend((owner.len() as u32).to_le_bytes());
+        mid.extend(owner.as_bytes());
+        mid.extend([0]);
+        mid.extend(0u32.to_le_bytes());
+        mid.extend([0]);
+        mid.extend(0u32.to_le_bytes());
+        mid.extend(512u32.to_le_bytes());
+        mid.extend([0; 526]);
+        overview_request(&mut stream, &mut seq, 1, &mid);
+        let f = frame(&mut stream);
+        assert_eq!(&f[..3], &[1, 1, 0]);
+        assert_eq!(f[16], 1);
+        clock
+            .now
+            .store(entered["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let selection = overview_barrier(&mut stream, &mut seq, 4, &[0, 0], 2);
+        assert!(selection.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+        assert!(selection.iter().any(|f| f[..3] == [0, 195, 2]));
+        assert!(selection.iter().any(|f| f[..3] == [0, 227, 6]));
+        overview_barrier(&mut stream, &mut seq, 1715, &[0; 16], 1);
+        sql.query_drop("CREATE TABLE overview_attempts (marker VARCHAR(32)) ENGINE=MyISAM")
+            .unwrap();
+        for (name, clause) in WARM_OVERVIEW_TRIGGERS {
+            sql.query_drop(format!("CREATE TRIGGER {name} BEFORE {clause} FOR EACH ROW BEGIN INSERT INTO overview_attempts VALUES('attempt'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='own warm overview must not save'; END")).unwrap();
+        }
+        for case in &cases[start..end] {
+            let label = case["Label"].as_str().unwrap();
+            let target = case["Target"].as_u64().unwrap() as u16;
+            clock
+                .now
+                .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
+            let before = roster_status_transport_raw(&mut sql);
+            let warm = current_store.account_snapshot(&owner).unwrap();
+            assert_eq!(
+                warm.globals, case["Globals"],
+                "source/native warm world {label}"
+            );
+            let expected_rows: Vec<CharacterRecord> =
+                serde_json::from_value(case["Rows"].clone()).unwrap();
+            assert_eq!(warm.characters.len(), expected_rows.len());
+            for expected in &expected_rows {
+                let actual = warm
+                    .characters
+                    .iter()
+                    .find(|r| r.id == expected.id)
+                    .unwrap();
+                equal(actual, expected, label);
+            }
+            let actual = overview_barrier(&mut stream, &mut seq, 1395, &target.to_le_bytes(), 1);
+            let expected = case["Frames"].as_array().unwrap();
+            assert_eq!(
+                actual.len(),
+                expected.len() + 1,
+                "warm overview frames {label}"
+            );
+            assert_eq!(expected.len(), 14);
+            let first_actual = u16::from_le_bytes(actual[0][11..13].try_into().unwrap());
+            let first_source = u16::from_le_bytes(bytes(&expected[0])[11..13].try_into().unwrap());
+            for (index, exp) in expected.iter().enumerate() {
+                let exp = bytes(exp);
+                overview_compare(&actual[index], &exp, label);
+                assert_eq!(
+                    u16::from_le_bytes(actual[index][11..13].try_into().unwrap())
+                        .wrapping_sub(first_actual),
+                    u16::from_le_bytes(exp[11..13].try_into().unwrap()).wrapping_sub(first_source),
+                    "relative sequence {label}"
+                );
+            }
+            assert_eq!(&actual[13][..3], &[1, 115, 5]);
+            assert_eq!(actual[13][16], 1);
+            overview_compare(actual.last().unwrap(), &bytes(&case["Barrier"]), label);
+            assert_eq!(
+                roster_status_transport_raw(&mut sql),
+                before,
+                "zero physical write {label}"
+            );
+            let attempts: u64 = sql
+                .query_first("SELECT COUNT(*) FROM overview_attempts")
+                .unwrap()
+                .unwrap();
+            assert_eq!(attempts, 0);
+            all_frames += expected.len();
+            compared += 1;
+        }
+        cleanup.clear();
+        overview_request(&mut stream, &mut seq, 3, &[0]);
+        assert_eq!(&frame(&mut stream)[..3], &[1, 3, 0]);
+        closed(&mut stream, entry);
+        game.stop();
+        auth.stop();
+        current_store = Arc::new(database().0);
+    }
+    assert_eq!((compared, all_frames), (5, 70));
+    println!(
+        "NATIVE_WARM_ADVENTURE_OVERVIEW_PASS cases=5 frames=70 actual-own-http-c4=true zero-sql-attempts=true fresh-host=true"
+    );
+}
