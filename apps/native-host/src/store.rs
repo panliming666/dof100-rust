@@ -158,14 +158,18 @@ impl NativeMysqlStore {
     /// Explicit initialization is separate from open and accepts an empty selected schema only.
     pub fn initialize_empty(config: NativeMysqlConfig) -> Result<Self, StoreError> {
         let mut connection = Self::connection(&config)?;
-        let tables: Option<u64> = connection
+        // Tables includes views; also refuse any visible routine or event in
+        // this exact selected schema. Do not inspect other schemas or contents.
+        let objects: Option<u64> = connection
             .query_first(
-                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()",
+                "SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()) + (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema=DATABASE()) + (SELECT COUNT(*) FROM information_schema.events WHERE event_schema=DATABASE())",
             )
             .map_err(|_| StoreError::Unavailable)?;
-        if tables != Some(0) {
+        if objects != Some(0) {
             return Err(StoreError::AlreadyInitialized);
         }
+        // MySQL DDL commits individually. A failure never drops or rewrites
+        // existing objects; a partial schema is refused on the next attempt.
         for sql in SCHEMA {
             connection
                 .query_drop(sql)
