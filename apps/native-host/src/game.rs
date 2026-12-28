@@ -4552,6 +4552,58 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 19 => {
+                    if let Some(request) = crate::avatar_moves::parse(&packet.body) {
+                        let context = crate::avatar_moves::Context {
+                            current: session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            }),
+                            phase: &session.room_runtime.phase,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            guild: (session.scene_guild, session.scene_circle),
+                        };
+                        let outcome = crate::avatar_moves::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: reply.class,
+                                    opcode: reply.opcode,
+                                },
+                                &reply.body,
+                                reply.compressed,
+                            )?;
+                        }
+                        if outcome.worn {
+                            let failures = services
+                                .town_presence
+                                .lock()
+                                .map_err(|_| io::Error::other("town presence lock"))?
+                                .refresh_actor(
+                                    &services.store,
+                                    peer,
+                                    ((now / 1000) as i64, services.clock.monotonic_millis()?),
+                                )?;
+                            services
+                                .peer_delivery_failures
+                                .fetch_add(failures, Ordering::AcqRel);
+                        }
+                        continue;
+                    }
                     let result = if let Some(request) =
                         crate::account_cargo_moves::parse_request(&packet.body)
                     {
@@ -5618,7 +5670,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                         packet.compressed,
                                     )
                                 })?;
-                                session.endpoint.set_adventure(Some(post.cache)).map_err(db)?;
+                                session
+                                    .endpoint
+                                    .set_adventure(Some(post.cache))
+                                    .map_err(db)?;
                             }
                         }
                     } else {
@@ -7720,6 +7775,9 @@ mod game_event_skill_proof;
 #[cfg(test)]
 #[path = "game_avatar_dye_proof.rs"]
 mod game_avatar_dye_proof;
+#[cfg(test)]
+#[path = "game_avatar_moves_proof.rs"]
+mod game_avatar_moves_proof;
 #[cfg(test)]
 #[path = "game_collect_box_proof.rs"]
 mod game_collect_box_proof;
