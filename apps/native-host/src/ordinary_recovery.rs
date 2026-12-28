@@ -24,6 +24,26 @@ fn rule(item: u32) -> Option<(u8, i64)> {
         1107 => Some((6, 0)),
         1113 => Some((6, 1)),
         8 => Some((1, 2)),
+        // Permanent ordinary Remy from the fixed source declaration. This
+        // only admits use of the same already-held stack, never acquisition.
+        2660671 => {
+            use dof100_domain::native_regular_potion_metadata::{
+                PotionSourceDeclaration, potion_source_declaration,
+            };
+            match potion_source_declaration(item)? {
+                PotionSourceDeclaration::Regular(row)
+                    if row.minimum_level == 1
+                        && row.delay_ms == 10000
+                        && row.timer_key == 2
+                        && !row.keep
+                        && row.title == 0
+                        && row.second_title == 0 =>
+                {
+                    Some((1, 2))
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -521,7 +541,7 @@ mod tests {
             ] {
                 all_hash = fold(all_hash, field);
             }
-            let expected = matches!(row.item, 8474 | 1107 | 1113 | 8);
+            let expected = matches!(row.item, 8474 | 1107 | 1113 | 8 | 2660671);
             assert_eq!(rule(row.item).is_some(), expected);
             if let Some((min, group)) = rule(row.item) {
                 assert_eq!(u32::from(min), row.minimum_level);
@@ -536,7 +556,7 @@ mod tests {
             separate_hash = fold(separate_hash, item);
             assert!(rule(item).is_none());
         }
-        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 4));
+        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 5));
         assert_eq!(
             (all_hash, separate_hash),
             (0x044067757bf506f1, 0x2e529229cc88b165)
@@ -578,6 +598,66 @@ mod tests {
                 .is_none()
         );
     }
+    #[test]
+    fn existing_permanent_remy_uses_same_ordinary_group_without_other_effects() {
+        // Detached existing holding, not cash-shop/mail/event acquisition.
+        // Original source generic use has no server HP/MP or title effect.
+        let request = Request {
+            slot: 69,
+            instance: 1,
+            item: 2660671,
+        };
+        assert_eq!(rule(request.item), rule(8));
+        let state = json!({"inventory":[[65,8,1],[69,2660671,2],[70,8474,1]],"gold":7});
+        let initial = row(1, state.clone());
+        let (next, left) = plan(&initial, request, 1800000000).unwrap().unwrap();
+        assert_eq!(left, 1);
+        let mut expected = state.clone();
+        expected["inventory"][1][2] = json!(1);
+        assert_eq!(next.state().unwrap(), expected);
+        assert_eq!(initial.state().unwrap(), state);
+        assert_eq!(
+            plan(&next, request, 1800000000)
+                .unwrap()
+                .unwrap()
+                .0
+                .state()
+                .unwrap()["inventory"],
+            json!([[65, 8, 1], [70, 8474, 1]])
+        );
+        for inventory in [
+            json!([[69, 8, 1]]),
+            json!([[69, 2660671, 0]]),
+            json!([[69, 2660671, 1], [69, 2660671, 2]]),
+            json!([[69, 2660671, 1, 1]]),
+        ] {
+            assert!(
+                plan(&row(1, json!({"inventory":inventory})), request, 1800000000)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let mut locked = state.clone();
+        locked["inventory_locks"] = json!({"69":true});
+        assert!(
+            plan(&row(1, locked), request, 1800000000)
+                .unwrap()
+                .is_none()
+        );
+        let mut wrong_position = request;
+        wrong_position.slot = 177;
+        assert!(
+            plan(
+                &row(1, json!({"inventory":[[177,2660671,1]]})),
+                wrong_position,
+                1800000000
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(rule(490008888).is_none()); // original event item remains closed
+    }
+
     #[test]
     fn ordinary_recovery_last_copy_preserves_other_rows() {
         let r = Request {
