@@ -467,3 +467,6 @@ fn actual_csharp_daily_precommand_transport_failure_retains_saved_role() {
         "NATIVE_DAILY_SESSION_TRANSPORT_CSHARP_PASS cases=3 writes=durable pc474+473=assignment-after-send later-publications=stopped"
     );
 }
+
+#[path = "support/daily_quest_reset.rs"]
+mod daily_quest_reset;
