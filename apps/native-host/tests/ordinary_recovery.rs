@@ -259,7 +259,7 @@ fn actual_source_ordinary_recovery_tcp_sql() {
         source["SourceCommit"],
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 20);
+    assert_eq!(source["Cases"].as_array().unwrap().len(), 31);
     let database = required("RUST_ORDINARY_RECOVERY_DATABASE");
     let sql_user = required("RUST_ORDINARY_RECOVERY_SQL_USER");
     let sql_password = required("RUST_AUTH_TEST_PASSWORD");
@@ -358,15 +358,20 @@ fn actual_source_ordinary_recovery_tcp_sql() {
         }
         let now = clock.unix_millis().unwrap();
         let label = case["Label"].as_str().unwrap();
-        if name == "disconnect" {
-            drop(clients.remove("owner").unwrap());
+        if matches!(name, "disconnect" | "group2-disconnect") {
+            let (old, new, mac_index) = if name == "disconnect" {
+                ("owner", "reconnect", 3)
+            } else {
+                ("reconnect", "owner-again", 0)
+            };
+            drop(clients.remove(old).unwrap());
             std::thread::sleep(Duration::from_millis(600));
             for client in clients.values_mut() {
                 assert!(scoped(client.probe(), true).is_empty());
             }
             clients.insert(
-                "reconnect",
-                connect(address, &auth, &account, &password, &macs[3], now),
+                new,
+                connect(address, &auth, &account, &password, &macs[mac_index], now),
             );
             continue;
         }
@@ -411,5 +416,5 @@ fn actual_source_ordinary_recovery_tcp_sql() {
     }
     drop(clients);
     server.stop();
-    println!("NATIVE_ORDINARY_RECOVERY_PASS cases=20 frames={compared}");
+    println!("NATIVE_ORDINARY_RECOVERY_PASS cases=31 frames={compared}");
 }
