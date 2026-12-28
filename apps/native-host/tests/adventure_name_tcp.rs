@@ -190,11 +190,7 @@ fn compare_frame(actual: &[u8], source: &Value) {
 }
 
 fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -> Client {
-    let suffix = if source["Index"] == 1 {
-        "2"
-    } else {
-        ""
-    };
+    let suffix = if source["Index"] == 1 { "2" } else { "" };
     let account = std::env::var(format!("CN100_TEST_GAME_OWNER{suffix}")).unwrap();
     let password = std::env::var(format!("CN100_TEST_GAME_PASSWORD{suffix}")).unwrap();
     let mac = std::env::var(format!("CN100_TEST_GAME_MAC{suffix}")).unwrap();
@@ -251,7 +247,6 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
     client
 }
 
-
 fn verify_registration(
     before: &Value,
     after: &Value,
@@ -268,8 +263,7 @@ fn verify_registration(
     }
     let mut old: Value = serde_json::from_str(before["Globals"].as_str().unwrap()).unwrap();
     let new: Value = serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
-    let expected: Value =
-        serde_json::from_str(source_after["Globals"].as_str().unwrap()).unwrap();
+    let expected: Value = serde_json::from_str(source_after["Globals"].as_str().unwrap()).unwrap();
     assert!(old["AdventureGroups"].get(owner).is_none());
     assert!(old["AdventureAccounts"].get(owner).is_none());
     assert_eq!(new["AdventureGroups"][owner], name);
