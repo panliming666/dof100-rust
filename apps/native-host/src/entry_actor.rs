@@ -152,7 +152,6 @@ fn scene_from_template(
     body[4] = context.channel;
     body[15] = 0;
     body[145..147].copy_from_slice(&row.id.to_le_bytes());
-    body[125..129].copy_from_slice(&crate::skins::weapon_choice(row, &state)?.to_le_bytes());
     body[155] = row.job;
     body[156] = grow(row, &state)?;
     body[157] = row.level;
@@ -167,7 +166,7 @@ fn scene_from_template(
     team.clear();
     body[95..99].fill(0);
     body[103] = 0;
-    body[125..129].fill(0);
+    body[125..129].copy_from_slice(&crate::skins::weapon_choice(row, &state)?.to_le_bytes());
     body[136] = 0;
     body[137] = 255;
     body[536..540].copy_from_slice(&context.guild_id.to_le_bytes());
