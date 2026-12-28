@@ -5733,9 +5733,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 20 => {
                     let result = if let Some(request) = crate::main_bag_sort::request(&packet.body)
                     {
+                        let selected = if matches!(request, Some((1, _)))
+                            && !story3147_current_town_owner(&session, services)?
+                        {
+                            None
+                        } else {
+                            session.selected.as_ref()
+                        };
                         crate::main_bag_sort::execute(
                             &services.store,
-                            session.selected.as_ref(),
+                            selected,
                             &session.room_runtime.phase,
                             request,
                             (now / 1000) as i64,
