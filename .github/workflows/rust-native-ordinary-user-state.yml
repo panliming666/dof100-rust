@@ -40,20 +40,24 @@ jobs:
       - name: Check native ordinary user state targets
         run: |
           set -euo pipefail
-          mkdir -p artifacts/ordinary-user-state
+          evidence="$RUNNER_TEMP/ordinary-user-state-private"
+          mkdir -p "$evidence"
+          mkdir -p "$evidence"
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
-          printf '%s\n' "$RUST_COMMIT" > artifacts/ordinary-user-state/rust-commit.txt
-          printf '%s\n' "$SOURCE_COMMIT" > artifacts/ordinary-user-state/source-commit.txt
-          (cd ".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"; sha256sum GameServer.cs) > artifacts/ordinary-user-state/source-code.sha256
+          printf '%s\n' "$RUST_COMMIT" > "$evidence/rust-commit.txt"
+          printf '%s\n' "$SOURCE_COMMIT" > "$evidence/source-commit.txt"
+          (cd ".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"; sha256sum GameServer.cs) > "$evidence/source-code.sha256"
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
-          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test ordinary_user_state --locked --offline -- -D warnings
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check >"$evidence/format.log" 2>&1 || { echo "Ordinary user-state format check failed."; exit 1; }
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test ordinary_user_state --locked --offline -- -D warnings >"$evidence/clippy.log" 2>&1 || { echo "Ordinary user-state clippy check failed."; exit 1; }
       - name: Actual source ordinary user state and native TCP parity
         shell: bash
         run: |
           set -euo pipefail
+          evidence="$RUNNER_TEMP/ordinary-user-state-private"
+          mkdir -p "$evidence"
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="native-ordinary-user-state-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_password="$(openssl rand -hex 24)"
@@ -88,21 +92,20 @@ jobs:
             done
           } | sql
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
-          export ORDINARY_STATE_SOURCE_JSON="$GITHUB_WORKSPACE/artifacts/ordinary-user-state/source.json"
+          export ORDINARY_STATE_SOURCE_JSON="$evidence/source.json"
           export RUST_ORDINARY_STATE_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
           dotnet run --project tools/csharp-ordinary-state-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
-            -- "$ORDINARY_STATE_SOURCE_JSON" 2>&1 | tee artifacts/ordinary-user-state/source.log
-          grep -F 'CSHARP_ORDINARY_USER_STATE_PASS cases=36 frames=24 phases=6 actual-C4-C16-C37-C42-C7=true ordinary-read-only=true' artifacts/ordinary-user-state/source.log
-          sha256sum artifacts/ordinary-user-state/source.json > artifacts/ordinary-user-state/source.sha256
+            -- "$ORDINARY_STATE_SOURCE_JSON" >"$evidence/source.log" 2>&1
+          grep -qF 'CSHARP_ORDINARY_USER_STATE_PASS cases=36 frames=24 phases=6 actual-C4-C16-C37-C42-C7=true ordinary-read-only=true' "$evidence/source.log"
+          sha256sum "$evidence/source.json" > "$evidence/source.sha256"
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_user_state \
-            actual_csharp_ordinary_user_state_tcp -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee artifacts/ordinary-user-state/rust.log
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/ordinary-user-state/rust.log
-          grep -F 'NATIVE_ORDINARY_USER_STATE_PASS cases=36 frames=24 phases=6 actual-C4-C16-C37-C42-C7=true ordinary-read-only=true' artifacts/ordinary-user-state/rust.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+            actual_csharp_ordinary_user_state_tcp -- --ignored --exact --nocapture --test-threads=1 >"$evidence/rust.log" 2>&1
+          grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$evidence/rust.log"
+          grep -qF 'NATIVE_ORDINARY_USER_STATE_PASS cases=36 frames=24 phases=6 actual-C4-C16-C37-C42-C7=true ordinary-read-only=true' "$evidence/rust.log"
+          printf 'Ordinary user-state source and native checks passed.\n'
+          printf 'ordinary-user-state-source-sha256=%s\n' "$(sha256sum "$evidence/source.json" | awk '{print $1}')"
+      - name: Clean temporary private ordinary user-state data
         if: always()
-        with:
-          name: native-ordinary-user-state-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/ordinary-user-state
-          retention-days: 7
+        run: rm -rf -- "$RUNNER_TEMP/ordinary-user-state-private"

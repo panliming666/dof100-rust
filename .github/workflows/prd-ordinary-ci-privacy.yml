@@ -1,0 +1,63 @@
+name: Ordinary CI output privacy
+on:
+  push:
+    branches: [feat/prd-ordinary-ci-privacy]
+    paths:
+      - .github/workflows/rust-native-ordinary-party.yml
+      - .github/workflows/rust-native-ordinary-user-state.yml
+      - .github/workflows/prd-ordinary-ci-privacy.yml
+permissions:
+  contents: read
+jobs:
+  output-privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate changed workflow output boundaries without executing source tests
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+
+          workflows = (
+              ("rust-native-ordinary-party.yml", "ordinary-party-private", "ordinary_party", "feat/prd-ordinary-party"),
+              ("rust-native-ordinary-user-state.yml", "ordinary-user-state-private", "ordinary_user_state", "feat/prd-ordinary-user-state"),
+          )
+          for name, folder, target, branch in workflows:
+              text = (Path(".github/workflows") / name).read_text()
+              assert "upload-artifact" not in text, name
+              assert not re.search(r"\|\s*tee\b", text), name
+              assert not re.search(r"^\s*cat\s+.*(?:evidence|\.log)", text, re.M), name
+              assert not re.search(r"^\s*grep -F\s+.*\.log", text, re.M), name
+              assert f'$RUNNER_TEMP/{folder}' in text, name
+              assert 'if: always()' in text, name
+              assert f'rm -rf -- "$RUNNER_TEMP/{folder}"' in text, name
+              assert text.count("persist-credentials: false") == 2, name
+              assert branch in text, name
+              assert target in text, name
+              assert "dotnet run" in text and "cargo +1.88.0 test" in text, name
+              assert re.search(r'root_password="\$\(.*\)', text), name
+              assert re.search(r'password="\$\(.*\)', text), name
+              lines = text.splitlines()
+              blocks = 0
+              for index, line in enumerate(lines):
+                  match = re.fullmatch(r"(\s*)run:\s*\|\s*", line)
+                  if not match:
+                      continue
+                  indentation = len(match.group(1))
+                  script = []
+                  for following in lines[index + 1:]:
+                      if following.strip() and len(following) - len(following.lstrip()) <= indentation:
+                          break
+                      script.append(following[indentation + 2:] if following.strip() else "")
+                  result = subprocess.run(["bash", "-n"], input="\n".join(script), text=True, capture_output=True)
+                  assert result.returncode == 0, f"{name}: invalid shell block"
+                  blocks += 1
+              assert blocks > 0, name
+              print(f"OUTPUT_PRIVACY_PASS {name} shell-blocks={blocks}")
+          PY
