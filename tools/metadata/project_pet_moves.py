@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Project native pet identity/egg status without any add-on or generated assets."""
 import argparse
+import gzip
 import json
 import re
 from pathlib import Path
@@ -15,7 +16,10 @@ def project(root):
     assert len(values) == 1999 * 8
     pets = {str(values[i]): bool(values[i+2]) for i in range(0, len(values), 8)}
     assert len(pets) == 1999 and sum(pets.values()) == 568
-    return {"SourceCommit": SOURCE, "Pets": dict(sorted(pets.items(), key=lambda p: int(p[0])))}
+    with gzip.open(root / "miang-catalog.json.gz", "rt", encoding="utf-8") as f:
+        jades = sorted(map(int, json.load(f)["OddDefinitions"]))
+    assert len(jades) == 26
+    return {"SourceCommit": SOURCE, "Pets": dict(sorted(pets.items(), key=lambda p: int(p[0]))), "Jades": jades}
 
 
 def main():

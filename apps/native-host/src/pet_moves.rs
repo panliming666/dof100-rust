@@ -4,6 +4,7 @@ use crate::{
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
     town_entry::EntryPacket,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -19,6 +20,7 @@ fn invalid() -> StoreError {
 struct Catalog {
     source_commit: String,
     pets: BTreeMap<u32, bool>,
+    jades: BTreeSet<u32>,
 }
 impl Catalog {
     fn pinned() -> Result<&'static Self, StoreError> {
@@ -30,6 +32,7 @@ impl Catalog {
             if c.source_commit != "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
                 || c.pets.len() != 1999
                 || c.pets.values().filter(|&&egg| egg).count() != 568
+                || c.jades.len() != 26
             {
                 return Err(invalid());
             }
@@ -40,8 +43,10 @@ impl Catalog {
     }
 }
 #[cfg(test)]
-pub(crate) fn metadata() -> Result<&'static BTreeMap<u32, bool>, StoreError> {
-    Ok(&Catalog::pinned()?.pets)
+pub(crate) fn metadata()
+-> Result<(&'static BTreeMap<u32, bool>, &'static BTreeSet<u32>), StoreError> {
+    let data = Catalog::pinned()?;
+    Ok((&data.pets, &data.jades))
 }
 #[derive(Clone)]
 struct CopyRow {
@@ -289,6 +294,50 @@ fn plan(row: &CharacterRecord, r: Request) -> Result<Option<Plan>, StoreError> {
         destination: if r.to == 3 { second } else { target as u16 },
     }))
 }
+/// The original pet C19 refresh also resends list 47. Project only existing
+/// known raw153 rows; never create, normalize the saved copy or modify jade state.
+fn existing_jades(state: &Value) -> Result<Vec<u8>, StoreError> {
+    let mut body = vec![47, 0, 0];
+    let Some(values) = state.get("jade_inventory").filter(|v| !v.is_null()) else {
+        return Ok(body);
+    };
+    let catalog = Catalog::pinned()?;
+    let mut rows = BTreeMap::new();
+    for value in values.as_array().ok_or_else(invalid)? {
+        let slot = value
+            .get("Slot")
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| *n <= 208)
+            .ok_or_else(invalid)?;
+        let item = value
+            .get("ItemId")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| catalog.jades.contains(n))
+            .ok_or_else(invalid)?;
+        let mut raw = STANDARD
+            .decode(
+                value
+                    .get("Raw")
+                    .and_then(Value::as_str)
+                    .ok_or_else(invalid)?,
+            )
+            .map_err(|_| invalid())?;
+        if raw.len() != 153 || raw[2..6] != item.to_le_bytes() {
+            return Err(invalid());
+        }
+        raw[..2].copy_from_slice(&slot.to_le_bytes());
+        if rows.insert(slot, raw).is_some() {
+            return Err(invalid());
+        }
+    }
+    body[1..3].copy_from_slice(&(rows.len() as u16).to_le_bytes());
+    for raw in rows.into_values() {
+        body.extend(raw)
+    }
+    Ok(body)
+}
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
         class,
@@ -349,6 +398,11 @@ pub(crate) fn execute(
     let Some(plan) = plan(&row, r)? else {
         return Ok(reject());
     };
+    let jade = match existing_jades(&plan.row.state()?) {
+        Ok(body) => body,
+        Err(StoreError::InvalidRecord) => return Ok(reject()),
+        Err(e) => return Err(e),
+    };
     let next = crate::selection_switch::source_selected_physical(&snapshot, &plan.row).and_then(
         |next| crate::selection_switch::commit_projection(&snapshot, physical, &next, c.now),
     )?;
@@ -376,6 +430,7 @@ pub(crate) fn execute(
     let (worn, weapon) = crate::worn_inventory::ordinary_worn13_and_weapon14(row, c.now)?;
     packets.push(packet(0, 13, worn));
     packets.push(packet(0, 14, weapon));
+    packets.push(packet(0, 13, jade));
     let profile = crate::adventure::NativeAdventureProfile::from_snapshot(&saved.snapshot, c.now)?;
     let premium =
         crate::premium_state::PremiumView::read(&saved.snapshot.globals, &row.account_id)?;

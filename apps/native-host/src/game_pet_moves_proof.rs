@@ -183,10 +183,12 @@ fn actual_csharp_pet_moves_tcp() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    let pets = crate::pet_moves::metadata().unwrap();
+    let (pets, jades) = crate::pet_moves::metadata().unwrap();
     assert_eq!(pets.len(), 1999);
     assert_eq!(pets.values().filter(|&&egg| egg).count(), 568);
     assert_eq!(json!(pets), source["Pets"]);
+    assert_eq!(jades.len(), 26);
+    assert_eq!(json!(jades), source["Jades"]);
     let db = std::env::var("RUST_PET_MOVES_DATABASE").unwrap();
     assert!(
         db.strip_prefix("dnf100_pet_moves_rust_")

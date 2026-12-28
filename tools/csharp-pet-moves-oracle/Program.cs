@@ -69,6 +69,7 @@ for(int i=0;i<roles.Length;i++){
         new PetItem(160,63501,1008),
         new PetItem(216,24,5)
       ];
+      state["jade_inventory"]=JsonSerializer.SerializeToNode(new[]{new JadeItem(3,400410000,MiangCatalog.Current.CreateOddRaw(400410000,15,new Random(123)))});
       state[SkillSwitchCN.Key]=JsonSerializer.SerializeToNode(new SkillSwitchCN.Loadout(0,[new SkillSwitchCN.Part(26,7,0,63001,1002)]));
     }else{
       state["ex_equip_slot_stat"]=0;
@@ -115,22 +116,24 @@ await Step("egg-skin-denied",19,Move(7,2,63006,3,33,63008),1);
 await Step("multi-copy-move-denied",19,Move(7,0,63001,7,1,63001,count:2),1);
 await Step("stale-source-code",19,Move(7,0,63003,7,1,63001),1);
 await Step("empty-empty-denied",19,Move(7,7,0,7,8,0),1);
-await Step("same-template-different-serial-swap",19,Move(7,0,63001,7,1,63001,count:0),7,true);
-await Step("registered-copy-auto-main",19,Move(7,1,63001,3,ushort.MaxValue),9,true);
-await Step("skin-swap-preserve-old-form",19,Move(7,3,63003,3,33,63008),9,true);
-await Step("main-off-first-free",19,Move(3,26,63001,7,ushort.MaxValue),9,true);
-await Step("reverse-empty-main-slot",19,Move(3,26,0,7,4,63001),9,true);
-await Step("egg-original-instance-bag-only",19,Move(7,2,63006,7,5),7,true);
+await Step("same-template-different-serial-swap",19,Move(7,0,63001,7,1,63001,count:0),8,true);
+await Step("registered-copy-auto-main",19,Move(7,1,63001,3,ushort.MaxValue),10,true);
+await Step("skin-swap-preserve-old-form",19,Move(7,3,63003,3,33,63008),10,true);
+await Step("main-off-first-free",19,Move(3,26,63001,7,ushort.MaxValue),10,true);
+await Step("reverse-empty-main-slot",19,Move(3,26,0,7,4,63001),10,true);
+await Step("egg-original-instance-bag-only",19,Move(7,2,63006,7,5),8,true);
 await Step("same-slot-denied",19,Move(7,0,63001,7,0,63001),1);
 await Step("stale-target-code",19,Move(7,0,63001,7,1,63003),1);
 await Step("sql-fault-no-copy-move",19,Move(7,0,63001,7,6),1,sqlFault:true);
 await Select(1);
 await Step("locked-skin-slot-denied",19,Move(7,0,63008,3,33),1);
-await Step("main-equip-explicit",19,Move(7,0,63008,3,26),9,true);
+await Step("main-equip-explicit",19,Move(7,0,63008,3,26),10,true);
 await Select(0);await Select(1);
 var final=Snapshot();
 var forms=(Dictionary<uint,PetProgress.Form>)typeof(PetProgress).GetField("Forms",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
 var known=forms.OrderBy(p=>p.Key).ToDictionary(p=>p.Key,p=>p.Value.Egg);
 if(known.Count!=1999||known.Values.Count(v=>v)!=568)throw new InvalidOperationException("Native pet catalogue has different scope");
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Now=now,Steps=steps,Selections=selections,Commits=commits,Final=final,Pets=known}));
+var jades=MiangCatalog.Current.Data.OddDefinitions.Keys.Where(id=>MiangCatalog.Current.IsOdd(id)).Order().ToArray();
+if(jades.Length!=26)throw new InvalidOperationException("Source jade catalogue changed");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Initial=initial,Now=now,Steps=steps,Selections=selections,Commits=commits,Final=final,Pets=known,Jades=jades}));
 Console.WriteLine($"CSHARP_PET_MOVES_PASS steps={steps.Count} commits={commits} selections={selections.Count} pets={known.Count}");
