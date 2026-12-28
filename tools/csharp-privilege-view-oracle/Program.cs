@@ -46,6 +46,7 @@ Seed("priv_valid",now.AddDays(-1));Seed("priv_expired",now.AddDays(-31));
 Seed("priv_future",now.AddDays(1));Seed("priv_legacy",now.AddDays(-1),0);
 Seed("priv_wrong",now.AddDays(-1),9);Seed("priv_unknown",null);
 Seed("priv_duration",now.AddDays(-1),8,31);
+if(store.ReadNativeDocument("auction-mailbox")!=null)throw new InvalidOperationException("empty synthetic auction fixture");
 store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(auction,auctionType));
 var config=new ActivityControl.Snapshot(0,true,[new(2484,"DNF优享礼遇特权",true),new(2483,"购买入口关闭",false),new(2403,"其他活动关闭",false)]);
 File.WriteAllText(Path.Combine(store.StateDir,"activities.json"),JsonSerializer.Serialize(config));
