@@ -1,4 +1,4 @@
-//! Pinned, source-confirmed ordinary free-binding armor and accessory metadata. These rows
+//! Pinned, source-confirmed ordinary free-binding armor, accessory and weapon metadata. These rows
 //! authorize no inventory grant: the existing owner, slot, lock, deadline,
 //! and original-instance transaction remain mandatory at each call.
 use std::{collections::BTreeMap, io::Read, sync::OnceLock};
@@ -10,8 +10,10 @@ pub(crate) struct ArmorRule {
 const SOURCE: &str = "source_commit=68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 const ARMOR_COUNT: usize = 1487;
 const ACCESSORY_COUNT: usize = 195;
+const WEAPON_COUNT: usize = 1152;
 pub(crate) fn by_actor(actor: u16) -> Option<i32> {
     match actor {
+        12 => Some(11),
         15 => Some(12),
         14 => Some(13),
         18 => Some(14),
@@ -24,7 +26,7 @@ pub(crate) fn by_actor(actor: u16) -> Option<i32> {
     }
 }
 fn actor(internal: i32) -> Option<u16> {
-    [14, 15, 16, 17, 18, 19, 20, 21]
+    [12, 14, 15, 16, 17, 18, 19, 20, 21]
         .into_iter()
         .find(|&slot| by_actor(slot) == Some(internal))
 }
@@ -95,9 +97,67 @@ fn load_group(accessories: bool) -> Option<BTreeMap<i64, ArmorRule>> {
         })
     .then_some(rows)
 }
+fn load_weapons() -> Option<BTreeMap<i64, ArmorRule>> {
+    let data = include_bytes!("../resources/native-entry/ordinary-weapon-move-catalog.tsv.gz");
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(data.as_slice())
+        .take(262145)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() > 262144 {
+        return None;
+    }
+    let mut lines = text.lines();
+    if lines.next()? != "schema=1"
+        || lines.next()? != SOURCE
+        || lines.next()? != "item\tinternal\tlevel\tdurability\trarity\tjob_mask"
+    {
+        return None;
+    }
+    let catalog = crate::skill_switch_projection::SkillSwitchCatalog::pinned().ok()?;
+    let mut rows = BTreeMap::new();
+    let mut last = 0;
+    for line in lines {
+        let mut fields = line.split('\t');
+        let item: i64 = fields.next()?.parse().ok()?;
+        let internal: i32 = fields.next()?.parse().ok()?;
+        let level: i32 = fields.next()?.parse().ok()?;
+        let durability: u16 = fields.next()?.parse().ok()?;
+        let rarity: i32 = fields.next()?.parse().ok()?;
+        let mask: i32 = fields.next()?.parse().ok()?;
+        let original = catalog.known_weapon_rule(item)?;
+        if fields.next().is_some()
+            || item <= last
+            || !(10000..1000000).contains(&item)
+            || internal != 11
+            || !(1..=100).contains(&level)
+            || !(0..=1).contains(&rarity)
+            || durability == 0
+            || !(1..=65535).contains(&mask)
+            || original[2] != mask
+            || original[3] != 0
+            || (original[4] != 0 && original[4] != level)
+            || catalog.known_equipment_rule(item) != Some([11, level, 9, 64, 0])
+            || crate::period_inventory::classify(item) != 0
+            || crate::repair_catalog::max_durability(item as u32).ok() != Some(durability)
+        {
+            return None;
+        }
+        rows.insert(
+            item,
+            ArmorRule {
+                internal: 11,
+                actor: 12,
+            },
+        );
+        last = item;
+    }
+    (rows.len() == WEAPON_COUNT).then_some(rows)
+}
 pub(crate) fn lookup(item: i64) -> Option<ArmorRule> {
     static ARMOR: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
     static ACCESSORIES: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
+    static WEAPONS: OnceLock<Option<BTreeMap<i64, ArmorRule>>> = OnceLock::new();
     ARMOR
         .get_or_init(|| load_group(false))
         .as_ref()
@@ -105,6 +165,12 @@ pub(crate) fn lookup(item: i64) -> Option<ArmorRule> {
         .or_else(|| {
             ACCESSORIES
                 .get_or_init(|| load_group(true))
+                .as_ref()
+                .and_then(|rows| rows.get(&item).copied())
+        })
+        .or_else(|| {
+            WEAPONS
+                .get_or_init(load_weapons)
                 .as_ref()
                 .and_then(|rows| rows.get(&item).copied())
         })
@@ -148,8 +214,43 @@ mod tests {
             .map(|slot| catalog.values().filter(|r| r.internal == slot).count())
             .collect::<Vec<_>>();
         assert_eq!(counts, [66, 63, 66]);
-        for slot in [22, 23, 25, 12, 13, 26, 33] {
+        for slot in [22, 23, 25, 13, 26, 33] {
             assert!(by_actor(slot).is_none());
         }
+    }
+    #[test]
+    fn complete_pinned_ordinary_weapon_catalog() {
+        let rows = load_weapons().expect("validated explicit source weapon rules");
+        assert_eq!(rows.len(), WEAPON_COUNT);
+        for item in [27000, 27850, 29001, 31001, 33000, 35001, 37002] {
+            assert_eq!(
+                lookup(item),
+                Some(ArmorRule {
+                    internal: 11,
+                    actor: 12
+                })
+            );
+        }
+        let catalog = crate::skill_switch_projection::SkillSwitchCatalog::pinned().unwrap();
+        let mut masks = BTreeMap::new();
+        for &item in rows.keys() {
+            let rule = catalog.known_weapon_rule(item).unwrap();
+            assert_eq!(rule[3], 0);
+            *masks.entry(rule[2]).or_insert(0) += 1;
+        }
+        assert_eq!(
+            masks,
+            BTreeMap::from([
+                (36, 273),
+                (64, 91),
+                (130, 261),
+                (1288, 153),
+                (2561, 1),
+                (6657, 223),
+                (16400, 150)
+            ])
+        );
+        assert!(lookup(28200).is_none()); // explicit source skill-required family
+        assert!(lookup(10416).is_none()); // source sealed nonordinary item
     }
 }

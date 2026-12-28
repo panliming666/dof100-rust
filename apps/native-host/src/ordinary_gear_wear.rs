@@ -1,5 +1,5 @@
 //! Local ordinary armor exchange over the existing authenticated host.
-//! Only the pinned free, low-rarity ordinary armor/accessory groups are supported.
+//! Only the pinned free, low-rarity ordinary armor/accessory and explicitly job-qualified weapon groups are supported.
 use crate::{
     entry_actor::ActorContext,
     main_bag_moves::{gear_positions_known, ordinary_gear},
