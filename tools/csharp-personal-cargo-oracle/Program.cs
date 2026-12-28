@@ -22,13 +22,19 @@ const string owner="personal_test";
 if(store.Counts()!=(0,0)||!store.CreateAccount(owner,"test-cargo-only"))throw new InvalidOperationException("Fresh source schema required");
 var role=store.CreateCharacter(owner,"个人仓库",0,0,0)!;
 var sibling=store.CreateCharacter(owner,"其他角色",0,1,0)!;
+var capacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
+foreach(long item in new long[]{10002610,10002617}){
+    if((long)capacity.Invoke(null,[item])! !=1000||CharStore.CategoryRange(item).Start!=121||CharStore.IsPlainMoveMaterial(item)||CharStore.SeparateCopies(item))
+        throw new InvalidOperationException("Source finite bound material contract changed "+item);
+}
 var seed=JsonNode.Parse(role.StateJson)!.AsObject();
 var bag=seed["inventory"]!.AsArray();
 for(int i=bag.Count-1;i>=0;i--){
     int slot=bag[i]![0]!.GetValue<int>();
-    if(slot is 12 or 13 or 14 or 15 or 16 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or 121 or 122 or 123 or 124)bag.RemoveAt(i);
+    if(slot is 12 or 13 or 14 or 15 or 16 or 65 or 66 or 67 or 68 or 70 or 72 or 73 or >=121 and <=129)bag.RemoveAt(i);
 }
 bag.Add(new JsonArray(65,6002,6));bag.Add(new JsonArray(121,3027,10));bag.Add(new JsonArray(122,3030,8));
+bag.Add(new JsonArray(125,10002610,1000));bag.Add(new JsonArray(126,10002610,10));bag.Add(new JsonArray(128,10002617,30));
 seed["personal_cargo_items"]=new JsonArray(new JsonArray(0,3027,5),new JsonArray(2,3142,7));
 bag.Add(new JsonArray(12,10401,1));bag.Add(new JsonArray(13,10401,1));
 bag.Add(new JsonArray(14,10401,1));bag.Add(new JsonArray(15,10401,1));
@@ -160,6 +166,20 @@ await Check("prototype-unstamped-auto-deposit",Move(0,68,prototype,1,2,ushort.Ma
 Dates("unstamped deposit",(68,null),(131079,null));
 await Check("prototype-unstamped-withdraw",Move(2,7,prototype,1,0,68),reselect:true,success:true);
 Dates("unstamped withdraw",(68,null),(131079,null));
+long BagCount(int slot,long item)=>CharStore.GetInventory(store.FindCharacter(role.Id)).Where(r=>r.Slot==slot&&r.ItemId==item).Sum(r=>r.Count);
+long CargoCount(int slot,long item)=>CharStore.GetPersonalCargo(store.FindCharacter(role.Id)).Where(r=>r.Slot==slot&&r.ItemId==item).Sum(r=>r.Count);
+await Check("finite-material-deposit-at-cap",Move(0,125,10002610,1000,2,7),success:true);
+if(CargoCount(7,10002610)!=1000||BagCount(125,10002610)!=0)throw new InvalidOperationException("Source finite deposit conservation");
+await Check("finite-material-deposit-over-cap",Move(0,126,10002610,1,2,7),success:false);
+await Check("finite-material-withdraw-large-split",Move(2,7,10002610,990,0,125),success:true);
+await Check("finite-material-withdraw-existing-stack",Move(2,7,10002610,5,0,126),success:true);
+await Check("finite-material-explicit-no-redirect",Move(2,7,10002610,5,0,127),success:true);
+if(BagCount(125,10002610)!=990||BagCount(126,10002610)!=15||BagCount(127,10002610)!=5||CargoCount(7,10002610)!=0)
+    throw new InvalidOperationException("Source finite nonplain withdrawal conservation");
+await Check("finite-second-material-deposit",Move(0,128,10002617,20,2,7),success:true);
+await Check("finite-second-material-withdraw-no-redirect",Move(2,7,10002617,10,0,129),success:true);
+if(BagCount(128,10002617)!=10||BagCount(129,10002617)!=10||CargoCount(7,10002617)!=10)
+    throw new InvalidOperationException("Source second finite material conservation");
 session.Stream=null;unregister.Invoke(game,[session]);
 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{InitialAccount=initialAccount,Initial=initial,Cases=cases}));
 Console.WriteLine($"CSHARP_PERSONAL_CARGO_SOURCE_PASS cases={cases.Count}");
