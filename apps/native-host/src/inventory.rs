@@ -349,3 +349,112 @@ pub fn main_bag_body(
     crate::craft::NativeCraftView::read(&state)?.project_packet(0, 13, &mut body)?;
     Ok(body)
 }
+
+#[cfg(test)]
+mod synthetic_fixed_projection_defense_test {
+    use super::runtime_row;
+    use crate::store::{AccountRecord, CharacterRecord, NativeAccountSnapshot, StoreError};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    fn synthetic_snapshot() -> NativeAccountSnapshot {
+        let character = CharacterRecord {
+            id: 1,
+            account_id: "synthetic-owner".into(),
+            slot: 0,
+            name: "Synthetic".into(),
+            level: 1,
+            job: 0,
+            state_json: json!({"inventory": [], "synthetic_marker": true}).to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        };
+        let mut counts = vec![0; 12];
+        counts[0] = 1;
+        NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({
+                "AccountFixedMaterials": {
+                    "synthetic-owner": {"Version": 1, "Revision": 0, "Counts": counts}
+                }
+            }),
+            account: AccountRecord {
+                id: "synthetic-owner".into(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![character],
+        }
+    }
+
+    #[test]
+    fn repeated_physical_read_is_stable_and_logical_reprojection_is_rejected() {
+        let snapshot = synthetic_snapshot();
+        let physical = snapshot.characters[0].clone();
+        let globals = snapshot.globals.clone();
+        let first = runtime_row(&snapshot, &physical, 0).unwrap();
+        let second = runtime_row(&snapshot, &physical, 0).unwrap();
+        assert_eq!(first, second);
+        assert_ne!(first, physical);
+        assert_eq!(
+            first.state().unwrap()["inventory"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(matches!(
+            runtime_row(&snapshot, &first, 0),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(snapshot.characters[0], physical);
+        assert_eq!(snapshot.globals, globals);
+    }
+
+    #[test]
+    fn foreign_owner_cannot_read_shared_projection() {
+        let snapshot = synthetic_snapshot();
+        let mut foreign = snapshot.characters[0].clone();
+        foreign.account_id = "synthetic-other".into();
+        assert!(matches!(
+            runtime_row(&snapshot, &foreign, 0),
+            Err(StoreError::InvalidRecord)
+        ));
+    }
+
+    #[test]
+    fn malformed_shared_pool_or_fixed_metadata_remains_rejected() {
+        let initial = synthetic_snapshot();
+        for field in ["Counts", "Version", "Revision"] {
+            let mut snapshot = initial.clone();
+            let pool = &mut snapshot.globals["AccountFixedMaterials"]["synthetic-owner"];
+            pool[field] = match field {
+                "Counts" => json!([0, 0]),
+                "Version" => json!(0),
+                _ => json!(-1),
+            };
+            assert!(matches!(
+                runtime_row(&snapshot, &snapshot.characters[0], 0),
+                Err(StoreError::InvalidRecord)
+            ));
+        }
+        let mut negative = initial.clone();
+        negative.globals["AccountFixedMaterials"]["synthetic-owner"]["Counts"][0] = json!(-1);
+        assert!(matches!(
+            runtime_row(&negative, &negative.characters[0], 0),
+            Err(StoreError::InvalidRecord)
+        ));
+
+        let mut invalid_row = initial.characters[0].clone();
+        invalid_row.state_json = json!({
+            "inventory": [],
+            "equipment_lock": {"363": true}
+        })
+        .to_string();
+        assert!(matches!(
+            runtime_row(&initial, &invalid_row, 0),
+            Err(StoreError::InvalidRecord)
+        ));
+    }
+}

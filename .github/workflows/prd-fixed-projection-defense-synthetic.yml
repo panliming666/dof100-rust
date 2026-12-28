@@ -1,0 +1,24 @@
+name: Synthetic fixed projection defense
+on:
+  push:
+    branches: [feat/prd-fixed-projection-defense-synthetic]
+    paths:
+      - apps/native-host/src/inventory.rs
+      - .github/workflows/prd-fixed-projection-defense-synthetic.yml
+permissions:
+  contents: read
+jobs:
+  synthetic-fixed-projection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/inventory.rs
+      - name: Test synthetic read-only projection defenses only
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --locked --lib synthetic_fixed_projection_defense_test
