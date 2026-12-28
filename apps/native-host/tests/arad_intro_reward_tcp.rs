@@ -390,6 +390,7 @@ fn source_arad_intro_reward() {
                 assert_eq!(&barrier[..3], &[0, 146, 1]);
                 frames
             };
+            eprintln!("warm Arad introduction case {name}");
             compare_list(&actual, &case["Frames"], name);
             let after = snapshot(&mut sql);
             assert_eq!(
@@ -401,7 +402,10 @@ fn source_arad_intro_reward() {
                 serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
             let expected: Value =
                 serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
-            assert_eq!(new_world, expected, "actual account introduction world {name}");
+            assert_eq!(
+                new_world, expected,
+                "actual account introduction world {name}"
+            );
             for field in ["Characters", "Accounts", "Documents"] {
                 assert_eq!(
                     before[field], after[field],
