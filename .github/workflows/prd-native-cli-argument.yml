@@ -1,0 +1,25 @@
+name: Native local CLI argument validation
+on:
+  push:
+    branches: [feat/prd-native-cli-argument]
+    paths:
+      - apps/native-host/src/main.rs
+      - apps/native-host/tests/native_local_address.rs
+      - .github/workflows/prd-native-cli-argument.yml
+permissions:
+  contents: read
+jobs:
+  isolated-cli-argument:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt
+      - name: Check affected formatting
+        run: rustfmt --edition 2024 --config skip_children=true --check apps/native-host/src/main.rs apps/native-host/tests/native_local_address.rs
+      - name: Check local read-only CLI argument and directly related local address validation
+        run: cargo test --manifest-path apps/native-host/Cargo.toml --locked --test native_local_address
