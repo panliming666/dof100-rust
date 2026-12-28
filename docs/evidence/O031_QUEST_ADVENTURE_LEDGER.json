@@ -1,0 +1,535 @@
+{
+  "schemaVersion": 1,
+  "repository": "panliming666/dof100-rust",
+  "sourceCommit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "devSnapshot": "a26d3c4e078123fa3d2f74518c7ed91a5fae48b1",
+  "provenance": "merged-pr-and-actions-metadata",
+  "scope": "quest-and-adventure-narrow-paths",
+  "receipts": [
+    {
+      "pr": 5,
+      "run": 52214345745,
+      "headCommit": "f7d926bfdfdeda577a493f7a8729abc9091244ab",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 10,
+      "run": 52215305579,
+      "headCommit": "3f587b17698cac9af451b3617d78c757a083d02e",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 16,
+      "run": 52216242053,
+      "headCommit": "b40947ba77dff18efc650edf0cec099a1b18cf57",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 24,
+      "run": 52217704884,
+      "headCommit": "7a887430e214bba492ea54d386ea4e8e0a789f92",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 32,
+      "run": 52219767808,
+      "headCommit": "034cb48084fff406cee9faba30183cbe09f458bd",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 38,
+      "run": 52221148789,
+      "headCommit": "e24e714873bac0657379fdc432ea7a6ac44fce87",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 44,
+      "run": 52223455707,
+      "headCommit": "0bc176fbb4d59273d6e046b58e17a435e07cc7c2",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 53,
+      "run": 52225670602,
+      "headCommit": "cc75a52a3f68496b4659e7348f2594db06d5453c",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 54,
+      "run": 52225692601,
+      "headCommit": "082b8709e32710300444b14d842cc1782168a252",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 57,
+      "run": 52226146368,
+      "headCommit": "bba073477fb1ceb16be3ebd8011461755af98309",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 60,
+      "run": 52227146995,
+      "headCommit": "c53c9baa3a31b010c8cc102cc10e3d4c2fdce5d5",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 64,
+      "run": 52228302288,
+      "headCommit": "3c0160b3726f36b5496f8dc6e80bd24490e93df0",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 67,
+      "run": 52229766515,
+      "headCommit": "4c5302bc79cab00bb9603f4cc41364a46de389bd",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 70,
+      "run": 52231868330,
+      "headCommit": "c63058e0774e818b6b941581e2c74b641cd91fa0",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 74,
+      "run": 52232738401,
+      "headCommit": "02284581f0161e8b4430f765d22d1393bf99efe2",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 77,
+      "run": 52233869076,
+      "headCommit": "8a3762335d0259917639e3ae42d836a9a3f86751",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 84,
+      "run": 52235849676,
+      "headCommit": "9b38c37fcad86289e236dfdf2b6f8bd408dd0042",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 90,
+      "run": 52237968329,
+      "headCommit": "51adc6803235d93e74d35c4028e87b91d34daa9d",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 100,
+      "run": 52239683230,
+      "headCommit": "7c564bd27cc57f657796707ae85c08051dc796c0",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 110,
+      "run": 52244247307,
+      "headCommit": "1d63bb856f84bda8a57b4cfdf883c9836b8cf24f",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 118,
+      "run": 52248162296,
+      "headCommit": "3665f7cd8b789dfbf77a0c1a4bae66f3ff6a7083",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 136,
+      "run": 52254909433,
+      "headCommit": "d4be12507b5e63f119e93a67c662431d00766806",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "source-and-isolated-host",
+      "visualProof": false
+    }
+  ],
+  "cards": [
+    {
+      "card": "F-152",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          54,
+          60
+        ],
+        "verifiedScope": "普通低级同系职业转变与首次分支，合法技能修复/退款和重登。",
+        "remaining": "职业书、活动转换、其他职业及实际图形未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-157",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          44,
+          53,
+          100
+        ],
+        "verifiedScope": "已登记的普通区域合法任务资格、自然入场及任务状态；仅对应受测范围。",
+        "remaining": "全任务目录、特殊前置和未支持地图未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-160",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          38,
+          57,
+          64,
+          67
+        ],
+        "verifiedScope": "已确证两项日常正常交付与已有满级角色的服务日跨日、幂等、物理保存与重登。",
+        "remaining": "其他任务的日切、全部跨日场景与客户端视觉未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "list",
+          "prompt",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-163",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          5,
+          10,
+          16
+        ],
+        "verifiedScope": "59个独立普通合法会面，含4个材料会面，权限、重复与持久化。",
+        "remaining": "特殊任务、完整NPC分支和真实对白视觉未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-174",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          118,
+          136
+        ],
+        "verifiedScope": "暖态本人概览及已领引导材料后的地区会话展示；只读。",
+        "remaining": "冷态全部来源、并发会话及图形未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-175",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          110
+        ],
+        "verifiedScope": "当前可见同城目标的公开资料，私人资产字段不得泄露。",
+        "remaining": "队伍等其他可见场景和真实图形未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-176",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          77,
+          84
+        ],
+        "verifiedScope": "真实已有合法赚币余额的单一确定商品、额度与无实体奖励提示边界。",
+        "remaining": "全商品其他币种、活动以及图形到账未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-177",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          90
+        ],
+        "verifiedScope": "已有合法获得胶囊的等同级经验兑换、费用守恒与重登。",
+        "remaining": "跨级、未支持等级和图形到账未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-179",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          74
+        ],
+        "verifiedScope": "既有合法二/三觉本人候选展示设置、清除与重登。",
+        "remaining": "全职业候选、其他资格和图形未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-180",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          24
+        ],
+        "verifiedScope": "合法暖态单账号的技能点分配与重置，物理保存与重登。",
+        "remaining": "冷态、多个会话、实际界面效果未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-181",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          32
+        ],
+        "verifiedScope": "合法暖态单账号的预设保存与应用，重登和失败边界。",
+        "remaining": "真实战斗应用、冷态、多端传播和图形未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-182",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          70,
+          136
+        ],
+        "verifiedScope": "源合法一次性引导材料及已领后本人地区只读切换。",
+        "remaining": "未知活动/地区操作、战斗与图形到账未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-183",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          70,
+          84
+        ],
+        "verifiedScope": "源正常已证额度补领、部分/满额、未来与重复保护。",
+        "remaining": "其他权益/未知活动奖励与图形到账未闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    }
+  ]
+}
