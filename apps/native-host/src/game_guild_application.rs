@@ -1050,11 +1050,31 @@ pub(super) fn member_panel(
     now: u64,
 ) -> io::Result<()> {
     let fail = |writer: &mut SharedWriter| send(writer, 1, opcode, &[0, 106, 0]);
-    if !current_town_owner(session, services)? {
+    if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
         session.guild_creation.clear();
         return fail(writer);
     }
-    let row = session.selected.as_ref().expect("current guild panel");
+    let Some(binding) = session.endpoint.chat_binding().map_err(db)? else {
+        session.guild_creation.clear();
+        return fail(writer);
+    };
+    if !services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town membership lock"))?
+        .current_town_binding(&binding)
+    {
+        session.guild_creation.clear();
+        return fail(writer);
+    }
+    let Some(row) = session
+        .selected
+        .as_ref()
+        .filter(|r| r.id == binding.character && r.account_id == binding.account)
+    else {
+        session.guild_creation.clear();
+        return fail(writer);
+    };
     let (snapshot, roster) = services
         .store
         .account_snapshot_with_all_characters(&row.account_id)
