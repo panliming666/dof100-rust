@@ -444,7 +444,10 @@ fn source_arad_box_shop() {
             assert_eq!(data["Coins"], 0, "no unrelated currency");
             assert_eq!(arad["TutorialGift"], false, "no unrelated gift");
             assert!(role_state(&before)["blade_song"].is_null());
-            assert!(step["Before"] == step["After"], "source closed request wrote");
+            assert!(
+                step["Before"] == step["After"],
+                "source closed request wrote"
+            );
             let actual = clients.get_mut(label).unwrap().exchange(opcode, &body);
             let expected = step["Frames"].as_array().unwrap();
             assert_eq!(actual.len(), 1, "closed request had extra output");
