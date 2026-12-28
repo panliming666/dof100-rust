@@ -1098,6 +1098,12 @@ mod story3147_pickup_catalog_tests {
         let mut occupied = (rule.start..=rule.end)
             .map(|slot| (slot, rule.item, 1))
             .collect::<Vec<_>>();
+        assert_eq!((rule.start, rule.end), (65, 120));
+        // Source PlaceInBag permits original quickbar fallback when the
+        // normal consumable group is full. Only both full groups deny.
+        assert!(place(&state, &mut occupied, rule, 1));
+        assert_eq!(occupied.last(), Some(&(3, rule.item, 1)));
+        occupied.extend((4..=8).map(|slot| (slot, rule.item, 1)));
         let before = occupied.clone();
         assert!(!place(&state, &mut occupied, rule, 1));
         assert_eq!(occupied, before);
