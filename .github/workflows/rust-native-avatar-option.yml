@@ -1,7 +1,7 @@
 name: Native ordinary avatar option focused regression
 on:
   push:
-    branches: ['feat/prd-avatar-option']
+    branches: ['feat/prd-avatar-option', 'feat/prd-avatar-option-native']
     paths:
       - 'apps/native-host/src/avatar_option_change.rs'
       - 'apps/native-host/src/skill_switch_projection.rs'
@@ -82,7 +82,7 @@ jobs:
             grep -oE 'error\[E[0-9]+\]|(avatar_option_tcp|native_beast_tcp|skill_training_proof)\.rs:[0-9]+:[0-9]+|test result: FAILED|test result: ok\.' "$private_log" | sort -u || true
             exit 1
           fi
-          grep -Fx 'NATIVE_AVATAR_OPTION_LOCAL_PASS commits=1 denied=3 relogins=1 retained_other_copy=true' "$private_log"
+          grep -Fx 'NATIVE_AVATAR_OPTION_LOCAL_PASS commits=9 denied=4 relogins=1 retained_other_copy=true' "$private_log"
           grep -F 'test result: ok. 1 passed; 0 failed' "$private_log"
       - name: Clear ephemeral login fixture environment
         if: always()
