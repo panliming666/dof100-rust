@@ -175,6 +175,39 @@ impl TownPresence {
         let [summary, _] = actors(store, member, now, tick)?;
         Ok(Some(summary))
     }
+    /// A visiting profile may name only a current subject actually
+    /// published in this viewer's public town view. Account identity and
+    /// generation are server-owned, never supplied in the request.
+    pub(crate) fn public_subject(
+        &self,
+        viewer_peer: u32,
+        viewer: &OwnerBinding,
+        character: u16,
+    ) -> Option<(u32, OwnerBinding)> {
+        let source = self.members.get(&viewer_peer)?;
+        let view = self.views.get(&viewer_peer)?;
+        if source.binding != *viewer
+            || !source.current()
+            || view.owner != *viewer
+            || view.town != source.town
+            || view.area != source.area
+            || !view.peers.contains(&character)
+        {
+            return None;
+        }
+        let mut subjects = self.members.iter().filter(|(_, target)| {
+            target.binding.character == character
+                && target.binding.account != viewer.account
+                && target.current()
+                && source.shares(target)
+        });
+        let (&peer, target) = subjects.next()?;
+        if subjects.next().is_some() {
+            return None;
+        }
+        Some((peer, target.binding.clone()))
+    }
+
     pub(crate) fn current_town_binding(&self, binding: &OwnerBinding) -> bool {
         self.members
             .values()
