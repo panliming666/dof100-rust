@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
 
+mod adventure_name;
 mod arad;
 mod entry;
 mod journey;
