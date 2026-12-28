@@ -20,6 +20,7 @@ pub mod auth;
 pub mod auth_http;
 pub(crate) mod avatar_clone_one;
 mod avatar_dye;
+mod avatar_expansion_ordinary;
 pub mod avatar_inventory;
 mod avatar_moves;
 pub(crate) mod avatar_option_change;
@@ -61,6 +62,8 @@ mod expert_recipe;
 pub mod festival;
 mod forge_zero;
 pub mod game;
+#[cfg(test)]
+mod game_avatar_expansion_ordinary_proof;
 #[cfg(test)]
 mod game_emblem_ordinary_proof;
 #[cfg(test)]

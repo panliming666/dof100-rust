@@ -8953,6 +8953,47 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::avatar_expansion_ordinary::parse(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        let runtime = &session.room_runtime;
+                        let context = crate::avatar_expansion_ordinary::Context {
+                            current: current_town_owner(&session, services)?,
+                            ordinary_town: runtime.phase == "Town"
+                                && runtime.backpack_init_sent
+                                && !session.entry_quest_pending
+                                && !runtime.in_login_room
+                                && !runtime.player_dead
+                                && runtime.active_dungeon_route.is_none()
+                                && runtime.siroco_chain_quest == 0,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|r| session.roster_authority.get(&r.id))
+                                .and_then(|v| v.fixed_revision),
+                        };
+                        let outcome = crate::avatar_expansion_ordinary::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for reply in outcome.packets {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     let owner = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
