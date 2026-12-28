@@ -112,7 +112,11 @@ fn arad_connect(
     owner: &str,
     login: &Value,
 ) -> Client {
-    let reply = http_login(auth_address, &decode(&login["Body"]));
+    let password = std::env::var("CN100_TEST_GAME_PASSWORD").unwrap();
+    let mac = std::env::var("CN100_TEST_GAME_MAC").unwrap();
+    let body =
+        serde_json::to_vec(&json!({"account":owner,"password":&password,"mac":&mac})).unwrap();
+    let reply = http_login(auth_address, &body);
     assert_eq!(reply, decode(&login["Response"]));
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -125,9 +129,8 @@ fn arad_connect(
         inbound: 0,
     };
     assert_eq!(c.frame()[..3], [1, 1, 0]);
-    let body: Value = serde_json::from_slice(&decode(&login["Body"])).unwrap();
     let mut report = vec![0; 8];
-    report.extend_from_slice(body["mac"].as_str().unwrap().as_bytes());
+    report.extend_from_slice(mac.as_bytes());
     c.send(585, &report);
     c.send(8, &[]);
     let mut seen = false;
@@ -272,11 +275,12 @@ fn source_adventure_coin_partial() {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let db_user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
     let config = || {
         NativeMysqlConfig::local(
             "127.0.0.1:33360".parse().unwrap(),
             &database,
-            "cn100_audit",
+            &db_user,
             password.clone(),
         )
         .unwrap()
@@ -289,7 +293,7 @@ fn source_adventure_coin_partial() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(database.clone()))
-            .user(Some("cn100_audit"))
+            .user(Some(db_user.clone()))
             .pass(Some(password.clone())),
     )
     .unwrap();
@@ -298,6 +302,7 @@ fn source_adventure_coin_partial() {
     let cases = source["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 7);
     let owner = source["Owner"].as_str().unwrap();
+    assert_eq!(owner, std::env::var("CN100_TEST_GAME_OWNER").unwrap());
     let clock = Arc::new(Clock(AtomicU64::new(0)));
     let mut evidence = Vec::new();
     for (label, start, end) in [("partial", 0, 3), ("resume", 3, 6), ("fresh", 6, 7)] {
