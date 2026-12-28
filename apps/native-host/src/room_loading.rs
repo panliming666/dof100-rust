@@ -112,6 +112,9 @@ pub struct RoomRuntime {
     /// Verified only by the actual successful ordinary entry transaction.
     #[serde(skip)]
     pub story3147_entry: Option<crate::store::VerifiedStory3147Entry>,
+    /// Actual successful source ordinary fourth entry, connection-local only.
+    #[serde(skip)]
+    pub story3148_entry: Option<crate::store::VerifiedStory3148Entry>,
     /// Actual current 3147 ready commit, never reconstructed from serialized state.
     #[serde(skip)]
     pub story3147_terminal: Option<crate::story3147_combat::VerifiedStory3147PostTerminal>,
@@ -120,6 +123,13 @@ pub struct RoomRuntime {
     /// Actual successful third-visit pickups, never reconstructed from serialized state.
     #[serde(skip)]
     pub story3147_pickup_ledger: Option<crate::story3147_pickup::Story3147PickupLedger>,
+    /// Actual current fourth visit readiness, card and pickup witnesses are never deserialized.
+    #[serde(skip)]
+    pub story3148_terminal: Option<crate::story3148_combat::VerifiedStory3148PostTerminal>,
+    #[serde(skip)]
+    pub story3148_settled: Option<crate::story3148_settlement::VerifiedStory3148Settled>,
+    #[serde(skip)]
+    pub story3148_pickup_ledger: Option<crate::story3148_pickup::Story3148PickupLedger>,
     /// Original session card state; selection changes retain the same round.
     #[serde(default)]
     pub cards: crate::ordinary3_settlement::OrdinaryCardState,

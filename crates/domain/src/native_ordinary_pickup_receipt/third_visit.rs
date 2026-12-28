@@ -98,6 +98,37 @@ pub struct AbandonedVisitObservation {
     entries: BTreeSet<ReceiptKey>,
 }
 
+impl AbandonedVisitObservation {
+    /// Observe a later legitimately closed visit against the complete
+    /// retained historical map. This returns only canonical historical
+    /// data inside the domain module, never its live pickup ledger.
+    pub(super) fn closed_after<'a>(
+        &self,
+        completed: ReceiptVisit,
+        physical: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+    ) -> Option<BTreeSet<ReceiptKey>> {
+        if completed <= self.last {
+            return None;
+        }
+        let mut actual = BTreeSet::new();
+        let mut current_card = false;
+        for (name, value) in physical {
+            let key = parse_key(name)?;
+            if value != Some(true) || !actual.insert(key) {
+                return None;
+            }
+            if !self.entries.contains(&key) {
+                match key {
+                    ReceiptKey::Card(visit) if visit == completed => current_card = true,
+                    ReceiptKey::Pickup(visit, _) if visit == completed => {}
+                    _ => return None,
+                }
+            }
+        }
+        (current_card && self.entries.is_subset(&actual)).then_some(actual)
+    }
+}
+
 pub fn observe_abandoned_visit<'a>(
     baseline: &ClosedTwoVisitBaseline,
     current: ReceiptVisit,
