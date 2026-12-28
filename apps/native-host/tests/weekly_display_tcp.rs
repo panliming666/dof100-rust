@@ -238,7 +238,6 @@ fn connect(auth_address: SocketAddr, game_address: SocketAddr, source: &Value) -
     client
 }
 
-
 fn verify_preference(before: &Value, after: &Value, source_after: &Value, owner: &str) {
     assert_eq!(
         after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
@@ -366,16 +365,19 @@ fn source_weekly_display() {
         let body = decode(&step["Body"]);
         if step["Setup"] == true {
             let frames = clients.get_mut(label).unwrap().exchange(opcode, &body);
-            let weekly: Vec<_> = frames.iter().filter(|f| f[0] == 0 && op(f) == 708).collect();
+            let weekly: Vec<_> = frames
+                .iter()
+                .filter(|f| f[0] == 0 && op(f) == 708)
+                .collect();
             if opcode == 4 {
-                assert!(
-                    frames
-                        .iter()
-                        .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
-                );
+                assert!(frames.iter().any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1));
             }
             let expected = step["Frames"].as_array().unwrap();
-            assert_eq!(weekly.len(), expected.len(), "original C4 weekly preference");
+            assert_eq!(
+                weekly.len(),
+                expected.len(),
+                "original C4 weekly preference"
+            );
             for (f, want) in weekly.iter().zip(expected) {
                 compare_frame(f, want);
             }
@@ -421,7 +423,8 @@ fn source_weekly_display() {
                 .exchange(opcode, &body)
                 .into_iter()
                 .filter(|f| {
-                    (f[0] == 1 && op(f) == opcode) || (f[0] == 0 && matches!(op(f), 705 | 706 | 708))
+                    (f[0] == 1 && op(f) == opcode)
+                        || (f[0] == 0 && matches!(op(f), 705 | 706 | 708))
                 })
                 .collect()
         };
@@ -435,7 +438,10 @@ fn source_weekly_display() {
             verify_preference(&before, &after, &step["After"], &owner);
             preferences += 1;
         } else {
-            assert!(before == after, "weekly read or repeat changed state {name}");
+            assert!(
+                before == after,
+                "weekly read or repeat changed state {name}"
+            );
         }
         proof.push(json!({"Name":name,"FramesCompared":true,"FrameCount":actual.len(),"Before":before,"After":after,"Success":step["Success"],"Write":step["Write"],"Fault":step["Fault"],"Silent":step["Silent"]}));
         if closed {
