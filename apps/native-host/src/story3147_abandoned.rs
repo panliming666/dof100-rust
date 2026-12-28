@@ -93,10 +93,10 @@ fn read_history(
             || raw["role"].as_u64() != Some(u64::from(role))
             || raw["previous_clear"].as_i64() != Some(previous)
             || raw["paid_fatigue"].as_u64() != Some(1)
-            || !raw["remaining_fatigue"]
+            || raw["remaining_fatigue"]
                 .as_u64()
-                .is_some_and(|n| n <= u64::from(u16::MAX))
-            || !raw["rest_seconds"].as_u64().is_some_and(|n| n <= 600)
+                .is_none_or(|n| n > u64::from(u16::MAX))
+            || raw["rest_seconds"].as_u64().is_none_or(|n| n > 600)
             || raw["loaded"].as_bool().is_none()
         {
             return None;
@@ -122,7 +122,7 @@ fn read_history(
             || !location[3]
                 .as_i64()
                 .is_some_and(|v| v > 0 && i32::try_from(v).is_ok())
-            || !location[4].as_u64().is_some_and(|v| v <= 7)
+            || location[4].as_u64().is_none_or(|v| v > 7)
         {
             return None;
         }
