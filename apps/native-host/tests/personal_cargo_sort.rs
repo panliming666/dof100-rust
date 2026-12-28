@@ -75,7 +75,7 @@ fn actual_csharp_personal_sort_through_tcp() {
         &std::fs::read(std::env::var("CSHARP_PERSONAL_SORT_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 17);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 21);
     let name = std::env::var("RUST_PERSONAL_SORT_TEST_DATABASE").unwrap();
     assert!(
         name.strip_prefix("dnf100_sort_rust_")
@@ -85,6 +85,7 @@ fn actual_csharp_personal_sort_through_tcp() {
     let sql_user = std::env::var("RUST_PERSONAL_SORT_SQL_USER").unwrap();
     let test_account = std::env::var("RUST_PERSONAL_SORT_TEST_ACCOUNT").unwrap();
     let login_password = std::env::var("RUST_PERSONAL_SORT_LOGIN_PASSWORD").unwrap();
+    let mac = std::env::var("RUST_PERSONAL_SORT_TEST_MAC").unwrap();
     fn random_suffix(value: &str, prefix: &str, n: usize) -> bool {
         value.strip_prefix(prefix).is_some_and(|v| {
             v.len() == n
@@ -94,6 +95,7 @@ fn actual_csharp_personal_sort_through_tcp() {
     }
     assert!(random_suffix(&sql_user, "cn100_audit_", 12));
     assert!(random_suffix(&test_account, "sort_", 8));
+    assert!(random_suffix(&mac, "", 12));
     assert!(random_suffix(&password, "", 48) && random_suffix(&login_password, "", 48));
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
@@ -114,7 +116,7 @@ fn actual_csharp_personal_sort_through_tcp() {
     )
     .unwrap();
     let mut compared = 0;
-    for variant in 0..9 {
+    for variant in 0..10 {
         let cases = fixture["Cases"]
             .as_array()
             .unwrap()
@@ -143,7 +145,10 @@ fn actual_csharp_personal_sort_through_tcp() {
         let auth = AuthService::new(store.clone(), pending.clone());
         assert_eq!(
             auth.login(
-                &serde_json::to_vec(&serde_json::json!({"account":test_account,"password":login_password,"mac":"aabbccddee10"})).unwrap(),
+                &serde_json::to_vec(
+                    &serde_json::json!({"account":test_account,"password":login_password,"mac":mac})
+                )
+                .unwrap(),
                 now
             )
             .unwrap()
@@ -172,7 +177,7 @@ fn actual_csharp_personal_sort_through_tcp() {
         client(
             &mut stream,
             585,
-            &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
+            &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
         );
         client(&mut stream, 8, &[]);
         drain(&mut stream);
@@ -203,6 +208,19 @@ fn actual_csharp_personal_sort_through_tcp() {
                 assert_eq!(&got[13..], &exp[13..], "frame body {}", case["Name"]);
                 assert_eq!(dof100_wire::checksum(&got[11..]).to_le_bytes(), got[7..11]);
                 compared += 1;
+            }
+            if variant == 9 {
+                stream
+                    .set_read_timeout(Some(Duration::from_millis(300)))
+                    .unwrap();
+                let e = stream.peek(&mut [0]).unwrap_err();
+                assert!(matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ));
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
             }
             if case["Fault"].as_bool().unwrap() {
                 sql.query_drop("DROP TRIGGER personal_sort_fault").unwrap();

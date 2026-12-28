@@ -70,6 +70,22 @@ void Seed(int variant){
         state["durability"]=new JsonObject{["131079"]=15,["131077"]=11,["131075"]=17};
         state["equipment_craft"]=new JsonObject{["131077"]=new JsonObject{["Item"]=14000,["Upgrade"]=2}};
     }
+    else if(variant==9){
+        var capacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
+        foreach(long item in new long[]{8474,1107,1113}){
+            if(!RegularPotions.Items.TryGetValue(item,out var potion)||potion.Keep||potion.Title!=0||potion.Second!=0||
+               RegularPotions.RequiresSeparateAction(item)||CharStore.CategoryRange(item)!=(65,120)||
+               (long)capacity.Invoke(null,[item])! !=int.MaxValue||CharStore.SeparateCopies(item)||CharStore.VoucherDays(item)!=0||
+               CharStore.IsPlainMoveMaterial(item)||CharStore.DailyShopItem(item)||CharStore.SpecialWeekly(item)||
+               CharStore.MondayCashItem(item)||CharStore.MonthlyCashItem(item)||
+               (bool)typeof(CharStore).GetMethod("RaidWeeklyItem",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!||
+               (bool)typeof(CharStore).GetMethod("SharedStone",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!)
+                throw new InvalidOperationException("Ordinary recovery sort eligibility changed");
+        }
+        state["personal_cargo_items"]=new JsonArray(new JsonArray(7,8474,2),new JsonArray(5,1107,4),new JsonArray(4,1113,5),
+            new JsonArray(6,1107,3),new JsonArray(3,8474,1),new JsonArray(1,3027,6));
+        state["inventory_locks"]=new JsonObject{["131075"]=true};
+    }
     else state["personal_cargo_items"]=new JsonArray();
     row["StateJson"]=state.ToJsonString();Role(role.Id,row);Role(sibling.Id,baseSibling);Exec("DELETE FROM cn100_documents");
 }
@@ -78,7 +94,7 @@ var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
 var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
 var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
 var cases=new List<object>();
-for(int variant=0;variant<9;variant++){
+for(int variant=0;variant<10;variant++){
     Seed(variant);
     var source=new CharStore(config,log,dir);
     var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
@@ -126,6 +142,20 @@ for(int variant=0;variant<9;variant++){
                end["durability"]!["131074"]!=null||end["durability"]!["131075"]!.GetValue<int>()!=17||
                end["equipment_craft"]!["131072"]!["Upgrade"]!.GetValue<int>()!=2||!end["inventory_locks"]!["131075"]!.GetValue<bool>())
                 throw new InvalidOperationException("Original gear sort instance state changed");
+        }else if(variant==9){
+            long prior=Rev();var old=Physical(role.Id);
+            await Check("recovery-invalid-order",Body(1));
+            if(Rev()!=prior||!JsonNode.DeepEquals(old,Physical(role.Id)))throw new InvalidOperationException("Rejected recovery sort changed state");
+            await Check("recovery-sort-rollback",Body(0),fault:true);
+            if(Rev()!=prior||!JsonNode.DeepEquals(old,Physical(role.Id)))throw new InvalidOperationException("Recovery sort rollback changed state");
+            await Check("recovery-sort-stable-no-merge",Body(0));
+            var end=JsonNode.Parse(Physical(role.Id)["StateJson"]!.GetValue<string>())!;
+            var inventory=end["personal_cargo_items"]!.AsArray().Select(r=>(r![0]!.GetValue<int>(),r[1]!.GetValue<long>(),r[2]!.GetValue<long>())).OrderBy(r=>r.Item1).ToArray();
+            if(Rev()!=prior+1||!inventory.SequenceEqual(new (int,long,long)[]{(0,1107,4),(1,1107,3),(2,1113,5),(3,8474,1),(4,3027,6),(5,8474,2)})||
+               !end["inventory_locks"]!["131075"]!.GetValue<bool>())
+                throw new InvalidOperationException("Source recovery sort original conservation and stable order changed");
+            var sorted=Physical(role.Id);await Check("recovery-sort-reselect-no-op",Body(0),reselect:true);
+            if(Rev()!=prior+1||!JsonNode.DeepEquals(sorted,Physical(role.Id)))throw new InvalidOperationException("Already sorted recovery rows were rewritten");
         }else{
             await Check("catalog-opaque-no-compaction",Body(0));
             if(!CharStore.GetPersonalCargo(source.FindCharacter(role.Id)!).Where(r=>r.ItemId==3019).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{2,3}))

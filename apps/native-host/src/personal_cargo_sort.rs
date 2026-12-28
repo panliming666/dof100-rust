@@ -117,11 +117,59 @@ fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
         && !slot_evidence(state, key)
 }
 
+fn ordinary_recovery(item: i64) -> bool {
+    matches!(item, 8474 | 1107 | 1113)
+}
 fn supported(item: i64) -> bool {
     redirect_material(item)
+        || ordinary_recovery(item)
         || matches!(item, 1065 | 3610 | 3619 | 6002 | 6004 | 10002610 | 10002617)
         || crate::period_inventory::classify(item) != 0
         || crate::ordinary_armor_catalog::lookup(item).is_some()
+}
+// The existing source stable order applies to these ordinary stacks, not
+// the material coalescer. Require original, unambiguous rows and preserve
+// every locked entry; never discard an invisible/raw destination or attributes.
+fn recovery_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping) -> bool {
+    if !ordered.iter().any(|r| ordinary_recovery(r.1)) {
+        return true;
+    }
+    if unmapped(state, true)
+        || state["personal_cargo_items"]
+            .as_array()
+            .is_none_or(|raw| raw.len() != ordered.len())
+        || ordered.iter().any(|r| !exact_triple(state, true, *r))
+    {
+        return false;
+    }
+    let mut opaque = state.clone();
+    let Some(root) = opaque.as_object_mut() else {
+        return false;
+    };
+    for name in ["inventory_locks", "equipment_lock", "sort_lock"] {
+        if state
+            .get(name)
+            .is_some_and(|v| !v.is_null() && !v.is_object())
+        {
+            return false;
+        }
+        root.shift_remove(name);
+    }
+    ordered.iter().filter(|r| ordinary_recovery(r.1)).all(|r| {
+        let from = 131072 + r.0;
+        let Some(to) = mapping
+            .iter()
+            .find_map(|(source, target)| (*source == from).then_some(*target))
+        else {
+            return false;
+        };
+        r.2 > 0
+            && r.2 <= i64::from(i32::MAX)
+            && crate::period_inventory::classify(r.1) == 0
+            && (!crate::tutorial_flags::locked(state, from) || from == to)
+            && !slot_evidence(&opaque, from)
+            && !slot_evidence(&opaque, to)
+    })
 }
 // Ordinary gear is a single, exact original instance. Sorting may only
 // relocate known maps, never interpret unknown position-linked metadata.
@@ -416,7 +464,9 @@ pub fn plan(
         compact = ordered.clone();
         mapping = prior;
     }
-    if !gear_sort_safe(&state, &ordered, &mapping, now) {
+    if !recovery_sort_safe(&state, &ordered, &mapping)
+        || !gear_sort_safe(&state, &ordered, &mapping, now)
+    {
         return Ok(Plan::Rejected);
     }
     if !merged && mapping.iter().all(|(from, to)| from == to) {
@@ -541,6 +591,32 @@ pub fn execute(
 #[cfg(test)]
 mod ordinary_gear_sort_tests {
     use super::*;
+    #[test]
+    fn recovery_sort_retains_exact_nonmaterial_rows() {
+        let original = json!({"personal_cargo_items":[[5,1107,4],[6,1107,3],[3,8474,1]],"inventory_locks":{"131075":true}});
+        let rows = vec![(5, 1107, 4), (6, 1107, 3), (3, 8474, 1)];
+        let mapping = vec![(131077, 131072), (131078, 131073), (131075, 131075)];
+        assert!(recovery_sort_safe(&original, &rows, &mapping));
+        assert!(!redirect_material(1107));
+        assert!(!redirect_material(8474));
+        for (name, value) in [
+            ("unknown_slot_metadata", json!({"131077":{"opaque":1}})),
+            ("adventure_item_expiry", json!({"131072":[1107,1800000000]})),
+            ("durability", json!({"131075":1})),
+        ] {
+            let mut bad = original.clone();
+            bad[name] = value;
+            assert!(!recovery_sort_safe(&bad, &rows, &mapping));
+        }
+        let mut extra = original.clone();
+        extra["personal_cargo_items"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([1, 10302653, 1]));
+        assert!(!recovery_sort_safe(&extra, &rows, &mapping));
+        let invalid_mapping = vec![(131077, 131072), (131078, 131073), (131075, 131074)];
+        assert!(!recovery_sort_safe(&original, &rows, &invalid_mapping));
+    }
     #[test]
     fn exact_ordinary_instances_only() {
         for item in [14000, 20000, 27000] {
