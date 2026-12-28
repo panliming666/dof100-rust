@@ -84,60 +84,10 @@ jobs:
           dotnet run --project tools/csharp-ordinary-extra-wear-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- --rules-only 2>&1 | redact > "$fixture_dir/rules.log" || { echo "C# pure metadata gate failed"; exit 1; }
           grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_RULES_PASS auxiliary=6 magic=4$' "$fixture_dir/rules.log"
           echo 'CSHARP_ORDINARY_EXTRA_WEAR_RULES_PASS auxiliary=6 magic=4'
-          dotnet run --project tools/csharp-ordinary-extra-wear-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ORDINARY_EXTRA_WEAR_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+ grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          dotnet run --project tools/csharp-ordinary-extra-wear-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ORDINARY_EXTRA_WEAR_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -E '^EXTRA_WEAR_DIAG case=[a-z0-9-]+ phase=[a-z0-9-]+ category=[A-Za-z]+ line=[0-9]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21$' "$fixture_dir/source.log"
           echo 'CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+ exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/source.log" | tail -1 || true; grep -E '^EXTRA_WEAR_DIAG case=[a-z0-9-]+ phase=[a-z0-9-]+ category=[A-Za-z]+ line=[0-9]+ grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21$' "$fixture_dir/source.log"
-          echo 'CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21$' "$fixture_dir/source.log"
-          echo 'CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/rust.log" | tail -1 || true; grep -E '^EXTRA_WEAR_NATIVE_PHASE case=[a-z0-9-]+ phase=[a-z0-9-]+ exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/source.log" | tail -1 || true; grep -E '^EXTRA_WEAR_DIAG case=[a-z0-9-]+ phase=[a-z0-9-]+ category=[A-Za-z]+ line=[0-9]+ grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21$' "$fixture_dir/source.log"
-          echo 'CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21$' "$fixture_dir/source.log"
-          echo 'CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/rust.log" | tail -1 || true; grep -oE 'apps/native-host/tests/ordinary_extra_wear.rs:[0-9]+:[0-9]+' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/source.log" | tail -1 || true; grep -E '^EXTRA_WEAR_DIAG case=[a-z0-9-]+ phase=[a-z0-9-]+ category=[A-Za-z]+ line=[0-9]+ grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21$' "$fixture_dir/source.log"
-          echo 'CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
-          grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
-          echo 'test result: ok. 1 passed'
- "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21$' "$fixture_dir/source.log"
-          echo 'CSHARP_ORDINARY_EXTRA_WEAR_PASS cases=21'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_extra_wear actual_source_ordinary_extra_wear_tcp_sql -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/rust.log" || { echo "Rust TCP parity failed (private fixture log withheld)"; grep -E '^EXTRA_WEAR_CASE [a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; grep -E '^EXTRA_WEAR_NATIVE_PHASE case=[a-z0-9-]+ phase=[a-z0-9-]+$' "$fixture_dir/rust.log" | tail -1 || true; grep -oE 'apps/native-host/tests/ordinary_extra_wear.rs:[0-9]+:[0-9]+' "$fixture_dir/rust.log" | tail -1 || true; exit 1; }
           grep -E '^NATIVE_ORDINARY_EXTRA_WEAR_PASS cases=21 frames=[0-9]+$' "$fixture_dir/rust.log"
           grep -q 'test result: ok. 1 passed' "$fixture_dir/rust.log"
           echo 'test result: ok. 1 passed'
