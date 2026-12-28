@@ -149,7 +149,6 @@ fn story_fixture(cases: &[Value]) {
     assert_eq!(at, cases.len());
 }
 
-
 fn fixed_signal_labels(values: &[Value]) -> String {
     if values.is_empty() {
         return "empty".to_owned();
@@ -162,10 +161,14 @@ fn fixed_signal_labels(values: &[Value]) -> String {
         .map(|value| {
             let opcode = value["Opcode"].as_u64().unwrap_or(0);
             match value["Class"].as_u64() {
-                Some(0) if [21, 23, 24, 27, 28, 29, 30, 31, 34, 35, 37, 38, 561].contains(&opcode) => {
+                Some(0)
+                    if [21, 23, 24, 27, 28, 29, 30, 31, 34, 35, 37, 38, 561].contains(&opcode) =>
+                {
                     format!("n{opcode}")
                 }
-                Some(1) if [4, 5, 15, 16, 31, 34, 37, 39, 42, 45, 46, 120, 475].contains(&opcode) => {
+                Some(1)
+                    if [4, 5, 15, 16, 31, 34, 37, 39, 42, 45, 46, 120, 475].contains(&opcode) =>
+                {
                     let status = match value["Success"].as_u64() {
                         Some(1) => "ok",
                         Some(0) => "fail",
@@ -187,17 +190,18 @@ fn return_diagnostics(
     own_id: u16,
     receipt_key: Option<&str>,
 ) {
-    let mismatch = if source == native {
-        "none"
-    } else if source.len() != native.len() {
-        "count"
-    } else if source.iter().zip(native).any(|(left, right)| {
-        left["Class"] != right["Class"] || left["Opcode"] != right["Opcode"]
-    }) {
-        "kind-order"
-    } else {
-        "reply-status"
-    };
+    let mismatch =
+        if source == native {
+            "none"
+        } else if source.len() != native.len() {
+            "count"
+        } else if source.iter().zip(native).any(|(left, right)| {
+            left["Class"] != right["Class"] || left["Opcode"] != right["Opcode"]
+        }) {
+            "kind-order"
+        } else {
+            "reply-status"
+        };
     println!(
         "NATURAL_3145_RETURN_SIGNALS source={} native={} mismatch={mismatch}",
         fixed_signal_labels(source),
@@ -217,9 +221,10 @@ fn return_diagnostics(
             .as_i64()
             .is_some_and(|entry| format!("card:{entry}") == key)
     });
-    let receipt = state.as_ref().zip(receipt_key).is_some_and(|(state, key)| {
-        state["dungeon_reward_receipts"][key] == true
-    });
+    let receipt = state
+        .as_ref()
+        .zip(receipt_key)
+        .is_some_and(|(state, key)| state["dungeon_reward_receipts"][key] == true);
     let no_pending = state.as_ref().is_some_and(|state| {
         state.get("pending_story_cards").is_none_or(|pending| {
             pending.is_null() || pending.as_object().is_some_and(|cards| cards.is_empty())
@@ -231,7 +236,10 @@ fn return_diagnostics(
 }
 
 fn verify_story_return_location(frames: &[Vec<u8>], source: &Value, own_id: u16) {
-    assert!(source["Role"].as_u64() == Some(u64::from(own_id)), "actual own source role");
+    assert!(
+        source["Role"].as_u64() == Some(u64::from(own_id)),
+        "actual own source role"
+    );
     let town = u32::try_from(source["Town"].as_u64().unwrap()).unwrap();
     let area = u8::try_from(source["Area"].as_u64().unwrap()).unwrap();
     let x = u16::try_from(source["X"].as_i64().unwrap()).unwrap();
@@ -255,7 +263,9 @@ fn verify_story_return_location(frames: &[Vec<u8>], source: &Value, own_id: u16)
     own_users.extend(y.to_le_bytes());
     own_users.extend([dir, 0, 1]);
     for (code, expected) in [(23, area_payload), (24, own_users)] {
-        let mut matching = frames.iter().filter(|frame| frame[0] == 0 && op(frame) == code);
+        let mut matching = frames
+            .iter()
+            .filter(|frame| frame[0] == 0 && op(frame) == code);
         let frame = matching.next().expect("actual own return location");
         assert!(matching.next().is_none());
         assert!(
