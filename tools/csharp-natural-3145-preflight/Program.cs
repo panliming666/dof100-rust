@@ -11,6 +11,7 @@ using MySqlConnector;
 
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string phase="isolated-setup";
+bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
@@ -22,7 +23,7 @@ try
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly&&!controlled10100)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -283,6 +284,16 @@ try
         if(controlled10100)phase="controlled-10100-fresh-created";
         var born=Role(Capture())!;
         Need(born.Level==1&&born.Job==9&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        if(controlled3147){
+            var summary=await Controlled3147Story.RunAsync(store,game,born,Capture,Role,Current,Step,
+                Quest,Area,OrdinaryRoomMove,label=>phase=label,Pin,Required("RUST_COMMIT"));
+            phase="controlled-private-summary";
+            // Aggregate isolated source evidence only; never export the
+            // raw prior state, account, packet cases or sampled item IDs.
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(summary));
+            Console.WriteLine("CSHARP_CONTROLLED_3147_PASS rooms=6 kills=39 ready=1 settled=1 card=1 handin=1 controlled-prior=true");
+            return;
+        }
         if(controlled10100){
             async Task<CharRow> ReconnectControlled(){
                 phase="controlled-10100-relogin-close";
@@ -646,7 +657,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine("CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase="+phase);
+    Console.WriteLine((controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
