@@ -126,6 +126,40 @@ pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<
         .map(|value| value.unwrap_or_default())
 }
 
+/// The original display getter reads Dictionary<int,byte[]> and then
+/// looks up only currently learned (positive) skill ids. A valid legacy
+/// non-positive key cannot contribute a displayed command. Keep the
+/// existing command-replacement equality and physical path unchanged.
+pub(crate) fn display_commands(
+    row: &CharacterRecord,
+) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
+    if !row.state_json.contains("\"skill_commands\"") {
+        return Ok(BTreeMap::new());
+    }
+    let state = row.state()?;
+    decode_display_commands(state.get("skill_commands"))
+}
+
+fn decode_display_commands(value: Option<&Value>) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(BTreeMap::new());
+    };
+    let stored = serde_json::from_value::<BTreeMap<i32, String>>(value.clone())
+        .map_err(|_| StoreError::InvalidRecord)?;
+    let mut visible = BTreeMap::new();
+    for (id, encoded) in stored {
+        // The original typed dictionary parses every byte array, even when
+        // the corresponding key cannot match any known learned skill.
+        let keys = STANDARD
+            .decode(encoded)
+            .map_err(|_| StoreError::InvalidRecord)?;
+        if id > 0 {
+            visible.insert(id as u32, keys);
+        }
+    }
+    Ok(visible)
+}
+
 fn commands(row: &CharacterRecord, body: &[u8]) -> Result<SkillEditPlan, StoreError> {
     let Some((&count, mut body)) = body.split_first() else {
         return Ok(failure(331));
@@ -375,5 +409,39 @@ pub fn execute_scoped(
             })
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod display_command_getter_tests {
+    use super::*;
+
+    #[test]
+    fn detached_signed_legacy_keys_do_not_mask_a_current_visible_command() {
+        let raw = json!({"-7":"BA==","0":"BA==","5":"BA=="});
+        let before = raw.clone();
+        assert_eq!(
+            decode_display_commands(Some(&raw)).unwrap(),
+            BTreeMap::from([(5, vec![4])])
+        );
+        assert_eq!(raw, before);
+        assert!(decode_display_commands(None).unwrap().is_empty());
+        assert!(
+            decode_display_commands(Some(&Value::Null))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn invalid_signed_key_or_invalid_byte_array_is_not_silently_ignored() {
+        for raw in [
+            json!({"2147483648":"BA=="}),
+            json!({"-2147483649":"BA=="}),
+            json!({"-7":"!","5":"BA=="}),
+            json!({"5":"!"}),
+        ] {
+            assert!(decode_display_commands(Some(&raw)).is_err());
+        }
     }
 }
