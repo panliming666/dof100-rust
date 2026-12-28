@@ -82,10 +82,16 @@ impl Controlled3148Observation {
         assert!(prior > 0 && baseline.contains(&card(prior)));
         // Only the explicitly labelled initial prior archive is controlled.
         assert!(prior == 30);
-        assert!(baseline == BTreeSet::from([
-            "card:10".to_owned(), "card:20".to_owned(), "card:30".to_owned(),
-            "pickup:20:7".to_owned(), "pickup:30:8".to_owned(),
-        ]));
+        assert!(
+            baseline
+                == BTreeSet::from([
+                    "card:10".to_owned(),
+                    "card:20".to_owned(),
+                    "card:30".to_owned(),
+                    "pickup:20:7".to_owned(),
+                    "pickup:30:8".to_owned(),
+                ])
+        );
         Self {
             role: row.id,
             owner: row.account_id.clone(),
