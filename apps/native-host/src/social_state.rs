@@ -1,5 +1,7 @@
 //! Account-scoped social privacy state and authorized block-list edits.
-use crate::store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError};
+use crate::store::{
+    CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError,
+};
 use dof100_domain::native_encoded_name::{
     VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
@@ -171,7 +173,11 @@ pub fn blocks_speaker(globals: &Value, viewer: &str, speaker: &str) -> Result<bo
     let records = account(globals, viewer)?.blocks.unwrap_or_default();
     for record in records {
         let record = record.ok_or_else(invalid)?;
-        let blocked = record.account.as_deref().filter(|id| !id.is_empty()).ok_or_else(invalid)?;
+        let blocked = record
+            .account
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(invalid)?;
         if blocked == speaker {
             return Ok(true);
         }
@@ -191,9 +197,20 @@ pub fn private_message_allowed(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockEdit {
-    Add { name: String, group: String, region: u8 },
-    Remove { name: String, group: String, region: u8 },
-    Note { group: String, note: String },
+    Add {
+        name: String,
+        group: String,
+        region: u8,
+    },
+    Remove {
+        name: String,
+        group: String,
+        region: u8,
+    },
+    Note {
+        group: String,
+        note: String,
+    },
 }
 
 const BAD_REQUEST: &str = "名单请求不完整，请重新打开";
@@ -225,7 +242,9 @@ fn read_text(
         return None;
     }
     let end = offset.checked_add(len)?;
-    let decoded = codec.decode_optional_text(body.get(*offset..end)?, maximum).ok()?;
+    let decoded = codec
+        .decode_optional_text(body.get(*offset..end)?, maximum)
+        .ok()?;
     *offset = end;
     Some(decoded)
 }
@@ -260,16 +279,33 @@ impl BlockEdit {
             return Ok(Err(BAD_REQUEST));
         }
         Ok(match opcode {
-            118 => Ok(Self::Add { name, group, region }),
-            119 => Ok(Self::Remove { name, group, region }),
+            118 => Ok(Self::Add {
+                name,
+                group,
+                region,
+            }),
+            119 => Ok(Self::Remove {
+                name,
+                group,
+                region,
+            }),
             _ => Err(BAD_REQUEST),
         })
     }
 
     fn fields(&self) -> (&str, &str, u8) {
         match self {
-            Self::Add {name, group, region} | Self::Remove {name, group, region} => (name, group, *region),
-            Self::Note {group, ..} => ("", group, 0),
+            Self::Add {
+                name,
+                group,
+                region,
+            }
+            | Self::Remove {
+                name,
+                group,
+                region,
+            } => (name, group, *region),
+            Self::Note { group, .. } => ("", group, 0),
         }
     }
 }
@@ -300,11 +336,17 @@ fn group_of<'a>(globals: &'a Value, owner: &str) -> Result<&'a str, StoreError> 
 }
 
 fn raw_blocks(globals: &Value, owner: &str) -> Result<Vec<Value>, StoreError> {
-    let Some(accounts) = globals.get("SocialAccounts") else { return Ok(Vec::new()); };
+    let Some(accounts) = globals.get("SocialAccounts") else {
+        return Ok(Vec::new());
+    };
     let accounts = accounts.as_object().ok_or_else(invalid)?;
-    let Some(data) = accounts.get(owner).filter(|v| !v.is_null()) else { return Ok(Vec::new()); };
+    let Some(data) = accounts.get(owner).filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
     let data = data.as_object().ok_or_else(invalid)?;
-    let Some(blocks) = data.get("Blocks").filter(|v| !v.is_null()) else { return Ok(Vec::new()); };
+    let Some(blocks) = data.get("Blocks").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
     let rows = blocks.as_array().ok_or_else(invalid)?.clone();
     for row in &rows {
         let block: BlockedAccount = serde_json::from_value(row.clone()).map_err(|_| invalid())?;
@@ -320,8 +362,13 @@ fn raw_blocks(globals: &Value, owner: &str) -> Result<Vec<Value>, StoreError> {
 
 fn replace_blocks(globals: &Value, owner: &str, rows: Vec<Value>) -> Result<Value, StoreError> {
     let mut next = globals.clone();
-    let accounts = next.as_object_mut().ok_or_else(invalid)?
-        .entry("SocialAccounts").or_insert_with(|| json!({})).as_object_mut().ok_or_else(invalid)?;
+    let accounts = next
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .entry("SocialAccounts")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(invalid)?;
     let data = accounts.entry(owner).or_insert(Value::Null);
     if data.is_null() {
         *data = json!({"Standing": null});
@@ -336,7 +383,10 @@ fn same(codec: VerifiedNativeNameProfile, a: &str, b: &str) -> Result<bool, Stor
 }
 
 fn date(now: i64) -> Result<String, StoreError> {
-    let day = now.checked_add(8 * 3600).ok_or_else(invalid)?.div_euclid(86400);
+    let day = now
+        .checked_add(8 * 3600)
+        .ok_or_else(invalid)?
+        .div_euclid(86400);
     let civil = crate::store::fatigue_day(day);
     if civil.len() != 8 || !civil.bytes().all(|b| b.is_ascii_digit()) || civil.starts_with("0000") {
         return Err(invalid());
@@ -345,9 +395,16 @@ fn date(now: i64) -> Result<String, StoreError> {
 }
 fn growth(row: &CharacterRecord) -> Result<u8, StoreError> {
     let state = row.state()?;
-    let value = state.get("grow_type").map_or(Some(0), Value::as_u64).ok_or_else(invalid)?;
+    let value = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .ok_or_else(invalid)?;
     let value = u8::try_from(value).map_err(|_| invalid())?;
-    Ok(if matches!(row.job, 9 | 10) && value & 15 == 1 { value & 0xf0 } else { value })
+    Ok(if matches!(row.job, 9 | 10) && value & 15 == 1 {
+        value & 0xf0
+    } else {
+        value
+    })
 }
 
 /// Plan the account-scoped transition against one consistent roster and world
@@ -370,7 +427,8 @@ pub fn plan_block_edit(
     let (name, group, region) = edit.fields();
     for (value, maximum) in [(name, 30), (group, 16)] {
         if value.chars().any(char::is_control)
-            || codec.encode_text(value).map_err(|_| invalid())?.len() > maximum {
+            || codec.encode_text(value).map_err(|_| invalid())?.len() > maximum
+        {
             return Ok(Err(BAD_REQUEST));
         }
     }
@@ -385,13 +443,16 @@ pub fn plan_block_edit(
             let mut candidates = Vec::new();
             for r in all {
                 if (!by_name || same(codec, &r.name, name)?)
-                    && (!by_group || same(codec, group_of(&snapshot.globals, &r.account_id)?, group)?)
+                    && (!by_group
+                        || same(codec, group_of(&snapshot.globals, &r.account_id)?, group)?)
                 {
                     candidates.push(r);
                 }
             }
             candidates.sort_by_key(|r| r.id);
-            let Some(&target) = candidates.first() else { return Ok(Err(NOT_FOUND)); };
+            let Some(&target) = candidates.first() else {
+                return Ok(Err(NOT_FOUND));
+            };
             if candidates.iter().any(|r| r.account_id != target.account_id) {
                 return Ok(Err(NOT_FOUND));
             }
@@ -455,13 +516,17 @@ pub fn plan_block_edit(
             let blocked = string(&old, "Account")?;
             match edit {
                 BlockEdit::Note { note, .. } => {
-                    if note.contains('%') || note.chars().any(char::is_control)
+                    if note.contains('%')
+                        || note.chars().any(char::is_control)
                         || codec.encode_text(note).map_err(|_| invalid())?.len() > 40
                     {
                         return Ok(Err(BAD_NOTE));
                     }
                     if note == string(&old, "Note")? {
-                        return Ok(Ok(PlannedBlockEdit {response_record: old, next_globals: None}));
+                        return Ok(Ok(PlannedBlockEdit {
+                            response_record: old,
+                            next_globals: None,
+                        }));
                     }
                     for row in &mut current {
                         if string(row, "Account")? == blocked {
@@ -470,7 +535,8 @@ pub fn plan_block_edit(
                     }
                 }
                 BlockEdit::Remove { .. } => {
-                    current.retain(|row| row.get("Account").and_then(Value::as_str) != Some(blocked));
+                    current
+                        .retain(|row| row.get("Account").and_then(Value::as_str) != Some(blocked));
                 }
                 BlockEdit::Add { .. } => unreachable!(),
             }
@@ -479,7 +545,11 @@ pub fn plan_block_edit(
     };
     Ok(Ok(PlannedBlockEdit {
         response_record: checked,
-        next_globals: Some(replace_blocks(&snapshot.globals, &owner.account_id, current)?),
+        next_globals: Some(replace_blocks(
+            &snapshot.globals,
+            &owner.account_id,
+            current,
+        )?),
     }))
 }
 
@@ -488,11 +558,18 @@ pub struct BlockEditOutcome {
     pub packets: Vec<crate::town_entry::EntryPacket>,
 }
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> crate::town_entry::EntryPacket {
-    crate::town_entry::EntryPacket {class, opcode, body, compressed: false}
+    crate::town_entry::EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
 }
 fn ack(opcode: u16, row: &Value) -> Result<Vec<u8>, StoreError> {
     if opcode == 118 {
-        let Some(entry) = block_entry_body(row, false)? else {return Ok(vec![0, 20, 0]);};
+        let Some(entry) = block_entry_body(row, false)? else {
+            return Ok(vec![0, 20, 0]);
+        };
         let mut out = vec![1];
         out.extend(entry);
         Ok(out)
@@ -514,9 +591,16 @@ fn rejected(
     if opcode != 1530 {
         packets.push(packet(1, opcode, vec![0, 20, 0]));
     }
-    packets.push(packet(1, 120, block_list_body(&snapshot.globals, &snapshot.account.id)?));
+    packets.push(packet(
+        1,
+        120,
+        block_list_body(&snapshot.globals, &snapshot.account.id)?,
+    ));
     crate::mailbox_commands::activity(&mut packets, &format!("黑名单 · {reason}。"), true)?;
-    Ok(BlockEditOutcome {saved: None, packets})
+    Ok(BlockEditOutcome {
+        saved: None,
+        packets,
+    })
 }
 
 /// The owning host already checked the active session. This function re-reads
@@ -532,7 +616,10 @@ pub fn execute_block_edit(
     let decoded = BlockEdit::decode(opcode, body)?;
     let (snapshot, all) = store.account_snapshot_with_all_characters(&owner.account_id)?;
     let Some(row) = snapshot.characters.iter().find(|r| r.id == owner.id) else {
-        return Ok(BlockEditOutcome {saved: None, packets: Vec::new()});
+        return Ok(BlockEditOutcome {
+            saved: None,
+            packets: Vec::new(),
+        });
     };
     // Keep the owning account and character bound to the authenticated
     // caller, even if another legitimate operation updated the row.
@@ -550,15 +637,21 @@ pub fn execute_block_edit(
             Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
             Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
                 let fresh = store.account_snapshot(&owner.account_id)?;
-                return rejected(opcode, &fresh, if opcode == 118 {ADD_SAVE} else {EDIT_SAVE});
+                return rejected(
+                    opcode,
+                    &fresh,
+                    if opcode == 118 { ADD_SAVE } else { EDIT_SAVE },
+                );
             }
             Err(error) => return Err(error),
         }
-    } else { None };
+    } else {
+        None
+    };
     let packets = if opcode == 1530 {
         Vec::new()
     } else {
         vec![packet(1, opcode, ack(opcode, &planned.response_record)?)]
     };
-    Ok(BlockEditOutcome {saved, packets})
+    Ok(BlockEditOutcome { saved, packets })
 }
