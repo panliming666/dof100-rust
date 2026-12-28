@@ -1,0 +1,448 @@
+// Controlled initial-history fixture only. All current 3149 owner, entry,
+// actors, ground, target-ready state, receipts and rewards are produced by
+// the original ordinary source host through its existing isolated driver.
+using System.Buffers.Binary;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+
+internal static class Controlled3149Story
+{
+    const uint QuestId = 3149;
+    const uint Dungeon = 7;
+    const int InitialLevel = 11;
+    static void Require(bool yes)
+    {
+        if (!yes) throw new InvalidDataException("Controlled 3149 observation failed");
+    }
+
+    static ushort Opcode(byte[] frame) => BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1));
+    static bool Notice(byte[][] frames, ushort op) => frames.Any(f => f[0] == 0 && Opcode(f) == op);
+    static bool Reply(byte[][] frames, ushort op, bool ok = true) =>
+        frames.Any(f => f[0] == 1 && Opcode(f) == op && f.Length > 16 && f[16] == (ok ? 1 : 0));
+
+    static Dictionary<long,long> Bag(CharRow row) =>
+        CharStore.GetInventory(row).GroupBy(x => x.ItemId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => (long)x.Count));
+
+    static void Add(Dictionary<long,long> expected, long item, long count) =>
+        expected[item] = checked(expected.GetValueOrDefault(item) + count);
+
+    static bool SameBag(Dictionary<long,long> expected, CharRow actual)
+    {
+        var bag = Bag(actual);
+        return expected.Count == bag.Count && expected.All(p => bag.GetValueOrDefault(p.Key) == p.Value);
+    }
+
+    static bool Ready(CharRow row) =>
+        CharStore.GetAcceptedQuests(row).SequenceEqual(new[] { QuestId })
+        && !CharStore.GetCompletedQuests(row).Contains(QuestId)
+        && CharStore.WisdomReady(row, QuestId) && CharStore.QuestRemaining(row, QuestId) == 0;
+
+    // Invoked only in the explicit isolated mode of Program.cs after the
+    // real fresh-role creation, before selection. These are controlled prior
+    // history fields, not a claim of naturally playing the earlier chapters.
+    static void SeedPriorArchive(
+        CharStore store, CharRow born, Func<Physical> capture, Func<Physical,CharRow?> role,
+        Func<Physical,GameSession?> current, Action<string> phase)
+    {
+        phase("controlled-prior-initial");
+        var physical = capture();
+        Require(physical.Accounts.Length == 1 && physical.Characters.Length == 1
+            && current(physical) == null && role(physical) == born
+            && born.Level == 1 && born.Job == 9 && !CharStore.IsTutorialFinished(born));
+        phase("controlled-prior-runtime-row");
+        // The physical readback deliberately drops the source's transient
+        // FixedMaterialRevision. Obtain its actual runtime row instead of
+        // constructing or modifying that revision.
+        var currentBorn = store.FindCharacter(born.Id);
+        Require(currentBorn != null && currentBorn.Id == born.Id
+            && currentBorn.AccountId == born.AccountId
+            && JsonSerializer.Serialize(currentBorn) == JsonSerializer.Serialize(born));
+        phase("controlled-prior-level");
+        var level = typeof(CharStore).GetMethod("WithExpAndLevel", BindingFlags.Static | BindingFlags.NonPublic,
+            null, [typeof(string), typeof(ulong), typeof(int)], null)!;
+        var leveled = (string)level.Invoke(null,
+            [currentBorn!.StateJson, CharStore.TotalExpForLevel(InitialLevel), InitialLevel])!;
+        var state = JsonNode.Parse(leveled)!.AsObject();
+        state["tutorial_finished"] = true;
+        state["accepted_quests"] = new JsonArray();
+        state["completed_quests"] = new JsonArray(3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875);
+        state["wisdom_map_ready"] = new JsonObject();
+        state["npc_quest_ready"] = new JsonObject();
+        state["story_clear_entry"] = 40;
+        state["dungeon_reward_receipts"] = new JsonObject {
+            ["card:10"] = true, ["card:20"] = true, ["pickup:20:7"] = true,
+            ["card:30"] = true, ["pickup:30:8"] = true,
+            ["card:40"] = true, ["pickup:40:9"] = true,
+        };
+        // The existing source physical transactional method, on the newly
+        // created test role in the verified empty isolated database only.
+        var commit = typeof(CharStore).GetMethod("CommitCharacterState",
+            BindingFlags.Instance | BindingFlags.NonPublic, null,
+            [typeof(CharRow), typeof(string), typeof(int)], null)!;
+        phase("controlled-prior-save");
+        var seeded = (CharRow?)commit.Invoke(store, [currentBorn, state.ToJsonString(), InitialLevel]);
+        phase("controlled-prior-readback-result");
+        Require(seeded != null);
+        var saved = seeded!;
+        var stored = capture();
+        phase("controlled-prior-readback-row-projection");
+        Require(JsonSerializer.Serialize(role(stored)) == JsonSerializer.Serialize(saved));
+        phase("controlled-prior-readback-revision");
+        Require(stored.Revision == physical.Revision + 1);
+        phase("controlled-prior-readback-account");
+        Require(stored.Accounts.SequenceEqual(physical.Accounts));
+        phase("controlled-prior-readback-globals");
+        // Source CommitMySqlWorld reserializes its typed FileDb. Compare all
+        // complete persisted JSON values, not incidental object member order
+        // or string formatting. A genuine change still fails; only a finite
+        // known source field category is exposed for diagnosis.
+        var priorGlobals = JsonNode.Parse(physical.Globals)!.AsObject();
+        var expectedGlobals = priorGlobals.DeepClone().AsObject();
+        var savedGlobals = JsonNode.Parse(stored.Globals)!.AsObject();
+        // Source CharStore.PrepareAccountCera(baseline) establishes a missing
+        // account wallet from *existing* character mirrors. Creating the
+        // first zero-Cera character earlier didn't produce a delta, so the
+        // next original CommitMySqlWorld's PrepareMissingAccountCera copies
+        // that newly canonical zero balance. Exactly one real isolated
+        // account/role is already proven above; there is no currency grant.
+        phase("controlled-prior-globals-cera-normalization");
+        Require(CharStore.GetCera(born) == 0 && CharStore.GetCera(saved) == 0
+            && expectedGlobals["AccountCera"] is JsonObject);
+        var expectedCera = expectedGlobals["AccountCera"]!.AsObject();
+        Require(expectedCera.All(pair => pair.Key == born.AccountId
+            && pair.Value?.GetValue<int>() == 0));
+        if (!expectedCera.ContainsKey(born.AccountId))
+            expectedCera[born.AccountId] = CharStore.GetCera(born);
+        phase("controlled-prior-readback-globals");
+        if (!JsonNode.DeepEquals(expectedGlobals, savedGlobals))
+        {
+            foreach (string field in new [] {
+                "AccountCera", "AccountFixedMaterials", "AccountFixedMaterialBlocks",
+                "AdventureAccounts", "AdventureGroups", "AccountTutorialFlags",
+                "PremiumExpirations", "SocialAccounts", "NextCharId"
+            })
+            {
+                if (expectedGlobals.ContainsKey(field) != savedGlobals.ContainsKey(field)
+                    || !JsonNode.DeepEquals(expectedGlobals[field], savedGlobals[field]))
+                {
+                    phase(field switch {
+                        "AccountCera" => "controlled-prior-globals-cera",
+                        "AccountFixedMaterials" => "controlled-prior-globals-fixed",
+                        "AccountFixedMaterialBlocks" => "controlled-prior-globals-fixed-blocks",
+                        "AdventureAccounts" => "controlled-prior-globals-adventure",
+                        "AdventureGroups" => "controlled-prior-globals-adventure-name",
+                        "AccountTutorialFlags" => "controlled-prior-globals-tutorial",
+                        "PremiumExpirations" => "controlled-prior-globals-premium",
+                        "SocialAccounts" => "controlled-prior-globals-social",
+                        "NextCharId" => "controlled-prior-globals-next-role",
+                        _ => "controlled-prior-globals-other"
+                    });
+                    Require(false);
+                }
+            }
+            phase("controlled-prior-globals-other");
+            Require(false);
+        }
+        phase("controlled-prior-readback-documents");
+        Require(stored.Documents.SequenceEqual(physical.Documents));
+        phase("controlled-prior-readback-level-exp");
+        Require(saved.Level == InitialLevel && CharStore.GetExp(saved) == CharStore.TotalExpForLevel(InitialLevel));
+        phase("controlled-prior-readback-fatigue");
+        Require(CharStore.GetFatigue(saved) == CharStore.GetFatigue(born));
+        phase("controlled-prior-readback-gold");
+        Require(CharStore.GetGold(saved) == CharStore.GetGold(born));
+        phase("controlled-prior-readback-cera");
+        Require(CharStore.GetCera(saved) == CharStore.GetCera(born));
+        phase("controlled-prior-readback-inventory");
+        Require(SameBag(Bag(born), saved));
+        phase("controlled-prior-observe");
+        _ = new Controlled3149Observation(saved);
+    }
+
+    internal static async Task<object> RunAsync(
+        CharStore store, GameServer game, CharRow born, Func<Physical> capture, Func<Physical,CharRow?> role,
+        Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
+        Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
+        Action<string> phase, string sourceCommit, string rustCommit)
+    {
+        phase("controlled-prior-archive");
+        SeedPriorArchive(store, born, capture, role, current, phase);
+        CharRow Row() => role(capture()) ?? throw new InvalidDataException();
+        GameSession Live() => current(capture()) ?? throw new InvalidDataException();
+
+        phase("controlled-select");
+        Require(Reply(await step("controlled-select", 4, [0,0], false), 4));
+        var initial = Row();
+        var observed = new Controlled3149Observation(initial);
+        Require(Live().Phase == "Town" && QuestCatalog.CharacterEligible(initial, QuestId)
+            && QuestCatalog.RequirementsMet(initial, QuestId)
+            && QuestCatalog.Available(initial, game.Activities).Contains(QuestId));
+        var beforeAccept = capture();
+        phase("controlled-accept");
+        Require(Reply(await step("controlled-accept",31,quest(31,QuestId),false),31));
+        Require(capture().Revision == beforeAccept.Revision + 1);
+        observed.AfterActualAccept(Row());
+        phase("controlled-repeat-accept");
+        Require(Reply(await step("controlled-repeat-accept",31,quest(31,QuestId),true),31));
+        observed.AfterRejectedOrDuplicate(Row());
+        phase("controlled-early-handover-reject");
+        Require(Reply(await step("controlled-early-handover-reject",34,quest(34,QuestId),true),34,false));
+        observed.AfterRejectedOrDuplicate(Row());
+
+        phase("controlled-accepted-reselect-list");
+        Require((await step("controlled-accepted-reselect-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7));
+        Require(current(capture()) == null);
+        phase("controlled-accepted-reselect-role");
+        Require(Reply(await step("controlled-accepted-reselect-role",4,[0,0],false),4));
+        observed.AfterRejectedOrDuplicate(Row());
+        Require(CharStore.GetAcceptedQuests(Row()).SequenceEqual(new[]{QuestId}) && !Ready(Row()));
+        phase("controlled-wrong-gate");
+        Require(Notice(await step("controlled-wrong-gate",36,area(0),false),23));
+        var selection = new byte[25];
+        BitConverter.GetBytes(Dungeon).CopyTo(selection,0);
+        phase("controlled-wrong-gate-reject");
+        Require(Reply(await step("controlled-wrong-gate-reject",16,selection,true),16,false));
+        phase("controlled-original-gate");
+        Require(Notice(await step("controlled-original-gate",36,area(2),false),23));
+        phase("controlled-selector");
+        Require(Reply(await step("controlled-selector",15,[],false),15));
+        var priorEntry = Row();
+        var beforeEntry = capture();
+        phase("controlled-entry");
+        var actualEntry = await step("controlled-entry",16,selection,false);
+        var live = Live();
+        var layout = SirocoQuestChain.ForQuest(QuestId)!;
+        Require(Reply(actualEntry,16) && Notice(actualEntry,29) && live.Phase=="DungeonSelect"
+            && live.DungeonId==Dungeon && live.ActiveDungeonRoute?.Quest==QuestId
+            && layout.Target==layout.Boss && layout.Rooms.Length==6 && live.MapId==layout.First
+            && capture().Revision==beforeEntry.Revision+1
+            && CharStore.GetFatigue(Row())==CharStore.GetFatigue(priorEntry)-1
+            && CharStore.GetExp(Row())==CharStore.GetExp(priorEntry) && SameBag(Bag(priorEntry),Row()));
+        long ticks = live.DungeonEnteredAt.UtcTicks;
+        observed.AfterActualEntry(Row(),ticks);
+        int paidFatigue=CharStore.GetFatigue(Row()), kills=0, pickups=0, duplicatePickups=0, drops=0;
+        int readyCount=0, clearCount=0;
+        bool goldPicked=false, itemPicked=false;
+        var rooms=layout.Rooms.ToArray();
+        // The original source graph branches. Plan only over its fixed
+        // reciprocal surface links, withholding the actual end room until
+        // every other original room is visited. Actual movement is checked
+        // again against the real current source session.
+        var doors=(System.Collections.IDictionary)typeof(StoryRouteDoors).GetField("Doors",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+        var grid=(string[])doors[(QuestId,Dungeon)]!;
+        int Mask(SirocoQuestChain.Room r)=>grid[r.Y][r.X]-'A';
+        bool Linked(SirocoQuestChain.Room here,SirocoQuestChain.Room next){
+            int outgoing=(next.X-here.X,next.Y-here.Y) switch {(1,0)=>1,(0,-1)=>2,(-1,0)=>4,(0,1)=>8,_=>0};
+            int incoming=(outgoing>>2)|((outgoing&3)<<2);
+            return outgoing!=0&&(Mask(here)&outgoing)!=0&&(Mask(next)&incoming)!=0;
+        }
+        Require(grid.SequenceEqual(new[]{"JFFM","CAAC"})&&rooms.Length==6&&rooms.All(r=>!r.Layer));
+        var graphVisited=new HashSet<uint>();
+        var walk=new List<SirocoQuestChain.Room>();
+        void Traverse(SirocoQuestChain.Room here){
+            Require(graphVisited.Add(here.Id));
+            walk.Add(here);
+            foreach(var next in rooms.Where(r=>r.Id!=layout.Target&&Linked(here,r))){
+                if(graphVisited.Contains(next.Id))continue;
+                Traverse(next);
+                walk.Add(here);
+            }
+        }
+        Traverse(rooms.Single(r=>r.Id==layout.First));
+        Require(graphVisited.Count==5&&!graphVisited.Contains(layout.Target));
+        // Find the actual target via only source-normal reciprocal edges.
+        var targetRoom=rooms.Single(r=>r.Id==layout.Target);
+        var frontier=new Queue<SirocoQuestChain.Room[]>();frontier.Enqueue([walk[^1]]);
+        var pathSeen=new HashSet<uint>{walk[^1].Id};SirocoQuestChain.Room[]? finalPath=null;
+        while(frontier.Count>0){
+            var path=frontier.Dequeue();
+            if(path[^1].Id==targetRoom.Id){finalPath=path;break;}
+            foreach(var next in rooms.Where(r=>Linked(path[^1],r)&&pathSeen.Add(r.Id)))
+                frontier.Enqueue(path.Append(next).ToArray());
+        }
+        Require(finalPath!=null);
+        walk.AddRange(finalPath!.Skip(1));
+        var visited=new HashSet<uint>();
+        int revisits=0;
+        for(int index=0;index<walk.Count;index++){
+            var room=walk[index];
+            bool firstVisit=visited.Add(room.Id);
+            if(!firstVisit)revisits++;
+            Require(live.Phase=="DungeonSelect"&&live.MapId==room.Id&&live.DungeonEnteredAt.UtcTicks==ticks);
+            phase("controlled-load-"+index);
+            var loaded=await step("controlled-load-"+index,37,[],false);
+            Require(Reply(loaded,37)&&Notice(loaded,30)&&live.Phase=="Dungeon");
+            var originalActors=Packets.BaseRoomMonsters(room.Id).ToArray();
+            var enemies=originalActors.Where(a=>a.Item5!=1&&!Packets.IsExtendedFriend(room.Id,a.Item1)).ToArray();
+            if(room.Id==layout.Target)
+                Require(originalActors.Length==2&&enemies.Length==1
+                    &&originalActors.Count(a=>Packets.IsExtendedFriend(room.Id,a.Item1))==1);
+            else Require(originalActors.Length==enemies.Length);
+            Require(enemies.Length==Packets.RoomMonsterCount(room.Id)&&
+                (room.Id==layout.First ? enemies.Length==3 : enemies.Length>0));
+            if(!firstVisit){
+                Require(!Notice(loaded,31)&&!Ready(Row())&&CharStore.GetFatigue(Row())==paidFatigue);
+                if(!firstVisit)Require(enemies.All(a=>live.KilledByMap.GetValueOrDefault(room.Id)?.Contains(a.Item1)==true));
+            }
+            for(int n=0;firstVisit&&n<enemies.Length;n++){
+                var actor=enemies[n];
+                bool last=room.Id==layout.Target && n==enemies.Length-1;
+                Require(live.MapId==room.Id&&live.Phase=="Dungeon"
+                    && live.KilledByMap.GetValueOrDefault(room.Id)?.Contains(actor.Item1)!=true);
+                var before=Row();
+                var priorDrops=live.GroundDrops.Keys.ToHashSet();
+                uint xp=checked(Packets.MonsterKillExp(actor.Item3,before.Level,1.0,live.DungeonDifficulty)*2);
+                // The established ordinary driver reports the real current
+                // source-visible enemy; no actor or ground is fabricated.
+                byte[] death=new byte[38];BitConverter.GetBytes((uint)actor.Item1).CopyTo(death,0);
+                phase("controlled-fight-"+kills);
+                var hit=await step("controlled-fight-"+kills,39,death,false);
+                kills++;
+                var after=Row();
+                Require(Notice(hit,38)&&Notice(hit,37)&&live.KilledByMap.GetValueOrDefault(room.Id)?.Contains(actor.Item1)==true
+                    && CharStore.GetExp(after)==CharStore.GetExp(before)+xp
+                    && CharStore.GetFatigue(after)==paidFatigue&&CharStore.GetGold(after)==CharStore.GetGold(before)
+                    && CharStore.GetCera(after)==CharStore.GetCera(before)&&SameBag(Bag(before),after));
+                var spawned=live.GroundDrops.Where(p=>!priorDrops.Contains(p.Key)).ToArray();
+                drops+=spawned.Length;
+                Require(spawned.All(p=>p.Value.Map==room.Id&&p.Value.Count>0&&p.Value.Item>=0));
+                int clearAt=Array.FindIndex(hit,f=>f[0]==0&&Opcode(f)==31);
+                int readyAt=Array.FindIndex(hit,f=>f[0]==0&&Opcode(f)==561);
+                clearCount+=hit.Count(f=>f[0]==0&&Opcode(f)==31);
+                if(last){
+                    Require(Ready(after)&&readyAt>=0&&clearAt>readyAt&&live.SettlementStarted&&!live.SettlementPublished);
+                    readyCount++;
+                }else Require(clearAt<0&&!CharStore.WisdomReady(after,QuestId));
+                if(kills==1||last){
+                    phase("controlled-repeat-kill-"+kills);
+                    var repeat=await step("controlled-repeat-kill-"+kills,39,death,true);
+                    Require(!Notice(repeat,31)&&live.Kills==kills);
+                    observed.AfterRejectedOrDuplicate(Row());
+                }
+                foreach(var drop in spawned){
+                    bool gold=drop.Value.Item==0;
+                    if(gold?goldPicked:itemPicked)continue;
+                    Require(live.MapId==drop.Value.Map
+                        && live.GroundDrops.TryGetValue(drop.Key,out var originalGround)&&!originalGround.Picked);
+                    var prior=Row();var beforePickup=capture();
+                    phase("controlled-pick-"+pickups);
+                    var result=await step("controlled-pick-"+pickups,43,BitConverter.GetBytes(drop.Key),false);
+                    var picked=Row();var expectedBag=Bag(prior);
+                    if(!gold)Add(expectedBag,drop.Value.Item,drop.Value.Count);
+                    Require(capture().Revision==beforePickup.Revision+1&&Reply(result,43)
+                        && live.GroundDrops.TryGetValue(drop.Key,out var pickedGround)&&pickedGround.Picked
+                        && SameBag(expectedBag,picked)
+                        && CharStore.GetGold(picked)==CharStore.GetGold(prior)+(gold?drop.Value.Count:0)
+                        && CharStore.GetExp(picked)==CharStore.GetExp(prior)&&CharStore.GetFatigue(picked)==paidFatigue);
+                    observed.AfterActualPickup(picked);
+                    pickups++;
+                    if(gold)goldPicked=true;else itemPicked=true;
+                    phase("controlled-repeat-pick-"+pickups);
+                    await step("controlled-repeat-pick-"+pickups,43,BitConverter.GetBytes(drop.Key),true);
+                    observed.AfterRejectedOrDuplicate(Row());duplicatePickups++;
+                }
+            }
+            if(index+1<walk.Count){
+                var next=walk[index+1];
+                Require(!next.Layer&&Linked(room,next)&&StoryRouteDoors.CanMove(live,layout,next));
+                phase("controlled-next-room-"+index);
+                var moved=await step("controlled-next-room-"+index,45,move(next.X,next.Y),false);
+                Require(Reply(moved,45)&&Notice(moved,29)&&live.MapId==next.Id&&live.Phase=="DungeonSelect"
+                    && CharStore.GetFatigue(Row())==paidFatigue);
+            }
+        }
+        phase("controlled-actual-clear");
+        var cleared=Row();
+        Require(visited.Count==6&&revisits>0&&kills==31&&clearCount==1&&readyCount==1&&live.Kills==kills&&Ready(cleared)
+            && pickups>=1&&duplicatePickups==pickups
+            && live.SettlementStarted&&!live.SettlementPublished);
+        Require(live.Perks==SoloPerks.Legacy&&live.ElfRing==null&&live.AssaultPotionClears==0
+            && live.JoannPotion==0&&live.JoannPotionClears==0&&!SummerFruit.HasClearElixir(cleared,DateTimeOffset.UtcNow));
+        uint basis=checked(Packets.ClearExpFor(Dungeon,1.0,live.DungeonDifficulty)*3u);
+        Require(basis==15036);
+        uint clearExp=AdventureRules.ClearReward(basis,live.Adventure.Level);
+        clearExp=(uint)Math.Min(uint.MaxValue,(ulong)clearExp*120/100);
+        var beforeSettlement=capture();
+        phase("controlled-settlement");
+        var settlement=await step("controlled-settlement",46,new byte[16],false);
+        var settled=Row();var settledState=JsonNode.Parse(settled.StateJson)!.AsObject();
+        var card=settledState["pending_story_cards"]![$"card:{ticks}"]!.AsObject();
+        uint cardItem=card["item"]!.GetValue<uint>();int cardGold=card["gold"]!.GetValue<int>();
+        Require(capture().Revision==beforeSettlement.Revision+1&&live.SettlementPublished
+            && Notice(settlement,34)&&Notice(settlement,35)&&Ready(settled)
+            && CharStore.GetExp(settled)==CharStore.GetExp(cleared)+clearExp
+            && CharStore.GetGold(settled)==CharStore.GetGold(cleared)&&SameBag(Bag(cleared),settled)
+            && DungeonRewards.OrdinaryCardItem(cardItem)&&cardGold is >=170 and <=23000);
+        observed.AfterActualSettlement(settled);
+        phase("controlled-repeat-settlement");
+        var repeatedSettlement=await step("controlled-repeat-settlement",46,new byte[16],true);
+        Require(!Notice(repeatedSettlement,34)&&!Notice(repeatedSettlement,35));
+        observed.AfterRejectedOrDuplicate(Row());
+        var originalTown=(live.PreDungeonTown,live.PreDungeonArea,live.PreDungeonX,live.PreDungeonY,live.PreDungeonDir);
+        phase("controlled-return");
+        var beforeReturn=capture();var returned=await step("controlled-return",42,[],false);var returnedRow=Row();
+        var returnedBag=Bag(settled);Add(returnedBag,cardItem,1);
+        var home=Live();
+        Require(Reply(returned,42)&&home.Phase=="Town"&&Ready(returnedRow)
+            && (home.Town,home.Area,home.X,home.Y,home.Dir)==originalTown
+            && capture().Revision==beforeReturn.Revision+1
+            && CharStore.GetGold(returnedRow)==CharStore.GetGold(settled)+cardGold
+            && CharStore.GetExp(returnedRow)==CharStore.GetExp(settled)&&SameBag(returnedBag,returnedRow));
+        observed.AfterActualCardAndReturn(returnedRow);
+        phase("controlled-ready-reselect-list");
+        Require((await step("controlled-ready-reselect-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7));
+        Require(current(capture())==null);
+        phase("controlled-ready-reselect-role");
+        Require(Reply(await step("controlled-ready-reselect-role",4,[0,0],false),4));
+        observed.AfterActualReselect(Row());
+
+        var beforeHandIn=Row();var handInPhysical=capture();
+        var reward=QuestRewards.Resolve(beforeHandIn,QuestId,0)??throw new InvalidDataException();
+        Require(reward.Gold==0&&reward.Items.Count==6&&reward.Items.All(i=>i.Count==1&&QuestRewards.IsEquipment(i.Item)));
+        uint ordinaryExp=store.GrowthContractExp(beforeHandIn,reward.Exp,quest:true);
+        ulong baseTotal=checked(CharStore.GetExp(beforeHandIn)+ordinaryExp);
+        phase("controlled-hand-in");
+        var handIn=await step("controlled-hand-in",34,quest(34,QuestId),false);
+        var finished=Row();
+        int floor=QuestCatalog.NextStoryLevel(finished with { Level=CharStore.LevelForTotalExp(baseTotal) },QuestId);
+        ulong expectedExp=floor>0?Math.Max(baseTotal,CharStore.TotalExpForLevel(floor)):baseTotal;
+        var handInBag=Bag(beforeHandIn);
+        foreach(var item in reward.Items)Add(handInBag,item.Item,item.Count);
+        Require(Reply(handIn,34)&&capture().Revision==handInPhysical.Revision+1
+            && CharStore.GetExp(finished)==expectedExp&&CharStore.GetGold(finished)==checked(CharStore.GetGold(beforeHandIn)+reward.Gold)
+            && SameBag(handInBag,finished)&&CharStore.GetFatigue(finished)==paidFatigue);
+        observed.AfterActualHandIn(finished);
+        phase("controlled-repeat-hand-in");
+        Require(Reply(await step("controlled-repeat-hand-in",34,quest(34,QuestId),true),34,false));
+        observed.AfterRejectedOrDuplicate(Row());
+        phase("controlled-final-reselect-list");
+        Require((await step("controlled-final-reselect-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7));
+        Require(current(capture())==null);
+        phase("controlled-final-reselect-role");
+        Require(Reply(await step("controlled-final-reselect-role",4,[0,0],false),4));
+        var final=Row();observed.AfterActualReselect(final);
+        const uint Next=3150;
+        Require(SameBag(Bag(finished),final)&&CharStore.GetGold(final)==CharStore.GetGold(finished)
+            && CharStore.GetExp(final)==CharStore.GetExp(finished)&&CharStore.GetFatigue(final)==paidFatigue
+            && final.Level>=13&&QuestCatalog.RequirementsMet(final,Next)
+            && QuestCatalog.CanAccept(final,Next,game.Activities)
+            && QuestCatalog.Available(final,game.Activities).Contains(Next)
+            && CharStore.GetAcceptedQuests(final).Count==0);
+        return new {
+            SourceCommit=sourceCommit,RustCommit=rustCommit,ControlledPriorInitial=true,
+            InitialLevel=initial.Level,InitialExperience=CharStore.GetExp(initial),InitialFatigue=CharStore.GetFatigue(initial),
+            PriorReceiptCount=7,Rooms=visited.Count,Revisits=revisits,Kills=kills,PickupTransactions=pickups,
+            DuplicatePickupZero=duplicatePickups,GoldPickup=goldPicked,ItemPickup=itemPicked,Drops=drops,
+            Clear=clearCount,Ready=readyCount,Settled=1,Card=1,ReadyReselect=1,
+            HandIn=1,DuplicateHandInZero=1,FinalReselect=1,NextAvailable=1,FinalAcceptedCount=0,
+            FinalLevel=final.Level,FinalExperience=CharStore.GetExp(final),FinalFatigue=CharStore.GetFatigue(final),
+            ClearBasis=basis,ClearExperience=clearExp,
+            QuestHandInExperience=CharStore.GetExp(finished)-CharStore.GetExp(beforeHandIn),
+            QuestRewardStacks=reward.Items.Count,QuestRewardCount=reward.Items.Sum(x=>x.Count),
+            ArchivePreserved=true
+        };
+    }
+}
