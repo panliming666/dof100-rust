@@ -271,12 +271,12 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Planned, StoreErr
             .ok_or_else(invalid)?,
     };
     for field in FIELDS {
-        target.remove(field);
-        if let Some(value) = donor.remove(field).filter(|v| !v.is_null()) {
+        target.shift_remove(field);
+        if let Some(value) = donor.shift_remove(field).filter(|v| !v.is_null()) {
             target.insert(field.into(), value);
         }
     }
-    donor.remove("Inherited");
+    donor.shift_remove("Inherited");
     target.insert("Inherited".into(), json!(true));
     records.insert(from_key.clone(), Value::Object(donor.clone()));
     records.insert(to_key.clone(), Value::Object(target.clone()));
