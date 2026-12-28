@@ -66,12 +66,6 @@ pub fn additional(dungeon: u32) -> Option<(usize, &'static AdditionalBase)> {
         .enumerate()
         .find(|(_, route)| route.dungeon == dungeon)
 }
-pub fn additional_for_level(level: i32) -> Option<(usize, &'static AdditionalBase)> {
-    ADDITIONAL
-        .iter()
-        .enumerate()
-        .find(|(_, route)| i32::from(route.monster_level) == level)
-}
 pub fn monster_level(dungeon: u32) -> Option<u8> {
     if dungeon == 3 {
         Some(5)

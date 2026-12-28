@@ -4836,6 +4836,7 @@ mod host_tcp {
             };
             let result = roll_loot(
                 &LootContext {
+                    dungeon,
                     level: case["Level"].as_i64().unwrap() as i32,
                     kind: case["Kind"].as_i64().unwrap() as i32,
                     difficulty: 0,

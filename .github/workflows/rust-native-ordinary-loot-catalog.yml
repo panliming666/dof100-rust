@@ -1,0 +1,70 @@
+name: Native ordinary dungeon loot catalog isolation
+
+on:
+  push:
+    branches: ['feat/prd-combat-dungeons']
+    paths:
+      - 'apps/native-host/src/ordinary3_combat.rs'
+      - 'apps/native-host/src/ordinary_catalog.rs'
+      - 'apps/native-host/tests/ordinary3_combat.rs'
+      - 'apps/native-host/tests/ordinary3_card_dispatch_transaction.rs'
+      - '.github/workflows/rust-native-ordinary-loot-catalog.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-loot-catalog-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  ordinary-loot-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check exact revisions and pinned ordinary catalog fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ordinary-loot-catalog
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          printf '%s\n' "$RUST_COMMIT" > artifacts/ordinary-loot-catalog/rust-commit.txt
+          printf '%s\n' "$SOURCE_COMMIT" > artifacts/ordinary-loot-catalog/source-commit.txt
+          python3 - <<'PY'
+          import json, hashlib, os
+          from pathlib import Path
+          root = Path('apps/native-host/resources/native-entry')
+          paths = [root / 'ordinary3-combat-catalog.json'] + [root / f'ordinary{i}-source-catalog.json' for i in (5, 6, 7, 8, 9, 1000)]
+          evidence = {}
+          for path in paths:
+              raw = path.read_bytes()
+              data = json.loads(raw)
+              assert data['SourceCommit'] == os.environ['SOURCE_COMMIT']
+              evidence[path.name] = hashlib.sha256(raw).hexdigest()
+          Path('artifacts/ordinary-loot-catalog/fixtures-hashes.json').write_text(json.dumps(evidence, indent=2) + '\n')
+          PY
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+      - name: Test only ordinary loot catalog affected targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_combat ordinary_catalog_ -- --nocapture 2>&1 | tee artifacts/ordinary-loot-catalog/test.log
+          grep -F 'RUST_ORDINARY_CATALOG_PROVIDER_PASS placements=344' artifacts/ordinary-loot-catalog/test.log
+          grep -F 'RUST_ORDINARY3_LOOT_SOURCE_PASS cases=172' artifacts/ordinary-loot-catalog/test.log
+          grep -F '3 passed; 0 failed' artifacts/ordinary-loot-catalog/test.log
+          cargo +1.88.0 check --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary3_card_dispatch_transaction 2>&1 | tee artifacts/ordinary-loot-catalog/companion-check.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ordinary-loot-catalog-${{ github.sha }}
+          path: artifacts/ordinary-loot-catalog
+          if-no-files-found: error
