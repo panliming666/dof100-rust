@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="$(CSharpSourceRoot)/FreshRoot.csproj" />
+    <EmbeddedResource Include="../../apps/native-host/resources/native-entry/ordinary6-source-catalog.json" LogicalName="FrozenOrdinary6" />
   </ItemGroup>
 </Project>

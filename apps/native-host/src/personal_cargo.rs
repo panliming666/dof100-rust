@@ -220,7 +220,10 @@ fn move_range(item: i64) -> Option<i32> {
 // The source explicitly identifies these three normal tutorial/Elvengard
 // recovery stacks. They are not plain-material redirects or shared pools.
 fn ordinary_recovery(item: i64) -> bool {
-    matches!(item, 8474 | 1107 | 1113)
+    // The fixed source also confirms the permanent ordinary Remy for the
+    // same actual held-stack personal cargo path, not any shared account
+    // cargo, acquisition, consumption or other template catalog.
+    matches!(item, 8474 | 1107 | 1113 | 2660671)
 }
 
 /// Pinned ordinary non-instance stacks from the source ordinary3 catalog.
@@ -1091,6 +1094,220 @@ mod source_auto_withdraw_tests {
     }
 
     #[test]
+    fn existing_permanent_remy_personal_move_preserves_quantity_and_scope() {
+        const ITEM: u32 = 2660671;
+        let now = 1_800_000_000;
+        let mut snapshot = fixture(65, 65, i64::from(ITEM), i64::from(ITEM));
+        let mut state = snapshot.characters[0].state().unwrap();
+        state["inventory"][0][2] = json!(2);
+        state["gold"] = json!(7);
+        state["cera"] = json!(0);
+        snapshot.characters[0].state_json = state.to_string();
+        let before = snapshot.clone();
+        let deposit = PersonalRequest {
+            source: 0,
+            source_slot: 65,
+            destination: 2,
+            target: 0,
+            count: 1,
+            item: ITEM,
+        };
+        let planned = plan_plain_move(&snapshot, &snapshot.characters[0], deposit, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(planned.target, 0);
+        let stored = planned.character.state().unwrap();
+        assert_eq!(stored["inventory"], json!([[65, ITEM, 1]]));
+        assert_eq!(stored["personal_cargo_items"], json!([[0, ITEM, 2]]));
+        assert_eq!(stored["gold"], state["gold"]);
+        assert_eq!(stored["cera"], state["cera"]);
+        assert!(snapshot.characters == before.characters && snapshot.globals == before.globals);
+        assert_eq!(snapshot.revision, before.revision);
+
+        let mut stored_snapshot = snapshot.clone();
+        stored_snapshot.characters[0] = planned.character;
+        let withdraw = PersonalRequest {
+            source: 2,
+            source_slot: 0,
+            destination: 0,
+            target: 65,
+            count: 1,
+            item: ITEM,
+        };
+        let returned = plan_plain_move(
+            &stored_snapshot,
+            &stored_snapshot.characters[0],
+            withdraw,
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        let restored = returned.character.state().unwrap();
+        assert_eq!(returned.target, 65);
+        assert_eq!(restored["inventory"], state["inventory"]);
+        assert_eq!(
+            restored["personal_cargo_items"],
+            state["personal_cargo_items"]
+        );
+        assert_eq!(restored["gold"], state["gold"]);
+        assert_eq!(restored["cera"], state["cera"]);
+
+        let full_bag = fixture(65, 96, 1107, i64::from(ITEM));
+        let auto = plan_plain_move(
+            &full_bag,
+            &full_bag.characters[0],
+            PersonalRequest {
+                target: u16::MAX,
+                ..withdraw
+            },
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(auto.target, 3);
+        let auto_state = auto.character.state().unwrap();
+        assert!(rows(&auto_state, now).unwrap().is_empty());
+        let mut original_bag =
+            crate::tutorial_flags::inventory(&full_bag.characters[0].state().unwrap(), now);
+        original_bag.push((3, i64::from(ITEM), 1));
+        original_bag.sort_unstable();
+        let mut actual_bag = crate::tutorial_flags::inventory(&auto_state, now);
+        actual_bag.sort_unstable();
+        assert_eq!(actual_bag, original_bag);
+
+        let mut blocked_bag = full_bag.clone();
+        let mut blocked_state = blocked_bag.characters[0].state().unwrap();
+        let bag = blocked_state["inventory"].as_array_mut().unwrap();
+        for slot in 3..=8 {
+            bag.push(json!([slot, 1107, 1]));
+        }
+        blocked_bag.characters[0].state_json = blocked_state.to_string();
+        let unchanged = blocked_bag.clone();
+        assert!(
+            plan_plain_move(
+                &blocked_bag,
+                &blocked_bag.characters[0],
+                PersonalRequest {
+                    target: u16::MAX,
+                    ..withdraw
+                },
+                now,
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            blocked_bag.characters == unchanged.characters
+                && blocked_bag.globals == unchanged.globals
+        );
+        assert_eq!(blocked_bag.revision, unchanged.revision);
+
+        for lock in ["65", "131072"] {
+            let mut locked = snapshot.clone();
+            let mut state = locked.characters[0].state().unwrap();
+            state["inventory_locks"] = json!({(lock):true});
+            locked.characters[0].state_json = state.to_string();
+            let unchanged = locked.clone();
+            assert!(
+                plan_plain_move(&locked, &locked.characters[0], deposit, now)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                locked.characters == unchanged.characters && locked.globals == unchanged.globals
+            );
+            assert_eq!(locked.revision, unchanged.revision);
+        }
+
+        let mut full_cargo = snapshot.clone();
+        let mut state = full_cargo.characters[0].state().unwrap();
+        state["personal_cargo_items"] =
+            json!((0..8).map(|slot| [slot, 1107, 1]).collect::<Vec<_>>());
+        full_cargo.characters[0].state_json = state.to_string();
+        let unchanged = full_cargo.clone();
+        assert!(
+            plan_plain_move(
+                &full_cargo,
+                &full_cargo.characters[0],
+                PersonalRequest {
+                    target: u16::MAX,
+                    ..deposit
+                },
+                now,
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            full_cargo.characters == unchanged.characters
+                && full_cargo.globals == unchanged.globals
+        );
+        assert_eq!(full_cargo.revision, unchanged.revision);
+        let mut overflow = snapshot.clone();
+        let mut state = overflow.characters[0].state().unwrap();
+        state["personal_cargo_items"][0][2] = json!(i32::MAX);
+        overflow.characters[0].state_json = state.to_string();
+        assert!(
+            plan_plain_move(&overflow, &overflow.characters[0], deposit, now)
+                .unwrap()
+                .is_none()
+        );
+        let mut opaque = snapshot.clone();
+        let mut state = opaque.characters[0].state().unwrap();
+        state["adventure_item_expiry"] = json!({"65":[ITEM,now+1]});
+        opaque.characters[0].state_json = state.to_string();
+        assert!(
+            plan_plain_move(&opaque, &opaque.characters[0], deposit, now)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            plan_plain_move(
+                &snapshot,
+                &snapshot.characters[0],
+                PersonalRequest {
+                    count: 3,
+                    ..deposit
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            plan_plain_move(
+                &snapshot,
+                &snapshot.characters[0],
+                PersonalRequest {
+                    target: 8,
+                    ..deposit
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            plan_plain_move(
+                &snapshot,
+                &snapshot.characters[0],
+                PersonalRequest {
+                    target: 177,
+                    ..withdraw
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(snapshot.characters, before.characters);
+        assert_eq!(snapshot.globals, before.globals);
+        assert_eq!(snapshot.revision, before.revision);
+        assert!(!ordinary_recovery(8));
+        assert!(!redirect_material(i64::from(ITEM)));
+    }
+
+    #[test]
     fn original_auto_withdraw_uses_quickbar_only_for_consumables() {
         let now = 1_800_000_000;
         let request = |item| PersonalRequest {
@@ -1144,7 +1361,7 @@ mod ordinary_gear_consistency_tests {
     use serde_json::json;
     #[test]
     fn known_catalog_and_opaque_instance_boundary() {
-        for item in [8474, 1107, 1113] {
+        for item in [8474, 1107, 1113, 2660671] {
             assert!(ordinary_recovery(item));
             assert_eq!(plain_range(item), Some(65));
             assert_eq!(crate::period_inventory::classify(item), 0);
