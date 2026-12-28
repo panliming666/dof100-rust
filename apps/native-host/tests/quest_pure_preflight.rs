@@ -31,7 +31,8 @@ fn row(accepted: &[u32]) -> CharacterRecord {
 fn ordinary_quest_pure_preflight() {
     let quests = NativeQuestCatalog::pinned().unwrap();
     let progress = NativeQuestProgressCatalog::pinned().unwrap();
-    let events = BTreeSet::new();
+    // Original permanent directory listings are visible even with the activity master off.
+    let events = BTreeSet::from([414, 462, 482, 2449]);
     let environment = QuestEnvironment {
         visible_events: &events,
         sanctuary_week: -1,
@@ -46,25 +47,16 @@ fn ordinary_quest_pure_preflight() {
             .remaining(id)
             .unwrap()
     };
-    let mut ordinary = 0;
-    for id in 3105..=3112 {
-        assert!(available.contains(&id), "ordinary source offer");
-        assert_eq!(remaining(&empty, id), 1, "unaccepted objective");
-        // This is only a temporary read-only view of an offered task.
-        let accepted = row(&[id]);
-        let raw = accepted.state_json.clone();
-        assert_eq!(quests.effective_accepted(&accepted, false).unwrap(), [id]);
-        assert_eq!(remaining(&accepted, id), 0, "accepted objective");
-        assert!(quests.effective_completed(&accepted).unwrap().is_empty());
-        assert_eq!(accepted.state_json, raw);
-        ordinary += 1;
-    }
+    let ordinary = 1;
+    assert!(available.contains(&3145), "ordinary source offer");
+    assert!(remaining(&empty, 3145) > 0, "ordinary objective not ready");
     let mut blocked = 0;
-    for id in [4873, 3182] {
-        assert!(!available.contains(&id), "missing prerequisite");
+    for id in (3105..=3112).chain([4873, 3182]) {
+        assert!(!available.contains(&id), "missing book or prerequisite");
         assert!(remaining(&empty, id) > 0, "blocked objective");
         blocked += 1;
     }
+    assert!(quests.effective_accepted(&empty, false).unwrap().is_empty());
     assert!(quests.effective_completed(&empty).unwrap().is_empty());
     assert_eq!(empty.state_json, before);
     println!(

@@ -9,8 +9,12 @@ string directory = Path.Combine(Path.GetTempPath(), "cn100-quest-pure-" + Guid.N
 if (Directory.Exists(directory) || File.Exists(directory))
     throw new InvalidDataException("Fresh local path required");
 var activity = new ActivityControl(directory);
-if (activity.Read().MasterEnabled || activity.VisibleEventIds().Any())
-    throw new InvalidDataException("Activity must remain closed");
+var initialActivity = activity.Read();
+var visible = activity.VisibleEventIds();
+// The fixed source always lists its permanent raid directory IDs even when
+// the activity master switch is off. A display listing is not an entitlement.
+if (initialActivity.MasterEnabled || !visible.SequenceEqual(new ushort[] { 414, 462, 482, 2449 }))
+    throw new InvalidDataException("Unexpected original default activity directory");
 
 static void Require(bool condition, string category)
 {
@@ -27,28 +31,24 @@ static uint Remaining(CharRow row, uint id)
 var empty = Row([]);
 string before = empty.StateJson;
 int ordinary = 0, blocked = 0;
-foreach (uint id in Enumerable.Range(3105, 8).Select(i => (uint)i))
+// Query an ordinary fresh level-one offer only; never accept, enter or complete.
+const uint ordinaryId = 3145;
+Require(QuestCatalog.CanAccept(empty, ordinaryId, activity), "ordinary eligibility");
+Require(QuestCatalog.Available(empty, activity).Contains(ordinaryId), "ordinary offer");
+Require(Remaining(empty, ordinaryId) > 0, "ordinary objective not ready");
+ordinary++;
+foreach (uint id in Enumerable.Range(3105, 8).Select(i => (uint)i).Concat(new uint[] { 4873, 3182 }))
 {
-    // Source itself decides whether this fresh synthetic character can accept.
-    // We construct only a temporary in-memory accepted view; no saved state.
-    Require(QuestCatalog.ReadyOnAccept(id), "ordinary acceptance rule");
-    Require(QuestCatalog.CanAccept(empty, id, activity), "ordinary eligibility");
-    Require(QuestCatalog.Available(empty, activity).Contains(id), "ordinary offer");
-    Require(Remaining(empty, id) == 1, "unaccepted objective");
-    var accepted = Row([id]);
-    string raw = accepted.StateJson;
-    Require(QuestCatalog.EffectiveAccepted(accepted, CharStore.GetAcceptedQuests(accepted)).SequenceEqual(new[] { id }), "ordinary view");
-    Require(Remaining(accepted, id) == 0, "accepted objective");
-    Require(QuestCatalog.EffectiveCompleted(accepted).Count == 0 && accepted.StateJson == raw, "read-only accepted view");
-    ordinary++;
-}
-foreach (uint id in new uint[] { 4873, 3182 })
-{
-    Require(!QuestCatalog.CanAccept(empty, id, activity), "missing prerequisite");
+    // The eight ReadyOnAccept definitions still require actual story books.
+    // No book or prior quest is granted or synthesized in this fixture.
+    Require(!QuestCatalog.CanAccept(empty, id, activity), "missing book or prerequisite");
     Require(!QuestCatalog.Available(empty, activity).Contains(id), "blocked offer");
     Require(Remaining(empty, id) > 0, "blocked objective");
     blocked++;
 }
 Require(empty.StateJson == before && QuestCatalog.EffectiveCompleted(empty).Count == 0, "read-only empty view");
+var finalActivity = activity.Read();
+Require(initialActivity.MasterEnabled == finalActivity.MasterEnabled && initialActivity.Revision == finalActivity.Revision && initialActivity.Events.SequenceEqual(finalActivity.Events), "unchanged activity state");
+Require(QuestCatalog.EffectiveAccepted(empty, CharStore.GetAcceptedQuests(empty)).Count == 0, "zero accepted");
 Require(!Directory.Exists(directory) && !File.Exists(directory), "no filesystem side effect");
 Console.WriteLine($"CSHARP_QUEST_PURE_PREFLIGHT_PASS ordinary={ordinary} blocked={blocked} read-only=true no-db=true");
