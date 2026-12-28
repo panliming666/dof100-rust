@@ -274,6 +274,8 @@ pub(crate) fn playback(
     Ok(Some(packet))
 }
 
+type SkinSelectionOutcome = (bool, Option<PreparedSessionCommand>, Option<Vec<u8>>);
+
 /// Source C1565 persistent skin choices in all five categories.
 pub(crate) fn select(
     store: &NativeMysqlStore,
@@ -282,7 +284,7 @@ pub(crate) fn select(
     body: &[u8],
     now: i64,
     selected_fixed_revision: Option<i64>,
-) -> Result<(bool, Option<PreparedSessionCommand>, Option<Vec<u8>>), StoreError> {
+) -> Result<SkinSelectionOutcome, StoreError> {
     let snapshot = store.account_snapshot(&row.account_id)?;
     let emotes = skins::read_emotes(&snapshot.globals, &row.account_id);
     let catalog = AradCatalog::pinned()?;
