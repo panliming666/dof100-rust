@@ -4491,6 +4491,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             match packet.key.opcode {
+                // The native activity profile does not offer level acceleration.
+                // Existing ordinary owners receive only the original unavailable
+                // response. No registration, conversion or preference is handled.
+                1593 | 1594 => {
+                    if session.room_runtime.phase == "Town"
+                        && current_town_owner(&session, services)?
+                        && let Some(row) = session.selected.as_ref()
+                        && row
+                            .state()
+                            .map_err(db)?
+                            .get("blade_song")
+                            .is_none_or(serde_json::Value::is_null)
+                    {
+                        send(&mut writer, 1, packet.key.opcode, &[0, 1, 0])?;
+                    }
+                }
                 166 if session.room_runtime.phase == "Town" => {
                     if let Some(binding) = session.endpoint.chat_binding().map_err(db)?
                         && session.selected.as_ref().is_some_and(|row| {
