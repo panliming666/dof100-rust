@@ -1,0 +1,25 @@
+name: Native daily district 13053 focused
+on:
+  push:
+    branches: ['feat/prd-quest-auto-13053']
+    paths:
+      - 'apps/native-host/src/quests/auto_13050.rs'
+      - '.github/workflows/rust-native-quest-auto-13053.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify amended shared district task rules
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/quests/auto_13050.rs
+          cargo +1.88.0 clippy --locked --manifest-path apps/native-host/Cargo.toml --lib -- -D warnings
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib quests::auto_13050::auto_13050_tests -- --nocapture
