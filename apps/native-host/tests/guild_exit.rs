@@ -312,9 +312,9 @@ fn source_guild_exit_kick_rank_and_service_day_cooldown() {
     .unwrap();
 
     let (mut owner, _) = open(&auth, address, "guild_owner", "aabbccddee10", now);
-    let (_other, _) = open(&auth, address, "guild_other", "aabbccddee11", now);
+    let (mut other, _) = open(&auth, address, "guild_other", "aabbccddee11", now);
     let (mut deputy, _) = open(&auth, address, "guild_deputy", "aabbccddee12", now);
-    let (_peer, _) = open(&auth, address, "guild_peer", "aabbccddee13", now);
+    let (mut peer, _) = open(&auth, address, "guild_peer", "aabbccddee13", now);
     let (mut member, _) = open(&auth, address, "guild_member", "aabbccddee14", now);
     let (mut leave, _) = open(&auth, address, "guild_leave", "aabbccddee15", now);
     let (mut chatter, _) = open(&auth, address, "guild_chat", "aabbccddee16", now);
@@ -428,7 +428,21 @@ fn source_guild_exit_kick_rank_and_service_day_cooldown() {
     );
     exited(&frames);
     owner_view(&mut owner, &cases[10]);
+    // Isolate the next service-day application from independent refreshes
+    // on the other previously selected synthetic roles.
+    for client in [
+        &mut owner,
+        &mut other,
+        &mut deputy,
+        &mut peer,
+        &mut member,
+        &mut chatter,
+    ] {
+        let _ = client.exchange(7, &[]);
+    }
+    drop((owner, other, deputy, peer, member, chatter));
     clock.0.fetch_add(86_400_000, Ordering::SeqCst);
+    let _ = leave.probe();
     let _ = leave.probe();
     reapply(&mut leave, &store, &cases[11]);
     println!("GUILD_EXIT_NATIVE_PASS cases=12 hierarchy=true cooldown=true peer=true");
