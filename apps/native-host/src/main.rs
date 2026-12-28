@@ -193,7 +193,15 @@ fn local_preflight() -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args = env::args().skip(1).collect::<Vec<_>>();
+    // Validate explicit local arguments before dispatch. The Unicode-only
+    // iterator can panic on an invalid OS argument and disclose its bytes.
+    let args = env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| "use --help for native host configuration")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if args == ["--help"] {
         println!(
             "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nExplicit local database initialization (existing empty selected schema only, no service started):\n  --initialize-db (alias: initialize-db; never overwrites or automatically cleans up)\nForeground local host (existing default or explicit run):\n  run\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal storage target validation (no credentials or database connection):\n  --check-storage-config (alias: check-storage-config)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."

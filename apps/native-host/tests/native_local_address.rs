@@ -77,3 +77,27 @@ fn malformed_explicit_value_cannot_silently_fall_back_to_default() {
         "Error: \"native network check: invalid local configuration\""
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn non_unicode_argument_has_fixed_diagnostic_before_command_dispatch() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let invalid = OsString::from_vec(vec![0xff, b'x']);
+    for args in [
+        vec![invalid.clone()],
+        vec![OsString::from("--help"), invalid.clone()],
+        vec![OsString::from("--check-network-config"), invalid.clone()],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dof100-native-host"))
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            output.stderr,
+            b"Error: \"use --help for native host configuration\"\n"
+        );
+    }
+}
