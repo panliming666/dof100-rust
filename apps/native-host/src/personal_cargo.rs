@@ -217,13 +217,10 @@ fn move_range(item: i64) -> Option<i32> {
     }
 }
 
-// The source explicitly identifies these three normal tutorial/Elvengard
-// recovery stacks. They are not plain-material redirects or shared pools.
+// Source-confirmed ordinary held consumables for personal cargo only.
+// No shared pool, acquisition or consumption is enabled by this classifier.
 fn ordinary_recovery(item: i64) -> bool {
-    // The fixed source also confirms the permanent ordinary Remy for the
-    // same actual held-stack personal cargo path, not any shared account
-    // cargo, acquisition, consumption or other template catalog.
-    matches!(item, 8474 | 1107 | 1113 | 2660671)
+    matches!(item, 8474 | 1107 | 1113 | 2660671 | 1110 | 1111 | 1116 | 1117)
 }
 
 /// Pinned ordinary non-instance stacks from the source ordinary3 catalog.
@@ -1093,11 +1090,9 @@ mod source_auto_withdraw_tests {
         }
     }
 
-    #[test]
-    fn existing_permanent_remy_personal_move_preserves_quantity_and_scope() {
-        const ITEM: u32 = 2660671;
+    fn existing_ordinary_personal_move_case(item: u32) {
         let now = 1_800_000_000;
-        let mut snapshot = fixture(65, 65, i64::from(ITEM), i64::from(ITEM));
+        let mut snapshot = fixture(65, 65, i64::from(item), i64::from(item));
         let mut state = snapshot.characters[0].state().unwrap();
         state["inventory"][0][2] = json!(2);
         state["gold"] = json!(7);
@@ -1110,15 +1105,15 @@ mod source_auto_withdraw_tests {
             destination: 2,
             target: 0,
             count: 1,
-            item: ITEM,
+            item: item,
         };
         let planned = plan_plain_move(&snapshot, &snapshot.characters[0], deposit, now)
             .unwrap()
             .unwrap();
         assert_eq!(planned.target, 0);
         let stored = planned.character.state().unwrap();
-        assert_eq!(stored["inventory"], json!([[65, ITEM, 1]]));
-        assert_eq!(stored["personal_cargo_items"], json!([[0, ITEM, 2]]));
+        assert_eq!(stored["inventory"], json!([[65, item, 1]]));
+        assert_eq!(stored["personal_cargo_items"], json!([[0, item, 2]]));
         assert_eq!(stored["gold"], state["gold"]);
         assert_eq!(stored["cera"], state["cera"]);
         assert!(snapshot.characters == before.characters && snapshot.globals == before.globals);
@@ -1132,7 +1127,7 @@ mod source_auto_withdraw_tests {
             destination: 0,
             target: 65,
             count: 1,
-            item: ITEM,
+            item: item,
         };
         let returned = plan_plain_move(
             &stored_snapshot,
@@ -1152,7 +1147,7 @@ mod source_auto_withdraw_tests {
         assert_eq!(restored["gold"], state["gold"]);
         assert_eq!(restored["cera"], state["cera"]);
 
-        let full_bag = fixture(65, 96, 1107, i64::from(ITEM));
+        let full_bag = fixture(65, 96, 1107, i64::from(item));
         let auto = plan_plain_move(
             &full_bag,
             &full_bag.characters[0],
@@ -1169,7 +1164,7 @@ mod source_auto_withdraw_tests {
         assert!(rows(&auto_state, now).unwrap().is_empty());
         let mut original_bag =
             crate::tutorial_flags::inventory(&full_bag.characters[0].state().unwrap(), now);
-        original_bag.push((3, i64::from(ITEM), 1));
+        original_bag.push((3, i64::from(item), 1));
         original_bag.sort_unstable();
         let mut actual_bag = crate::tutorial_flags::inventory(&auto_state, now);
         actual_bag.sort_unstable();
@@ -1254,7 +1249,7 @@ mod source_auto_withdraw_tests {
         );
         let mut opaque = snapshot.clone();
         let mut state = opaque.characters[0].state().unwrap();
-        state["adventure_item_expiry"] = json!({"65":[ITEM,now+1]});
+        state["adventure_item_expiry"] = json!({"65":[item,now+1]});
         opaque.characters[0].state_json = state.to_string();
         assert!(
             plan_plain_move(&opaque, &opaque.characters[0], deposit, now)
@@ -1304,7 +1299,19 @@ mod source_auto_withdraw_tests {
         assert_eq!(snapshot.globals, before.globals);
         assert_eq!(snapshot.revision, before.revision);
         assert!(!ordinary_recovery(8));
-        assert!(!redirect_material(i64::from(ITEM)));
+        assert!(!redirect_material(i64::from(item)));
+    }
+
+    #[test]
+    fn existing_permanent_remy_personal_move_preserves_quantity_and_scope() {
+        existing_ordinary_personal_move_case(2660671);
+    }
+
+    #[test]
+    fn existing_alchemy_personal_move_preserves_quantity_and_scope() {
+        for item in [1110, 1111, 1116, 1117] {
+            existing_ordinary_personal_move_case(item);
+        }
     }
 
     #[test]
@@ -1361,7 +1368,7 @@ mod ordinary_gear_consistency_tests {
     use serde_json::json;
     #[test]
     fn known_catalog_and_opaque_instance_boundary() {
-        for item in [8474, 1107, 1113, 2660671] {
+        for item in [8474, 1107, 1113, 2660671, 1110, 1111, 1116, 1117] {
             assert!(ordinary_recovery(item));
             assert_eq!(plain_range(item), Some(65));
             assert_eq!(crate::period_inventory::classify(item), 0);

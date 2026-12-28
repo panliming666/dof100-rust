@@ -118,7 +118,7 @@ fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
 }
 
 fn ordinary_recovery(item: i64) -> bool {
-    matches!(item, 8474 | 1107 | 1113)
+    matches!(item, 8474 | 1107 | 1113 | 2660671)
 }
 fn supported(item: i64) -> bool {
     redirect_material(item)
@@ -617,6 +617,68 @@ mod ordinary_gear_sort_tests {
         let invalid_mapping = vec![(131077, 131072), (131078, 131073), (131075, 131074)];
         assert!(!recovery_sort_safe(&original, &rows, &invalid_mapping));
     }
+    #[test]
+    fn existing_remy_personal_sort_preserves_distinct_stacks_and_locked_slot() {
+        use crate::store::AccountRecord;
+        use std::collections::BTreeMap;
+
+        let now = 1_800_000_000;
+        let owner = "remy-sort-fixture".to_owned();
+        let state = json!({
+            "inventory": [[65, 1107, 1]],
+            "personal_cargo_expansion_stage": 0,
+            "personal_cargo_items": [[5, 2660671, 4], [6, 2660671, 3], [3, 8474, 1], [2, 1107, 2]],
+            "inventory_locks": {"131075":true},
+            "gold": 7,
+            "cera": 0
+        });
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({
+                "AccountFixedMaterials": {
+                    (owner.clone()): {"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+                }
+            }),
+            account: AccountRecord {
+                id: owner.clone(), created: 0, password_hash: None, other: BTreeMap::new(),
+            },
+            characters: vec![CharacterRecord {
+                id: 1, account_id: owner, slot: 0, name: "fixture".into(),
+                level: 1, job: 0, favorite_slot: 0, state_json: state.to_string(),
+                other: BTreeMap::new(),
+            }],
+        };
+        let original = snapshot.clone();
+        let Plan::Save(sorted) = plan(&snapshot, &snapshot.characters[0],0,now).unwrap()
+        else { panic!("original ordinary personal sort expected") };
+        let sorted_state = sorted.state().unwrap();
+        let mut actual = rows(&sorted_state, now).unwrap();
+        actual.sort_unstable();
+        assert_eq!(actual, vec![(0,1107,2),(1,2660671,4),(2,2660671,3),(3,8474,1)]);
+        assert_eq!(sorted_state["inventory"], state["inventory"]);
+        assert_eq!(sorted_state["inventory_locks"], state["inventory_locks"]);
+        assert_eq!(sorted_state["gold"], state["gold"]);
+        assert_eq!(sorted_state["cera"], state["cera"]);
+        assert!(!redirect_material(2660671));
+        let mut unchanged = snapshot.clone();
+        unchanged.characters[0] = sorted;
+        assert!(matches!(plan(&unchanged,&unchanged.characters[0],0,now).unwrap(),Plan::NoChange));
+        for (key,value) in [
+            ("adventure_item_expiry", json!({"131077":[2660671,now+1]})),
+            ("unknown_slot_metadata", json!({"131077":{"opaque":1}})),
+        ] {
+            let mut invalid = snapshot.clone();
+            let mut state=invalid.characters[0].state().unwrap();
+            state[key]=value;
+            invalid.characters[0].state_json=state.to_string();
+            assert!(matches!(plan(&invalid,&invalid.characters[0],0,now).unwrap(),
+                Plan::Rejected | Plan::Unsupported));
+        }
+        assert_eq!(snapshot.characters, original.characters);
+        assert_eq!(snapshot.globals, original.globals);
+        assert_eq!(snapshot.revision, original.revision);
+    }
+
     #[test]
     fn exact_ordinary_instances_only() {
         for item in [14000, 20000, 27000] {
