@@ -39,7 +39,7 @@ internal static class NativeQuestCatalogDisplayOracle
         var root=JsonNode.Parse(row.StateJson)!.AsObject();
         int grow=CharStore.GetGrowType(row);
         root["job"]=row.Job;root["level"]=level;root["grow_type"]=grow;
-        root["exp"]=CharStore.TotalExpForLevel(level);root["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(grow,level,row.Job));
+        root["exp"]=CharStore.TotalExpForLevel(level);root["skills"]=JsonSerializer.SerializeToNode(SkillBranches.Initial(checked((byte)grow),level,row.Job));
         root["tutorial_finished"]=true;
         root["accepted_quests"]=new JsonArray();
         root["completed_quests"]=new JsonArray(3145);
