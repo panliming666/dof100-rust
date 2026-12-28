@@ -402,6 +402,9 @@ fn actual_source_controlled_3147_story() {
             action[..4].copy_from_slice(&u32::from(actor).to_le_bytes());
             println!("NATIVE_CONTROLLED_3147_CASE room-{index}-kill-{index_in_room}");
             let response = client.exchange(39, &action);
+            if last {
+                println!("NATIVE_CONTROLLED_3147_CASE final-kill-exchange-complete");
+            }
             assert!(controlled_notice(&response, 37));
             let ground = controlled_ground(&response, actor);
             kills += 1;
@@ -437,7 +440,13 @@ fn actual_source_controlled_3147_story() {
                 );
             }
             if kills == 1 || last {
+                if last {
+                    println!("NATIVE_CONTROLLED_3147_CASE final-kill-duplicate-begin");
+                }
                 let repeat = client.exchange(39, &action);
+                if last {
+                    println!("NATIVE_CONTROLLED_3147_CASE final-kill-duplicate-end");
+                }
                 assert!(!controlled_notice(&repeat, 31) && snapshot(&mut sql) == after);
                 observed.rejected_or_duplicate(&story_role(&after));
             }
