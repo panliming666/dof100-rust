@@ -94,8 +94,15 @@ byte[] Move(byte from,ushort slot,uint template,uint count,byte to,ushort target
 async Task Check(string name,int peer,byte[] body,bool success,bool notify,bool fault=false,bool leave=false,bool reselect=false){
     Console.WriteLine("ACCOUNT_CARGO_LIVE_CASE "+name);
     byte[][] selectedFrames=[];
+    byte[][][] setupShared=[[],[],[]];
     if(leave){Clear();await Call(1,7,[]);if(sessions[1].Selected!=null)throw new InvalidOperationException("Source returned to roster");}
-    if(reselect){await Select(1,1);selectedFrames=(await Frames(siblingWire)).Where(Shared).ToArray();if(selectedFrames.Length!=1)throw new InvalidOperationException("Source selected warehouse view");}
+    if(reselect)await Select(1,1);
+    if(leave||reselect){
+        setupShared=[(await Frames(actorWire)).Where(Shared).ToArray(),(await Frames(siblingWire)).Where(Shared).ToArray(),(await Frames(otherWire)).Where(Shared).ToArray()];
+        selectedFrames=reselect?setupShared[1]:[];
+        if(setupShared[0].Length!=0||setupShared[2].Length!=0||setupShared[1].Length!=(reselect?1:0))
+            throw new InvalidOperationException("Source setup warehouse visibility");
+    }
     Clear();
     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();long rev=Rev();
     var before=Snapshot();
@@ -112,7 +119,7 @@ async Task Check(string name,int peer,byte[] body,bool success,bool notify,bool 
         if(expected)peerViews++;
     }
     if(success)committed++;
-    cases.Add(new{Name=name,Peer=peer,Body=body,Success=success,Fault=fault,Leave=leave,Reselect=reselect,SelectedFrames=selectedFrames,Now=now,Before=before,After=Snapshot(),Frames=frames});
+    cases.Add(new{Name=name,Peer=peer,Body=body,Success=success,Fault=fault,Leave=leave,Reselect=reselect,SelectedFrames=selectedFrames,SetupSharedFrames=setupShared,Now=now,Before=before,After=Snapshot(),Frames=frames});
 }
 await Check("deposit-same-account",0,Move(0,25,(uint)item,1,12,3),true,true);
 await Check("repeat-source-empty",0,Move(0,25,(uint)item,1,12,3),false,false);

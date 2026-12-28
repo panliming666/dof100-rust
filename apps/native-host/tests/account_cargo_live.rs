@@ -308,15 +308,19 @@ fn actual_account_cargo_live_same_account_town() {
             .0
             .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
         println!("ACCOUNT_CARGO_LIVE_PHASE entry");
-        if case["Leave"].as_bool().unwrap() {
+        let leave = case["Leave"].as_bool().unwrap();
+        let reselect = case["Reselect"].as_bool().unwrap();
+        let mut setup: [Vec<Vec<u8>>; 3] = std::array::from_fn(|_| Vec::new());
+        if leave {
             peers[1].call(7, &[]);
-            peers[1].barrier();
+            setup[1] = peers[1].barrier();
         }
-        if case["Reselect"].as_bool().unwrap() {
-            let selected = peers[1]
-                .select(1)
-                .into_iter()
-                .filter(|f| f[..3] == [0, 13, 0] && f.get(16) == Some(&12))
+        if reselect {
+            setup[1].extend(peers[1].select(1));
+            let selected = setup[1]
+                .iter()
+                .filter(|f| f.starts_with(&[0, 13, 0]) && f.get(16) == Some(&12))
+                .cloned()
                 .collect::<Vec<_>>();
             println!("ACCOUNT_CARGO_LIVE_PHASE selected-view");
             compare_frames(&selected, &case["SelectedFrames"]);
@@ -324,8 +328,19 @@ fn actual_account_cargo_live_same_account_town() {
         // Entry/roster effects have completed before this explicitly scoped
         // transfer. All transfer frames on all three streams are retained.
         println!("ACCOUNT_CARGO_LIVE_PHASE before-boundary");
-        for p in &mut peers {
-            assert!(p.barrier().is_empty(), "no preexisting notifications");
+        for (i, p) in peers.iter_mut().enumerate() {
+            let frames = p.barrier();
+            if leave || reselect {
+                setup[i].extend(frames);
+                let shared = setup[i]
+                    .iter()
+                    .filter(|f| f.starts_with(&[0, 13, 0]) && f.get(16) == Some(&12))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                compare_frames(&shared, &case["SetupSharedFrames"][i]);
+            } else {
+                assert!(frames.is_empty(), "no preexisting notifications");
+            }
         }
         println!("ACCOUNT_CARGO_LIVE_PHASE before-assets");
         compare_state(&mut sql, &case["Before"], [&owner, &foreign]);
