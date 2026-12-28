@@ -183,6 +183,7 @@ pub(crate) struct VerifiedStory3146Clear {
     character: u16,
     revision: i64,
     entry_ticks: i64,
+    prior_entry_ticks: i64,
     map: u32,
     maze: u8,
 }
@@ -232,12 +233,114 @@ pub(crate) fn verify_target_clear(
         character: row.id,
         revision: snapshot.revision,
         entry_ticks: runtime.dungeon_entered_at_ticks,
+        prior_entry_ticks: row.state()?["story_clear_entry"]
+            .as_i64()
+            .ok_or_else(invalid)?,
         map: runtime.map_id,
         maze: story3146_layout()?.maze,
     }))
 }
 
+// Connection-local evidence only. The opaque representation cannot be
+// deserialized or constructed by other modules, and never grants assets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStory3146PostTerminal {
+    account: String,
+    character: u16,
+    revision: i64,
+    entry_ticks: i64,
+    prior_entry_ticks: i64,
+    map: u32,
+    maze: u8,
+    loaded_rooms: Vec<[u32; 3]>,
+    killed_by_map: std::collections::BTreeMap<u32, BTreeSet<u32>>,
+}
+
+impl VerifiedStory3146PostTerminal {
+    pub(crate) fn matches_current(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        if !current_owner
+            || snapshot.account.id != self.account
+            || row.account_id != self.account
+            || row.id != self.character
+            || row.job != 9
+            || !(3..100).contains(&row.level)
+            || snapshot.revision < self.revision
+            || !snapshot.characters.iter().any(|physical| physical == row)
+            || runtime.phase != "Dungeon"
+            || runtime.dungeon_id != DUNGEON
+            || runtime.dungeon_difficulty != 0
+            || runtime.siroco_chain_quest != QUEST
+            || runtime.dungeon_entered_at_ticks != self.entry_ticks
+            || runtime.map_id != self.map
+            || !runtime.material_run_paid
+            || runtime.entry_pet_serial != 0
+            || runtime.pet_fatigue_paid != 0
+            || runtime.player_dead
+            || !runtime.settlement_started
+            || runtime.settlement_published
+            || runtime.pending_room.is_some()
+            || runtime.room_load
+            || runtime.pending_story_object.is_some()
+            || runtime.pending_story_walk.is_some()
+            || runtime.accepted_quests.as_slice() != [QUEST]
+            || runtime.loaded_rooms != self.loaded_rooms
+            || runtime.killed_by_map != self.killed_by_map
+        {
+            return Ok(false);
+        }
+        let layout = story3146_layout()?;
+        let enemies = story3146_enemy_ids(layout.boss)?;
+        let state = row.state()?;
+        Ok(self.maze == layout.maze
+            && self.map == layout.boss
+            && runtime.active_dungeon_route.as_ref()
+                == Some(&serde_json::to_value(layout).map_err(|_| invalid())?)
+            && !enemies.is_empty()
+            && runtime.killed_by_map.get(&layout.boss) == Some(&enemies)
+            && state["tutorial_finished"].as_bool() == Some(true)
+            && state["accepted_quests"] == serde_json::json!([QUEST])
+            && state["completed_quests"] == serde_json::json!([3145, 4873, SCENE_STEP, MAP_STEP])
+            && state["story_clear_entry"].as_i64() == Some(self.prior_entry_ticks)
+            && original_archive(&state, self.entry_ticks))
+    }
+}
+
 impl VerifiedStory3146Clear {
+    /// Consume the original pre-save terminal witness only after the existing
+    /// host has adopted the real successful 3054 save and published clear.
+    pub(crate) fn into_post_terminal(
+        self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<VerifiedStory3146PostTerminal, StoreError> {
+        if snapshot.revision <= self.revision || runtime.story3146_terminal.is_some() {
+            return Err(invalid());
+        }
+        let proof = VerifiedStory3146PostTerminal {
+            account: self.account,
+            character: self.character,
+            revision: snapshot.revision,
+            entry_ticks: self.entry_ticks,
+            prior_entry_ticks: self.prior_entry_ticks,
+            map: self.map,
+            maze: self.maze,
+            loaded_rooms: runtime.loaded_rooms.clone(),
+            killed_by_map: runtime.killed_by_map.clone(),
+        };
+        if !proof.matches_current(snapshot, row, runtime, current_owner)? {
+            return Err(invalid());
+        }
+        Ok(proof)
+    }
+
     pub(super) fn matches_current(
         &self,
         snapshot: &NativeAccountSnapshot,
@@ -318,6 +421,16 @@ mod scope_tests {
     use crate::store::AccountRecord;
     use serde_json::json;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn external_room_view_cannot_restore_terminal_authority() {
+        let runtime = RoomRuntime::default();
+        let mut value = serde_json::to_value(runtime).unwrap();
+        assert!(value.get("Story3146Terminal").is_none());
+        value["Story3146Terminal"] = serde_json::json!({"untrusted": true});
+        let restored: RoomRuntime = serde_json::from_value(value).unwrap();
+        assert!(restored.story3146_terminal.is_none());
+    }
 
     // Detached in-memory values for the pure validator only. The admitted
     // layout and enemy IDs are read from the actual fixed-source catalog.
