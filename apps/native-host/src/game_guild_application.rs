@@ -1073,7 +1073,10 @@ pub(super) fn account_join_chat(
     let Some(binding) = membership_town_binding(session, services)? else {
         return Ok(());
     };
-    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
+    let Some((snapshot, _, roster)) = snapshot_for(services, &binding)? else {
+        return Ok(());
+    };
+    let Some(row) = session.selected.clone() else {
         return Ok(());
     };
     let now = (now / 1000) as i64;
