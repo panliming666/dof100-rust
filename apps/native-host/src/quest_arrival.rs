@@ -542,7 +542,9 @@ mod npc_tests {
 
         let mut under_level = row.clone();
         under_level.level = 16;
-        assert!(plan_npc(&under_level, &runtime, &body).unwrap().is_none());
+        // Original CharacterEligible and NpcQuests.Eligible do not apply
+        // the offer Minimum. An already accepted ordinary task stays usable.
+        assert!(plan_npc(&under_level, &runtime, &body).unwrap().is_some());
         let mut stale = row.clone();
         let mut state = original.clone();
         state["accepted_quests"] = json!([]);
