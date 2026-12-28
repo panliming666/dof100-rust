@@ -11,7 +11,14 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var output=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
-if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Missing isolated environment");
+bool RandomSuffix(string value,string prefix,int n)=>value.StartsWith(prefix)&&value.Length==prefix.Length+n&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+var sqlUser=Required("RUST_PERSONAL_SORT_SQL_USER");
+var owner=Required("RUST_PERSONAL_SORT_TEST_ACCOUNT");
+var loginPassword=Required("RUST_PERSONAL_SORT_LOGIN_PASSWORD");
+if(!RandomSuffix(sqlUser,"cn100_audit_",12)||!RandomSuffix(owner,"sort_",8)||!RandomSuffix(loginPassword,"",48)||!RandomSuffix(options.Password,"",48))
+    throw new InvalidOperationException("Invalid isolated credentials");
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=sqlUser||
     !options.Database.StartsWith("dnf100_sort_source_")||options.Database.Length<="dnf100_sort_source_".Length||
     !options.Database["dnf100_sort_source_".Length..].All(char.IsAsciiDigit))
     throw new InvalidOperationException("Isolated personal sort source schema required");
@@ -19,8 +26,7 @@ var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"source-log"));
 var dir=Path.Combine(Path.GetDirectoryName(output)!,"source-world");
 var store=new CharStore(config,log,dir);
-const string owner="sort_test";
-if(store.Counts()!=(0,0)||!store.CreateAccount(owner,"test-sort-only"))throw new InvalidOperationException("Fresh source schema required");
+if(store.Counts()!=(0,0)||!store.CreateAccount(owner,loginPassword))throw new InvalidOperationException("Fresh source schema required");
 var role=store.CreateCharacter(owner,"整理测试",0,0,0)!;
 var sibling=store.CreateCharacter(owner,"其他整理",0,1,0)!;
 using var sql=new MySqlConnection(connection);sql.Open();
@@ -28,7 +34,11 @@ JsonNode Read(string command){using var q=new MySqlCommand(command,sql);return J
 JsonNode Physical(int id)=>Read("SELECT snapshot_json FROM cn100_characters WHERE character_id="+id);
 long Rev(){using var cmd=new MySqlCommand("SELECT revision FROM cn100_world WHERE singleton=1",sql);return Convert.ToInt64(cmd.ExecuteScalar());}
 JsonNode World()=>Read("SELECT globals_json FROM cn100_world WHERE singleton=1");
-JsonNode initialAccount=Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='sort_test'");
+JsonNode initialAccount;
+using(var accountQuery=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){
+    accountQuery.Parameters.AddWithValue("@owner",owner);
+    initialAccount=JsonNode.Parse((string)accountQuery.ExecuteScalar()!)!;
+}
 var baseline=World();long revision=Rev();var baseRole=Physical(role.Id);var baseSibling=Physical(sibling.Id);
 void Exec(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
 void Role(int id,JsonNode data){using var q=new MySqlCommand("UPDATE cn100_characters SET snapshot_json=@row WHERE character_id=@id",sql);q.Parameters.AddWithValue("row",data.ToJsonString());q.Parameters.AddWithValue("id",id);q.ExecuteNonQuery();}
@@ -48,6 +58,18 @@ void Seed(int variant){
     else if(variant==5)state["personal_cargo_items"]=new JsonArray(new JsonArray(5,2680313,995),new JsonArray(6,2680313,10),new JsonArray(3,3227,4),new JsonArray(7,3227,6));
     else if(variant==6)state["personal_cargo_items"]=new JsonArray(new JsonArray(5,10002610,6),new JsonArray(6,10002610,4));
     else if(variant==7){state["personal_cargo_items"]=new JsonArray(new JsonArray(5,3019,2),new JsonArray(6,3019,3));state["unknown_slot_metadata"]=new JsonObject{["131077"]=true};}
+    else if(variant==8){
+        foreach(var (item,wear,max) in new (long,int,int)[]{(14000,12,21),(20000,21,0),(27000,11,45)}){
+            if(!CharStore.IsKnownEquipment(item)||!CharStore.SeparateCopies(item)||CharStore.CategoryRange(item).Start!=9||
+               EquipmentMetadata.WornSlot(item)!=wear||EquipmentMetadata.Rarity(item) is <0 or >1||
+               AccountCargoPolicy.Binding(item)!="[free]"||CharStore.VoucherDays(item)!=0||RepairCatalog.MaxDurability((int)item)!=max)
+                throw new InvalidOperationException("Source ordinary gear fixture changed");
+        }
+        state["personal_cargo_items"]=new JsonArray(new JsonArray(7,14000,1),new JsonArray(5,14000,1),new JsonArray(4,20000,1),new JsonArray(3,27000,1));
+        state["inventory_locks"]=new JsonObject{["131075"]=true};
+        state["durability"]=new JsonObject{["131079"]=15,["131077"]=11,["131075"]=17};
+        state["equipment_craft"]=new JsonObject{["131077"]=new JsonObject{["Item"]=14000,["Upgrade"]=2}};
+    }
     else state["personal_cargo_items"]=new JsonArray();
     row["StateJson"]=state.ToJsonString();Role(role.Id,row);Role(sibling.Id,baseSibling);Exec("DELETE FROM cn100_documents");
 }
@@ -56,7 +78,7 @@ var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
 var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
 var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
 var cases=new List<object>();
-for(int variant=0;variant<8;variant++){
+for(int variant=0;variant<9;variant++){
     Seed(variant);
     var source=new CharStore(config,log,dir);
     var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
@@ -65,6 +87,7 @@ for(int variant=0;variant<8;variant++){
     async Task<byte[][]> Call(ushort op,byte[] body){stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"personal-sort-source",op,body])!;
         stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();}
     async Task Check(string name,byte[] body,bool fault=false,bool reselect=false){
+        Console.WriteLine("PERSONAL_SORT_CASE "+name);
         if(reselect){await Call(7,[]);await Call(4,[0,0]);if(!(bool)current.Invoke(game,[session])!)throw new InvalidOperationException("Source reselect");}
         var before=new{Revision=Rev(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -92,6 +115,17 @@ for(int variant=0;variant<8;variant++){
             await Check("known-nonplain-finite-sort",Body(0));
             if(!CharStore.GetPersonalCargo(source.FindCharacter(role.Id)!).Where(r=>r.ItemId==10002610).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{6,4}))
                 throw new InvalidOperationException("Source nonplain cargo merged unexpectedly");
+        }else if(variant==8){
+            await Check("ordinary-gear-sort-rollback",Body(0),fault:true);
+            await Check("ordinary-gear-sort-preserve-instances",Body(0));
+            await Check("ordinary-gear-sort-reselect",Body(0),reselect:true);
+            var end=JsonNode.Parse(Physical(role.Id)["StateJson"]!.GetValue<string>())!;
+            var inventory=end["personal_cargo_items"]!.AsArray().Select(r=>(r![0]!.GetValue<int>(),r[1]!.GetValue<long>(),r[2]!.GetValue<long>())).OrderBy(r=>r.Item1).ToArray();
+            if(!inventory.SequenceEqual(new (int,long,long)[]{(0,14000,1),(1,14000,1),(2,20000,1),(3,27000,1)})||
+               end["durability"]!["131072"]!.GetValue<int>()!=11||end["durability"]!["131073"]!.GetValue<int>()!=15||
+               end["durability"]!["131074"]!=null||end["durability"]!["131075"]!.GetValue<int>()!=17||
+               end["equipment_craft"]!["131072"]!["Upgrade"]!.GetValue<int>()!=2||!end["inventory_locks"]!["131075"]!.GetValue<bool>())
+                throw new InvalidOperationException("Original gear sort instance state changed");
         }else{
             await Check("catalog-opaque-no-compaction",Body(0));
             if(!CharStore.GetPersonalCargo(source.FindCharacter(role.Id)!).Where(r=>r.ItemId==3019).OrderBy(r=>r.Slot).Select(r=>r.Count).SequenceEqual(new long[]{2,3}))

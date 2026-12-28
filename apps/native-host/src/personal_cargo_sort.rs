@@ -9,10 +9,7 @@ use crate::{
     town_entry::EntryPacket,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeSet, VecDeque},
-    sync::OnceLock,
-};
+use std::collections::{BTreeSet, VecDeque};
 
 type ItemStack = (i32, i64, i64);
 type Mapping = Vec<(i32, i32)>;
@@ -120,32 +117,97 @@ fn redirect_safe(state: &Value, cargo: bool, stack: ItemStack) -> bool {
         && !slot_evidence(state, key)
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Kinds {
-    equipment: BTreeSet<u32>,
-}
 fn supported(item: i64) -> bool {
-    // These are actual source categories or explicit dated/gear families
-    // excluded from PlainSortMaterial. Unknown ordinary IDs must not silently
-    // use a generic stack rule that could change merge semantics.
-    if redirect_material(item)
+    redirect_material(item)
         || matches!(item, 1065 | 3610 | 3619 | 6002 | 6004 | 10002610 | 10002617)
         || crate::period_inventory::classify(item) != 0
-    {
+        || crate::ordinary_armor_catalog::lookup(item).is_some()
+}
+// Ordinary gear is a single, exact original instance. Sorting may only
+// relocate known maps, never interpret unknown position-linked metadata.
+fn gear_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping, now: i64) -> bool {
+    let gear = ordered
+        .iter()
+        .filter(|r| crate::ordinary_armor_catalog::lookup(r.1).is_some())
+        .collect::<Vec<_>>();
+    if gear.is_empty() {
         return true;
     }
-    static KINDS: OnceLock<Kinds> = OnceLock::new();
-    let catalog = KINDS.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../resources/native-entry/mailbox-item-kinds.json"
-        ))
-        .expect("pinned equipment catalog")
-    });
-    u32::try_from(item).ok().is_some_and(|item| {
-        catalog.equipment.contains(&item)
-            || matches!(item / 1_000_000, 100 | 101 | 102 | 104 | 106 | 108 | 109)
-    })
+    let mut opaque = state.clone();
+    let Some(root) = opaque.as_object_mut() else {
+        return false;
+    };
+    const ATTRS: [&str; 5] = [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+    ];
+    for name in ATTRS
+        .into_iter()
+        .chain(["inventory_locks", "equipment_lock", "sort_lock"])
+    {
+        if state
+            .get(name)
+            .is_some_and(|v| !v.is_null() && !v.is_object())
+        {
+            return false;
+        }
+        root.shift_remove(name);
+    }
+    for &stack in gear {
+        let from = 131072 + stack.0;
+        let Some(to) = mapping.iter().find_map(|(f, t)| (*f == from).then_some(*t)) else {
+            return false;
+        };
+        if stack.2 != 1 || !exact_triple(state, true, stack) {
+            return false;
+        }
+        if from == to {
+            continue;
+        }
+        if unmapped(state, true) || slot_evidence(&opaque, from) || slot_evidence(&opaque, to) {
+            return false;
+        }
+        if let Some(craft) = state["equipment_craft"]
+            .get(from.to_string())
+            .filter(|v| !v.is_null())
+            && (craft["Item"].as_i64() != Some(stack.1)
+                || !craft["Fusion"].is_null()
+                || !craft["Myth"].is_null()
+                || craft
+                    .get("GrowthUntil")
+                    .is_some_and(|v| !v.is_null() && v.as_i64().is_none_or(|n| n > 0)))
+        {
+            return false;
+        }
+        if let Some(expiry) = state["adventure_item_expiry"]
+            .get(from.to_string())
+            .filter(|v| !v.is_null())
+            && !expiry.as_array().is_some_and(|a| {
+                a.len() == 2
+                    && a[0].as_i64() == Some(stack.1)
+                    && a[1].as_i64().is_some_and(|n| n > now)
+            })
+        {
+            return false;
+        }
+        // No clearing stale/unknown raw row or attribute at an empty target.
+        if !mapping.iter().any(|(f, _)| *f == to)
+            && (state["personal_cargo_items"].as_array().is_none_or(|rows| {
+                rows.iter()
+                    .any(|r| r.get(0).and_then(Value::as_i64) == Some(i64::from(to - 131072)))
+            }) || ATTRS.iter().any(|name| {
+                state[*name]
+                    .get(to.to_string())
+                    .is_some_and(|v| !v.is_null())
+            }))
+        {
+            return false;
+        }
+    }
+    true
 }
 fn map_rows(state: &Value, items: &[ItemStack], capacity: i32) -> Result<Mapping, StoreError> {
     let mut available = (0..capacity)
@@ -351,8 +413,11 @@ pub fn plan(
     };
     if merged && !safe_compacted(&state, &ordered, &compact, &prior, &mapping)? {
         merged = false;
-        compact = ordered;
+        compact = ordered.clone();
         mapping = prior;
+    }
+    if !gear_sort_safe(&state, &ordered, &mapping, now) {
+        return Ok(Plan::Rejected);
     }
     if !merged && mapping.iter().all(|(from, to)| from == to) {
         return Ok(Plan::NoChange);
@@ -471,4 +536,39 @@ pub fn execute(
             ack(true),
         ],
     }))
+}
+
+#[cfg(test)]
+mod ordinary_gear_sort_tests {
+    use super::*;
+    #[test]
+    fn exact_ordinary_instances_only() {
+        for item in [14000, 20000, 27000] {
+            assert!(supported(item));
+        }
+        for item in [10416, 10420, 0] {
+            assert!(!supported(item));
+        }
+        let rows = [(5, 14000, 1), (6, 14000, 1)];
+        let mapping = vec![(131077, 131072), (131078, 131073)];
+        let original = json!({"personal_cargo_items":[[5,14000,1],[6,14000,1]],
+          "durability":{"131077":11,"131078":15},
+          "equipment_craft":{"131077":{"Item":14000,"Upgrade":2}}});
+        assert!(gear_sort_safe(&original, &rows, &mapping, 1800000000));
+        for (key, value) in [
+            ("unknown_slot_metadata", json!({"131077":1})),
+            ("equipment_craft", json!({"131077":{"Item":14000,"Myth":1}})),
+            ("durability", json!({"131072":10})),
+        ] {
+            let mut bad = original.clone();
+            bad[key] = value;
+            assert!(!gear_sort_safe(&bad, &rows, &mapping, 1800000000), "{key}");
+        }
+        assert!(!gear_sort_safe(
+            &original,
+            &[(5, 14000, 2), (6, 14000, 1)],
+            &mapping,
+            1800000000
+        ));
+    }
 }
