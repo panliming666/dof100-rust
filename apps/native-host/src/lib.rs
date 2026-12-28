@@ -74,6 +74,8 @@ mod game_ordinary_pet_items_proof;
 mod game_pet_artifact_ordinary_proof;
 #[cfg(test)]
 mod game_roger_ordinary_proof;
+#[cfg(test)]
+mod game_texture_ordinary_proof;
 pub mod guild;
 pub mod guild_packets;
 mod inherit_ordinary;
@@ -171,6 +173,7 @@ pub mod skins;
 pub mod social_state;
 pub mod store;
 pub mod switch_commands;
+mod texture_ordinary;
 pub(crate) mod town_beast;
 pub(crate) mod town_effect;
 pub mod town_entry;

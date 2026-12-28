@@ -695,6 +695,68 @@ impl NativeMysqlStore {
         })
     }
 
+    /// C1538 old ordinary armor texture can debit exactly one canonical
+    /// legendary soul and the role's fixed gold price in one source world CAS.
+    /// No caller-provided arbitrary globals, gain, other owner or Cera delta.
+    pub(crate) fn save_native_texture_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        counts: [i64; 12],
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        use dof100_domain::native_shared_materials::SharedMaterialKind;
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == next.account_id)
+            .ok_or(StoreError::InvalidRecord)?;
+        let prior = expected
+            .globals
+            .get("AccountFixedMaterials")
+            .and_then(|v| v.get(&next.account_id))
+            .and_then(|v| v.get("Counts"))
+            .and_then(Value::as_array)
+            .filter(|v| v.len() == 12)
+            .ok_or(StoreError::InvalidRecord)?;
+        let before_gold = before
+            .state()?
+            .get("gold")
+            .and_then(Value::as_i64)
+            .filter(|v| (500_000..=i64::from(i32::MAX)).contains(v))
+            .ok_or(StoreError::InvalidRecord)?;
+        if expected.account.id != next.account_id
+            || crate::legacy_fixed::blocked(&expected.globals, &next.account_id)
+            || source_cera(before)? != source_cera(next)?
+            || next.state()?.get("gold").and_then(Value::as_i64) != Some(before_gold - 500_000)
+            || prior.iter().zip(counts).enumerate().any(|(i, (old, new))| {
+                let debit = if i == SharedMaterialKind::LegendarySoul as usize {
+                    1
+                } else {
+                    0
+                };
+                old.as_i64().and_then(|v| v.checked_sub(debit)) != Some(new) || new < 0
+            })
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let globals =
+            crate::expert_production::updated_globals(expected, &next.account_id, counts)?
+                .ok_or(StoreError::InvalidRecord)?;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     fn save_native_world_stage_inner(
         &self,
         expected: &NativeAccountSnapshot,

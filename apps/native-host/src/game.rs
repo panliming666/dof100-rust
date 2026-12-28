@@ -10015,6 +10015,40 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                 }
+                1538 => {
+                    let runtime = &session.room_runtime;
+                    let context = crate::texture_ordinary::Context {
+                        current: current_town_owner(&session, services)?,
+                        ordinary_town: runtime.phase == "Town"
+                            && runtime.backpack_init_sent
+                            && !session.entry_quest_pending
+                            && !runtime.in_login_room
+                            && !runtime.player_dead
+                            && runtime.active_dungeon_route.is_none()
+                            && runtime.siroco_chain_quest == 0,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::texture_ordinary::handle(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                }
                 1923 => {
                     let context = crate::purgatory_select::Context {
                         current: current_town_owner(&session, services)?
