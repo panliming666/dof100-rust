@@ -119,7 +119,7 @@ fn actual_csharp_main_sort_through_tcp() {
     )
     .unwrap();
     let mut compared = 0;
-    for variant in 0..16 {
+    for variant in std::iter::once(15).chain(0..15) {
         let cases = fixture["Cases"]
             .as_array()
             .unwrap()
@@ -229,6 +229,20 @@ fn actual_csharp_main_sort_through_tcp() {
                     }
                 };
                 println!("MAIN_SORT_PHASE frame-key");
+                if got[..7] != exp[..7] {
+                    let category = |b: &[u8]| match (b[0], u16::from_le_bytes([b[1], b[2]])) {
+                        (0, 13) => "bag-refresh",
+                        (1, 20) => "sort-ack",
+                        (0, 561) => "quest-refresh",
+                        _ => "other",
+                    };
+                    println!(
+                        "MAIN_SORT_FRAME_CATEGORY expected={} observed={}",
+                        category(&exp),
+                        category(&got)
+                    );
+                    println!("MAIN_SORT_FRAME_LENGTH_EQUAL {}", got.len() == exp.len());
+                }
                 assert!(got[..7] == exp[..7], "frame key/length");
                 println!("MAIN_SORT_PHASE frame-body");
                 assert!(got[13..] == exp[13..], "frame body");
