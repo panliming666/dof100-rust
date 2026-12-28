@@ -9938,26 +9938,56 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 25 => {
-                    let context = crate::land_assembly_ordinary::Context {
-                        current: current_town_owner(&session, services)?
-                            && session.room_runtime.active_dungeon_route.is_none()
-                            && session.room_runtime.siroco_chain_quest == 0,
-                        town: session.room_runtime.phase == "Town",
-                        now: (now / 1000) as i64,
-                        fixed_revision: session
-                            .selected
-                            .as_ref()
-                            .and_then(|row| session.roster_authority.get(&row.id))
-                            .and_then(|view| view.fixed_revision),
-                        publish_quests: !session.room_runtime.accepted_quests.is_empty(),
+                    let outcome = if packet.body.get(4) == Some(&1) {
+                        let runtime = &session.room_runtime;
+                        let context = crate::roger_ordinary::Context {
+                            current: current_town_owner(&session, services)?,
+                            ordinary_town: runtime.phase == "Town"
+                                && runtime.backpack_init_sent
+                                && !session.entry_quest_pending
+                                && !runtime.in_login_room
+                                && !runtime.player_dead
+                                && runtime.active_dungeon_route.is_none()
+                                && runtime.siroco_chain_quest == 0,
+                            town: runtime.town,
+                            area: runtime.area,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            publish_quests: !runtime.accepted_quests.is_empty(),
+                        };
+                        crate::roger_ordinary::handle(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &packet.body,
+                            context,
+                        )
+                        .map_err(db)?
+                    } else {
+                        let context = crate::land_assembly_ordinary::Context {
+                            current: current_town_owner(&session, services)?
+                                && session.room_runtime.active_dungeon_route.is_none()
+                                && session.room_runtime.siroco_chain_quest == 0,
+                            town: session.room_runtime.phase == "Town",
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                            publish_quests: !session.room_runtime.accepted_quests.is_empty(),
+                        };
+                        crate::land_assembly_ordinary::handle(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &packet.body,
+                            context,
+                        )
+                        .map_err(db)?
                     };
-                    let outcome = crate::land_assembly_ordinary::handle(
-                        &services.store,
-                        session.selected.as_ref(),
-                        &packet.body,
-                        context,
-                    )
-                    .map_err(db)?;
                     if let Some(saved) = outcome.prepared {
                         session.selected = Some(saved.character);
                         session.owner_snapshot = Some(saved.snapshot.clone());

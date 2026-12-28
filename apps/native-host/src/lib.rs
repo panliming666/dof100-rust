@@ -71,6 +71,8 @@ mod game_medal_moves_ordinary_proof;
 mod game_ordinary_pet_items_proof;
 #[cfg(test)]
 mod game_pet_artifact_ordinary_proof;
+#[cfg(test)]
+mod game_roger_ordinary_proof;
 pub mod guild;
 pub mod guild_packets;
 mod inherit_ordinary;
@@ -143,6 +145,7 @@ pub mod quests;
 mod reinforce_fixed;
 mod repair_catalog;
 pub mod revival_refill;
+mod roger_ordinary;
 pub mod role_friends;
 pub mod room_loading;
 pub mod room_session;
