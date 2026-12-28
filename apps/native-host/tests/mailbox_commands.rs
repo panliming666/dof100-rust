@@ -71,14 +71,76 @@ fn drain(stream: &mut TcpStream) {
         .unwrap();
 }
 
+// Companion for the independently authenticated source C96 fixture.
+// The complete physical comparison stays runner-private; never print
+// raw account snapshots, original fixture rows or credentials.
+fn mail_boundary_physical(sql: &mut Conn) -> Value {
+    let accounts: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id")
+        .unwrap();
+    let characters: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+        .unwrap();
+    let documents: Vec<(String, i64, String)> = sql
+        .query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key")
+        .unwrap();
+    let world: (i64, String) = sql
+        .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+        .unwrap()
+        .unwrap();
+    serde_json::json!({
+        "accounts": accounts,
+        "characters": characters,
+        "documents": documents,
+        "world": world
+    })
+}
+
+fn mailbox_boundary_frames(stream: &mut TcpStream, op: u16, body: &[u8]) -> Vec<Vec<u8>> {
+    // Same original, already verified command barrier as the source fixture.
+    client(stream, op, body);
+    client(stream, 637, &[]);
+    let mut frames = Vec::new();
+    for _ in 0..512 {
+        let result = frame(stream).unwrap();
+        if result[0] == 1 && u16::from_le_bytes(result[1..3].try_into().unwrap()) == 637 {
+            return frames;
+        }
+        frames.push(result);
+    }
+    panic!("Original mailbox command did not reach its barrier");
+}
+
+#[test]
+#[ignore = "actual source C96 read-only boundary, native TCP and isolated MySQL; Actions only"]
+fn actual_csharp_mail_summary_boundary_only() {
+    run_mailbox_fixture(true);
+}
+
 #[test]
 #[ignore = "actual C# mailbox dispatch, TCP native host and isolated MySQL; GitHub Actions only"]
 fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
+    run_mailbox_fixture(false);
+}
+
+fn run_mailbox_fixture(boundary: bool) {
     let fixture: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_MAILBOX_SOURCE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 80);
+    assert_eq!(
+        fixture["Cases"].as_array().unwrap().len(),
+        if boundary { 2 } else { 80 }
+    );
+    if boundary {
+        assert!(fixture["SourceCommit"] == "68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
+        assert!(fixture["RustCommit"] == std::env::var("RUST_COMMIT").unwrap());
+        assert!(
+            fixture["OrdinaryMailSummaryBoundary"] == true
+                && fixture["ControlledExistingLetters"] == true
+                && fixture["Complete"] == true
+        );
+    }
     let prototype: CharacterRecord = serde_json::from_value(fixture["Role"].clone()).unwrap();
     let name = std::env::var("RUST_MAILBOX_TEST_DATABASE").unwrap();
     assert!(
@@ -99,11 +161,23 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         })
     }
-    assert!(random_suffix(&sql_user, "cn100_audit_", 12));
-    assert!(random_suffix(&account, "mailbox_", 8));
+    assert!(if boundary {
+        random_suffix(&sql_user, "audit_", 12)
+    } else {
+        random_suffix(&sql_user, "cn100_audit_", 12)
+    });
+    assert!(if boundary {
+        random_suffix(&account, "fixture_", 12)
+    } else {
+        random_suffix(&account, "mailbox_", 8)
+    });
     assert!(random_suffix(&login_password, "", 48) && random_suffix(&password, "", 48));
     assert!(
-        random_suffix(&other_account, "mailforeign_", 8) && random_suffix(&other_password, "", 48)
+        (if boundary {
+            random_suffix(&other_account, "fixture_", 12)
+        } else {
+            random_suffix(&other_account, "mailforeign_", 8)
+        }) && random_suffix(&other_password, "", 48)
     );
     assert_ne!(account, other_account);
     assert!(random_suffix(&mac, "", 12));
@@ -131,13 +205,20 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
             .unwrap()
     );
     let name_profile = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+    let creation_branch = |row: &CharacterRecord| {
+        if boundary {
+            row.state().unwrap()["grow_type"].as_u64().unwrap() as u8 & 15
+        } else {
+            0
+        }
+    };
     let role_name = NativeEncodedRoleName::from_decoded(name_profile, &prototype.name).unwrap();
     let role = store
         .create_character(
             &prototype.account_id,
             &role_name,
-            0,
-            0,
+            if boundary { prototype.job } else { 0 },
+            creation_branch(&prototype),
             50,
             (now / 1000) as i64,
         )
@@ -152,8 +233,8 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
         .create_character(
             &prototype.account_id,
             &sibling_name,
-            0,
-            0,
+            if boundary { source_sibling.job } else { 0 },
+            creation_branch(&source_sibling),
             50,
             (now / 1000) as i64,
         )
@@ -256,6 +337,95 @@ fn actual_csharp_mailbox_open_state_and_failure_through_tcp() {
     );
     client(&mut stream, 8, &[]);
     drain(&mut stream);
+    if boundary {
+        let selection = mailbox_boundary_frames(&mut stream, 4, &[0, 0]);
+        assert!(selection.iter().any(|f| {
+            f[0] == 1
+                && u16::from_le_bytes(f[1..3].try_into().unwrap()) == 4
+                && f.get(16) == Some(&1)
+        }));
+        println!("MAILBOX_BOUNDARY_CHECK selection");
+        let initial_doc = store.load_journey_document().unwrap();
+        assert!(initial_doc.document.as_ref() == Some(&fixture["Initial"]));
+        assert_eq!(
+            initial_doc.revision,
+            fixture["InitialRevision"].as_i64().unwrap()
+        );
+        let letters = fixture["Initial"]["Mails"].as_array().unwrap();
+        assert_eq!(letters.len(), 46);
+        let own = letters
+            .iter()
+            .filter(|m| m["ToCharId"] == prototype.id && m["ToAccount"] == account)
+            .count();
+        let same_account_other_role = letters
+            .iter()
+            .filter(|m| m["ToCharId"] == source_sibling.id && m["ToAccount"] == account)
+            .count();
+        let independent = letters
+            .iter()
+            .filter(|m| m["ToCharId"] == source_other.id && m["ToAccount"] == other_account)
+            .count();
+        assert_eq!((own, same_account_other_role, independent), (44, 1, 1));
+        let physical = mail_boundary_physical(&mut sql);
+        for (case, expected_name) in fixture["Cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(["ordinary-summary-boundary", "ordinary-summary-repeat"])
+        {
+            assert!(
+                case["Name"] == expected_name
+                    && case["Opcode"] == 96
+                    && case["Letters"] == 42
+                    && case["Summaries"] == 252
+                    && case["Outside"] == 2
+                    && case["Waiting"] == 1
+                    && case["Unread"] == 43
+                    && case["DocumentRevision"] == fixture["InitialRevision"]
+            );
+            println!("MAILBOX_BOUNDARY_CASE {expected_name}");
+            clock
+                .0
+                .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+            let request = decode(&case["Body"]);
+            assert!(request.is_empty());
+            let actual = mailbox_boundary_frames(&mut stream, 96, &request);
+            let expected = case["Frames"].as_array().unwrap();
+            assert_eq!((actual.len(), expected.len()), (5, 5));
+            for (got, want) in actual.iter().zip(expected) {
+                let want = decode(want);
+                // Keep complete comparison, but only the safe marker on a
+                // mismatch: no raw message content or fixture bytes in logs.
+                assert!(
+                    got[..7] == want[..7] && got[13..] == want[13..],
+                    "source ordinary read frame"
+                );
+                assert!(dof100_wire::checksum(&got[11..]).to_le_bytes() == got[7..11]);
+            }
+            assert!(actual[0][16..] == [1, 2, 0]);
+            assert!(actual[1][16] == 252);
+            assert!(actual[2][16..] == 43u16.to_le_bytes());
+            assert!(actual[3][16] == 2 && actual[4][16] == 3);
+            println!("MAILBOX_BOUNDARY_CHECK source-frames");
+            assert!(
+                mail_boundary_physical(&mut sql) == physical,
+                "ordinary read must not modify any isolated physical records"
+            );
+            let current = store.load_journey_document().unwrap();
+            assert!(
+                current.revision == initial_doc.revision
+                    && current.document == initial_doc.document,
+                "ordinary read must not save mail"
+            );
+            println!("MAILBOX_BOUNDARY_CHECK physical-unchanged");
+        }
+        drop(stream);
+        server.stop();
+        println!(
+            "NATIVE_ORDINARY_MAIL_SUMMARY_BOUNDARY_PASS cases=2 visible=42 summaries=252 outside=2 waiting=1 unread=43 unchanged=2"
+        );
+        return;
+    }
     client(&mut stream, 4, &[0, 0]);
     drain(&mut stream);
     let mut compared = 0;
