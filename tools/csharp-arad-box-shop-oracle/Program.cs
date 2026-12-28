@@ -10,10 +10,11 @@ using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
 bool assaultClosed=args.Length==2&&args[1]=="--assault-gift-closed";
+bool mailOnly=args.Length==2&&args[1]=="--ordinary-mail-summary-boundary";
 bool weaponOnly=args.Length==2&&args[1]=="--ordinary-weapon-hero-power";
 bool gearOnly=weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
 bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
-if((args.Length!=1&&!closedOnly&&!gearOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
@@ -129,13 +130,14 @@ object Capture(){
     if(!w.Read())throw new InvalidDataException("Original physical source snapshot");
     return new{Revision=w.GetInt64(0),Globals=w.GetString(1),Accounts=accounts,Characters=characters,Documents=documents.ToArray()};
 }
+var mailFixture=mailOnly?OrdinaryMailSummaryBoundary.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),Env("CN100_TEST_GAME_OTHER_PASSWORD")):null;
 var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
-if((closedOnly||gearOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
-var settings=(closedOnly||gearOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
+if((closedOnly||gearOnly||mailOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
+var settings=(closedOnly||gearOnly||mailOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
 var entries=new List<object>();var steps=new List<object>();
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
@@ -297,6 +299,11 @@ async Task ClosedReject(NativeClient client,string label,string name,ushort opco
     steps.Add(new{Label=label,Name=name,Opcode=opcode,Body=body,Now=at,Before=before,After=after,Frames=frames});
 }
 try{
+    if(mailOnly){
+        await OrdinaryMailSummaryBoundary.ObserveAsync(store,game,mailFixture!,output,Pin,rust,
+            ()=>Open(0,"mail"),Capture);
+        return;
+    }
     if(gearOnly){
         string phase="initial";
         void Need(bool condition){if(!condition)throw new InvalidDataException("Original ordinary gear observation");}
