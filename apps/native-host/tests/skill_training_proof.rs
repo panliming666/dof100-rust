@@ -622,3 +622,6 @@ fn actual_csharp_training_full_proof_sql_tcp() {
 fn row_from_case(case: &Value, key: &str) -> CharacterRecord {
     row(&case[key])
 }
+
+#[path = "support/native_beast_tcp.rs"]
+mod native_beast_tcp;
