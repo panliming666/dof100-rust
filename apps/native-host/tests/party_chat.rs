@@ -166,17 +166,28 @@ fn compare(frames: &[Vec<u8>], case: &Value, account: &str) {
     );
 }
 
-fn invite(source:&mut Client,target:&mut Client,source_id:u16,target_id:u16){
-    let mut body=target_id.to_le_bytes().to_vec();body.extend([0;11]);
-    ack(&source.exchange(10,&body),10,&[1]);
-    assert!(target.probe().iter().any(|f|f[0]==0&&op(f)==7&&f[16..18]==source_id.to_le_bytes()));
-    let mut decision=source_id.to_le_bytes().to_vec();decision.push(0);decision.extend(0u32.to_le_bytes());
-    let expected=[vec![1],source_id.to_le_bytes().to_vec(),vec![0]].concat();
-    ack(&target.exchange(11,&decision),11,&expected);
+fn invite(source: &mut Client, target: &mut Client, source_id: u16, target_id: u16) {
+    let mut body = target_id.to_le_bytes().to_vec();
+    body.extend([0; 11]);
+    ack(&source.exchange(10, &body), 10, &[1]);
+    assert!(
+        target
+            .probe()
+            .iter()
+            .any(|f| f[0] == 0 && op(f) == 7 && f[16..18] == source_id.to_le_bytes())
+    );
+    let mut decision = source_id.to_le_bytes().to_vec();
+    decision.push(0);
+    decision.extend(0u32.to_le_bytes());
+    let expected = [vec![1], source_id.to_le_bytes().to_vec(), vec![0]].concat();
+    ack(&target.exchange(11, &decision), 11, &expected);
 }
-fn ack(frames:&[Vec<u8>],opcode:u16,expected:&[u8]){
-    let frame=frames.iter().rfind(|f|f[0]==1&&op(f)==opcode).unwrap();
-    assert_eq!(&frame[16..],expected);
+fn ack(frames: &[Vec<u8>], opcode: u16, expected: &[u8]) {
+    let frame = frames
+        .iter()
+        .rfind(|f| f[0] == 1 && op(f) == opcode)
+        .unwrap();
+    assert_eq!(&frame[16..], expected);
 }
 #[test]
 #[ignore = "pinned C# ordinary party chat and current membership; isolated native TCP/MySQL"]
@@ -247,53 +258,118 @@ fn source_party_chat_membership_privacy_and_rate() {
     )
     .unwrap();
 
-
-    let actor_ids=initial["Characters"].as_array().unwrap().iter().map(|raw|{
-        let row:CharacterRecord=serde_json::from_str(raw.as_str().unwrap()).unwrap();(row.account_id,row.id)
-    }).collect::<std::collections::BTreeMap<_,_>>();
+    let actor_ids = initial["Characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|raw| {
+            let row: CharacterRecord = serde_json::from_str(raw.as_str().unwrap()).unwrap();
+            (row.account_id, row.id)
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     let mut clients = std::collections::BTreeMap::new();
-    for (index, account) in ["chat_origin", "chat_near", "chat_block", "chat_room", "chat_muted"].into_iter().enumerate() {
-        let (client, _) = open(&auth, address, account, &format!("aabbccddee{}", 10 + index), now, true);
+    for (index, account) in [
+        "chat_origin",
+        "chat_near",
+        "chat_block",
+        "chat_room",
+        "chat_muted",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (client, _) = open(
+            &auth,
+            address,
+            account,
+            &format!("aabbccddee{}", 10 + index),
+            now,
+            true,
+        );
         clients.insert(account, client);
     }
-    let cases=source["Cases"].as_array().unwrap();assert_eq!(cases.len(),17);
-    for case in cases{
-        let account=case["Account"].as_str().unwrap();
-        match case["Transition"].as_str().unwrap(){
-            "join"=>{
-                let mut a=clients.remove("chat_origin").unwrap();
-                let mut create=[0;15];create[1]=1;create[2]=4;
-                ack(&a.exchange(12,&create),12,&[1]);
-                for member in ["chat_near","chat_block","chat_room"]{
-                    invite(&mut a,clients.get_mut(member).unwrap(),actor_ids["chat_origin"],actor_ids[member]);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 17);
+    for case in cases {
+        let account = case["Account"].as_str().unwrap();
+        match case["Transition"].as_str().unwrap() {
+            "join" => {
+                let mut a = clients.remove("chat_origin").unwrap();
+                let mut create = [0; 15];
+                create[1] = 1;
+                create[2] = 4;
+                ack(&a.exchange(12, &create), 12, &[1]);
+                for member in ["chat_near", "chat_block", "chat_room"] {
+                    invite(
+                        &mut a,
+                        clients.get_mut(member).unwrap(),
+                        actor_ids["chat_origin"],
+                        actor_ids[member],
+                    );
                 }
-                clients.insert("chat_origin",a);
+                clients.insert("chat_origin", a);
             }
-            "room-private"=>{
-                let _=clients.get_mut("chat_room").unwrap().exchange(36,&[38,0,0,0,1,194,1,234,0,5]);
+            "room-private" => {
+                let _ = clients
+                    .get_mut("chat_room")
+                    .unwrap()
+                    .exchange(36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5]);
             }
-            "room-leave"=>{ack(&clients.get_mut("chat_room").unwrap().exchange(13,&[0;4]),13,&[1]);}
-            "leader-leave"=>{
-                ack(&clients.get_mut("chat_origin").unwrap().exchange(13,&u32::from(actor_ids["chat_near"]).to_le_bytes()),13,&[1]);
+            "room-leave" => {
+                ack(
+                    &clients.get_mut("chat_room").unwrap().exchange(13, &[0; 4]),
+                    13,
+                    &[1],
+                );
             }
-            "block-reentry"=>{
-                let mut old=clients.remove("chat_block").unwrap();let _=old.exchange(7,&[]);drop(old);
-                let(client,_)=open(&auth,address,"chat_block","aabbccddee12",now,true);clients.insert("chat_block",client);
+            "leader-leave" => {
+                ack(
+                    &clients
+                        .get_mut("chat_origin")
+                        .unwrap()
+                        .exchange(13, &u32::from(actor_ids["chat_near"]).to_le_bytes()),
+                    13,
+                    &[1],
+                );
             }
-            "roster"=>{let _=clients.get_mut(account).unwrap().exchange(7,&[]);}
-            _=>{}
+            "block-reentry" => {
+                let mut old = clients.remove("chat_block").unwrap();
+                let _ = old.exchange(7, &[]);
+                drop(old);
+                let (client, _) = open(&auth, address, "chat_block", "aabbccddee12", now, true);
+                clients.insert("chat_block", client);
+            }
+            "roster" => {
+                let _ = clients.get_mut(account).unwrap().exchange(7, &[]);
+            }
+            _ => {}
         }
-        for client in clients.values_mut(){let _=client.probe();}
-        if !case["Rate"].as_bool().unwrap(){clock.1.fetch_add(1000,Ordering::SeqCst);}
-        let before=store.world_revision().unwrap();let globals=store.world_globals().unwrap();
-        let(_,roster)=store.account_snapshot_with_all_characters(account).unwrap();
-        let frames=clients.get_mut(account).unwrap().exchange(17,&decode(&case["Body"]));
-        compare(&frames,case,account);
-        for(&name,client)in &mut clients{if name!=account{compare(&client.probe(),case,name);}}
-        assert_eq!(store.world_revision().unwrap(),before,"{}",case["Label"]);
-        assert!(store.world_globals().unwrap()==globals,"party chat modified globals");
-        let(_,after)=store.account_snapshot_with_all_characters(account).unwrap();
-        assert!(after==roster,"party chat modified roles");
+        for client in clients.values_mut() {
+            let _ = client.probe();
+        }
+        if !case["Rate"].as_bool().unwrap() {
+            clock.1.fetch_add(1000, Ordering::SeqCst);
+        }
+        let before = store.world_revision().unwrap();
+        let globals = store.world_globals().unwrap();
+        let (_, roster) = store.account_snapshot_with_all_characters(account).unwrap();
+        let frames = clients
+            .get_mut(account)
+            .unwrap()
+            .exchange(17, &decode(&case["Body"]));
+        compare(&frames, case, account);
+        for (&name, client) in &mut clients {
+            if name != account {
+                compare(&client.probe(), case, name);
+            }
+        }
+        assert_eq!(store.world_revision().unwrap(), before, "{}", case["Label"]);
+        assert!(
+            store.world_globals().unwrap() == globals,
+            "party chat modified globals"
+        );
+        let (_, after) = store.account_snapshot_with_all_characters(account).unwrap();
+        assert!(after == roster, "party chat modified roles");
     }
     println!("PARTY_CHAT_NATIVE_PASS cases=17 authority=true privacy=true rate=true");
 }
