@@ -249,6 +249,130 @@ pub fn warm_owner_overview(
     Ok(Some(packets))
 }
 
+/// Source ordinary Arad skill edit restricted to the already-initialized
+/// owner state. Each command works on a copy and changes only this account.
+fn arad_skill_points(body: &[u8], saved: [i32; 4], team_level: i32) -> Option<[i32; 4]> {
+    if !matches!(body.len(), 6 | 8) {
+        return None;
+    }
+    let skill = u32::from_le_bytes(body[..4].try_into().ok()?);
+    if skill == 4 && u16::from_le_bytes(body[4..6].try_into().ok()?) == 0 {
+        return Some([0; 4]);
+    }
+    if skill >= 4 || body.len() != 8 {
+        return None;
+    }
+    let points = i32::from_le_bytes(body[4..8].try_into().ok()?);
+    if !(0..=40).contains(&points) {
+        return None;
+    }
+    let mut next = saved;
+    next[skill as usize] = points;
+    let total = next.iter().try_fold(0i32, |sum, n| sum.checked_add(*n))?;
+    (total <= team_level).then_some(next)
+}
+
+pub struct PreparedWarmAradSkillEdit {
+    pub snapshot: NativeAccountSnapshot,
+    pub notification: EntryPacket,
+    pub acknowledgement: EntryPacket,
+}
+
+/// Reuse the verified warm owner state to exclude unrelated login, campaign,
+/// queue, challenge or reward changes. An unchanged valid edit/reset succeeds
+/// without another storage write. The packet is published only after saving.
+pub fn warm_arad_skill_edit(
+    store: &NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    cache: &AdventureSession,
+    body: &[u8],
+    now: i64,
+) -> Result<Option<PreparedWarmAradSkillEdit>, StoreError> {
+    if warm_owner_overview(snapshot, row, cache, now)?.is_none() {
+        return Ok(None);
+    }
+    let previous = account(snapshot).ok_or(StoreError::InvalidRecord)?;
+    let data = normalized_account(Some(previous), now)?;
+    let mut state = AradAccountState::read_native(data["AradState"].as_str())?;
+    let level = i32::from(cache.progress.level);
+    let Some(points) = arad_skill_points(body, state.skills, level) else {
+        return Ok(None);
+    };
+    state.skills = points;
+    let mut next_data = data;
+    next_data["AradState"] =
+        json!(serde_json::to_string(&state).map_err(|_| StoreError::InvalidRecord)?);
+    next_data = account_challenges(Some(previous), &next_data, now)?;
+    let next = globals(snapshot, next_data);
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == row.id && r.account_id == row.account_id)
+        .ok_or(StoreError::InvalidRecord)?;
+    let notification = packet(
+        1878,
+        AradOverview {
+            state: &state,
+            characters: &snapshot.characters,
+            team_level: level,
+            team_coins: cache.progress.coins,
+            today: crate::journey::service_day(now)?,
+            region: 0,
+        }
+        .skills()?,
+    );
+    let mut body_ack = vec![1];
+    body_ack.extend_from_slice(&body[..4]);
+    let saved = store.save_ordinary3_adventure(snapshot, physical, &next)?;
+    Ok(Some(PreparedWarmAradSkillEdit {
+        snapshot: saved.snapshot,
+        notification,
+        acknowledgement: EntryPacket {
+            class: 1,
+            opcode: 1795,
+            body: body_ack,
+            compressed: false,
+        },
+    }))
+}
+
+#[cfg(test)]
+mod warm_arad_skill_tests {
+    use super::*;
+    fn edit(skill: u32, points: i32) -> [u8; 8] {
+        let mut body = [0; 8];
+        body[..4].copy_from_slice(&skill.to_le_bytes());
+        body[4..].copy_from_slice(&points.to_le_bytes());
+        body
+    }
+    #[test]
+    fn source_skill_set_reset_and_invalid_values() {
+        assert_eq!(
+            arad_skill_points(&edit(0, 2), [0; 4], 3),
+            Some([2, 0, 0, 0])
+        );
+        assert_eq!(
+            arad_skill_points(&edit(1, 1), [2, 0, 0, 0], 3),
+            Some([2, 1, 0, 0])
+        );
+        assert_eq!(arad_skill_points(&edit(1, 2), [2, 0, 0, 0], 3), None);
+        assert_eq!(arad_skill_points(&edit(0, -1), [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(0, 41), [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(5, 0), [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(0, 2)[..6], [0; 4], 40), None);
+        assert_eq!(arad_skill_points(&edit(4, 1)[..6], [2, 0, 0, 0], 3), None);
+        assert_eq!(
+            arad_skill_points(&edit(4, 0)[..6], [2, 1, 0, 0], 3),
+            Some([0; 4])
+        );
+        assert_eq!(
+            arad_skill_points(&edit(4, 65536), [2, 1, 0, 0], 3),
+            Some([0; 4])
+        );
+    }
+}
+
 /// Source NoteAdventureLogin, complete favor list, PublishAdventure
 /// and InitializeArad are separate persistence/publication stages. A failed
 /// send or SQL write retains exactly the successfully committed prefix.
