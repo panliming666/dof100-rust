@@ -131,6 +131,37 @@ pub(crate) fn plan46(
     context: &OrdinarySettlementContext<'_>,
     random: &mut impl LootRandom,
 ) -> Result<OrdinarySettlementPlan, StoreError> {
+    plan46_inner(snapshot, selected, body, context, random, None)
+}
+
+/// The existing story settlement formula, only for a live acknowledged
+/// 3146 terminal whose preceding consumed receipt is still intact.
+pub(crate) fn plan46_story3146(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinarySettlementContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinarySettlementPlan, StoreError> {
+    let row = persisted(snapshot, selected)?;
+    let (prior, current) = context.runtime.story3146_terminal.as_ref()
+        .ok_or_else(invalid)?
+        .archive_entries(snapshot, row, context.runtime, context.current_owner)?
+        .ok_or_else(invalid)?;
+    if !crate::story3146_archive::before_clear_save(&row.state()?, prior, current) {
+        return Err(invalid());
+    }
+    plan46_inner(snapshot, selected, body, context, random, Some((prior, current)))
+}
+
+fn plan46_inner(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinarySettlementContext<'_>,
+    random: &mut impl LootRandom,
+    story3146: Option<(i64, i64)>,
+) -> Result<OrdinarySettlementPlan, StoreError> {
     let mut out = OrdinarySettlementPlan {
         globals: snapshot.globals.clone(),
         character: selected.clone(),
@@ -150,12 +181,12 @@ pub(crate) fn plan46(
         return Ok(out);
     }
     let row = persisted(snapshot, selected)?;
-    if !crate::story3145_combat::settlement_ready(
+    if (story3146.is_none() && !crate::story3145_combat::settlement_ready(
         snapshot,
         row,
         context.runtime,
         context.current_owner,
-    )? || body.len() != 16
+    )?) || body.len() != 16
         || context.runtime.player_dead
         || context.runtime.entry_pet_serial != 0
         || row.level >= 100
@@ -176,7 +207,11 @@ pub(crate) fn plan46(
     let ticks = context.runtime.dungeon_entered_at_ticks;
     let key = card_key(ticks)?;
     let state = row.state()?;
-    if state.get("story_clear_entry").is_some()
+    if let Some((prior, current)) = story3146 {
+        if current != ticks || !crate::story3146_archive::before_clear_save(&state, prior, current) {
+            return Err(invalid());
+        }
+    } else if state.get("story_clear_entry").is_some()
         || state.get("pending_story_cards").is_some()
         || !no_entry(&state, "dungeon_reward_receipts", &key)
         || !no_entry(&state, "pending_story_card_mail", &key)
@@ -287,6 +322,25 @@ pub(crate) fn plan46(
     Ok(out)
 }
 
+/// Confirm the successful independent physical clear save against the same
+/// live pre-save witness and original frozen server draw. No grant here.
+pub(crate) fn verify_story3146_saved(
+    before_snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    runtime: &crate::room_loading::RoomRuntime,
+    current_owner: bool,
+    saved_snapshot: &NativeAccountSnapshot,
+    candidate: &CharacterRecord,
+    cards: &OrdinaryCardState,
+) -> Result<Option<crate::story3146_combat::VerifiedStory3146Settled>, StoreError> {
+    let witness = runtime.story3146_terminal.as_ref().ok_or_else(invalid)?;
+    if witness.archive_entries(before_snapshot,before,runtime,current_owner)?.is_none() {
+        return Ok(None);
+    }
+    let draw = round_draw(cards, before)?;
+    witness.after_clear_save(before_snapshot,before,runtime,current_owner,saved_snapshot,candidate,draw)
+}
+
 /// Only the current original completed visit's already-persisted free card.
 /// No manual choice, paid card, other visit, missing reservation fallback,
 /// recovery or mailbox grant is available on this narrow path.
@@ -295,6 +349,25 @@ pub(crate) fn plan_exit_free(
     selected: &CharacterRecord,
     context: &CardClaimContext<'_>,
     random: &mut impl LootRandom,
+) -> Result<CardClaimPlan, StoreError> {
+    plan_exit_free_core(snapshot, selected, context, random, false)
+}
+
+pub(crate) fn plan_exit_free_story3146(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<CardClaimPlan, StoreError> {
+    plan_exit_free_core(snapshot, selected, context, random, true)
+}
+
+fn plan_exit_free_core(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    context: &CardClaimContext<'_>,
+    random: &mut impl LootRandom,
+    story3146: bool,
 ) -> Result<CardClaimPlan, StoreError> {
     let row = persisted(snapshot, selected)?;
     let mut out = CardClaimPlan {
@@ -317,10 +390,23 @@ pub(crate) fn plan_exit_free(
     {
         return Ok(out);
     }
-    if !crate::story3145_combat::exit_ready(snapshot, row, context.runtime, context.current_owner)?
-    {
-        return Err(invalid());
-    }
+    let archive = if story3146 {
+        if !crate::story3145_exit::ordinary_story_return_location(row, context.runtime) {
+            return Err(invalid());
+        }
+        let witness = context.runtime.story3146_settled.as_ref().ok_or_else(invalid)?;
+        let entries = witness.archive_entries(snapshot, row, context.runtime, context.current_owner)?
+            .ok_or_else(invalid)?;
+        if &round_draw(context.cards, row)? != witness.draw() {
+            return Err(invalid());
+        }
+        Some(entries)
+    } else {
+        if !crate::story3145_combat::exit_ready(snapshot, row, context.runtime, context.current_owner)? {
+            return Err(invalid());
+        }
+        None
+    };
     let ticks = context.runtime.dungeon_entered_at_ticks;
     let key = card_key(ticks)?;
     let state = row.state()?;
@@ -359,6 +445,13 @@ pub(crate) fn plan_exit_free(
         return Err(invalid());
     }
     next["gold"] = json!(balance);
+    if let Some((prior, current)) = archive {
+        if !crate::story3146_archive::after_card_claim(
+            &state, &next, prior, current, Some(&draw),
+        ) {
+            return Err(invalid());
+        }
+    }
     let candidate = commit_candidate(snapshot, row, next, context.now)?;
     let globals = credit_gold(snapshot, row, gold, context.now)?;
     let mut projected = snapshot.clone();
@@ -450,5 +543,118 @@ mod tests {
             "pending_story_card_mail",
             key
         ));
+    }
+
+    #[test]
+    fn detached_3146_without_current_witness_cannot_draw_or_claim() {
+        // Negative detached validator inputs, not a live entry, quest or
+        // saved card. No reward may be planned without the private witness.
+        struct NoDraw;
+        impl LootRandom for NoDraw {
+            fn draw(&mut self, _kind: DrawKind, _min: i64, _max: i64) -> Result<i64, StoreError> {
+                panic!("a missing current witness must never reach the draw")
+            }
+        }
+
+        let row = CharacterRecord {
+            id: 7,
+            account_id: "detached-no-witness".into(),
+            slot: 0,
+            name: "detached".into(),
+            level: 3,
+            job: 9,
+            state_json: "{}".into(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            account: crate::store::AccountRecord {
+                id: row.account_id.clone(),
+                password_hash: None,
+                created: 0,
+                other: Default::default(),
+            },
+            characters: vec![row.clone()],
+            revision: 3,
+            globals: json!({}),
+        };
+        let runtime = crate::room_loading::RoomRuntime {
+            phase: "Dungeon".into(),
+            dungeon_id: 3,
+            siroco_chain_quest: 3146,
+            dungeon_entered_at_ticks: 2,
+            settlement_started: true,
+            ..Default::default()
+        };
+        let cards = OrdinaryCardState::default();
+        let context = OrdinarySettlementContext {
+            runtime: &runtime,
+            cards: &cards,
+            current_owner: true,
+            now: 0,
+            now_ticks: 2,
+            adventure_level: 1,
+            remaining_fatigue: 0,
+            fatigue_limit: 156,
+            boosts: crate::ordinary3_settlement::ClearBoosts {
+                reward_grade: true,
+                ..Default::default()
+            },
+            opal_active: false,
+            activities_master_enabled: false,
+            guild_present: false,
+            guild_solo: false,
+            store_ok: true,
+        };
+        assert!(persisted(&snapshot, &row).unwrap() == &row);
+        assert!(runtime.story3146_terminal.is_none());
+        assert!(matches!(
+            plan46_story3146(&snapshot, &row, &context, &mut NoDraw),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert!(matches!(
+            verify_story3146_saved(&snapshot, &row, &runtime, true, &snapshot, &row, &cards),
+            Err(StoreError::InvalidRecord)
+        ));
+        let mut stale = row.clone();
+        stale.level += 1;
+        assert!(matches!(
+            plan46_story3146(&snapshot, &stale, &context, &mut NoDraw),
+            Err(StoreError::RevisionConflict)
+        ));
+
+        // The independent free-exit path likewise needs its actual settled
+        // witness, not an ordinary return-location shape or raw runtime data.
+        let mut exit_runtime = runtime.clone();
+        exit_runtime.settlement_published = true;
+        exit_runtime.pre_dungeon_town = 38;
+        exit_runtime.pre_dungeon_area = 2;
+        exit_runtime.pre_dungeon_x = 1;
+        exit_runtime.pre_dungeon_y = 1;
+        assert!(crate::story3145_exit::ordinary_story_return_location(&row, &exit_runtime));
+
+        let mut encoded = serde_json::to_value(&exit_runtime).unwrap();
+        assert!(encoded.get("Story3146Settled").is_none());
+        encoded["Story3146Settled"] = json!({"untrusted": true});
+        let restored: crate::room_loading::RoomRuntime = serde_json::from_value(encoded).unwrap();
+        assert!(restored.story3146_settled.is_none());
+        let exit_context = CardClaimContext {
+            runtime: &restored,
+            cards: &cards,
+            current_owner: true,
+            now: 0,
+            now_ticks: 2,
+            mailbox: None,
+            persisted_mailbox: None,
+            asset_store_ok: true,
+            reserve_store_ok: false,
+            mail_store_ok: false,
+            confirm_store_ok: false,
+        };
+        assert!(matches!(
+            plan_exit_free_story3146(&snapshot, &row, &exit_context, &mut NoDraw),
+            Err(StoreError::InvalidRecord)
+        ));
+        assert_eq!(snapshot.characters, vec![row]);
     }
 }
