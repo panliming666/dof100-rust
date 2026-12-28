@@ -451,18 +451,18 @@ mod tests {
     fn exact_five_additional_ordinary_old_forms_keep_same_growth_and_rejections() {
         for item in [63040, 63042, 63044, 63046, 63048] {
             let row=CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:17,job:0,state_json:json!({"pet_inventory":[{"Slot":1000,"Item":item,"Serial":101,"Name":"pet","Level":1,"Exp":0,"Satiety":100,"EnchantCard":0,"EnchantStage":0}]}).to_string(),favorite_slot:0,other:Default::default()};
-            let first=plan_change(&row, 101).unwrap().unwrap().row;
-            let second=plan_change(&first, 101).unwrap().unwrap().row;
-            let original=row.state().unwrap()["pet_inventory"][0].clone();
-            let mut expected=original.clone();
-            expected["Exp"]=json!(2);
-            expected["Level"]=json!(2);
+            let first = plan_change(&row, 101).unwrap().unwrap().row;
+            let second = plan_change(&first, 101).unwrap().unwrap().row;
+            let original = row.state().unwrap()["pet_inventory"][0].clone();
+            let mut expected = original.clone();
+            expected["Exp"] = json!(2);
+            expected["Level"] = json!(2);
             assert_eq!(second.state().unwrap()["pet_inventory"][0], expected);
             for unknown in [63000, 63023, 63038, 63050, 63039] {
-                let mut state=row.state().unwrap();
-                state["pet_inventory"][0]["Item"]=json!(unknown);
-                let mut modified=row.clone();
-                modified.state_json=state.to_string();
+                let mut state = row.state().unwrap();
+                state["pet_inventory"][0]["Item"] = json!(unknown);
+                let mut modified = row.clone();
+                modified.state_json = state.to_string();
                 assert!(plan_change(&modified, 101).is_err());
             }
             assert!(plan_change(&row, 102).is_err());

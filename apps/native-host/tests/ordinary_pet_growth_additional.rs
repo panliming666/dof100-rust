@@ -252,10 +252,8 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             .unwrap()
             .clone()
     };
-    db.query_drop(
-        "CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM",
-    )
-    .unwrap();
+    db.query_drop("CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM")
+        .unwrap();
     let clock = Arc::new(RealClock(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -279,8 +277,7 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         clock.clone(),
     )
     .unwrap();
-    let (mut peer, _) =
-        connect_roster_peer(address, &auth, &account, clock.unix_millis().unwrap());
+    let (mut peer, _) = connect_roster_peer(address, &auth, &account, clock.unix_millis().unwrap());
     let mut paid = 0;
     let mut killed = 0;
     let mut growth = 0;
@@ -330,8 +327,7 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
                 "actual paid entry"
             );
             assert_eq!(
-                step["FatigueBefore"].as_i64().unwrap()
-                    - step["FatigueAfter"].as_i64().unwrap(),
+                step["FatigueBefore"].as_i64().unwrap() - step["FatigueAfter"].as_i64().unwrap(),
                 1
             );
             paid += 1;
