@@ -11,7 +11,11 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var output=Path.GetFullPath(args[0]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
-if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+bool Temporary(string value,string prefix,int suffix)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+suffix&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+var sqlUser=Environment.GetEnvironmentVariable("RUST_MAIN_BAG_MOVE_SQL_USER")??"";
+var sqlPassword=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_PASSWORD")??"";
+if(options.Server!="127.0.0.1"||options.Port!=33360||!Temporary(sqlUser,"cn100_audit_",12)||
+    options.UserID!=sqlUser||!Temporary(sqlPassword,"",48)||options.Password!=sqlPassword||
     !options.Database.StartsWith("dnf100_bagmove_source_")||options.Database.Length<="dnf100_bagmove_source_".Length||
     !options.Database["dnf100_bagmove_source_".Length..].All(char.IsAsciiDigit))
     throw new InvalidOperationException("Isolated bag move source schema required");
@@ -19,8 +23,11 @@ var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"source-log"));
 var dir=Path.Combine(Path.GetDirectoryName(output)!,"source-world");
 var seedStore=new CharStore(config,log,dir);
-const string owner="bagmove_test";const int prototype=10302653;
-if(seedStore.Counts()!=(0,0)||!seedStore.CreateAccount(owner,"test-bag-move"))throw new InvalidOperationException("Fresh source schema required");
+string owner=Environment.GetEnvironmentVariable("RUST_MAIN_BAG_MOVE_TEST_ACCOUNT")??"";
+string loginPassword=Environment.GetEnvironmentVariable("RUST_MAIN_BAG_MOVE_LOGIN_PASSWORD")??"";
+const int prototype=10302653;
+if(!Temporary(owner,"bagmove_",8)||!Temporary(loginPassword,"",48)||
+    seedStore.Counts()!=(0,0)||!seedStore.CreateAccount(owner,loginPassword))throw new InvalidOperationException("Fresh source schema required");
 var role=seedStore.CreateCharacter(owner,"普通背包",0,0,0)!;
 var sibling=seedStore.CreateCharacter(owner,"其他角色",0,1,0)!;
 var capacity=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
@@ -146,7 +153,10 @@ using(var write=new MySqlCommand("UPDATE cn100_world SET globals_json=@root WHER
     write.Parameters.AddWithValue("root",root.ToJsonString());write.ExecuteNonQuery();
 }
 var source=new CharStore(config,log,dir);
-var initialAccount=Read("SELECT snapshot_json FROM cn100_accounts WHERE account_id='bagmove_test'");
+JsonNode initialAccount;
+using(var accountQuery=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){
+    accountQuery.Parameters.AddWithValue("owner",owner);initialAccount=JsonNode.Parse((string)accountQuery.ExecuteScalar()!)!;
+}
 var initial=new{Revision=Rev(),Globals=World(),Role=Physical(role.Id),Sibling=Physical(sibling.Id)};
 var game=new GameServer(config,source,log,new AuthPending());
 using var stream=new MemoryStream();

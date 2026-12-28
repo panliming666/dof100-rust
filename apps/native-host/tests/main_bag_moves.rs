@@ -6,7 +6,7 @@ use dof100_native_host::{
     store::{CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -111,10 +111,27 @@ fn actual_csharp_main_bag_moves_through_tcp() {
             .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let sql_user = std::env::var("RUST_MAIN_BAG_MOVE_SQL_USER").unwrap();
+    let owner = std::env::var("RUST_MAIN_BAG_MOVE_TEST_ACCOUNT").unwrap();
+    let login_password = std::env::var("RUST_MAIN_BAG_MOVE_LOGIN_PASSWORD").unwrap();
+    let temporary = |value: &str, prefix: &str, len: usize| {
+        value.strip_prefix(prefix).is_some_and(|s| {
+            s.len() == len
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    };
+    assert!(
+        temporary(&sql_user, "cn100_audit_", 12)
+            && temporary(&owner, "bagmove_", 8)
+            && temporary(&password, "", 48)
+            && temporary(&login_password, "", 48),
+        "temporary isolated credentials required"
+    );
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &name,
-        "cn100_audit",
+        &sql_user,
         password.clone(),
     )
     .unwrap();
@@ -125,12 +142,13 @@ fn actual_csharp_main_bag_moves_through_tcp() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(name))
-            .user(Some("cn100_audit"))
+            .user(Some(sql_user))
             .pass(Some(password)),
     )
     .unwrap();
     let initial = &fixture["Initial"];
     let account = &fixture["InitialAccount"];
+    assert_eq!(account["Id"], owner);
     sql.exec_drop(
         "INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,0,:json)",
         params! {"id"=>account["Id"].as_str().unwrap(),"json"=>account.to_string()},
@@ -165,7 +183,10 @@ fn actual_csharp_main_bag_moves_through_tcp() {
     let connect = || {
         assert_eq!(
             auth.login(
-                br#"{"account":"bagmove_test","password":"test-bag-move","mac":"aabbccddee10"}"#,
+                &serde_json::to_vec(
+                    &json!({"account":owner,"password":login_password,"mac":"aabbccddee10"})
+                )
+                .unwrap(),
                 clock.0.load(Ordering::SeqCst)
             )
             .unwrap()
@@ -231,14 +252,14 @@ fn actual_csharp_main_bag_moves_through_tcp() {
             // Replay the source's independent sibling pool commits, not a
             // fabricated C19 reply. TCP still uses the old C4 hidden token.
             let mut globals = world(&mut sql);
-            let prior = &globals["AccountFixedMaterials"]["bagmove_test"];
-            let next = &case["Before"]["Globals"]["AccountFixedMaterials"]["bagmove_test"];
+            let prior = &globals["AccountFixedMaterials"][owner.as_str()];
+            let next = &case["Before"]["Globals"]["AccountFixedMaterials"][owner.as_str()];
             assert_eq!(prior["Counts"], next["Counts"]);
             assert_eq!(
                 next["Revision"].as_i64().unwrap(),
                 prior["Revision"].as_i64().unwrap() + 2
             );
-            globals["AccountFixedMaterials"]["bagmove_test"] = next.clone();
+            globals["AccountFixedMaterials"][owner.as_str()] = next.clone();
             sql.exec_drop(
                 "UPDATE cn100_world SET revision=revision+2,globals_json=:root WHERE singleton=1",
                 params! {"root"=>globals.to_string()},
