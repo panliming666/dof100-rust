@@ -466,7 +466,7 @@ pub(super) fn invite(
     now: u64,
 ) -> io::Result<()> {
     let reject = |writer: &mut SharedWriter, error: u8| send(writer, 1, 151, &[0, error, 0]);
-    if !current_town_owner(session, services)? {
+    if session.room_runtime.phase != "Town" || !current_town_owner(session, services)? {
         return reject(writer, 3);
     }
     let Some(name) = app::parse_invite(body).map_err(db)? else {
@@ -531,6 +531,9 @@ pub(super) fn invite(
         return reject(writer, 3);
     };
     let source = all.swap_remove(index);
+    if !town_peer(services, &source)? {
+        return reject(writer, 3);
+    }
     {
         let mut invites = services
             .guild_invitations

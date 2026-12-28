@@ -10,7 +10,8 @@ System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Inst
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated fixture required");
 var options=new MySqlConnectionStringBuilder(connection);
 if(args.Length!=1||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||
-    options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+    options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")||
+    !Regex.IsMatch(options.UserID,"^audit_[0-9a-f]{16}$")||
     string.IsNullOrEmpty(options.Password)||!Regex.IsMatch(options.Database,"^dnf100_guild_invite_source_[0-9]+$"))
     throw new InvalidDataException("Dedicated local source fixture required");
 string output=Path.GetFullPath(args[0]),dir=Path.GetDirectoryName(output)!;
@@ -23,9 +24,9 @@ var store=new CharStore(cfg,log,root);
 const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var players=new Dictionary<string,CharRow>();
-foreach(var (account,name) in new[]{("guild_owner","GuildOwner"),("guild_other","GuildOther"),("guild_peer","GuildPeer"),("guild_third","GuildThird"),("guild_candidate","GuildCand")})
+foreach(var (account,name) in new[]{("guild_owner","GuildOwner"),("guild_other","GuildOther"),("guild_peer","GuildPeer"),("guild_third","GuildThird"),("guild_candidate","GuildCand"),("guild_guest","GuildGuest")})
 {
-    if(!store.CreateAccount(account,"social-test-only"))throw new InvalidDataException("Source account creation rejected");
+    if(!store.CreateAccount(account,(Environment.GetEnvironmentVariable("GAME_FIXTURE_PASSWORD")??throw new InvalidDataException("Fixture credential missing"))))throw new InvalidDataException("Source account creation rejected");
     var row=store.CreateCharacter(account,name,0,0,0)??throw new InvalidDataException("Source role creation rejected");
     var state=JsonNode.Parse(row.StateJson)!.AsObject();
     state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();

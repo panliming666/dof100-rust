@@ -118,9 +118,9 @@ fn open(
     mac: &str,
     now: u64,
 ) -> (Client, Vec<Vec<u8>>) {
+    let game_password = std::env::var("GAME_FIXTURE_PASSWORD").unwrap();
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":"social-test-only","mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":game_password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -214,10 +214,11 @@ fn source_guild_invites_current_roles_reservations_and_join() {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
     let config = NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database,
-        "cn100_audit",
+        &user,
         password.clone(),
     )
     .unwrap();
@@ -228,7 +229,7 @@ fn source_guild_invites_current_roles_reservations_and_join() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(database))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password)),
     )
     .unwrap();
@@ -359,7 +360,34 @@ fn source_guild_invites_current_roles_reservations_and_join() {
         &cases[2],
     );
     assert_eq!(body(&third.exchange(352, &[]), 1, 352).unwrap(), [0, 23, 0]);
+    // Defense regression using the same legitimate ordinary-entry fixture as
+    // game_guild_ranking_detail_proof.rs, not a fabricated session phase.
+    let (mut guest, _) = open(&auth, address, "guild_guest", "aabbccddee15", now);
+    for (op, body) in [
+        (1715, &[][..]),
+        (36, &[38, 0, 0, 0, 1, 194, 1, 234, 0, 5][..]),
+        (35, &[194, 1, 74, 1, 2, 0, 0][..]),
+        (36, &[38, 0, 0, 0, 2, 44, 1, 250, 0, 5][..]),
+    ] {
+        let _ = owner.exchange(op, body);
+    }
+    let entered = owner.exchange(16, &[3, 0, 0, 0, 0]);
+    assert!(body(&entered, 1, 16).is_some_and(|p| p.first() == Some(&1)));
+    ack(&owner.exchange(37, &[]), 37, &[1]);
+    let before = store.world_revision().unwrap();
+    let globals = store.world_globals().unwrap();
+    let _ = guest.probe();
+    ack(
+        &owner.exchange(151, &request("GuildGuest")),
+        151,
+        &[0, 3, 0],
+    );
+    assert!(body(&guest.probe(), 0, 147).is_none());
+    ack(&guest.exchange(152, &[1]), 152, &[0, 103, 0]);
+    assert!(body(&owner.probe(), 0, 148).is_none());
+    assert_eq!(store.world_revision().unwrap(), before);
+    assert!(store.world_globals().unwrap() == globals);
     println!(
-        "GUILD_INVITE_NATIVE_PASS cases=3 reservations=true expiry=true decline=true generation=true"
+        "GUILD_INVITE_NATIVE_PASS cases=3 reservations=true expiry=true decline=true generation=true sender_town=true"
     );
 }
