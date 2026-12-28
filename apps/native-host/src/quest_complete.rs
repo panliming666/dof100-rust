@@ -71,6 +71,22 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
             }),
         );
         data.item_cats.insert(26704, 1);
+        // Frozen source Auto Daily 13050: hand-in only, no gold or choice.
+        // Acceptance stays confined to the admitted district entry service.
+        data.quests.insert(
+            13050,
+            Some(Reward {
+                lv: 81,
+                exp: 635516,
+                diff: 50,
+                epic: 0,
+                ign: 0,
+                gold: -1,
+                fix: vec![vec![10163959, 15, -1, -1]],
+                sel: Vec::new(),
+            }),
+        );
+        data.item_cats.insert(10163959, 3);
         Ok(data)
     })
     .as_ref()
@@ -314,7 +330,7 @@ fn plan(
     let progress = NativeQuestProgressCatalog::pinned()?;
     if (row.level >= 100 && id != 6595)
         || !data.quests.contains_key(&id)
-        || !quests.manual_acceptance_scope(id)
+        || (id != 13050 && !quests.manual_acceptance_scope(id))
         || (progress.is_npc_objective(id) && phase != "Town")
     {
         return Ok(None);
@@ -481,6 +497,10 @@ fn plan(
     quests.append_accept_steps(&mut active, &done.iter().copied().collect());
     next["accepted_quests"] = json!(active);
     next["completed_quests"] = json!(done);
+    if id == 13050 {
+        let day = dof100_domain::FatigueDay::from_unix_seconds(now).ordinal();
+        next["quest_daily_day"] = json!(crate::store::fatigue_day(day));
+    }
     for key in [
         "npc_quest_ready",
         "epic_hunt_counts",
