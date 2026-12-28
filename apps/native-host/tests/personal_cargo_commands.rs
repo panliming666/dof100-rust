@@ -236,7 +236,7 @@ fn actual_csharp_personal_cargo_moves_through_tcp() {
             "world delta {}",
             case["Name"]
         );
-        let rows = store.characters("personal_test").unwrap();
+        let rows = store.characters(&test_account).unwrap();
         for (slot, key) in [(0, "Role"), (1, "Sibling")] {
             let expected: CharacterRecord =
                 serde_json::from_value(case["After"][key].clone()).unwrap();
