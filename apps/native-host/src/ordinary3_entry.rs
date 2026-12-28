@@ -501,7 +501,17 @@ pub fn plan(
         feedback(&mut packets, &reason)?;
         return Ok(finish(row.clone(), runtime, packets, false));
     }
-    if !base_quest_scope(dungeon, row, &runtime)? {
+    let story3147 = crate::story3147_entry::requested(row, &runtime, dungeon)?;
+    let supported = if story3147 {
+        context.actor.guild_id == 0 && context.actor.guild_group == 0
+            && crate::story3147_entry::preflight(
+                snapshot, row, &runtime, context.current_owner, body[4], context.now,
+                context.entered_ticks,
+            )?.is_some()
+    } else {
+        base_quest_scope(dungeon, row, &runtime)?
+    };
+    if !supported {
         packets.push(packet(1, 16, vec![0, 20, 0]));
         if crate::ordinary_catalog::district(dungeon).is_some() {
             feedback(&mut packets, "入场 · 当前任务路线尚未支持。")?;
@@ -582,7 +592,9 @@ pub fn plan(
     let accepted = crate::quests::accepted_ids(&state)?;
     let changed = accepted != runtime.accepted_quests;
     runtime.accepted_quests = accepted.clone();
-    let route = if dungeon == 3 {
+    let route = if story3147 {
+        Some(crate::story3147_room::layout()?.clone())
+    } else if dungeon == 3 {
         choose(&character, &accepted)?
     } else {
         None
@@ -619,6 +631,10 @@ pub fn plan(
     runtime.story3146_terminal = None;
     runtime.story3146_settled = None;
     runtime.story3146_pickup_ledger = None;
+    runtime.story3147_entry = None;
+    runtime.story3147_terminal = None;
+    runtime.story3147_settled = None;
+    runtime.story3147_pickup_ledger = None;
     runtime.settlement_published = false;
     runtime.cards = crate::ordinary3_settlement::OrdinaryCardState::default();
     runtime.entry_pet_serial = pet_serial(&character)?;
@@ -716,12 +732,16 @@ pub fn plan(
         info[8] = boss.x;
         info[9] = boss.y;
     }
-    let map = entry
-        .maps
-        .iter()
-        .find(|map| map.map == runtime.map_id)
-        .ok_or_else(invalid)?;
-    let map = STANDARD.decode(&map.body29).map_err(|_| invalid())?;
+    let map = if story3147 {
+        crate::story3147_room::room_body(runtime.map_id, None)?
+    } else {
+        let map = entry
+            .maps
+            .iter()
+            .find(|map| map.map == runtime.map_id)
+            .ok_or_else(invalid)?;
+        STANDARD.decode(&map.body29).map_err(|_| invalid())?
+    };
     if map.len() < 23 {
         return Err(invalid());
     }

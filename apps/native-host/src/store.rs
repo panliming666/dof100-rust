@@ -27,7 +27,7 @@ pub use local_gold_trade::{
 pub use roles::CharacterRecord;
 pub(crate) use roles::fatigue_day;
 pub use selection::PreparedSelectionStage;
-pub use session::{PreparedSessionCommand, TownRestOperation};
+pub use session::{PreparedSessionCommand, TownRestOperation, VerifiedStory3147Entry};
 pub use validation::{NativeDatabaseValidationError, NativeDatabaseValidationReport};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

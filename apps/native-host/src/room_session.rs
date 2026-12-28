@@ -99,6 +99,10 @@ impl RoomRuntime {
         next.story3146_terminal = None;
         next.story3146_settled = None;
         next.story3146_pickup_ledger = None;
+        next.story3147_entry = None;
+        next.story3147_terminal = None;
+        next.story3147_settled = None;
+        next.story3147_pickup_ledger = None;
         // DispatchAsync/serialized wrapper and UnregisterOnline apply these
         // even though the retained dungeon/card data belongs to an older run.
         next.room_load = false;
@@ -138,6 +142,10 @@ impl RoomRuntime {
         next.story3146_terminal = None;
         next.story3146_settled = None;
         next.story3146_pickup_ledger = None;
+        next.story3147_entry = None;
+        next.story3147_terminal = None;
+        next.story3147_settled = None;
+        next.story3147_pickup_ledger = None;
         next.room_load = false;
         next.seria_entry_town = 0;
         next.seria_door_sent_until = 0;
@@ -199,6 +207,10 @@ impl RoomRuntime {
             self.story3146_terminal = None;
             self.story3146_settled = None;
             self.story3146_pickup_ledger = None;
+            self.story3147_entry = None;
+            self.story3147_terminal = None;
+            self.story3147_settled = None;
+            self.story3147_pickup_ledger = None;
         }
         self.phase = view.phase;
         self.dungeon_id = view.dungeon_id;
@@ -240,6 +252,16 @@ impl RoomRuntime {
     }
 
     pub fn apply_transition(&mut self, view: RoomTransitionRuntime) {
+        // A verified third visit survives only real intra-dungeon movement
+        // and its normal loading phase, never a different visit or town.
+        if !matches!(view.phase.as_str(), "Dungeon" | "DungeonSelect")
+            || view.dungeon_id != self.dungeon_id
+        {
+            self.story3147_entry = None;
+            self.story3147_terminal = None;
+            self.story3147_settled = None;
+            self.story3147_pickup_ledger = None;
+        }
         if view.phase != "Dungeon"
             || view.dungeon_id != self.dungeon_id
             || view.map_id != self.map_id

@@ -195,7 +195,7 @@ fn filtered(dungeon: u32, map: u32, killed: Option<&BTreeSet<u32>>) -> Result<Ve
     result.extend(&bytes[bytes.len() - 4..]);
     Ok(result)
 }
-fn visit(runtime: &mut RoomRuntime, packet: Vec<u8>) -> Vec<u8> {
+pub(crate) fn visit(runtime: &mut RoomRuntime, packet: Vec<u8>) -> Vec<u8> {
     runtime.pending_room = None;
     if packet.len() < 23
         || packet[13] != 1

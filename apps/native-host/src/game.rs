@@ -881,6 +881,35 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             == Some(&session.peer))
 }
 
+// The narrow third story uses the current authenticated selected endpoint,
+// not only a cached row, before the original remember/entry transaction.
+fn story3147_current_town_owner(session: &Session, services: &Services) -> io::Result<bool> {
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(false);
+    };
+    let Some(binding) = session.endpoint.binding().map_err(db)? else {
+        return Ok(false);
+    };
+    if session.account.as_deref() != Some(row.account_id.as_str())
+        || binding.account != row.account_id
+        || binding.character != row.id
+    {
+        return Ok(false);
+    }
+    let online = services
+        .online
+        .lock()
+        .map_err(|_| io::Error::other("online session lock"))?;
+    let endpoints = services
+        .peer_endpoints
+        .lock()
+        .map_err(|_| io::Error::other("peer endpoint lock"))?;
+    Ok(online.get(&row.id) == Some(&session.peer)
+        && endpoints
+            .get(&session.peer)
+            .is_some_and(|endpoint| Arc::ptr_eq(endpoint, &session.endpoint)))
+}
+
 // The C19 hero suffix is deliberately limited to one currently registered
 // ordinary owner, with no other bound same-account peer. The source's shared
 // owner notifications and non-default regions are outside this narrow path.
@@ -2521,12 +2550,16 @@ fn run_ordinary_three(
     let Some(row) = session.selected.clone() else {
         return Ok(false);
     };
-    let current_owner = services
-        .online
-        .lock()
-        .map_err(|_| io::Error::other("online session lock"))?
-        .get(&row.id)
-        == Some(&session.peer);
+    let current_owner = if session.room_runtime.siroco_chain_quest == 3147 {
+        story3147_current_town_owner(session, services)?
+    } else {
+        services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?
+            .get(&row.id)
+            == Some(&session.peer)
+    };
     // This independent host currently exposes the original factory-default
     // activity/rate profile: date activity master off and GM rates at 100.
     let mut context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
@@ -2854,7 +2887,13 @@ fn run_ordinary_card_dispatch(
         && session.room_runtime.story3146_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
         && (opcode == 46 || opcode == 42 && session.room_runtime.story3146_settled.is_some());
-    if (!ordinary_card_scope(session) && !story3145 && !story3146)
+    let story3147 = session.selected.is_some()
+        && session.room_runtime.siroco_chain_quest == 3147
+        && session.room_runtime.dungeon_id == 6
+        && session.room_runtime.story3147_terminal.is_some()
+        && session.room_runtime.phase == "Dungeon"
+        && (opcode == 46 || opcode == 42 && session.room_runtime.story3147_settled.is_some());
+    if (!ordinary_card_scope(session) && !story3145 && !story3146 && !story3147)
         || !matches!(opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
         || matches!(opcode, 39 | 43) && session.room_runtime.phase != "Dungeon"
         || opcode == 1715 && !body.is_empty()
@@ -2866,7 +2905,11 @@ fn run_ordinary_card_dispatch(
     {
         return Ok(false);
     }
-    let owner = ordinary_card_owner(session, services)?;
+    let owner = if story3147 {
+        story3147_current_town_owner(session, services)?
+    } else {
+        ordinary_card_owner(session, services)?
+    };
     if !owner {
         // Retired peers retain the common guard and heartbeat behavior.
         return Ok(false);
@@ -2945,7 +2988,15 @@ fn run_ordinary_card_dispatch(
         }
         Ok(())
     };
-    let result = if story3146 {
+    let result = if story3147 {
+        crate::ordinary3_card_dispatch::execute_story3147(
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
+        )
+    } else if story3146 {
         crate::ordinary3_card_dispatch::execute_story3146(
             &services.store,
             dispatch_state,
@@ -6318,19 +6369,64 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     // Only an admitted, supported ordinary route reaches the
                     // Source remember boundary before pre-dungeon state and fatigue.
+                    let story3147 = if let Some(row) = session.selected.as_ref() {
+                        crate::story3147_entry::requested(row, &session.room_runtime, dungeon)
+                            .map_err(db)?
+                    } else {
+                        false
+                    };
+                    let story_entered_ticks = if story3147 {
+                        Some(crate::room_session::entered_at_ticks(now).map_err(db)?)
+                    } else {
+                        None
+                    };
                     let remember_admitted = if let Some(row) = session.selected.as_ref() {
-                        crate::ordinary3_entry::remember_admitted(
-                            row,
-                            &session.room_runtime,
-                            dungeon,
-                            packet.body[4],
-                        )
-                        .map_err(db)?
+                        if let Some(entered_ticks) = story_entered_ticks {
+                            if !story3147_current_town_owner(&session, services)?
+                                || session.scene_guild != 0
+                                || session.scene_circle != 0
+                            {
+                                send(&mut writer, 1, 16, &[0, 20, 0])?;
+                                continue;
+                            }
+                            let snapshot = services
+                                .store
+                                .account_snapshot(&row.account_id)
+                                .map_err(db)?;
+                            if crate::story3147_entry::preflight(
+                                &snapshot,
+                                row,
+                                &session.room_runtime,
+                                true,
+                                packet.body[4],
+                                (now / 1000) as i64,
+                                entered_ticks,
+                            )
+                            .map_err(db)?
+                            .is_none()
+                            {
+                                send(&mut writer, 1, 16, &[0, 20, 0])?;
+                                continue;
+                            }
+                            true
+                        } else {
+                            crate::ordinary3_entry::remember_admitted(
+                                row,
+                                &session.room_runtime,
+                                dungeon,
+                                packet.body[4],
+                            )
+                            .map_err(db)?
+                        }
                     } else {
                         false
                     };
                     if remember_admitted {
                         remember_public_town(&mut session, services, now)?;
+                    }
+                    if story3147 && !story3147_current_town_owner(&session, services)? {
+                        send(&mut writer, 1, 16, &[0, 20, 0])?;
+                        continue;
                     }
                     let row = session
                         .selected
@@ -6341,7 +6437,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &session.room_runtime,
                         &packet.body,
                         (now / 1000) as i64,
-                        crate::room_session::entered_at_ticks(now).map_err(db)?,
+                        match story_entered_ticks {
+                            Some(ticks) => ticks,
+                            None => crate::room_session::entered_at_ticks(now).map_err(db)?,
+                        },
                         (session.scene_guild, session.scene_circle),
                     );
                     let packets = match result {
@@ -7036,6 +7135,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    // An active third story must not fall through to the
+                    // base exit with its unpaid/unknown reservation. The
+                    // real settled C42 is handled by the dedicated dispatch
+                    // above. Ordinary early retreat/auto-clear exit for
+                    // this route is not yet admitted by this narrow path.
+                    let active_story3147 = session.room_runtime.siroco_chain_quest == 3147
+                        && matches!(session.room_runtime.phase.as_str(), "DungeonSelect" | "Dungeon");
+                    if active_story3147
+                        && (packet.key.opcode == 42 || !story3147_current_town_owner(&session, services)?)
+                    {
+                        send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                        continue;
+                    }
                     let Some(row) = session.selected.as_ref() else {
                         send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                         continue;
