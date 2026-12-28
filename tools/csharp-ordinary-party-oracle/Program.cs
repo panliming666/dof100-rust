@@ -10,7 +10,8 @@ System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Inst
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated fixture required");
 var options=new MySqlConnectionStringBuilder(connection);
 if(args.Length!=1||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||
-    options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
+    options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")||
+    !Regex.IsMatch(options.UserID,"^audit_[0-9a-f]{16}$")||
     string.IsNullOrEmpty(options.Password)||!Regex.IsMatch(options.Database,"^dnf100_party_source_[0-9]+$"))
     throw new InvalidDataException("Dedicated local source fixture required");
 string output=Path.GetFullPath(args[0]),dir=Path.GetDirectoryName(output)!;
@@ -26,7 +27,7 @@ var sessions=new List<GameSession>();
 for(int player=0;player<5;player++)
 {
     string account=$"party_player{player}",name=$"PartyRole{player}";
-    if(!store.CreateAccount(account,"social-test-only"))throw new InvalidDataException("Source account creation rejected");
+    if(!store.CreateAccount(account,(Environment.GetEnvironmentVariable("GAME_FIXTURE_PASSWORD")??throw new InvalidDataException("Fixture credential missing"))))throw new InvalidDataException("Source account creation rejected");
     var row=store.CreateCharacter(account,name,0,0,0)??throw new InvalidDataException("Source role creation rejected");
     var state=JsonNode.Parse(row.StateJson)!.AsObject();
     state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();
@@ -35,7 +36,7 @@ for(int player=0;player<5;player++)
     row=(CharRow?)commit.Invoke(store,[store.FindCharacter(row.Id),state.ToJsonString(),20])??
         throw new InvalidDataException("Source role state rejected");
     store.SetAdventureGroup(account,$"partyteam{player}");
-    sessions.Add(new GameSession{Account=account,Selected=row,Phase="Town",Town=38,Area=0});
+    sessions.Add(new GameSession{Account=account,Selected=row,Phase="Town",Town=38,Area=0,X=622,Y=196});
 }
 Physical Capture()
 {
@@ -64,21 +65,26 @@ byte[] Leave(int i){
     parties.Leave(old,member.Account!);member.PartyId=0;
     return (byte[])removal.Invoke(server,[member,old])!;
 }
-var solo=View(0);
+byte[] Realtime(int i){var s=sessions[i];return Packets.PartyRealtime(s.PartyId,parties.Members(s.PartyId).Select(m=>(m.Item2,s.X,s.Y)).ToList());}
+var realtime=new Dictionary<string,byte[]>();
+void R(string label,int i)=>realtime[label]=Realtime(i);
+var solo=View(0);R("Solo",0);
 sessions[0].PartyId=parties.Join(0,sessions[0].Account!,(uint)sessions[0].Selected!.Id).PartyId;
 parties.SetCapacity(sessions[0].PartyId,4);
-var created=View(0);
-Join(0,1);var pair=View(0);
+var created=View(0);R("Created",0);
+Join(0,1);var pair=View(0);R("Pair",0);sessions[1].X=625;sessions[1].Y=200;R("PairMoved",1);
 Join(0,2);var trio=View(0);
-Join(0,3);var full=View(0);
-var removedLeader=Leave(0);var promoted=View(1);
+Join(0,3);var full=View(0);R("Full",0);
+sessions[4].PartyId=parties.Join(0,sessions[4].Account!,(uint)sessions[4].Selected!.Id).PartyId;
+parties.SetCapacity(sessions[4].PartyId,4);R("Other",4);R("FullAgainstOther",0);_=Leave(4);
+var removedLeader=Leave(0);var promoted=View(1);R("AfterLeave",0);R("Promoted",1);
 var removedPeer=Leave(3);var remaining=View(1);
-_=Leave(2);var last=View(1);
+_=Leave(2);var last=View(1);R("Last",1);R("Retired",2);
 var removedLast=Leave(1);
-Join(4,0);var newPair=View(4);
+Join(4,0);var newPair=View(4);R("NewPair",4);
 File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
     IDs=sessions.Select(s=>s.Selected!.Id).ToArray(),Solo=solo,Created=created,Pair=pair,Trio=trio,Full=full,
     RemovedLeader=removedLeader,Promoted=promoted,RemovedPeer=removedPeer,Remaining=remaining,
-    Last=last,RemovedLast=removedLast,NewPair=newPair},new JsonSerializerOptions{WriteIndented=true}));
-Console.WriteLine("ORDINARY_PARTY_SOURCE_PASS views=12");
+    Last=last,RemovedLast=removedLast,NewPair=newPair,Realtime=realtime},new JsonSerializerOptions{WriteIndented=true}));
+Console.WriteLine("ORDINARY_PARTY_SOURCE_PASS views=12 realtime="+realtime.Count);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters);

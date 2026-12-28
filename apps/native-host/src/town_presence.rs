@@ -235,6 +235,47 @@ impl TownPresence {
                 .any(|peer| &peer.binding == binding && peer.current())
         })
     }
+    /// Ordinary party realtime is a requester-only projection of current
+    /// authoritative bindings. The source duplicates the requester's current
+    /// town position for each visible member; no request data is trusted.
+    pub(crate) fn party_realtime(
+        &self,
+        binding: &OwnerBinding,
+        peer: u32,
+        endpoint: &Arc<PeerEndpoint>,
+    ) -> Option<Vec<u8>> {
+        let source = self.members.get(&peer).filter(|member| {
+            member.binding == *binding
+                && member.current()
+                && Arc::ptr_eq(&member.endpoint, endpoint)
+        })?;
+        let Some(party) = self.current_party(binding) else {
+            return Some(vec![0; 8]);
+        };
+        let members = party
+            .members
+            .iter()
+            .filter(|member| {
+                self.members
+                    .values()
+                    .any(|peer| peer.binding == **member && peer.current())
+                    && self
+                        .party_peers
+                        .values()
+                        .any(|peer| peer.binding == **member && peer.current())
+            })
+            .collect::<Vec<_>>();
+        let mut body = Vec::with_capacity(8 + members.len() * 12);
+        body.extend(u32::from(party.id).to_le_bytes());
+        body.extend((members.len() as u32).to_le_bytes());
+        for member in members {
+            body.extend(u32::from(member.character).to_le_bytes());
+            body.extend(source.x.to_le_bytes());
+            body.extend(source.y.to_le_bytes());
+        }
+        Some(body)
+    }
+
     pub(crate) fn party_chat_bindings(&self, binding: &OwnerBinding) -> Vec<OwnerBinding> {
         let Some(party) = self.current_party(binding) else {
             return Vec::new();

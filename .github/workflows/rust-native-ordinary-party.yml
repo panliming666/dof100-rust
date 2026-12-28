@@ -2,13 +2,10 @@ name: Native ordinary party focused parity
 
 on:
   push:
-    branches: ['feat/prd-ordinary-party']
+    branches: ['feat/prd-party-realtime']
     paths:
-      - 'apps/native-host/src/ordinary_party.rs'
-      - 'apps/native-host/src/town_presence.rs'
-      - 'apps/native-host/src/online_delivery.rs'
       - 'apps/native-host/src/game.rs'
-      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/town_presence.rs'
       - 'apps/native-host/tests/ordinary_party.rs'
       - 'tools/csharp-ordinary-party-oracle/**'
       - '.github/workflows/rust-native-ordinary-party.yml'
@@ -43,11 +40,11 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
-      - name: Verify revisions and run only ordinary party membership and view in isolated databases
+      - name: Verify revisions and run only ordinary party lifecycle and realtime in isolated databases
         shell: bash
         run: |
           set -euo pipefail
-          evidence="$RUNNER_TEMP/ordinary-party-private"
+          evidence="$GITHUB_WORKSPACE/artifacts/ordinary-party"
           mkdir -p "$evidence"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
@@ -56,21 +53,59 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           fmt_status=0
-          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/ordinary_party.rs apps/native-host/src/town_presence.rs apps/native-host/src/game.rs apps/native-host/tests/ordinary_party.rs apps/native-host/src/lib.rs > "$evidence/format.log" || fmt_status=$?
-            echo "Ordinary party format check failed."
+          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/game.rs apps/native-host/src/town_presence.rs apps/native-host/tests/ordinary_party.rs > "$evidence/format.log" || fmt_status=$?
+          cat "$evidence/format.log"
 
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="native-ordinary-party-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_password="$(openssl rand -hex 24)"
           password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 8)"
+          game_password="$(openssl rand -hex 24)"
           echo "::add-mask::$root_password"
           echo "::add-mask::$password"
+          echo "::add-mask::$db_user"
+          echo "::add-mask::$game_password"
           export MYSQL_ROOT_PASSWORD="$root_password"
+          export RUST_AUTH_TEST_USER="$db_user"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export GAME_FIXTURE_PASSWORD="$game_password"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/ordinary-party.XXXXXX")"
           cid=''
+          seal_evidence() {
+            python3 - "$private_dir" "$evidence" <<'PY'
+          import os, pathlib, re, sys
+          raw, evidence = map(pathlib.Path, sys.argv[1:])
+          secrets = [os.environ.get(key, "") for key in (
+              "CN100_MYSQL_CONNECTION", "MYSQL_ROOT_PASSWORD", "RUST_AUTH_TEST_USER",
+              "RUST_AUTH_TEST_PASSWORD", "GAME_FIXTURE_PASSWORD",
+          )]
+          for name in ("source.log", "test.log", "clippy.log"):
+              source = raw / name
+              if not source.is_file():
+                  continue
+              content = source.read_text(errors="replace")
+              for secret in sorted(filter(None, secrets), key=len, reverse=True):
+                  content = content.replace(secret, "[redacted]")
+              content = "\n".join(
+                  "[credential field redacted]" if re.search(r"password_?hash", line, re.I) else line
+                  for line in content.splitlines()
+              ) + "\n"
+              (evidence / name).write_text(content)
+          PY
+          }
           cleanup() {
+            local status=$?
+            set +e
+            seal_evidence
+            for log in source.log test.log clippy.log; do
+              if [[ -f "$evidence/$log" ]]; then cat "$evidence/$log"; fi
+            done
             if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
               docker rm -f "$cid" >/dev/null
             fi
+            rm -rf "$private_dir"
+            return "$status"
           }
           trap cleanup EXIT
           docker pull "$image"
@@ -86,30 +121,32 @@ jobs:
           source_db="dnf100_party_source_$suffix"
           rust_db="dnf100_party_rust_$suffix"
           {
-            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
             for database in "$source_db" "$rust_db"; do
-              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
             done
           } | sql
-          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
-          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           export RUST_PARTY_TEST_DATABASE="$rust_db"
-          export CSHARP_ORDINARY_PARTY_JSON="$evidence/source.json"
+          export CSHARP_ORDINARY_PARTY_JSON="$private_dir/source.json"
           source_root="$(find "$GITHUB_WORKSPACE/.csharp-reference/100CN" -type f -name FreshRoot.csproj -print -quit)"
           test -n "$source_root"
           source_root="$(dirname "$source_root")"
           dotnet run --project tools/csharp-ordinary-party-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_ORDINARY_PARTY_JSON" \
-            >"$evidence/source.log" 2>&1
+            > "$private_dir/source.log" 2>&1
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline \
             --test ordinary_party -- --include-ignored --nocapture \
-            >"$evidence/test.log" 2>&1
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test ordinary_party --locked --offline -- -D warnings >"$evidence/clippy.log" 2>&1
-          grep -q 'ORDINARY_PARTY_SOURCE_PASS views=12' "$evidence/source.log"
-          grep -q 'ORDINARY_PARTY_NATIVE_PASS source_views=12' "$evidence/test.log"
-          sha256sum "$evidence/source.json" "$evidence/test.log" > "$evidence/sha256.txt"
+            > "$private_dir/test.log" 2>&1
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test ordinary_party --locked --offline -- -D warnings > "$private_dir/clippy.log" 2>&1
+          grep -q 'ORDINARY_PARTY_SOURCE_PASS views=12 realtime=12' "$private_dir/source.log"
+          grep -q 'ORDINARY_PARTY_NATIVE_PASS source_views=12.*realtime=12' "$private_dir/test.log"
+          sha256sum "$private_dir/source.json" | cut -d' ' -f1 > "$evidence/source-fixture.sha256"
+          seal_evidence
+          sha256sum "$evidence/source.log" "$evidence/test.log" "$evidence/clippy.log" > "$evidence/sha256.txt"
           test "$fmt_status" = 0
-          printf 'Ordinary party source and native checks passed.\n'
-          printf 'ordinary-party-source-sha256=%s\n' "$(sha256sum "$evidence/source.json" | awk '{print $1}')"
-      - name: Clean temporary private ordinary party data
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/ordinary-party-private"
+        with:
+          name: ordinary-party-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/ordinary-party/
+          if-no-files-found: error
