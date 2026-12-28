@@ -1,0 +1,198 @@
+//! Source-aligned legitimate guild application and decision ledger.
+use super::{create, invalid, map, n, s, normalize_book, normalize_extensions, roll_group, roll_member, member_defaults, period, view, GuildView};
+use crate::store::{CharacterRecord,NativeAccountSnapshot,NativeMysqlStore,PreparedSessionCommand,StoreError};
+use dof100_domain::native_encoded_name::{VerifiedNativeNameProfile,VERIFIED_NATIVE_NAME_PROFILE_ID};
+use serde_json::{Value,json};
+
+#[derive(Clone)]
+pub(crate) struct Directory { pub group:Value,pub leader:CharacterRecord,pub members:usize }
+impl Directory {pub(crate) fn id(&self)->Result<i64,StoreError>{n(&self.group,"Id")}}
+pub(crate) struct Outcome {pub saved:Option<PreparedSessionCommand>,pub directory:Directory,pub target:CharacterRecord,pub joined:bool}
+fn current(snapshot:&NativeAccountSnapshot,row:&CharacterRecord)->bool{
+    snapshot.account.id==row.account_id&&snapshot.characters.iter().any(|r|r==row)
+}
+fn book(snapshot:&NativeAccountSnapshot)->Result<Option<Value>,StoreError>{
+    snapshot.globals.get("Guilds").filter(|v|!v.is_null()).map(normalize_book).transpose()
+}
+fn directory(book:&Value,id:i64,roster:&[CharacterRecord],now:i64)->Result<Option<Directory>,StoreError>{
+    let Some(group)=book["Groups"].get(id.to_string()) else{return Ok(None);};
+    let Some(leader)=roster.iter().find(|r|n(group,"Leader")==Ok(i64::from(r.id))) else{return Ok(None);};
+    let mut group=group.clone();roll_group(&mut group,now)?;
+    let members=roster.iter().filter(|r|book["People"].get(r.id.to_string()).is_some_and(|m|n(m,"Guild")==Ok(id))).count();
+    Ok(Some(Directory{group,leader:leader.clone(),members}))
+}
+fn by_name(book:&Value,name:&str,roster:&[CharacterRecord],now:i64)->Result<Option<Directory>,StoreError>{
+    let matches=map(&book["Groups"])?.values().filter(|g|s(g,"Name").is_ok_and(|old|create::same_name(old,name))).take(2).collect::<Vec<_>>();
+    if matches.len()!=1{return Ok(None);}
+    directory(book,n(matches[0],"Id")?,roster,now)
+}
+pub(crate) fn find(snapshot:&NativeAccountSnapshot,name:&str,roster:&[CharacterRecord],now:i64)->Result<Option<Directory>,StoreError>{
+    let Some(book)=book(snapshot)?else{return Ok(None);};
+    by_name(&book,name,roster,now)
+}
+fn member(book:&Value,row:&CharacterRecord,now:i64)->Result<Value,StoreError>{
+    roll_member(book["People"].get(row.id.to_string()).cloned().unwrap_or_else(member_defaults),now)
+}
+fn authorized_group<'a>(book:&'a Value,row:&CharacterRecord)->Result<Option<&'a Value>,StoreError>{
+    let Some(member)=book["People"].get(row.id.to_string())else{return Ok(None);};
+    let Some(group)=book["Groups"].get(n(member,"Guild")?.to_string())else{return Ok(None);};
+    if n(group,"Leader")?==i64::from(row.id){return Ok(Some(group));}
+    let ext=&group["Extension"];
+    let grade=ext["Grades"].get(row.id.to_string()).map_or(Some(4),Value::as_u64).filter(|g|(1..=6).contains(g)).ok_or_else(invalid)?;
+    let default=match grade {1|2=>128,_=>0};
+    let permission=if grade==1{128}else{ext["Permissions"].get(grade.to_string()).map_or(Some(default),Value::as_u64).filter(|mask|*mask<=u64::from(u32::MAX)).ok_or_else(invalid)?};
+    Ok((permission&128==128).then_some(group))
+}
+fn apps_mut(book:&mut Value)->Result<&mut serde_json::Map<String,Value>,StoreError>{
+    if book["Applications"].is_null(){book["Applications"]=json!({});}
+    book["Applications"].as_object_mut().ok_or_else(invalid)
+}
+fn remove_apps(book:&mut Value,actor:u16)->Result<(),StoreError>{
+    apps_mut(book)?.retain(|_,app|n(app,"Character")!=Ok(i64::from(actor)));Ok(())
+}
+fn save(store:&NativeMysqlStore,snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord],mut book:Value,now:i64)->Result<Option<PreparedSessionCommand>,StoreError>{
+    normalize_extensions(&mut book,roster,&snapshot.globals,now)?;
+    let mut globals=snapshot.globals.clone();globals["Guilds"]=book;
+    match store.save_native_world_stage(snapshot,row,&globals,true){
+        Ok(saved)=>Ok(Some(saved)),
+        Err(StoreError::RevisionConflict|StoreError::Unavailable)=>Ok(None),
+        Err(error)=>Err(error),
+    }
+}
+fn join(book:&mut Value,row:&CharacterRecord,mut member:Value,guild:i64)->Result<(),StoreError>{
+    member["Guild"]=json!(guild);member["Memo"]=json!("");member["SoloGoal"]=json!(false);
+    book["People"][row.id.to_string()]=member;remove_apps(book,row.id)
+}
+pub(crate) fn submit(store:&NativeMysqlStore,snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord],request:&Application,now:i64)->Result<Result<Outcome,&'static str>,StoreError>{
+    if !current(snapshot,row){return Ok(Err("角色资料已更新，请重新操作。"));}
+    if !create::valid_name(&request.name)?||(!request.message.is_empty()&&(request.message.trim().is_empty()||request.message.chars().any(char::is_control)||codec()?.encode_text(&request.message).map_err(|_|invalid())?.len()>240)){return Ok(Err("公会名或申请留言无效。"));}
+    let Some(mut book)=book(snapshot)?else{return Ok(Err("未找到该公会。"));};
+    let Some(mut directory)=by_name(&book,&request.name,roster,now)?else{return Ok(Err("未找到该公会。"));};
+    let id=directory.id()?;let member=member(&book,row,now)?;
+    if n(&member,"Guild")?!=0{
+        return Ok(if n(&member,"Guild")?==id{Ok(Outcome{saved:None,directory,target:row.clone(),joined:true})}else{Err("本角色已加入其他公会。")});
+    }
+    if n(&member,"Left")?>=period(now)?.0{return Ok(Err("退出公会后，次日早上 6 点才能重新加入。"));}
+    let mode=n(&directory.group,"JoinMode")?;
+    if !matches!(mode,0|1){return Ok(Err("该公会暂不接受申请。"));}
+    if directory.members>=300{return Ok(Err("公会人数已满。"));}
+    if mode==1{
+        join(&mut book,row,member,id)?;
+        let Some(saved)=save(store,snapshot,row,roster,book,now)?else{return Ok(Err("保存失败，本次未加入公会，请稍后重试。"));};
+        directory.members+=1;return Ok(Ok(Outcome{saved:Some(saved),directory,target:row.clone(),joined:true}));
+    }
+    let key=format!("{id}:{}",row.id);let applications=apps_mut(&mut book)?;
+    if let Some(old)=applications.get(&key){
+        return Ok(if s(old,"Account")?==row.account_id {Ok(Outcome{saved:None,directory,target:row.clone(),joined:false})}else{Err("申请归属异常。")});
+    }
+    if applications.values().filter(|a|n(a,"Character")==Ok(i64::from(row.id))).count()>=32{return Ok(Err("待处理申请已达到上限。"));}
+    applications.insert(key,json!({"Guild":id,"Character":row.id,"Account":row.account_id,"Message":request.message,"Group":99,"Created":now}));
+    let Some(saved)=save(store,snapshot,row,roster,book,now)?else{return Ok(Err("保存失败，本次未提交申请，请稍后重试。"));};
+    Ok(Ok(Outcome{saved:Some(saved),directory,target:row.clone(),joined:false}))
+}
+pub(crate) fn cancel(store:&NativeMysqlStore,snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord],guild:i32,now:i64)->Result<Option<PreparedSessionCommand>,StoreError>{
+    if !current(snapshot,row){return Ok(None);}
+    let Some(mut book)=book(snapshot)?else{return Ok(None);};
+    let key=format!("{guild}:{}",row.id);
+    if !book["Applications"].get(&key).is_some_and(|a|s(a,"Account")==Ok(row.account_id.as_str())){return Ok(None);}
+    apps_mut(&mut book)?.remove(&key);save(store,snapshot,row,roster,book,now)
+}
+#[derive(Clone,Copy)]pub(crate) struct Decision{pub actor:u16,pub group:u8,pub approve:bool}
+pub(crate) fn decide(store:&NativeMysqlStore,snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord],request:Decision,now:i64)->Result<Result<Outcome,&'static str>,StoreError>{
+    if !current(snapshot,row)||request.actor==row.id{return Ok(Err("只有会长可以处理申请。"));}
+    let Some(mut book)=book(snapshot)?else{return Ok(Err("只有会长可以处理申请。"));};
+    let Some(group)=authorized_group(&book,row)?else{return Ok(Err("只有会长可以处理申请。"));};
+    let id=n(group,"Id")?;let key=format!("{id}:{}",request.actor);
+    let Some(application)=book["Applications"].get(&key).filter(|a|n(a,"Group")==Ok(i64::from(request.group)))else{return Ok(Err("未找到该角色的有效申请。"));};
+    let Some(target)=roster.iter().find(|r|r.id==request.actor&&s(application,"Account")==Ok(r.account_id.as_str())).cloned()else{return Ok(Err("未找到该角色的有效申请。"));};
+    let member=member(&book,&target,now)?;
+    if request.approve&&(n(&member,"Guild")?!=0||n(&member,"Left")?>=period(now)?.0){return Ok(Err("该角色当前不能加入公会。"));}
+    let mut directory=directory(&book,id,roster,now)?.ok_or_else(invalid)?;
+    if request.approve&&directory.members>=300{return Ok(Err("公会人数已满。"));}
+    if request.approve{join(&mut book,&target,member,id)?;directory.members+=1;}else{apps_mut(&mut book)?.remove(&key);}
+    let Some(saved)=save(store,snapshot,row,roster,book,now)?else{return Ok(Err("保存失败，本次未处理申请，请稍后重试。"));};
+    Ok(Ok(Outcome{saved:Some(saved),directory,target,joined:request.approve}))
+}
+pub(crate) fn list(snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord])->Result<Option<Vec<u8>>,StoreError>{
+    if !current(snapshot,row){return Ok(None);}
+    let Some(book)=book(snapshot)?else{return Ok(None);};
+    let Some(group)=authorized_group(&book,row)?else{return Ok(None);};
+    let id=n(group,"Id")?;
+    let mut applications=if book["Applications"].is_null(){Vec::new()}else{map(&book["Applications"])?.values().filter(|a|n(a,"Guild")==Ok(id)).collect::<Vec<_>>()};
+    applications.sort_by_key(|a|(n(a,"Created").unwrap_or(0),n(a,"Character").unwrap_or(0)));
+    let mut rows=Vec::new();
+    for app in applications{
+        let Some(role)=roster.iter().find(|r|n(app,"Character")==Ok(i64::from(r.id))&&s(app,"Account")==Ok(r.account_id.as_str()))else{continue;};
+        let mut item=u32::from(role.id).to_le_bytes().to_vec();
+        put_text(&mut item,&role.name,30)?;
+        let state=role.state()?;
+        let mut grow=state.get("grow_type").and_then(Value::as_u64).map(u8::try_from).transpose().map_err(|_|invalid())?.unwrap_or(0);
+        if matches!(role.job,9|10)&&grow&15==1{grow&=0xF0;}
+        item.extend([role.job,grow,role.level,0]);
+        put_text(&mut item,s(app,"Message")?,240)?;
+        item.extend((n(app,"Created")?.clamp(0,i64::from(u32::MAX)) as u32).to_le_bytes());
+        item.extend([0,u8::try_from(n(app,"Group")?).map_err(|_|invalid())?]);rows.push(item);
+        if rows.len()==128{break;}
+    }
+    let mut body=vec![1];body.extend((rows.len() as u32).to_le_bytes());for row in rows{body.extend(row);}
+    Ok(Some(body))
+}
+fn codec()->Result<VerifiedNativeNameProfile,StoreError>{VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).map_err(|_|invalid())}
+fn put_text(body:&mut Vec<u8>,value:&str,max:usize)->Result<(),StoreError>{
+    let raw=codec()?.encode_text(value).map_err(|_|invalid())?;if raw.len()>max||value.chars().any(char::is_control){return Err(invalid());}
+    body.extend((raw.len() as u32).to_le_bytes());body.extend(raw);Ok(())
+}
+fn read_text(body:&[u8],at:&mut usize,max:usize)->Result<Option<String>,StoreError>{
+    let Some(len)=body.get(*at..at.saturating_add(4))else{return Ok(None);};
+    let len=u32::from_le_bytes(len.try_into().map_err(|_|invalid())?) as usize;*at+=4;
+    if len>max{return Ok(None);}
+    let Some(raw)=body.get(*at..at.saturating_add(len))else{return Ok(None);};
+    *at+=len;Ok(codec()?.decode_optional_text(raw,max).ok())
+}
+pub(crate) fn padding(body:&[u8],at:usize)->bool{body.get(at..).is_some_and(|r|r.len()<16&&r.iter().all(|b|*b==0))}
+pub(crate) fn parse_name(body:&[u8])->Result<Option<String>,StoreError>{
+    let mut at=0;Ok(read_text(body,&mut at,49)?.filter(|name|!name.trim().is_empty()&&padding(body,at)))
+}
+pub(crate) struct Application{pub name:String,pub message:String}
+pub(crate) fn parse_application(body:&[u8])->Result<Option<Application>,StoreError>{
+    let mut at=0;let Some(name)=read_text(body,&mut at,49)?.filter(|name|!name.trim().is_empty())else{return Ok(None);};
+    let message=if padding(body,at){String::new()}else{let Some(message)=read_text(body,&mut at,240)?.filter(|_|padding(body,at))else{return Ok(None);};message};
+    Ok(Some(Application{name,message}))
+}
+pub(crate) fn parse_decision(op:u16,body:&[u8])->Option<(Decision,usize)>{
+    let approve=op==350;let width=if approve{5}else{8};if body.len()<width||!padding(body,width){return None;}
+    let actor=u16::try_from(i32::from_le_bytes(body[..4].try_into().ok()?)).ok().filter(|id|*id>0)?;
+    let group=if approve{body[4]}else{u8::try_from(u32::from_le_bytes(body[4..8].try_into().ok()?)).ok()?};
+    (group==99).then_some((Decision{actor,group,approve},width))
+}
+pub(crate) fn directory_packet(directory:&Directory,opcode:u16)->Result<Vec<u8>,StoreError>{
+    let g=&directory.group;let mut body=vec![1];let id=directory.id()? as u32;
+    if opcode==737||opcode==348{body.extend(id.to_le_bytes());}
+    put_text(&mut body,s(g,"Name")?,49)?;
+    if opcode==737{body.extend((directory.members as u16).to_le_bytes());}
+    put_text(&mut body,&directory.leader.name,30)?;
+    match opcode {
+        347=>{body.extend((directory.members as u32).to_le_bytes());body.extend(300u32.to_le_bytes());body.push(n(g,"JoinMode")? as u8);}
+        348=>{body.extend((directory.members as u32).to_le_bytes());body.push(n(g,"JoinMode")? as u8);}
+        737=>{
+            let tags=n(g,"Tags")? as u32;
+            body.extend(0u32.to_le_bytes());let bits=(0..7).filter(|bit|tags&(1u32<<bit)!=0).map(|b|b as u8).collect::<Vec<_>>();body.push(bits.len() as u8);body.extend(bits);
+            put_text(&mut body,s(g,"Introduction")?,240)?;
+            body.push(n(g,"JoinMode")? as u8);body.extend(tags.to_le_bytes());body.extend(0u32.to_le_bytes());
+            body.extend((n(g,"Created")? as u32).to_le_bytes());body.extend(300u32.to_le_bytes());body.extend(0u32.to_le_bytes());body.extend([1,1]);
+        }
+        _=>return Err(invalid()),
+    }
+    Ok(body)
+}
+
+pub(crate) fn pending(snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord])->Result<Vec<u8>,StoreError>{
+    if !current(snapshot,row){return Ok(vec![0]);}
+    let Some(book)=book(snapshot)?else{return Ok(vec![0]);};
+    crate::guild_packets::pending(&book,row,roster)
+}
+pub(crate) fn view_for(snapshot:&NativeAccountSnapshot,row:&CharacterRecord,roster:&[CharacterRecord],now:i64)->Result<Option<GuildView>,StoreError>{
+    if !current(snapshot,row){return Ok(None);}
+    let Some(book)=book(snapshot)?else{return Ok(None);};
+    view(&book,row,roster,&snapshot.globals,now)
+}

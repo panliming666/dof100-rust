@@ -30,6 +30,8 @@ use std::{
 
 #[path = "game_guild_creation.rs"]
 mod guild_creation_delivery;
+#[path = "game_guild_application.rs"]
+mod guild_application_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "game_private_chat.rs"]
@@ -3846,6 +3848,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
                 session.guild_creation.clear();
@@ -7300,6 +7303,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
+                    guild_application_delivery::dispatch(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
                 }
                 156 | 158 | 733 | 735 | 68 => {
                     guild_creation_delivery::native(
