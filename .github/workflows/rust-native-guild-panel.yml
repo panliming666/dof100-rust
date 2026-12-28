@@ -53,8 +53,11 @@ jobs:
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           git rev-parse HEAD > "$evidence/rust-commit.txt"
           git -C .csharp-reference rev-parse HEAD > "$evidence/source-commit.txt"
-          rustup toolchain install 1.88.0 --profile minimal
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          fmt_status=0
+          rustfmt +1.88.0 --check --edition 2024 --config skip_children=true apps/native-host/src/game.rs apps/native-host/src/guild_applications.rs apps/native-host/src/game_guild_application.rs apps/native-host/src/private_chat.rs apps/native-host/tests/guild_panel.rs > "$evidence/format.log" || fmt_status=$?
+          cat "$evidence/format.log"
 
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="native-guild-panel-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -80,7 +83,7 @@ jobs:
               "CN100_MYSQL_CONNECTION", "MYSQL_ROOT_PASSWORD", "RUST_AUTH_TEST_USER",
               "RUST_AUTH_TEST_PASSWORD", "GAME_FIXTURE_PASSWORD",
           )]
-          for name in ("source.log", "test.log"):
+          for name in ("source.log", "test.log", "clippy.log"):
               source = raw / name
               if not source.is_file():
                   continue
@@ -98,7 +101,7 @@ jobs:
             local status=$?
             set +e
             seal_evidence
-            for log in source.log test.log; do
+            for log in source.log test.log clippy.log; do
               if [[ -f "$evidence/$log" ]]; then cat "$evidence/$log"; fi
             done
             if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
@@ -137,11 +140,13 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline \
             --test guild_panel -- --include-ignored --nocapture \
             > "$private_dir/test.log" 2>&1
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test guild_panel --locked --offline -- -D warnings > "$private_dir/clippy.log" 2>&1
           grep -q 'GUILD_PANEL_SOURCE_PASS members=67 pages=2 chat_views=5' "$private_dir/source.log"
           grep -q 'GUILD_PANEL_NATIVE_PASS members=67 pages=2.*sender_town=true guard_queries=16 chat_views=5 chat_aliases=10' "$private_dir/test.log"
           sha256sum "$private_dir/source.json" | cut -d' ' -f1 > "$evidence/source-fixture.sha256"
           seal_evidence
-          sha256sum "$evidence/source.log" "$evidence/test.log" > "$evidence/sha256.txt"
+          sha256sum "$evidence/source.log" "$evidence/test.log" "$evidence/clippy.log" > "$evidence/sha256.txt"
+          test "$fmt_status" = 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

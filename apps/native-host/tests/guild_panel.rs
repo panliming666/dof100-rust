@@ -231,6 +231,7 @@ fn chat_line(kind: u8, encoded: &Value) -> Vec<u8> {
     body.extend(data);
     body
 }
+#[track_caller]
 fn chat_silent(frames: &[Vec<u8>]) {
     assert!(
         !frames
@@ -238,6 +239,26 @@ fn chat_silent(frames: &[Vec<u8>]) {
             .any(|f| f[0] == 0 && matches!(op(f), 12 | 70 | 488))
     );
 }
+#[track_caller]
+fn rejected_alias_notice(frames: &[Vec<u8>]) {
+    assert!(body(frames, 1, 17).is_none());
+    assert!(body(frames, 0, 12).is_none() && body(frames, 0, 70).is_none());
+    // Existing reserved-command fallback: the malformed wire shape never
+    // becomes a guild read and does not broadcast ordinary chat.
+    let request = chat_request(2, "该聊天指令暂未开放。");
+    let mut detail = vec![2];
+    detail.extend_from_slice(&request[7..]);
+    let mut summary = detail.clone();
+    summary[0] = 3;
+    let messages = frames
+        .iter()
+        .filter(|f| f[0] == 0 && op(f) == 488)
+        .map(|f| f[16..].to_vec())
+        .collect::<Vec<_>>();
+    assert_eq!(messages, vec![detail, summary]);
+}
+
+#[track_caller]
 fn chat_view(
     client: &mut Client,
     store: &NativeMysqlStore,
@@ -381,7 +402,7 @@ fn source_guild_member_panels_pagination_and_privacy() {
     }
     let mut malformed = chat_request(2, "公会成员");
     malformed.push(0);
-    chat_silent(&query(&mut owner, &store, 17, &malformed));
+    rejected_alias_notice(&query(&mut owner, &store, 17, &malformed));
     let _ = owner.exchange(7, &[]);
     chat_silent(&query(&mut owner, &store, 17, &chat_request(2, "公会信息")));
     let _ = owner.select_town(1);
