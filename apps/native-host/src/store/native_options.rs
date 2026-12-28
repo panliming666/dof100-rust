@@ -87,9 +87,11 @@ mod tests {
     #[ignore = "requires a fresh isolated MySQL CI database"]
     fn settings_mysql_commit_reopen_and_failure() {
         let database = std::env::var("RUST_SETTINGS_DATABASE").unwrap();
-        assert!(database.strip_prefix("dnf100_settings_rust_").is_some_and(
-            |suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
-        ));
+        assert!(
+            database.strip_prefix("dnf100_settings_rust_").is_some_and(
+                |suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+            )
+        );
         let config = || {
             NativeMysqlConfig::local(
                 "127.0.0.1:33360".parse().unwrap(),
@@ -104,7 +106,11 @@ mod tests {
             assert!(store.create_account(owner, "fixture-only", 100).unwrap());
         }
         let mut sql = NativeMysqlStore::connection(&store.config).unwrap();
-        for (id, owner, slot) in [(1, "settings-owner", 0), (2, "settings-owner", 1), (3, "settings-other", 0)] {
+        for (id, owner, slot) in [
+            (1, "settings-owner", 0),
+            (2, "settings-owner", 1),
+            (3, "settings-other", 0),
+        ] {
             let row = CharacterRecord {
                 id,
                 account_id: owner.to_owned(),
@@ -119,43 +125,91 @@ mod tests {
             sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:account,:slot,:name,:ordinal,:snapshot)",params!{"id"=>id,"account"=>owner,"slot"=>slot,"name"=>&row.name,"ordinal"=>id,"snapshot"=>serde_json::to_string(&row).unwrap()}).unwrap();
         }
         let physical = |sql: &mut mysql::Conn| -> Vec<(u16, String)> {
-            sql.query("SELECT character_id,snapshot_json FROM cn100_characters ORDER BY character_id").unwrap()
+            sql.query(
+                "SELECT character_id,snapshot_json FROM cn100_characters ORDER BY character_id",
+            )
+            .unwrap()
         };
         let before = physical(&mut sql);
         let revision = store.world_revision().unwrap();
         let edit = SettingsEdit::Bindings(b"fixture\t10\n".to_vec());
-        assert!(store.save_native_options("settings-owner", Some(3), &edit).unwrap().is_none());
-        assert!(store.save_native_options("settings-missing", Some(1), &edit).unwrap().is_none());
-        assert!(store.save_native_options("settings-owner", None, &edit).unwrap().is_none());
+        assert!(
+            store
+                .save_native_options("settings-owner", Some(3), &edit)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .save_native_options("settings-missing", Some(1), &edit)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .save_native_options("settings-owner", None, &edit)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(store.world_revision().unwrap(), revision);
-        assert!(store.save_native_options("settings-owner", Some(1), &edit).unwrap().is_some());
-        assert!(store.save_native_options("settings-owner", Some(1), &edit).unwrap().is_none());
+        assert!(
+            store
+                .save_native_options("settings-owner", Some(1), &edit)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            store
+                .save_native_options("settings-owner", Some(1), &edit)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(store.world_revision().unwrap(), revision + 1);
         assert_eq!(physical(&mut sql), before);
         let other = store.account_snapshot("settings-other").unwrap();
         assert!(other.globals["NativeOptions"]["settings-other"].is_null());
         let row = store.account_snapshot("settings-owner").unwrap();
-        let first = crate::character_options::character_options(&row, &row.characters[0]).unwrap().1;
+        let first = crate::character_options::character_options(&row, &row.characters[0])
+            .unwrap()
+            .1;
         assert_eq!(first[0], 1);
         assert_eq!(&first[5..], b"fixture\t10\n");
-        let second = crate::character_options::character_options(&row, &row.characters[1]).unwrap().1;
+        let second = crate::character_options::character_options(&row, &row.characters[1])
+            .unwrap()
+            .1;
         assert_eq!(second[0], 0);
         assert_ne!(&second[5..], b"fixture\t10\n");
         let old_globals = store.world_globals().unwrap();
         // This schema is disposable and generated inside the CI runner. The
         // injected write failure must not mutate any physical row/profile.
         sql.query_drop("CREATE TRIGGER reject_settings_save BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI settings save failure'").unwrap();
-        assert!(matches!(store.save_native_options("settings-owner", Some(2), &edit), Err(StoreError::Unavailable)));
+        assert!(matches!(
+            store.save_native_options("settings-owner", Some(2), &edit),
+            Err(StoreError::Unavailable)
+        ));
         assert_eq!(store.world_revision().unwrap(), revision + 1);
         assert_eq!(store.world_globals().unwrap(), old_globals);
         assert_eq!(physical(&mut sql), before);
         sql.query_drop("DROP TRIGGER reject_settings_save").unwrap();
         let reopened = NativeMysqlStore::open(config()).unwrap();
         assert_eq!(reopened.world_globals().unwrap(), old_globals);
-        let account_edit = SettingsEdit::Flag { choice: 0, enabled: true };
-        assert!(reopened.save_native_options("settings-owner", None, &account_edit).unwrap().is_some());
-        assert_eq!(reopened.world_globals().unwrap()["NativeOptions"]["settings-owner"]["Flags"], json!(0x10001));
+        let account_edit = SettingsEdit::Flag {
+            choice: 0,
+            enabled: true,
+        };
+        assert!(
+            reopened
+                .save_native_options("settings-owner", None, &account_edit)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            reopened.world_globals().unwrap()["NativeOptions"]["settings-owner"]["Flags"],
+            json!(0x10001)
+        );
         assert_eq!(physical(&mut sql), before);
-        println!("NATIVE_SETTINGS_MYSQL_PASS owner-isolation=true persistence=true duplicate=true rollback=true");
+        println!(
+            "NATIVE_SETTINGS_MYSQL_PASS owner-isolation=true persistence=true duplicate=true rollback=true"
+        );
     }
 }

@@ -64,10 +64,7 @@ pub(crate) enum SettingsEdit {
 pub(crate) struct IncompleteBindings;
 
 impl SettingsEdit {
-    pub(crate) fn parse(
-        opcode: u16,
-        body: &[u8],
-    ) -> Result<Option<Self>, IncompleteBindings> {
+    pub(crate) fn parse(opcode: u16, body: &[u8]) -> Result<Option<Self>, IncompleteBindings> {
         if opcode == 1932 {
             return Ok(match body {
                 [choice @ 0..=1, enabled @ 0..=1] => Some(Self::Flag {
@@ -83,8 +80,7 @@ impl SettingsEdit {
             .and_then(|header| <[u8; 4]>::try_from(header).ok())
             .and_then(|header| {
                 let block = body.get(offset + 4..)?;
-                (usize::try_from(i32::from_le_bytes(header)).ok()? == block.len())
-                    .then_some(block)
+                (usize::try_from(i32::from_le_bytes(header)).ok()? == block.len()).then_some(block)
             });
         if opcode == 198 {
             let text = block
@@ -146,11 +142,14 @@ pub(crate) fn with_edit(
         return Err(StoreError::InvalidRecord);
     }
     let old = options.and_then(|v| v.get(owner));
-    let mut account = old.cloned().unwrap_or_else(|| {
-        json!({"Main":null,"FirstPage":null,"SecondPage":null,"Flags":0,"Characters":null})
-    });
+    let mut account = old.cloned().unwrap_or_else(
+        || json!({"Main":null,"FirstPage":null,"SecondPage":null,"Flags":0,"Characters":null}),
+    );
     let profile = account.as_object_mut().ok_or(StoreError::InvalidRecord)?;
-    let set_bytes = |target: &mut serde_json::Map<String, Value>, key: &str, bytes: &[u8]| -> Result<bool, StoreError> {
+    let set_bytes = |target: &mut serde_json::Map<String, Value>,
+                     key: &str,
+                     bytes: &[u8]|
+     -> Result<bool, StoreError> {
         let previous = target
             .get(key)
             .filter(|v| !v.is_null())
@@ -168,9 +167,11 @@ pub(crate) fn with_edit(
     };
     let changed = match edit {
         SettingsEdit::Main(bytes) => set_bytes(profile, "Main", bytes)?,
-        SettingsEdit::Phrase { second, page } => {
-            set_bytes(profile, if *second { "SecondPage" } else { "FirstPage" }, page)?
-        }
+        SettingsEdit::Phrase { second, page } => set_bytes(
+            profile,
+            if *second { "SecondPage" } else { "FirstPage" },
+            page,
+        )?,
         SettingsEdit::Flag { choice, enabled } => {
             let flags = profile
                 .get("Flags")
@@ -198,7 +199,11 @@ pub(crate) fn with_edit(
                 .or_insert_with(|| json!({"Values":null,"Bindings":null,"StoryLevel":0}));
             set_bytes(
                 saved.as_object_mut().ok_or(StoreError::InvalidRecord)?,
-                if edit.binding_update() { "Bindings" } else { "Values" },
+                if edit.binding_update() {
+                    "Bindings"
+                } else {
+                    "Values"
+                },
                 bytes,
             )?
         }
@@ -240,11 +245,23 @@ mod tests {
         let globals = json!({"Untouched":{"x":9},"NativeOptions":{"other":{"Flags":3}}});
         let main = vec![0; 394];
         let change = edit(197, &counted(&main));
-        let saved = with_edit(&globals, "owner", None, &change).unwrap().unwrap();
+        let saved = with_edit(&globals, "owner", None, &change)
+            .unwrap()
+            .unwrap();
         assert_eq!(saved["Untouched"], globals["Untouched"]);
-        assert_eq!(saved["NativeOptions"]["other"], globals["NativeOptions"]["other"]);
-        assert_eq!(saved["NativeOptions"]["owner"]["Main"], json!(STANDARD.encode(main)));
-        assert!(with_edit(&saved, "owner", Some(7), &change).unwrap().is_none());
+        assert_eq!(
+            saved["NativeOptions"]["other"],
+            globals["NativeOptions"]["other"]
+        );
+        assert_eq!(
+            saved["NativeOptions"]["owner"]["Main"],
+            json!(STANDARD.encode(main))
+        );
+        assert!(
+            with_edit(&saved, "owner", Some(7), &change)
+                .unwrap()
+                .is_none()
+        );
         let flag = edit(1932, &[1, 1]);
         let saved = with_edit(&saved, "owner", None, &flag).unwrap().unwrap();
         assert_eq!(saved["NativeOptions"]["owner"]["Flags"], 0x20002);
@@ -256,10 +273,18 @@ mod tests {
         assert!(SettingsEdit::parse(197, &[0; 7]).unwrap().is_none());
         let mut invalid = vec![0; 394];
         invalid[82] = 3;
-        assert!(SettingsEdit::parse(197, &counted(&invalid)).unwrap().is_none());
+        assert!(
+            SettingsEdit::parse(197, &counted(&invalid))
+                .unwrap()
+                .is_none()
+        );
         invalid[82] = 2;
         invalid[6] = 4;
-        assert!(SettingsEdit::parse(197, &counted(&invalid)).unwrap().is_none());
+        assert!(
+            SettingsEdit::parse(197, &counted(&invalid))
+                .unwrap()
+                .is_none()
+        );
     }
     #[test]
     fn settings_phrase_normalizes_only_terminated_slots() {
@@ -270,8 +295,16 @@ mod tests {
         let mut data = vec![1];
         data.extend(counted(&page));
         let change = edit(368, &data);
-        let saved = with_edit(&json!({}), "owner", None, &change).unwrap().unwrap();
-        let body = STANDARD.decode(saved["NativeOptions"]["owner"]["SecondPage"].as_str().unwrap()).unwrap();
+        let saved = with_edit(&json!({}), "owner", None, &change)
+            .unwrap()
+            .unwrap();
+        let body = STANDARD
+            .decode(
+                saved["NativeOptions"]["owner"]["SecondPage"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap();
         for slot in body.chunks_exact(60) {
             assert_eq!(&slot[..3], b"hi\0");
             assert!(slot[3..].iter().all(|&b| b == 0));
@@ -287,26 +320,66 @@ mod tests {
         let globals = json!({"NativeOptions":{"owner":{"Flags":9,"Characters":{"7":{"StoryLevel":50,"Extension":3},"9":{"Bindings":"old"}}},"other":{"Flags":2}}});
         let raw = b"test\t+003\r\nsecond\t-99999999999\n";
         let change = edit(198, &counted(raw));
-        assert!(with_edit(&globals, "owner", None, &change).unwrap().is_none());
-        let saved = with_edit(&globals, "owner", Some(7), &change).unwrap().unwrap();
-        assert_eq!(saved["NativeOptions"]["owner"]["Characters"]["7"]["Bindings"], json!(STANDARD.encode(raw)));
-        assert_eq!(saved["NativeOptions"]["owner"]["Characters"]["7"]["StoryLevel"], 50);
-        assert_eq!(saved["NativeOptions"]["owner"]["Characters"]["7"]["Extension"], 3);
-        assert_eq!(saved["NativeOptions"]["owner"]["Characters"]["9"], globals["NativeOptions"]["owner"]["Characters"]["9"]);
-        assert_eq!(saved["NativeOptions"]["other"], globals["NativeOptions"]["other"]);
-        assert!(with_edit(&saved, "owner", Some(7), &change).unwrap().is_none());
+        assert!(
+            with_edit(&globals, "owner", None, &change)
+                .unwrap()
+                .is_none()
+        );
+        let saved = with_edit(&globals, "owner", Some(7), &change)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved["NativeOptions"]["owner"]["Characters"]["7"]["Bindings"],
+            json!(STANDARD.encode(raw))
+        );
+        assert_eq!(
+            saved["NativeOptions"]["owner"]["Characters"]["7"]["StoryLevel"],
+            50
+        );
+        assert_eq!(
+            saved["NativeOptions"]["owner"]["Characters"]["7"]["Extension"],
+            3
+        );
+        assert_eq!(
+            saved["NativeOptions"]["owner"]["Characters"]["9"],
+            globals["NativeOptions"]["owner"]["Characters"]["9"]
+        );
+        assert_eq!(
+            saved["NativeOptions"]["other"],
+            globals["NativeOptions"]["other"]
+        );
+        assert!(
+            with_edit(&saved, "owner", Some(7), &change)
+                .unwrap()
+                .is_none()
+        );
         for invalid in [b"".as_slice(), b"a\t1", b"a\t\n", b"a\t1\t2\n", b"a\t1\0\n"] {
-            assert_eq!(SettingsEdit::parse(198, &counted(invalid)), Err(IncompleteBindings));
+            assert_eq!(
+                SettingsEdit::parse(198, &counted(invalid)),
+                Err(IncompleteBindings)
+            );
         }
         let mut corrupt = counted(raw);
         corrupt[0] = 0;
         assert_eq!(SettingsEdit::parse(198, &corrupt), Err(IncompleteBindings));
         let bytes = vec![9; 512];
         let change = edit(439, &counted(&bytes));
-        let saved = with_edit(&saved, "owner", Some(7), &change).unwrap().unwrap();
-        assert_eq!(saved["NativeOptions"]["owner"]["Characters"]["7"]["Values"], json!(STANDARD.encode(bytes)));
-        assert_eq!(saved["NativeOptions"]["owner"]["Characters"]["7"]["Bindings"], json!(STANDARD.encode(raw)));
-        assert!(SettingsEdit::parse(439, &counted(&[0; 511])).unwrap().is_none());
+        let saved = with_edit(&saved, "owner", Some(7), &change)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved["NativeOptions"]["owner"]["Characters"]["7"]["Values"],
+            json!(STANDARD.encode(bytes))
+        );
+        assert_eq!(
+            saved["NativeOptions"]["owner"]["Characters"]["7"]["Bindings"],
+            json!(STANDARD.encode(raw))
+        );
+        assert!(
+            SettingsEdit::parse(439, &counted(&[0; 511]))
+                .unwrap()
+                .is_none()
+        );
     }
 }
 
@@ -332,15 +405,25 @@ mod source_tests {
             let before = json!({"NativeOptions":{"owner":case["Before"].clone()}});
             let opcode = u16::try_from(case["Opcode"].as_u64().unwrap()).unwrap();
             let role = case["Role"].as_u64().map(|v| u16::try_from(v).unwrap());
-            let change = SettingsEdit::parse(opcode, &raw(&case["Body"])).ok().flatten();
+            let change = SettingsEdit::parse(opcode, &raw(&case["Body"]))
+                .ok()
+                .flatten();
             let updated = change
                 .as_ref()
                 .and_then(|edit| with_edit(&before, "owner", role, edit).unwrap());
-            assert_eq!(updated.is_some(), case["Changed"].as_bool().unwrap(), "{}",case["Name"]);
+            assert_eq!(
+                updated.is_some(),
+                case["Changed"].as_bool().unwrap(),
+                "{}",
+                case["Name"]
+            );
             let globals = updated.unwrap_or(before);
             let account = &globals["NativeOptions"]["owner"];
             assert_eq!(account, &case["After"], "{}", case["Name"]);
-            assert_eq!(crate::game::account_options(Some(account)).unwrap(), raw(&case["AccountMessage"]));
+            assert_eq!(
+                crate::game::account_options(Some(account)).unwrap(),
+                raw(&case["AccountMessage"])
+            );
             let snapshot = NativeAccountSnapshot {
                 revision: 0,
                 globals,
@@ -352,7 +435,7 @@ mod source_tests {
                 },
                 characters: Vec::new(),
             };
-            for (id, job, prefix) in [(7,0,"Ordinary"),(8,10,"Creator")] {
+            for (id, job, prefix) in [(7, 0, "Ordinary"), (8, 10, "Creator")] {
                 let row = CharacterRecord {
                     id,
                     account_id: "owner".to_owned(),
@@ -364,11 +447,24 @@ mod source_tests {
                     favorite_slot: 0,
                     other: Default::default(),
                 };
-                let (values, keys)=character_options(&snapshot,&row).unwrap();
-                assert_eq!(values,raw(&case[format!("{prefix}Values").as_str()]),"{}",case["Name"]);
-                assert_eq!(keys,raw(&case[format!("{prefix}Bindings").as_str()]),"{}",case["Name"]);
+                let (values, keys) = character_options(&snapshot, &row).unwrap();
+                assert_eq!(
+                    values,
+                    raw(&case[format!("{prefix}Values").as_str()]),
+                    "{}",
+                    case["Name"]
+                );
+                assert_eq!(
+                    keys,
+                    raw(&case[format!("{prefix}Bindings").as_str()]),
+                    "{}",
+                    case["Name"]
+                );
             }
         }
-        println!("NATIVE_SETTINGS_SOURCE_PASS cases={} account-and-character-displays=true", rows.len());
+        println!(
+            "NATIVE_SETTINGS_SOURCE_PASS cases={} account-and-character-displays=true",
+            rows.len()
+        );
     }
 }

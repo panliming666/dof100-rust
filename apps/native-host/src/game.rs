@@ -6809,13 +6809,21 @@ fn save_native_settings(
         }
     } else if matches!(opcode, 198 | 439)
         || !session.options_sent
-        || !matches!(session.room_runtime.phase.as_str(), "Connected" | "Roster" | "CharacterList")
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "Connected" | "Roster" | "CharacterList"
+        )
     {
         return Ok(());
     }
     let feedback = |writer: &mut SharedWriter, text: &str| -> io::Result<()> {
         for short in [false, true] {
-            send(writer, 0, 488, &crate::town_entry::activity_body(text, short).map_err(db)?)?;
+            send(
+                writer,
+                0,
+                488,
+                &crate::town_entry::activity_body(text, short).map_err(db)?,
+            )?;
         }
         Ok(())
     };
@@ -6849,7 +6857,8 @@ fn save_native_settings(
     if edit.binding_update()
         && let Some(row) = &session.selected
     {
-        let profile = saved.globals["NativeOptions"][owner]["Characters"][row.id.to_string().as_str()]["Bindings"]
+        let profile = saved.globals["NativeOptions"][owner]["Characters"]
+            [row.id.to_string().as_str()]["Bindings"]
             .as_str()
             .ok_or_else(|| db(StoreError::InvalidRecord))?;
         let raw = STANDARD.decode(profile).map_err(io::Error::other)?;
