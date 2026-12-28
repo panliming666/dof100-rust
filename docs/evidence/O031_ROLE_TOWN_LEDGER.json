@@ -1,0 +1,1138 @@
+{
+  "schemaVersion": 1,
+  "repository": "panliming666/dof100-rust",
+  "sourceCommit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+  "devSnapshot": "fcd25878a6aef8fd5af0e68b564d675caaa341e1",
+  "provenance": "merged-pr-and-actions-metadata",
+  "scope": "role-town-privilege-narrow-paths",
+  "receipts": [
+    {
+      "pr": 6,
+      "run": 52215333570,
+      "headCommit": "10115811f3544df10ffdd3ba50a1d69f9f767aca",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 13,
+      "run": 52216015494,
+      "headCommit": "afe06515c32f78260da4c5d094c36b521a413c82",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 21,
+      "run": 52217708726,
+      "headCommit": "7d2578c36c4f4c66042739dee5864858c0e8df64",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 27,
+      "run": 52218816594,
+      "headCommit": "611a76c2f9320df3a1363607058dec47f1672235",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 33,
+      "run": 52219877727,
+      "headCommit": "b6814c0b2634a8630e98ba751b7913123617d176",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 35,
+      "run": 52220740586,
+      "headCommit": "8413087d2b9fbd1ff1e082f7a8e7d8dbe96f3773",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 42,
+      "run": 52221869035,
+      "headCommit": "fb2f6bc3eb4fae32eb330c13086333810f6ff705",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 46,
+      "run": 52224438569,
+      "headCommit": "4644dc6af3d2297ef45e15c734bf5dc330bc4956",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 55,
+      "run": 52226066311,
+      "headCommit": "93785bd3139b1dc95bd46ebc72ada9cf4359fb25",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 62,
+      "run": 52227712107,
+      "headCommit": "793462f7629fc115fb5608f8cb2931f07a9d000f",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 75,
+      "run": 52233053001,
+      "headCommit": "588c5317b906160a4c4f621bcebb5b47c221860a",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 79,
+      "run": 52235067947,
+      "headCommit": "e4b75b6422972567bc1dff32a5da9c69ff20180c",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "component-only",
+      "visualProof": false
+    },
+    {
+      "pr": 94,
+      "run": 52238751816,
+      "headCommit": "4ef1d7eb5429136cd936462a4197ed4df0a8e4f6",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "component-only",
+      "visualProof": false
+    },
+    {
+      "pr": 98,
+      "run": 52240049593,
+      "headCommit": "dc273c44dd7427368f6df7385cb8eef0b61fd45e",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "component-only",
+      "visualProof": false
+    },
+    {
+      "pr": 102,
+      "run": 52241435335,
+      "headCommit": "ea63345fd18109a3c220ed8cee692a410adde2ec",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "component-only",
+      "visualProof": false
+    },
+    {
+      "pr": 107,
+      "run": 52242777371,
+      "headCommit": "a7ef2175245801d7b1300e81f456cea60b953295",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 115,
+      "run": 52247866925,
+      "headCommit": "65c1f7a64631c5eee82df74e9f7d5f0c12b0fd3a",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 120,
+      "run": 52249073444,
+      "headCommit": "d42c1d46027a6b6e8d65935ac0534fbd8c89223c",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 125,
+      "run": 52250199327,
+      "headCommit": "8c86c3faff887b06528c6f895fe0a7611f55ea99",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 134,
+      "run": 52254204409,
+      "headCommit": "314f61ac841159de55b752878752960a70ae21be",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 141,
+      "run": 52256255675,
+      "headCommit": "8cdd80a8487fbb920641e0efaf1d3c2210321be4",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 151,
+      "run": 52258840398,
+      "headCommit": "51ed4594580a78cd6c2a41dc8c704bbfa043448d",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 156,
+      "run": 52261238692,
+      "headCommit": "155251c6803c1f309366b764017a6a7b6bbd43c8",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 160,
+      "run": 52262727215,
+      "headCommit": "45806d73808eeea6708b8466e4c3c1e74403fae5",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "isolated-host",
+      "visualProof": false
+    },
+    {
+      "pr": 170,
+      "run": 52265676795,
+      "headCommit": "12411d356a11a389daf2149669b8e5a57e4ddfb9",
+      "base": "dev",
+      "merged": true,
+      "workflowConclusion": "success",
+      "kind": "component-only",
+      "visualProof": false
+    }
+  ],
+  "historicalReceipts": [
+    {
+      "run": 52023176795,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52122738593,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52130226227,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52132133818,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52139213813,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52147759909,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52185671842,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52192531425,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52194227842,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52217294244,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    },
+    {
+      "run": 52217880224,
+      "workflowConclusion": "success",
+      "kind": "historical-source-and-isolated-host",
+      "visualProof": false
+    }
+  ],
+  "cards": [
+    {
+      "card": "R-010",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          21
+        ],
+        "historicalRunIds": [
+          52217294244
+        ],
+        "verifiedScope": "本人名册背景：普通、既有森林与未过期限时图像；持久化。",
+        "remaining": "未授予或延长图像；真实图形未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-115",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          13
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "本人普通角色排序与收藏槽，持久化和所有权。",
+        "remaining": "未知特殊名单配置未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-118",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          62
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "普通创建96输入、79有效职业分支、容量50，实际名单与事务。",
+        "remaining": "成长特殊资格保持关闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-119",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          33
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "本人未在线普通角色确认删除与真实SQL回滚。",
+        "remaining": "F020特殊职业、活动登记和复杂关联未开放。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-120",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52023176795,
+          52185671842
+        ],
+        "verifiedScope": "历史普通真实C4进城及受支持公共目录；含54次进城/8832帧记录。",
+        "remaining": "特殊职业转换、活动、频道及全部异常边界不据此完成。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "list",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-121",
+      "interface": {
+        "status": "component-history-only",
+        "receiptPrs": [
+          79
+        ],
+        "historicalRunIds": [
+          52023176795
+        ],
+        "verifiedScope": "合成生命周期与回执归属；历史普通进城/返回相关局部证据。",
+        "remaining": "没有本轮完整真实C7恢复链，活动、副本、队伍及发送边界仍缺。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-168",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          35
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "本人名字合法可用性只读及失败关闭。",
+        "remaining": "不做外部枚举；界面提示未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "prompt"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-181",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          6
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "C197/198/368/439/1932原合法配置尺寸、隔离与重登。",
+        "remaining": "其它设置及界面未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-195",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          27
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "既有正常改名资格的实际C135消费、改名及重登。",
+        "remaining": "特殊旧名字、强制改名及全部关联通知未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-196",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          27
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "原普通已持票据激活、锁、回滚、一次消费与冷却。",
+        "remaining": "未知激活来源保持关闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "prompt",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-011",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          102,
+          107
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "原28套224部件组件；本人实际6动作、2重登。",
+        "remaining": "双peer独立候选未获准，未提交或重做；图形未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-025",
+      "interface": {
+        "status": "not-open",
+        "receiptPrs": [],
+        "historicalRunIds": [],
+        "verifiedScope": "仅源规范审计，无可验实际操作。",
+        "remaining": "C202随机产物及PassFact未完整，保持关闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "settlement",
+          "prompt"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-063",
+      "interface": {
+        "status": "not-open",
+        "receiptPrs": [],
+        "historicalRunIds": [],
+        "verifiedScope": "仅源规范审计，无可验实际操作。",
+        "remaining": "活动427、随机产物未完整，保持关闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "settlement",
+          "prompt"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-091",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52139213813
+        ],
+        "verifiedScope": "历史一般即时表情真实源及宿主，普通城镇和已验证单人范围。",
+        "remaining": "不扩外观取得授权或未知场景。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-093",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          151
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "本人五类正常合法皮肤选择、7拒绝、SQL回滚及重登，保留既有巨兽视觉。",
+        "remaining": "全职业变体、peer、解锁及实际图形未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-187",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          115,
+          120,
+          125
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "全9非活动原票据及共82695源属性行；合法代表单消费、异常和回滚。",
+        "remaining": "未知活动、Panda、MOD保持关闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-188",
+      "interface": {
+        "status": "not-open",
+        "receiptPrs": [],
+        "historicalRunIds": [],
+        "verifiedScope": "仅源规范审计，无可验实际操作。",
+        "remaining": "C99随机时装合成未完整，不将固定兑换计入。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "settlement",
+          "prompt"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-189",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          134
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "普通无活动4件永久加工具固定兑换；128配方71726材料，实际成功、拒绝、回滚、重登。",
+        "remaining": "8件、升档、随机及PassFact未开。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-191",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          160
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "原唯一目标与合法既有材料，染擦各一次、异常拒绝、穿卸及本人N2重登色号。",
+        "remaining": "图形及其它目录未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-192",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52217880224
+        ],
+        "verifiedScope": "历史真实源基础本人合法心情选择。",
+        "remaining": "未知动作和活动不据此完成。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-026",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          46
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "六种原普通纯视觉已持耗材、所有权及冷却。",
+        "remaining": "有奖励和活动保持关闭，真实图形未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "settlement"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-104",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          55
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "四个可信原普通单人光环目的地及现有C4进城复用。",
+        "remaining": "已存在队伍、未知目的地保持拒绝。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-140",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52192531425,
+          52185671842
+        ],
+        "verifiedScope": "历史已知公共落点移动、登录房间退出、发送边界。",
+        "remaining": "未知地图、特殊剧情及复杂跨场景未完整。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-141",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52194227842
+        ],
+        "verifiedScope": "历史支持C745合法预检查只读，原许可限制。",
+        "remaining": "预检查不授予实际区域切换。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "prompt"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-142",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          98
+        ],
+        "historicalRunIds": [
+          52185671842,
+          52192531425
+        ],
+        "verifiedScope": "历史已知公开区域真实恢复；独立补充纯域落点边界。",
+        "remaining": "未知活动地区保持关闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-143",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52130226227
+        ],
+        "verifiedScope": "历史原C132只读实际重发及相关已知边界。",
+        "remaining": "未扩大目的地。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "list",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-185",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52132133818,
+          52147759909
+        ],
+        "verifiedScope": "历史普通休息显示真实当前值和发送失败前缀。",
+        "remaining": "特殊场景和完整断线恢复未验。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-032",
+      "interface": {
+        "status": "not-open",
+        "receiptPrs": [],
+        "historicalRunIds": [],
+        "verifiedScope": "只有已存在权益读视图，不是领奖实现。",
+        "remaining": "合法独立奖励账本不足，保持关闭。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "settlement",
+          "prompt"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-033",
+      "interface": {
+        "status": "partial-view-only",
+        "receiptPrs": [
+          75
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "已持有效season8合同只读名册及真实源显示。",
+        "remaining": "传送核心未实现；购买、兑换、租装不开放。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "prompt"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-034",
+      "interface": {
+        "status": "not-open",
+        "receiptPrs": [],
+        "historicalRunIds": [],
+        "verifiedScope": "没有本权益独立可验租装实现。",
+        "remaining": "不得把R131网吧武器租赁当本卡完成。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "settlement"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-095",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [],
+        "historicalRunIds": [
+          52122738593
+        ],
+        "verifiedScope": "历史正常源网吧权益实际4选角548帧9检查点，9档27步；满包、回滚及重登。",
+        "remaining": "未知档位未开放。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-131",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          42
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "现有可信本地档位合法武器租赁与原到期。",
+        "remaining": "未知档拒绝，不提升资格。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "R-186",
+      "interface": {
+        "status": "component-only",
+        "receiptPrs": [
+          94
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "独立纯域既有Recovery-only合法观察；没有实际宿主闭环。",
+        "remaining": "先前宿主候选未获准、未提交或重做；不授资格或开未知入场。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "prompt",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    }
+  ],
+  "supplemental": [
+    {
+      "card": "R-161/C507",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          141
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "原两卡固定同档同部位1换1实际2转换、8拒绝、回滚、重登；3382源行。",
+        "remaining": "不算R188随机合成；不增额外实例。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "list",
+          "appearance",
+          "settlement",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "F-141",
+      "interface": {
+        "status": "verified-narrow",
+        "receiptPrs": [
+          156
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "本人原合法时装两次穿卸、4拒绝、属性/视觉保持及重登。",
+        "remaining": "同屏图形未验；不重复33父卡。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "button",
+          "appearance",
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    },
+    {
+      "card": "O-027",
+      "interface": {
+        "status": "component-only",
+        "receiptPrs": [
+          170
+        ],
+        "historicalRunIds": [],
+        "verifiedScope": "仅纯合成旧对象不能误删当前来源展示缓存，4测试。",
+        "remaining": "不等于真实完整断线恢复；不重复33父卡。"
+      },
+      "visual": {
+        "status": "not-run",
+        "clientVersion": null,
+        "plannedChecks": [
+          "reconnect"
+        ],
+        "reason": "requires-authorized-client-version-and-session"
+      }
+    }
+  ]
+}
