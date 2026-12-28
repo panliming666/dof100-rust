@@ -98,6 +98,54 @@ pub struct AbandonedVisitObservation {
     entries: BTreeSet<ReceiptKey>,
 }
 
+impl AbandonedVisitObservation {
+    /// Observe a later legitimately closed visit against the complete
+    /// retained historical map. This returns only canonical historical
+    /// data inside the domain module, never its live pickup ledger.
+    pub(super) fn closed_after<'a>(
+        &self,
+        completed: ReceiptVisit,
+        physical: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+    ) -> Option<BTreeSet<ReceiptKey>> {
+        self.closed_after_many(&[completed], physical)
+    }
+
+    /// Observe consecutive known completed visits after retained abandoned
+    /// history. The caller has their actual persisted task/marker shape;
+    /// we only compare canonical true historical receipts.
+    pub(super) fn closed_after_many<'a>(
+        &self,
+        completed: &[ReceiptVisit],
+        physical: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+    ) -> Option<BTreeSet<ReceiptKey>> {
+        if completed.is_empty()
+            || completed[0] <= self.last
+            || completed.windows(2).any(|w| w[0] >= w[1])
+        {
+            return None;
+        }
+        let expected_cards = completed.iter().copied().collect::<BTreeSet<_>>();
+        let mut actual = BTreeSet::new();
+        let mut cards = BTreeSet::new();
+        for (name, value) in physical {
+            let key = parse_key(name)?;
+            if value != Some(true) || !actual.insert(key) {
+                return None;
+            }
+            if !self.entries.contains(&key) {
+                match key {
+                    ReceiptKey::Card(visit) if expected_cards.contains(&visit) => {
+                        cards.insert(visit);
+                    }
+                    ReceiptKey::Pickup(visit, _) if expected_cards.contains(&visit) => {}
+                    _ => return None,
+                }
+            }
+        }
+        (cards == expected_cards && self.entries.is_subset(&actual)).then_some(actual)
+    }
+}
+
 pub fn observe_abandoned_visit<'a>(
     baseline: &ClosedTwoVisitBaseline,
     current: ReceiptVisit,

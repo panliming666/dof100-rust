@@ -82,3 +82,71 @@ pub(crate) fn repair_price(
         ),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_complete_ordinary_repair_quote_digest() {
+        // Actual fixed C# RepairCatalog.Cost was observed for every valid
+        // durability and both quote modes, plus the three upgrade boundaries.
+        // These are static arithmetic observations; no item, fee or role is
+        // created and no repair action is executed.
+        fn mix(digest: &mut u64, bytes: &[u8]) {
+            for &byte in bytes {
+                *digest = (*digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+            }
+        }
+        let rules = RULES.get_or_init(load).as_ref().unwrap();
+        assert_eq!(rules.len(), 59_415);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut cases = 0usize;
+        let mut baseline = 0usize;
+        let mut boundaries = 0usize;
+        let mut observe =
+            |item: u32, current: u16, upgrade: u8, quick: bool, expected: Option<u64>| {
+                let value = repair_price(item, current, upgrade, quick)
+                    .unwrap()
+                    .expect("original known repair rule");
+                if let Some(expected) = expected {
+                    assert_eq!(value, expected, "ordinary quote boundary");
+                }
+                mix(&mut digest, &item.to_le_bytes());
+                mix(&mut digest, &u32::from(current).to_le_bytes());
+                mix(&mut digest, &u32::from(upgrade).to_le_bytes());
+                mix(&mut digest, &u32::from(quick).to_le_bytes());
+                mix(&mut digest, &value.to_le_bytes());
+                cases += 1;
+            };
+        for &(item, maximum) in rules {
+            assert!(item > 0 && item <= i32::MAX as u32 && (1..=100).contains(&maximum));
+            assert_eq!(max_durability(item).unwrap(), maximum);
+            for current in 0..=maximum {
+                for quick in [false, true] {
+                    observe(item, current, 0, quick, (current == maximum).then_some(0));
+                    baseline += 1;
+                }
+            }
+            for current in [0, maximum / 2, maximum] {
+                for upgrade in [107, 108, 255] {
+                    for quick in [false, true] {
+                        let expected = repair_price(item, current, 0, quick).unwrap();
+                        assert!(expected.is_some());
+                        observe(item, current, upgrade, quick, expected);
+                        boundaries += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(baseline, 4_481_264);
+        assert_eq!(boundaries, 1_069_470);
+        assert_eq!(cases, 5_550_734);
+        assert_eq!(format!("{digest:016x}"), "69f1d587b8f4c8dd");
+        // The native no-rule representation is None, not a legitimate free
+        // repair. Keep that caller contract distinct from source display zero.
+        assert_eq!(max_durability(0).unwrap(), 0);
+        assert_eq!(repair_price(0, 0, 0, false).unwrap(), None);
+        assert_eq!(repair_price(0, 0, 255, true).unwrap(), None);
+    }
+}

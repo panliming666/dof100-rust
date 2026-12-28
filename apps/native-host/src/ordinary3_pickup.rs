@@ -195,6 +195,144 @@ fn story3147_pickup_catalog() -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|error| *error)
 }
+/// Independently generated exact fourth-visit source placement/period rules.
+fn story3148_pickup_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        crate::story3148_catalog::validate_story3148_source_catalog()?;
+        let raw = include_bytes!("../resources/native-entry/story3148-pickup-catalog.json");
+        use sha2::{Digest, Sha256};
+        if raw.len() != 35119
+            || format!("{:x}", Sha256::digest(raw))
+                != "19ebdeb97a8794faadfb2d4452113426bea8c1e50cc907dcd5aadb63cd13bf94"
+        {
+            return Err(invalid());
+        }
+        let header: Value = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        if header["Schema"].as_u64() != Some(1)
+            || header["SourceCommit"].as_str() != Some("68d38fbd5e2a26e6cbef6a500325a27299ddac1f")
+            || header["Dungeon"].as_u64() != Some(9)
+            || header["Quest"].as_u64() != Some(3148)
+            || header["Level"].as_u64() != Some(11)
+            || header["CombatCatalogSha256"].as_str()
+                != Some("5ccc4ce1b5843728952c3bd52873721a3d8af4e22eddcc568610e00d105da124")
+        {
+            return Err(invalid());
+        }
+        let data: Catalog = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        let combat: Value = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/story3148-combat-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        let original = combat["Levels"][0]["Items"]
+            .as_array()
+            .ok_or_else(invalid)?;
+        let mut ids = BTreeSet::new();
+        if data.items.len() != 194
+            || original.len() != 194
+            || !data.power_objects.is_empty()
+            || data.power_reward.is_some()
+            || data
+                .items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .count()
+                != 8
+            || data.items.iter().any(|rule| {
+                !ids.insert(rule.item)
+                    || rule.item <= 0
+                    || rule.stack_capacity <= 0
+                    || !matches!(rule.voucher_days, 0 | 14)
+                    || rule.voucher_days != crate::period_inventory::voucher_days(rule.item)
+                    || (rule.voucher_days != 0 && !rule.separate_copies)
+                    || rule.shared_stone
+                    || rule.rarity == 7
+                    || !matches!(
+                        (rule.start, rule.end),
+                        (9, 64) | (65, 120) | (121, 176) | (233, 288)
+                    )
+                    || !original.iter().any(|item| {
+                        item["Item"].as_i64() == Some(rule.item)
+                            && item["Durability"].as_u64() == Some(u64::from(rule.durability))
+                    })
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+/// Independently generated exact fifth-visit source placement/period rules.
+fn story3149_pickup_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        crate::story3149_pickup_catalog::validate_story3149_pickup_catalog()?;
+        let raw = include_bytes!("../resources/native-entry/story3149-pickup-catalog.json");
+        use sha2::{Digest, Sha256};
+        if raw.len() != 68552
+            || format!("{:x}", Sha256::digest(raw))
+                != "70806cba94951522a457f16b39066ac6e6243411b718c83a9f3ff951a5788956"
+        {
+            return Err(invalid());
+        }
+        let header: Value = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        if header["Schema"].as_u64() != Some(1)
+            || header["SourceCommit"].as_str() != Some("68d38fbd5e2a26e6cbef6a500325a27299ddac1f")
+            || header["Dungeon"].as_u64() != Some(7)
+            || header["Quest"].as_u64() != Some(3149)
+            || header["Level"].as_u64() != Some(13)
+            || header["CombatCatalogSha256"].as_str()
+                != Some("74b428e4dd4c4e9aa97231ff51c25aacd25532331c3e09efdf97b61f54b11cf1")
+        {
+            return Err(invalid());
+        }
+        let data: Catalog = serde_json::from_slice(raw).map_err(|_| invalid())?;
+        let combat: Value = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/story3149-combat-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        let original = combat["Levels"][0]["Items"]
+            .as_array()
+            .ok_or_else(invalid)?;
+        let mut ids = BTreeSet::new();
+        if data.items.len() != 379
+            || original.len() != 379
+            || !data.power_objects.is_empty()
+            || data.power_reward.is_some()
+            || data
+                .items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .count()
+                != 8
+            || data.items.iter().any(|rule| {
+                !ids.insert(rule.item)
+                    || rule.item <= 0
+                    || rule.stack_capacity <= 0
+                    || !matches!(rule.voucher_days, 0 | 14)
+                    || rule.voucher_days != crate::period_inventory::voucher_days(rule.item)
+                    || (rule.voucher_days != 0 && !rule.separate_copies)
+                    || rule.shared_stone
+                    || rule.rarity == 7
+                    || !matches!(
+                        (rule.start, rule.end),
+                        (9, 64) | (65, 120) | (121, 176) | (233, 288)
+                    )
+                    || !original.iter().any(|item| {
+                        item["Item"].as_i64() == Some(rule.item)
+                            && item["Durability"].as_u64() == Some(u64::from(rule.durability))
+                    })
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
 pub struct OrdinaryPickupContext<'a> {
     pub runtime: &'a RoomRuntime,
     pub current_owner: bool,
@@ -524,7 +662,9 @@ pub fn plan43(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, false, false, false)
+    plan43_inner(
+        snapshot, row, body, context, false, false, false, false, false,
+    )
 }
 /// Role/world/drop grant stage with an explicit later Journey document intent.
 /// The caller commits and adopts the drop before attempting that independent
@@ -535,7 +675,9 @@ pub fn plan43_grant(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, true, false, false)
+    plan43_inner(
+        snapshot, row, body, context, true, false, false, false, false,
+    )
 }
 
 /// Current-owner ordinary 3146 only, with verified live receipt/room authority.
@@ -545,7 +687,9 @@ pub(crate) fn plan43_story3146_grant(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, false, true, false)
+    plan43_inner(
+        snapshot, row, body, context, false, true, false, false, false,
+    )
 }
 /// Current-owner ordinary 3147 only, with its own actual source item rules.
 pub(crate) fn plan43_story3147_grant(
@@ -554,8 +698,33 @@ pub(crate) fn plan43_story3147_grant(
     body: &[u8],
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
-    plan43_inner(snapshot, row, body, context, false, false, true)
+    plan43_inner(
+        snapshot, row, body, context, false, false, true, false, false,
+    )
 }
+/// Current-owner ordinary 3148 only, with its own actual source item rules.
+pub(crate) fn plan43_story3148_grant(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+) -> Result<OrdinaryPickupPlan, StoreError> {
+    plan43_inner(
+        snapshot, row, body, context, false, false, false, true, false,
+    )
+}
+/// Current-owner ordinary 3149 only, with its own actual source item rules.
+pub(crate) fn plan43_story3149_grant(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+) -> Result<OrdinaryPickupPlan, StoreError> {
+    plan43_inner(
+        snapshot, row, body, context, false, false, false, false, true,
+    )
+}
+#[allow(clippy::too_many_arguments)]
 fn plan43_inner(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -564,6 +733,8 @@ fn plan43_inner(
     separate_journey: bool,
     story3146: bool,
     story3147: bool,
+    story3148: bool,
+    story3149: bool,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     let mut out = OrdinaryPickupPlan {
         globals: snapshot.globals.clone(),
@@ -628,6 +799,42 @@ fn plan43_inner(
                     row.state()
                         .is_ok_and(|state| state.get(*key).is_none_or(Value::is_null))
                 })
+    } else if story3148 {
+        !context.journey_visible
+            && context
+                .pickup_rules
+                .as_array()
+                .is_some_and(|rules| rules.is_empty())
+            && crate::story3148_combat::pickup_route_supported(
+                snapshot,
+                row,
+                context.runtime,
+                context.current_owner,
+            )?
+            && ["pending_operating_mail", "pending_pickup_announcements"]
+                .iter()
+                .all(|key| {
+                    row.state()
+                        .is_ok_and(|state| state.get(*key).is_none_or(Value::is_null))
+                })
+    } else if story3149 {
+        !context.journey_visible
+            && context
+                .pickup_rules
+                .as_array()
+                .is_some_and(|rules| rules.is_empty())
+            && crate::story3149_combat::pickup_route_supported(
+                snapshot,
+                row,
+                context.runtime,
+                context.current_owner,
+            )?
+            && ["pending_operating_mail", "pending_pickup_announcements"]
+                .iter()
+                .all(|key| {
+                    row.state()
+                        .is_ok_and(|state| state.get(*key).is_none_or(Value::is_null))
+                })
     } else {
         grant_supported(snapshot, row, context, separate_journey)?
     };
@@ -641,7 +848,7 @@ fn plan43_inner(
         .and_then(Value::as_object)
         .is_some_and(|r| r.contains_key(&receipt));
     // Never infer a live ground pickup from raw saved receipt names.
-    if (story3146 || story3147) && drop.picked != replay {
+    if (story3146 || story3147 || story3148 || story3149) && drop.picked != replay {
         return Err(invalid());
     }
     let pickup_data = || {
@@ -649,6 +856,10 @@ fn plan43_inner(
             story3146_pickup_catalog()
         } else if story3147 {
             story3147_pickup_catalog()
+        } else if story3148 {
+            story3148_pickup_catalog()
+        } else if story3149 {
+            story3149_pickup_catalog()
         } else {
             catalog(context.runtime.dungeon_id)
         }
@@ -1124,5 +1335,54 @@ mod story3147_pickup_catalog_tests {
         assert!(catalog.items.iter().all(|item| item.voucher_days
             == crate::period_inventory::voucher_days(item.item)
             && (item.voucher_days == 0 || item.separate_copies)));
+    }
+}
+
+#[cfg(test)]
+mod story3148_pickup_catalog_tests {
+    use super::*;
+    #[test]
+    fn actual_fourth_source_pickup_catalog_has_exact_period_rules() {
+        let rules = story3148_pickup_catalog().unwrap();
+        assert_eq!(rules.items.len(), 194);
+        assert_eq!(
+            rules
+                .items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .count(),
+            8
+        );
+        assert!(
+            rules
+                .items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .all(|rule| rule.separate_copies && (rule.start, rule.end) == (65, 120))
+        );
+    }
+}
+#[cfg(test)]
+mod story3149_pickup_catalog_tests {
+    use super::*;
+    #[test]
+    fn actual_fifth_source_pickup_catalog_has_exact_period_rules() {
+        let rules = story3149_pickup_catalog().unwrap();
+        assert_eq!(rules.items.len(), 379);
+        assert_eq!(
+            rules
+                .items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .count(),
+            8
+        );
+        assert!(
+            rules
+                .items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .all(|rule| rule.separate_copies && (rule.start, rule.end) == (65, 120))
+        );
     }
 }

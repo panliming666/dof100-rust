@@ -12,11 +12,14 @@ string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
 bool assaultClosed=args.Length==2&&args[1]=="--assault-gift-closed";
 bool mailOnly=args.Length==2&&args[1]=="--ordinary-mail-summary-boundary";
 bool heldOnly=args.Length==2&&args[1]=="--ordinary-held-custody";
+bool cargoToolsOnly=args.Length==2&&args[1]=="--ordinary-cargo-tools";
+bool titleOnly=args.Length==2&&args[1]=="--ordinary-title-custody";
+bool titleMainSortOnly=args.Length==2&&args[1]=="--ordinary-title-main-sort";
 bool avatarCraftOnly=args.Length==2&&args[1]=="--ordinary-avatar-c99";
 bool weaponOnly=args.Length==2&&args[1]=="--ordinary-weapon-hero-power";
 bool gearOnly=weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
 bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
-if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!avatarCraftOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!cargoToolsOnly&&!titleOnly&&!titleMainSortOnly&&!avatarCraftOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
@@ -163,13 +166,46 @@ if(heldOnly){
         throw new InvalidDataException("Original isolated preholding reload");
     }
 }
+OrdinaryCargoTools.Fixture? cargoToolsFixture=null;
+if(cargoToolsOnly){
+    cargoToolsFixture=OrdinaryCargoTools.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
+        Env("CN100_TEST_GAME_OTHER_PASSWORD"),connection);
+    store=new CharStore(cfg,log,Path.Combine(dir,"arad-box-shop-source-world"));
+    first=store.ListCharacters(viewer).Single(r=>r.Id==cargoToolsFixture.Role.Id);
+    if(first!=cargoToolsFixture.Role){
+        Console.WriteLine("CSHARP_ORDINARY_CARGO_TOOLS_FAIL phase=prepare-reload");
+        throw new InvalidDataException("Original isolated preholding reload");
+    }
+}
+OrdinaryTitleCustody.Fixture? titleFixture=null;
+if(titleOnly){
+    titleFixture=OrdinaryTitleCustody.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
+        Env("CN100_TEST_GAME_OTHER_PASSWORD"),connection);
+    store=new CharStore(cfg,log,Path.Combine(dir,"arad-box-shop-source-world"));
+    first=store.ListCharacters(viewer).Single(r=>r.Id==titleFixture.Role.Id);
+    if(first!=titleFixture.Role){
+        Console.WriteLine("CSHARP_ORDINARY_TITLE_CUSTODY_FAIL phase=prepare-reload");
+        throw new InvalidDataException("Original isolated title preholding reload");
+    }
+}
+OrdinaryTitleMainSort.Fixture? titleMainSortFixture=null;
+if(titleMainSortOnly){
+    titleMainSortFixture=OrdinaryTitleMainSort.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
+        Env("CN100_TEST_GAME_OTHER_PASSWORD"),connection);
+    store=new CharStore(cfg,log,Path.Combine(dir,"arad-box-shop-source-world"));
+    first=store.ListCharacters(viewer).Single(r=>r.Id==titleMainSortFixture.Role.Id);
+    if(first!=titleMainSortFixture.Role){
+        Console.WriteLine("CSHARP_ORDINARY_TITLE_MAIN_SORT_FAIL phase=prepare-reload");
+        throw new InvalidDataException("Original isolated title main sort preholding reload");
+    }
+}
 var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
-if((closedOnly||gearOnly||mailOnly||heldOnly||avatarCraftOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
-var settings=(closedOnly||gearOnly||mailOnly||heldOnly||avatarCraftOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
+if((closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
+var settings=(closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
 var entries=new List<object>();var steps=new List<object>();
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
@@ -331,6 +367,21 @@ async Task ClosedReject(NativeClient client,string label,string name,ushort opco
     steps.Add(new{Label=label,Name=name,Opcode=opcode,Body=body,Now=at,Before=before,After=after,Frames=frames});
 }
 try{
+    if(titleMainSortOnly){
+        await OrdinaryTitleMainSort.ObserveAsync(store,game,titleMainSortFixture!,output,Pin,rust,
+            ()=>Open(0,"title-main-sort"),Capture,Sql,Exit);
+        return;
+    }
+    if(titleOnly){
+        await OrdinaryTitleCustody.ObserveAsync(store,game,titleFixture!,output,Pin,rust,
+            ()=>Open(0,"title"),Capture,Sql,Exit);
+        return;
+    }
+    if(cargoToolsOnly){
+        await OrdinaryCargoTools.ObserveAsync(store,game,cargoToolsFixture!,output,Pin,rust,
+            ()=>Open(0,"cargo-tools"),Capture,Sql,Exit);
+        return;
+    }
     if(avatarCraftOnly){
         await OrdinaryAvatarC99.ObserveAsync(store,game,avatarCraftFixture!,output,Pin,rust,
             ()=>Open(0,"avatar-c99"),Capture,Sql,Exit);

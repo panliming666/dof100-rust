@@ -151,7 +151,7 @@ pub(super) fn after_card_claim(
 /// Historical comparison only. The domain observer checks all three
 /// canonical card visits and the two supported visits' pickup records, and
 /// returns only a count; no live baseline or ground keys are reconstructed.
-fn closed_three_receipts_observed(state: &Value, current: i64) -> bool {
+pub(super) fn closed_three_receipts_observed(state: &Value, current: i64) -> bool {
     let Some(receipts) = state
         .get("dungeon_reward_receipts")
         .and_then(Value::as_object)

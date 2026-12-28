@@ -11,17 +11,19 @@ using MySqlConnector;
 
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string phase="isolated-setup";
+bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
     bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    bool controlled10100=args.Length==2&&args[1]=="--controlled-10100";
     bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
     bool storyHandInCompare=nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -253,7 +255,7 @@ try
             Before=Progress(before),After=Progress(after),Runtime=Runtime(after),Signals=Signals(name,frames)});
         return frames;
     }
-    try{
+    async Task ConnectNormal(NativeClient target){
         phase="natural-login";
         var loginBody=JsonSerializer.SerializeToUtf8Bytes(new{account,password=loginSecret,mac});
         using(var http=new TcpClient()){
@@ -264,20 +266,58 @@ try
             using var buffer=new MemoryStream();await stream.CopyToAsync(buffer,timeout.Token);
             Need(Encoding.UTF8.GetString(buffer.ToArray()).StartsWith("HTTP/1.1 200 ",StringComparison.Ordinal));
         }
-        await client.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
+        await target.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
         using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20))){
-            var welcome=await client.Read(timeout.Token);Need(welcome[0]==1&&Opcode(welcome)==1);
-            await client.Send(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),timeout.Token);
+            var welcome=await target.Read(timeout.Token);Need(welcome[0]==1&&Opcode(welcome)==1);
+            await target.Send(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),timeout.Token);
         }
         var mid=new List<byte>();Wire.PutU32(mid,(uint)account.Length);mid.AddRange(Encoding.ASCII.GetBytes(account));mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);
-        Need(Reply(await client.Exchange(1,mid.ToArray()),1));
-        Need((await client.Exchange(8,[])).Any(f=>Opcode(f)==2));
+        Need(Reply(await target.Exchange(1,mid.ToArray()),1));
+        Need((await target.Exchange(8,[])).Any(f=>Opcode(f)==2));
+    }
+    try{
+        await ConnectNormal(client);
         byte[] name=Encoding.GetEncoding(54936).GetBytes("自然主线九");
         byte[] create=new byte[5+name.Length+4+4];
         create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
         Need(Reply(await Step("fresh-create",5,create),5));
+        if(controlled10100)phase="controlled-10100-fresh-created";
         var born=Role(Capture())!;
         Need(born.Level==1&&born.Job==9&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        if(controlled3147){
+            var summary=await Controlled3147Story.RunAsync(store,game,born,Capture,Role,Current,Step,
+                Quest,Area,OrdinaryRoomMove,label=>phase=label,Pin,Required("RUST_COMMIT"));
+            phase="controlled-private-summary";
+            // Aggregate isolated source evidence only; never export the
+            // raw prior state, account, packet cases or sampled item IDs.
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(summary));
+            Console.WriteLine("CSHARP_CONTROLLED_3147_PASS rooms=6 kills=39 ready=1 settled=1 card=1 handin=1 controlled-prior=true");
+            return;
+        }
+        if(controlled10100){
+            async Task<CharRow> ReconnectControlled(){
+                phase="controlled-10100-relogin-close";
+                client.Dispose();
+                for(int wait=0;wait<100&&Current(Capture())!=null;wait++)await Task.Delay(20);
+                Need(Current(Capture())==null);
+                using var back=new NativeClient();
+                phase="controlled-10100-relogin-open";
+                await ConnectNormal(back);
+                phase="controlled-10100-relogin-select";
+                Need(Reply(await back.Exchange(4,[0,0]),4));
+                phase="controlled-10100-relogin-town";
+                Need(Has(await back.Exchange(36,Controlled10100Story.ExitHome()),23));
+                var actual=Role(Capture())??throw new InvalidDataException();
+                Need(Current(Capture())?.Town==39&&Current(Capture())?.Area==0);
+                return actual;
+            }
+            var result=await Controlled10100Story.RunAsync(store,game,born,Capture,Role,Current,Step,
+                ReconnectControlled,label=>phase=label,Pin,Required("RUST_COMMIT"));
+            phase="controlled-10100-private-summary";
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
+            Console.WriteLine("CSHARP_CONTROLLED_10100_PASS accepted=1 ready=1 handin=1 duplicate-zero=1 relogin=1 controlled-prior=true");
+            return;
+        }
         Need(Reply(await Step("select",4,[0,0]),4));
         Need(Current(Capture())?.Phase=="Town");
 
@@ -617,7 +657,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine("CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase="+phase);
+    Console.WriteLine((controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);

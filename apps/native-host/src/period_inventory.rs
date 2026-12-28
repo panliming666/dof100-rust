@@ -131,7 +131,7 @@ pub fn calendar(now: i64) -> Calendar {
 
 // DateTime.TryParseExact("yyyyMMdd", InvariantCulture, None) accepts Gregorian
 // dates only. Unlike the spirit/month readers, these receipts validate dates.
-fn date_ordinal(text: &str) -> Option<i64> {
+pub(crate) fn date_ordinal(text: &str) -> Option<i64> {
     if text.len() != 8 || !text.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }

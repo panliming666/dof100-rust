@@ -603,6 +603,114 @@ fn story3147_combat_maps() -> Result<&'static CombatMaps, StoreError> {
     .map_err(|error| *error)
 }
 
+fn story3148_loot_monsters(level: u8) -> Result<BTreeSet<u32>, StoreError> {
+    if level != 11 {
+        return Err(invalid());
+    }
+    crate::story3148_combat::monster_codes(level)
+}
+
+fn story3148_loot_catalog(level: u8) -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<StoryLootCatalog, StoreError>> = OnceLock::new();
+    let data = DATA
+        .get_or_init(|| {
+            crate::story3148_catalog::validate_story3148_source_catalog()?;
+            verified_story_loot_catalog(
+                include_bytes!("../resources/native-entry/story3148-combat-catalog.json"),
+                9,
+                3148,
+                &[StoryLootLevelExpectation {
+                    level: 11,
+                    gear: 173,
+                    stacks: 5,
+                    items: 194,
+                    world_materials: 6,
+                    independent: 2,
+                    book_sources: 1,
+                    book_pools: 1,
+                }],
+                story3148_loot_monsters,
+            )
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
+    data.levels
+        .iter()
+        .find(|entry| entry.level == i32::from(level))
+        .ok_or_else(invalid)
+}
+
+fn story3148_combat_maps() -> Result<&'static CombatMaps, StoreError> {
+    static DATA: OnceLock<Result<CombatMaps, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        crate::story3148_room::validate_story3148_room_resource()?;
+        let maps: CombatMaps = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/story3148-room-resource.json"
+        ))
+        .map_err(|_| invalid())?;
+        if maps.maps.len() != 6 {
+            return Err(invalid());
+        }
+        Ok(maps)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+
+fn story3149_loot_monsters(level: u8) -> Result<BTreeSet<u32>, StoreError> {
+    if level != 13 {
+        return Err(invalid());
+    }
+    crate::story3149_combat::monster_codes(level)
+}
+
+fn story3149_loot_catalog(level: u8) -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<StoryLootCatalog, StoreError>> = OnceLock::new();
+    let data = DATA
+        .get_or_init(|| {
+            crate::story3149_catalog::validate_story3149_source_catalog()?;
+            verified_story_loot_catalog(
+                include_bytes!("../resources/native-entry/story3149-combat-catalog.json"),
+                7,
+                3149,
+                &[StoryLootLevelExpectation {
+                    level: 13,
+                    gear: 357,
+                    stacks: 6,
+                    items: 379,
+                    world_materials: 6,
+                    independent: 2,
+                    book_sources: 1,
+                    book_pools: 1,
+                }],
+                story3149_loot_monsters,
+            )
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
+    data.levels
+        .iter()
+        .find(|entry| entry.level == i32::from(level))
+        .ok_or_else(invalid)
+}
+
+fn story3149_combat_maps() -> Result<&'static CombatMaps, StoreError> {
+    static DATA: OnceLock<Result<CombatMaps, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        crate::story3149_room::validate_story3149_room_resource()?;
+        let maps: CombatMaps = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/story3149-room-resource.json"
+        ))
+        .map_err(|_| invalid())?;
+        if maps.maps.len() != 6 {
+            return Err(invalid());
+        }
+        Ok(maps)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+
 /// Read-only verification of the independently generated source artifact.
 /// This never admits a route, selects a real actor, rolls or grants loot,
 /// or starts a combat/settlement action.
@@ -1019,6 +1127,11 @@ fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
+fn confirmed_death_replay(actor: u16) -> EntryPacket {
+    let mut replay = actor.to_le_bytes().to_vec();
+    replay.extend([0, 0, 0, 0, 255, 0, 0]);
+    entry_packet(0, 38, replay)
+}
 fn ground_death(
     data: &Catalog,
     actor: u16,
@@ -1067,6 +1180,8 @@ enum CombatRoute {
     Story3145,
     Story3146,
     Story3147,
+    Story3148,
+    Story3149,
 }
 fn plan39_core(
     snapshot: &NativeAccountSnapshot,
@@ -1103,8 +1218,54 @@ fn plan39_core(
         CombatRoute::Story3147 => {
             crate::story3147_combat::route_supported(snapshot, row, runtime, context.current_owner)?
         }
+        CombatRoute::Story3148 => {
+            crate::story3148_combat::route_supported(snapshot, row, runtime, context.current_owner)?
+        }
+        CombatRoute::Story3149 => {
+            crate::story3149_combat::route_supported(snapshot, row, runtime, context.current_owner)?
+        }
     };
     if !story_scope {
+        // Original C39 confirms a current map's already processed actor
+        // before rejecting a new death in settlement. Only the legitimate
+        // retained terminal witness for this exact story can use the
+        // separate zero-loot replay; normal combat scope remains unchanged.
+        if matches!(
+            route,
+            CombatRoute::Story3147 | CombatRoute::Story3148 | CombatRoute::Story3149
+        ) {
+            let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+            let replay = match route {
+                CombatRoute::Story3147 => crate::story3147_combat::terminal_replay_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Story3148 => crate::story3148_combat::terminal_replay_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Story3149 => crate::story3149_combat::terminal_replay_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                _ => false,
+            };
+            if replay {
+                out.packets.push(confirmed_death_replay(
+                    u16::try_from(actor).map_err(|_| invalid())?,
+                ));
+                return Ok(out);
+            }
+        }
         return Err(invalid());
     }
     let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
@@ -1116,9 +1277,7 @@ fn plan39_core(
         .get(&runtime.map_id)
         .is_some_and(|dead| dead.contains(&actor))
     {
-        let mut replay = (actor as u16).to_le_bytes().to_vec();
-        replay.extend([0, 0, 0, 0, 255, 0, 0]);
-        out.packets.push(entry_packet(0, 38, replay));
+        out.packets.push(confirmed_death_replay(actor as u16));
         return Ok(out);
     }
     if !story && !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)? {
@@ -1126,6 +1285,10 @@ fn plan39_core(
     }
     let source_maps = if route == CombatRoute::Story3147 {
         story3147_combat_maps()?
+    } else if route == CombatRoute::Story3148 {
+        story3148_combat_maps()?
+    } else if route == CombatRoute::Story3149 {
+        story3149_combat_maps()?
     } else {
         maps(runtime.dungeon_id)?
     };
@@ -1157,6 +1320,20 @@ fn plan39_core(
                     actor,
                 )?,
                 CombatRoute::Story3147 => crate::story3147_combat::actor_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Story3148 => crate::story3148_combat::actor_supported(
+                    snapshot,
+                    row,
+                    runtime,
+                    context.current_owner,
+                    actor,
+                )?,
+                CombatRoute::Story3149 => crate::story3149_combat::actor_supported(
                     snapshot,
                     row,
                     runtime,
@@ -1216,6 +1393,8 @@ fn plan39_core(
                 CombatRoute::Story3145 => story3145_loot_catalog(monster.level)?,
                 CombatRoute::Story3146 => story3146_loot_catalog(monster.level)?,
                 CombatRoute::Story3147 => story3147_loot_catalog(monster.level)?,
+                CombatRoute::Story3148 => story3148_loot_catalog(monster.level)?,
+                CombatRoute::Story3149 => story3149_loot_catalog(monster.level)?,
                 CombatRoute::Base => loot_catalog(runtime.dungeon_id, i32::from(monster.level))?,
             },
             actor as u16,
@@ -1451,6 +1630,86 @@ pub(crate) fn plan39_story3147(
     )
 }
 
+/// Existing production ordinary kill stages for the exact admitted story.
+pub(crate) fn plan39_story3148(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    plan39_core(
+        snapshot,
+        row,
+        body,
+        context,
+        CombatRoute::Story3148,
+        |monster| {
+            let data = story3148_loot_catalog(monster.level)?;
+            if !data.monsters.contains(&monster.code) {
+                return Err(invalid());
+            }
+            roll_loot_data(
+                data,
+                &LootContext {
+                    dungeon: 9,
+                    map: context.runtime.map_id,
+                    actor: monster.id,
+                    monster: monster.code,
+                    level: i32::from(monster.level),
+                    kind: i32::from(monster.kind),
+                    difficulty: i32::from(context.runtime.dungeon_difficulty),
+                    members: 1,
+                    equipment_percent: context.equipment_percent,
+                    world_percent: context.world_percent,
+                    allow_items: true,
+                },
+                random,
+            )
+        },
+    )
+}
+
+/// Existing production ordinary kill stages for the exact admitted story.
+pub(crate) fn plan39_story3149(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    plan39_core(
+        snapshot,
+        row,
+        body,
+        context,
+        CombatRoute::Story3149,
+        |monster| {
+            let data = story3149_loot_catalog(monster.level)?;
+            if !data.monsters.contains(&monster.code) {
+                return Err(invalid());
+            }
+            roll_loot_data(
+                data,
+                &LootContext {
+                    dungeon: 7,
+                    map: context.runtime.map_id,
+                    actor: monster.id,
+                    monster: monster.code,
+                    level: i32::from(monster.level),
+                    kind: i32::from(monster.kind),
+                    difficulty: i32::from(context.runtime.dungeon_difficulty),
+                    members: 1,
+                    equipment_percent: context.equipment_percent,
+                    world_percent: context.world_percent,
+                    allow_items: true,
+                },
+                random,
+            )
+        },
+    )
+}
+
 pub fn plan39_with_outcome(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -1509,10 +1768,50 @@ mod story3146_catalog_tests {
 mod story3147_combat_catalog_tests {
     use super::*;
     #[test]
+    fn confirmed_replay_packet_is_original_zero_loot_only() {
+        let layout = crate::story3147_room::layout().unwrap();
+        let actor = *crate::story3147_room::enemy_ids(layout.target)
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap();
+        let actor = u16::try_from(actor).unwrap();
+        let packet = confirmed_death_replay(actor);
+        let mut expected = actor.to_le_bytes().to_vec();
+        expected.extend([0, 0, 0, 0, 255, 0, 0]);
+        assert_eq!((packet.class, packet.opcode), (0, 38));
+        assert_eq!(packet.body, expected);
+        assert!(!packet.compressed);
+    }
+
+    #[test]
     fn exact_original_story_level_eight_provider_and_room_metadata() {
         assert!(story3147_loot_catalog(8).is_ok());
         assert_eq!(story3147_loot_monsters(8).map(|codes| codes.len()), Ok(5));
         assert!(story3147_loot_catalog(5).is_err());
         assert!(story3147_combat_maps().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod story3148_combat_catalog_tests {
+    use super::*;
+    #[test]
+    fn actual_story3148_provider_has_only_its_original_level() {
+        assert!(story3148_loot_catalog(11).is_ok());
+        assert_eq!(story3148_loot_monsters(11).map(|codes| codes.len()), Ok(7));
+        assert!(story3148_loot_catalog(8).is_err());
+        assert!(story3148_combat_maps().is_ok());
+    }
+}
+#[cfg(test)]
+mod story3149_combat_catalog_tests {
+    use super::*;
+    #[test]
+    fn actual_story3149_provider_has_only_its_original_level() {
+        assert!(story3149_loot_catalog(13).is_ok());
+        assert_eq!(story3149_loot_monsters(13).map(|codes| codes.len()), Ok(6));
+        assert!(story3149_loot_catalog(8).is_err());
+        assert!(story3149_combat_maps().is_ok());
     }
 }

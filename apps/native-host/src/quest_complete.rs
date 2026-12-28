@@ -99,6 +99,154 @@ fn ordinary_side_reward_witness(data: &Rewards) -> Result<OrdinarySideRewardWitn
     Ok(witness)
 }
 
+// Actual fixed-source ordinary pair: two independent side NPC meetings.
+// This adds only the verified numerical metadata used by the existing
+// current-owner/physical/active/ready/CAS hand-in, not a new grant path.
+const ORDINARY_3100_3101_METADATA: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary3100-3101-rewards.json");
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct OrdinaryPairWitness {
+    source_commit: String,
+    exp_table_sha256: String,
+    gold_table_sha256: String,
+    locations: Vec<[u32; 2]>,
+    entries: Vec<OrdinaryPairEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct OrdinaryPairEntry {
+    quest: u32,
+    min_level: u8,
+    destination: u32,
+    entry: Reward,
+    samples: Vec<Value>,
+}
+
+fn ordinary_pair_witness(data: &Rewards) -> Result<OrdinaryPairWitness, StoreError> {
+    use sha2::{Digest, Sha256};
+    if format!("{:x}", Sha256::digest(ORDINARY_3100_3101_METADATA))
+        != "f5bf1074bc65d74e65eac628e641dd031ac2fefa3032219bad099a2d03bcb3b5"
+    {
+        return Err(invalid());
+    }
+    let witness: OrdinaryPairWitness =
+        serde_json::from_slice(ORDINARY_3100_3101_METADATA).map_err(|_| invalid())?;
+    let exp = serde_json::to_vec(&data.exp_table).map_err(|_| invalid())?;
+    let gold = serde_json::to_vec(&data.gold_table).map_err(|_| invalid())?;
+    if witness.source_commit != data.source_commit
+        || witness.locations != [[38, 1], [68, 0]]
+        || witness.exp_table_sha256 != format!("{:x}", Sha256::digest(exp))
+        || witness.gold_table_sha256 != format!("{:x}", Sha256::digest(gold))
+        || data.gold_table.get(30) != Some(&1512)
+        || witness.entries.len() != 2
+        || witness.entries.iter().zip([3100, 3101]).any(|(row, id)| {
+            let entry = &row.entry;
+            row.quest != id
+                || row.min_level != 30
+                || row.destination != 2
+                || entry.lv != 30
+                || entry.exp != 41258
+                || entry.diff != 30
+                || entry.epic != 0
+                || entry.ign != 0
+                || entry.gold != 0
+                || !entry.fix.is_empty()
+                || !entry.sel.is_empty()
+                || row.samples.len() != 70
+                || row.samples.iter().enumerate().any(|(i, sample)| {
+                    sample["Level"].as_u64() != Some(30 + i as u64)
+                        || sample["Exp"].as_u64() != Some(41258)
+                        || sample["Gold"].as_u64() != Some(1512)
+                        || sample["Items"].as_u64() != Some(0)
+                })
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(witness)
+}
+
+// Exact fixed-source reward metadata for three ordinary class-side NPC
+// meetings. No new award entry point; the existing actual C34 guards and
+// owner-bound physical CAS remain the only way to complete these tasks.
+const ORDINARY_CLASS_SIDE_METADATA: &[u8] =
+    include_bytes!("../resources/native-entry/ordinary-side-three-rewards.json");
+const ORDINARY_CLASS_SIDE_CASES: [(u32, u8, u8, u8); 3] =
+    [(4849, 89, 3, 0), (12746, 86, 12, 1), (12791, 86, 12, 2)];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct OrdinaryClassSideWitness {
+    source_commit: String,
+    entries: BTreeMap<u32, Reward>,
+    exp_table_sha256: String,
+    gold_table_sha256: String,
+    samples: Vec<Value>,
+}
+
+fn ordinary_class_side_witness(data: &Rewards) -> Result<OrdinaryClassSideWitness, StoreError> {
+    use sha2::{Digest, Sha256};
+    if format!("{:x}", Sha256::digest(ORDINARY_CLASS_SIDE_METADATA))
+        != "6d61f3d28e57af4badd16a3911f29231d5441fa0055a21edd8dcefcaf821bb08"
+    {
+        return Err(invalid());
+    }
+    let witness: OrdinaryClassSideWitness =
+        serde_json::from_slice(ORDINARY_CLASS_SIDE_METADATA).map_err(|_| invalid())?;
+    let exp = serde_json::to_vec(&data.exp_table).map_err(|_| invalid())?;
+    let gold = serde_json::to_vec(&data.gold_table).map_err(|_| invalid())?;
+    if witness.source_commit != data.source_commit
+        || witness.entries.len() != ORDINARY_CLASS_SIDE_CASES.len()
+        || witness.exp_table_sha256 != format!("{:x}", Sha256::digest(exp))
+        || witness.gold_table_sha256 != format!("{:x}", Sha256::digest(gold))
+        || witness.samples.len() != 39
+    {
+        return Err(invalid());
+    }
+    let mut samples = witness.samples.iter();
+    for (quest, minimum, job, branch) in ORDINARY_CLASS_SIDE_CASES {
+        let entry = witness.entries.get(&quest).ok_or_else(invalid)?;
+        if entry.lv != minimum
+            || entry.exp == 0
+            || entry.ign != 0
+            || entry.epic != 0
+            || entry.gold != 0
+            || !entry.fix.is_empty()
+            || !entry.sel.is_empty()
+        {
+            return Err(invalid());
+        }
+        // Source Resolve uses the source task level's gold row because Ign=0.
+        // EXP is the source fixed value; there is no item/selection reward.
+        let fixed_gold = data
+            .gold_table
+            .get(usize::from(entry.lv))
+            .copied()
+            .ok_or_else(invalid)?
+            .max(0) as u32;
+        for level in minimum..100 {
+            let sample = samples.next().ok_or_else(invalid)?;
+            if sample["Quest"].as_u64() != Some(u64::from(quest))
+                || sample["Level"].as_u64() != Some(u64::from(level))
+                || sample["Job"].as_u64() != Some(u64::from(job))
+                || sample["Branch"].as_u64() != Some(u64::from(branch))
+                || sample["Exp"].as_u64() != Some(u64::from(entry.exp))
+                || sample["Gold"].as_u64() != Some(u64::from(fixed_gold))
+                || sample["Items"].as_u64() != Some(0)
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    if samples.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(witness)
+}
+
 fn catalog() -> Result<&'static Rewards, StoreError> {
     static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -160,6 +308,18 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
         let witness = ordinary_side_reward_witness(&data)?;
         if data.quests.insert(10100, Some(witness.entry)).is_some() {
             return Err(invalid());
+        }
+        let pair = ordinary_pair_witness(&data)?;
+        for row in pair.entries {
+            if data.quests.insert(row.quest, Some(row.entry)).is_some() {
+                return Err(invalid());
+            }
+        }
+        let class_side = ordinary_class_side_witness(&data)?;
+        for (id, entry) in class_side.entries {
+            if data.quests.insert(id, Some(entry)).is_some() {
+                return Err(invalid());
+            }
         }
         Ok(data)
     })
@@ -433,6 +593,16 @@ fn plan(
         || !quests.acceptance_character_eligible(row, id)?
         || !quests.finish_step_allowed(id, &active.iter().copied().collect(), &flags)
         || (id == 6595 && !quests.requirements_state(id, &flags))
+        || (matches!(id, 3100 | 3101)
+            && (!(30..100).contains(&row.level)
+                || !quests.requirements_state(id, &flags)
+                || state["npc_quest_ready"]
+                    .get(id.to_string())
+                    .and_then(Value::as_bool)
+                    != Some(true)))
+        || (id == 4875
+            && (!quests.requirements_state(id, &flags)
+                || !crate::story3148_archive::meeting_current(Some(snapshot), row, true)?))
     {
         return Ok(None);
     }
@@ -1025,6 +1195,199 @@ mod ordinary_10100_reward_tests {
             );
             assert_eq!(snapshot.characters, vec![row]);
             assert_eq!(snapshot.revision, 1);
+        }
+    }
+    #[test]
+    fn source_ordinary_pair_matches_all_140_original_numeric_samples() {
+        let data = catalog().unwrap();
+        let witness = ordinary_pair_witness(data).unwrap();
+        for row in witness.entries {
+            for sample in row.samples {
+                let level = u8::try_from(sample["Level"].as_u64().unwrap()).unwrap();
+                // Pure detached numeric reward calculation, not a role or
+                // an accepted/ready task, actual hand-in, or save.
+                let actor = detached(level, json!({}));
+                let reward = resolve(data, &actor, row.quest, 0).unwrap().unwrap();
+                assert_eq!(u64::from(reward.exp), sample["Exp"].as_u64().unwrap());
+                assert_eq!(u64::from(reward.gold), sample["Gold"].as_u64().unwrap());
+                assert!(reward.items.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_pair_still_rejects_unready_or_outside_supported_current_role() {
+        for id in [3100u32, 3101] {
+            let active = json!({"accepted_quests":[id],"completed_quests":[],"inventory":[]});
+            let mut ready = active.clone();
+            ready["npc_quest_ready"] = json!({(id.to_string()):true});
+            let mut no_active = ready.clone();
+            no_active["accepted_quests"] = json!([]);
+            let mut completed = no_active.clone();
+            completed["completed_quests"] = json!([id]);
+            for (level, phase, state) in [
+                (30, "Town", active),
+                (30, "Town", no_active),
+                (30, "Town", completed),
+                (29, "Town", ready.clone()),
+                (100, "Town", ready.clone()),
+                (30, "Dungeon", ready),
+            ] {
+                // Detached rejected plans only, no actual task or save.
+                let row = detached(level, state);
+                let snapshot = NativeAccountSnapshot {
+                    revision: 1,
+                    account: AccountRecord {
+                        id: row.account_id.clone(),
+                        created: 0,
+                        password_hash: None,
+                        other: BTreeMap::new(),
+                    },
+                    globals: json!({"AccountFixedMaterials":{(row.account_id.clone()):{
+                        "Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]
+                    }}}),
+                    characters: vec![row.clone()],
+                };
+                let mut missing = 0;
+                assert!(
+                    plan(&snapshot, &row, id, 0, phase, 1798300000, &mut missing)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(snapshot.characters == vec![row] && snapshot.revision == 1);
+            }
+        }
+    }
+    #[test]
+    fn original_3148_ordinary_hand_in_catalog_row_is_not_a_new_grant() {
+        let catalog = catalog().unwrap();
+        let row = catalog.quests.get(&3148).unwrap().as_ref().unwrap();
+        assert_eq!(row.lv, 8);
+        assert_eq!(row.exp, 2732);
+        assert_eq!(row.epic, 1);
+        assert_eq!(row.ign, 0);
+        assert_eq!(row.gold, 0);
+        assert!(row.fix.is_empty() && row.sel.is_empty());
+        assert_eq!(catalog.gold_table[8], 317);
+    }
+    #[test]
+    fn original_4875_meeting_hand_in_catalog_row_is_not_a_new_grant() {
+        let catalog = catalog().unwrap();
+        let row = catalog.quests.get(&4875).unwrap().as_ref().unwrap();
+        assert_eq!(row.lv, 8);
+        assert_eq!(row.exp, 1012);
+        assert_eq!(row.epic, 1);
+        assert_eq!(row.ign, 0);
+        assert_eq!(row.gold, 0);
+        assert!(row.fix.is_empty() && row.sel.is_empty());
+        assert_eq!(catalog.gold_table[8], 317);
+    }
+    #[test]
+    fn original_3149_fixed_job9_reward_is_existing_source_catalog_only() {
+        let data = catalog().unwrap();
+        let row = data.quests.get(&3149).unwrap().as_ref().unwrap();
+        assert_eq!(row.lv, 11);
+        assert_eq!(row.exp, 6680);
+        assert_eq!(row.epic, 1);
+        assert_eq!(row.ign, 0);
+        assert_eq!(row.gold, -1);
+        assert_eq!(row.fix.len(), 378);
+        assert!(row.sel.is_empty());
+        let branch: Vec<_> = row.fix.iter().filter(|r| r[2] == 9 && r[3] == -1).collect();
+        assert_eq!(branch.len(), 6);
+        assert!(
+            branch
+                .iter()
+                .all(|r| r[1] == 1 && data.item_cats.get(&r[0]) == Some(&1))
+        );
+    }
+}
+
+#[cfg(test)]
+mod ordinary_class_side_reward_tests {
+    use super::*;
+    use crate::store::AccountRecord;
+
+    fn detached(level: u8, job: u8, state: Value) -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "detached-class-side-reward".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level,
+            job,
+            state_json: state.to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn source_class_side_rewards_match_all_actual_level_samples() {
+        let data = catalog().unwrap();
+        let original = ordinary_class_side_witness(data).unwrap();
+        let catalog = NativeQuestCatalog::pinned().unwrap();
+        for sample in original.samples {
+            let id = u32::try_from(sample["Quest"].as_u64().unwrap()).unwrap();
+            let level = u8::try_from(sample["Level"].as_u64().unwrap()).unwrap();
+            let job = u8::try_from(sample["Job"].as_u64().unwrap()).unwrap();
+            let branch = u8::try_from(sample["Branch"].as_u64().unwrap()).unwrap();
+            // Detached numeric career sample, no accepted or ready state.
+            let row = detached(level, job, json!({"grow_type":branch}));
+            assert!(catalog.acceptance_character_eligible(&row, id).unwrap());
+            let reward = resolve(data, &row, id, 0).unwrap().unwrap();
+            assert_eq!(u64::from(reward.exp), sample["Exp"].as_u64().unwrap());
+            assert_eq!(u64::from(reward.gold), sample["Gold"].as_u64().unwrap());
+            assert!(reward.items.is_empty());
+        }
+    }
+
+    #[test]
+    fn ordinary_class_side_rewards_reject_unready_or_wrong_career() {
+        for (id, level, job, branch) in ORDINARY_CLASS_SIDE_CASES {
+            let active = json!({"grow_type":branch,"accepted_quests":[id],"completed_quests":[],"inventory":[]});
+            let mut ready = active.clone();
+            ready["npc_quest_ready"][id.to_string()] = json!(true);
+            let mut no_active = ready.clone();
+            no_active["accepted_quests"] = json!([]);
+            let mut done = no_active.clone();
+            done["completed_quests"] = json!([id]);
+            let mut wrong_branch = ready.clone();
+            wrong_branch["grow_type"] = json!(if branch == 1 { 2 } else { 1 });
+            let mut cases = vec![
+                (level, job, "Town", active),
+                (level, job, "Town", no_active),
+                (level, job, "Town", done),
+                (level, if job == 3 { 4 } else { 3 }, "Town", ready.clone()),
+                (level, job, "Dungeon", ready.clone()),
+                (100, job, "Town", ready.clone()),
+            ];
+            if job == 12 {
+                cases.push((level, job, "Town", wrong_branch));
+            }
+            // No detached successful task completion is attempted; real
+            // current-role authorization and CAS stay in execute_scoped.
+            for (level, job, phase, state) in cases {
+                let row = detached(level, job, state);
+                let snapshot = NativeAccountSnapshot {
+                    revision: 1,
+                    account: AccountRecord {
+                        id: row.account_id.clone(),
+                        created: 0,
+                        password_hash: None,
+                        other: BTreeMap::new(),
+                    },
+                    globals: json!({"AccountFixedMaterials":{(row.account_id.clone()):{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
+                    characters: vec![row.clone()],
+                };
+                let mut missing = 0;
+                assert!(
+                    plan(&snapshot, &row, id, 0, phase, 1798300000, &mut missing)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(snapshot.characters == vec![row] && snapshot.revision == 1);
+            }
         }
     }
 }

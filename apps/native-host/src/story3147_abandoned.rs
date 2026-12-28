@@ -5,6 +5,10 @@
 use crate::store::{CharacterRecord, NativeAccountSnapshot, StoreError};
 use dof100_domain::native_ordinary_pickup_receipt::{
     GroundReceiptKey, ReceiptVisit,
+    fifth_visit::{
+        ClosedFourVisitBaseline, observe_after_abandoned as observe_fifth_after_abandoned,
+    },
+    fourth_visit::{ClosedThreeVisitBaseline, observe_after_abandoned},
     third_visit::{
         AbandonedVisitObservation, ClosedTwoVisitBaseline, observe_abandoned_visit,
         observe_after_abandoned_visit, observe_baseline,
@@ -36,6 +40,61 @@ impl HistoricalAbandonedVisits {
             current,
             receipts
                 .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
+        )
+    }
+    /// The actual fresh fourth entry may follow a normal completed third
+    /// visit which itself had abandoned attempts. Bind only this exact
+    /// retained historical map; the real C16 still owns new authorization.
+    pub(super) fn fourth_baseline(
+        &self,
+        state: &Value,
+        current: ReceiptVisit,
+    ) -> Option<ClosedThreeVisitBaseline> {
+        let completed = ReceiptVisit::from_ticks(state.get("story_clear_entry")?.as_i64()?)?;
+        let receipts = state.get("dungeon_reward_receipts")?.as_object()?;
+        observe_after_abandoned(
+            &self.latest,
+            completed,
+            current,
+            receipts
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bool())),
+        )
+    }
+    /// Read only actual historical closed third and fourth visits following
+    /// the durable abandoned attempts. The proposed fifth entry remains
+    /// independently authorized and paid by its actual source C16.
+    pub(super) fn fifth_baseline(
+        &self,
+        state: &Value,
+        current: ReceiptVisit,
+    ) -> Option<ClosedFourVisitBaseline> {
+        let fourth = state.get("story_clear_entry")?.as_i64()?;
+        if !crate::story3148_archive::closed_four_receipts_observed(self.source_shape(), fourth) {
+            return None;
+        }
+        let clean = self.source_shape()["dungeon_reward_receipts"].as_object()?;
+        let mut cards = BTreeSet::new();
+        for name in clean.keys().filter(|key| key.starts_with("card:")) {
+            let value = name.strip_prefix("card:")?.parse::<i64>().ok()?;
+            if name.as_str() != format!("card:{value}") || !cards.insert(value) {
+                return None;
+            }
+        }
+        if cards.len() != 4 || cards.last().copied() != Some(fourth) {
+            return None;
+        }
+        let third = cards.iter().nth(2).copied()?;
+        let full = state["dungeon_reward_receipts"].as_object()?;
+        observe_fifth_after_abandoned(
+            &self.latest,
+            [
+                ReceiptVisit::from_ticks(third)?,
+                ReceiptVisit::from_ticks(fourth)?,
+            ],
+            current,
+            full.iter()
                 .map(|(name, value)| (name.as_str(), value.as_bool())),
         )
     }
@@ -249,7 +308,11 @@ pub(super) fn reselect_archive_observed(row: &CharacterRecord) -> Result<bool, S
     let clean = history.source_shape();
     Ok(
         crate::story3146_archive::reselect_archive_observed(clean, row.job, row.level)
-            || crate::story3147_archive::reselect_archive_observed(clean, row.job, row.level),
+            || crate::story3147_archive::reselect_archive_observed(clean, row.job, row.level)
+            || crate::story3148_entry::reselect_archive_observed(clean, row.job, row.level)
+            || crate::story3148_archive::reselect_archive_observed(clean, row.job, row.level)
+            || crate::story3149_entry::reselect_archive_observed(clean, row.job, row.level)
+            || crate::story3149_archive::reselect_archive_observed(clean, row.job, row.level),
     )
 }
 
@@ -381,7 +444,54 @@ mod tests {
                 .next_baseline(&state, ReceiptVisit::from_ticks(60).unwrap())
                 .is_none()
         );
+        assert!(
+            finished
+                .fourth_baseline(&state, ReceiptVisit::from_ticks(60).unwrap())
+                .is_some()
+        );
+        assert!(
+            finished
+                .fourth_baseline(&state, ReceiptVisit::from_ticks(50).unwrap())
+                .is_none()
+        );
+        // Detached historical shape of the later fourth visit and the
+        // following ordinary meeting; no entry or actual task is created.
+        state["story_clear_entry"] = json!(60);
+        state["dungeon_reward_receipts"]["card:60"] = json!(true);
+        state["dungeon_reward_receipts"]["pickup:60:9"] = json!(true);
+        state["tutorial_finished"] = json!(true);
+        state["accepted_quests"] = json!([4875]);
+        state["completed_quests"] = json!([3145, 4873, 3157, 3054, 3146, 3147, 3148]);
+        state["wisdom_map_ready"] = json!({});
+        state["npc_quest_ready"] = json!({});
+        let fourth = read_history(&state, "detached", 1, 12).unwrap();
+        assert!(crate::story3148_archive::meeting_shape_observed(
+            fourth.source_shape(),
+            9,
+            8,
+            false
+        ));
+        assert!(!crate::story3148_archive::meeting_shape_observed(
+            fourth.source_shape(),
+            9,
+            8,
+            true
+        ));
+        assert_eq!(state["dungeon_reward_receipts"]["pickup:30:8"], json!(true));
+        assert!(
+            fourth.source_shape()["dungeon_reward_receipts"]
+                .get("pickup:30:8")
+                .is_none()
+        );
+        state["npc_quest_ready"]["4875"] = json!(true);
+        let ready = read_history(&state, "detached", 1, 12).unwrap();
+        assert!(crate::story3148_archive::meeting_shape_observed(
+            ready.source_shape(),
+            9,
+            8,
+            true
+        ));
         state["dungeon_reward_receipts"]["pickup:30:8"] = json!(false);
-        assert!(read_history(&state, "detached", 1, 10).is_none());
+        assert!(read_history(&state, "detached", 1, 12).is_none());
     }
 }

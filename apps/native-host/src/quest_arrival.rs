@@ -124,8 +124,17 @@ fn target(body: &[u8]) -> Option<Target> {
 fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
     match id {
         // Ordinary first village meeting; the real 3145 hand-in is mandatory.
-        4873 => Some(&[(38, 0)]),
+        4873 | 4875 => Some(&[(38, 0)]),
+        // Original ordinary side meetings: NPC2's town-phase table.
+        3100 | 3101 => Some(&[(38, 1), (68, 0)]),
         10100 => Some(&[(39, 0)]),
+        // Original ordinary NPC58 fallback. The two distinct gunner
+        // career restrictions remain in CharacterEligible.
+        3568 | 3569 => Some(&[(6, 0)]),
+        // Original ordinary NPC469 and NPC348 fallback locations.
+        // Existing CharacterEligible owns class and branch compatibility.
+        4849 => Some(&[(31, 1), (60, 1), (63, 0)]),
+        12746 | 12791 => Some(&[(22, 3), (30, 1)]),
         3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
         3161 | 3165 | 3167 | 3173 | 3176 => Some(&[(40, 0), (40, 3)]),
         3166 | 3184 | 3186 | 3289 | 3329 => Some(&[(39, 0)]),
@@ -160,10 +169,20 @@ pub(crate) fn request(body: &[u8]) -> bool {
 /// Match the source first-contact restriction before recording a durable
 /// dialogue flag. Same already-ready meeting is a read, not another save.
 /// None denotes rejection. Some(None) denotes a successful read-only retry.
+#[cfg(test)]
 fn plan_npc(
     row: &CharacterRecord,
     runtime: &RoomRuntime,
     body: &[u8],
+) -> Result<Option<Option<CharacterRecord>>, StoreError> {
+    plan_npc_current(row, runtime, body, None)
+}
+
+fn plan_npc_current(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+    snapshot: Option<&NativeAccountSnapshot>,
 ) -> Result<Option<Option<CharacterRecord>>, StoreError> {
     let Some(id) = npc_target(body) else {
         return Ok(None);
@@ -184,6 +203,22 @@ fn plan_npc(
     // An accepted ID alone is insufficient for the ordinary 3145→4873 chain.
     if id == 4873
         && (!done.contains(&3145)
+            || !catalog.requirements_state(id, &done.iter().copied().collect()))
+    {
+        return Ok(None);
+    }
+    // Fourth ordinary story continuation: the original first contact
+    // requires actual completed 3148, not a detached accepted ID.
+    if id == 4875
+        && (!catalog.requirements_state(id, &done.iter().copied().collect())
+            || !crate::story3148_archive::meeting_current(snapshot, row, false)?)
+    {
+        return Ok(None);
+    }
+    // The original ordinary side reward slice remains the already-supported
+    // below-cap C34 scope. No Town admission or task is created here.
+    if matches!(id, 3100 | 3101)
+        && (!(30..100).contains(&row.level)
             || !catalog.requirements_state(id, &done.iter().copied().collect()))
     {
         return Ok(None);
@@ -249,7 +284,7 @@ fn execute_npc(
         {
             return Err(StoreError::RevisionConflict);
         }
-        match plan_npc(before, scope.runtime, scope.body)? {
+        match plan_npc_current(before, scope.runtime, scope.body, Some(&snapshot))? {
             None => Ok(None),
             Some(None) => Ok(Some(PreparedSessionCommand {
                 snapshot: snapshot.clone(),
@@ -559,6 +594,155 @@ mod npc_tests {
     }
 
     #[test]
+    fn ordinary_gunner_side_meetings_use_original_job_and_npc58_location() {
+        for (quest, job, other_job) in [(3568, 2, 5), (3569, 5, 2)] {
+            let mut row = character(quest);
+            row.level = 63;
+            row.job = job;
+            let runtime = RoomRuntime {
+                phase: "Town".into(),
+                town: 6,
+                area: 0,
+                accepted_quests: vec![quest],
+                ..RoomRuntime::default()
+            };
+            let body = meeting(quest, 0);
+            assert!(request(&body));
+            let original = row.state().unwrap();
+            let saved = plan_npc(&row, &runtime, &body).unwrap().unwrap().unwrap();
+            let mut expected = original.clone();
+            expected["npc_quest_ready"][quest.to_string()] = json!(true);
+            assert_eq!(saved.state().unwrap(), expected);
+            assert!(
+                plan_npc(&saved, &runtime, &body)
+                    .unwrap()
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(row.state().unwrap(), original);
+
+            let mut wrong_job = row.clone();
+            wrong_job.job = other_job;
+            assert!(plan_npc(&wrong_job, &runtime, &body).unwrap().is_none());
+            wrong_job.job = 0;
+            assert!(plan_npc(&wrong_job, &runtime, &body).unwrap().is_none());
+
+            let mut wrong = runtime.clone();
+            wrong.area = 3;
+            assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+            wrong = runtime.clone();
+            wrong.town = 40;
+            assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+            wrong = runtime.clone();
+            wrong.phase = "Dungeon".into();
+            assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+            wrong = runtime.clone();
+            wrong.accepted_quests.clear();
+            assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+            assert!(
+                plan_npc(&row, &runtime, &meeting(quest, 1))
+                    .unwrap()
+                    .is_none()
+            );
+
+            let mut stale = row.clone();
+            let mut state = original.clone();
+            state["accepted_quests"] = json!([]);
+            stale.state_json = state.to_string();
+            assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
+            state = original.clone();
+            state["completed_quests"] = json!([quest]);
+            stale.state_json = state.to_string();
+            assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
+
+            // Source minimum applies to the initial offer, not a retained
+            // accepted normal task. No new offer is created by this read.
+            let mut prior = row.clone();
+            prior.level = 62;
+            assert!(plan_npc(&prior, &runtime, &body).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn ordinary_mage_and_knight_meetings_keep_original_class_branch_and_locations() {
+        for (quest, level, job, branch) in
+            [(4849, 89, 3, 0), (12746, 86, 12, 1), (12791, 86, 12, 2)]
+        {
+            let mut row = character(quest);
+            row.level = level;
+            row.job = job;
+            let mut initial = row.state().unwrap();
+            initial["grow_type"] = json!(branch);
+            row.state_json = initial.to_string();
+            let body = meeting(quest, 0);
+            assert!(request(&body));
+            for &(town, area) in npc_locations(quest).unwrap() {
+                let runtime = RoomRuntime {
+                    phase: "Town".into(),
+                    town,
+                    area,
+                    accepted_quests: vec![quest],
+                    ..RoomRuntime::default()
+                };
+                let saved = plan_npc(&row, &runtime, &body).unwrap().unwrap().unwrap();
+                let mut expected = initial.clone();
+                expected["npc_quest_ready"][quest.to_string()] = json!(true);
+                assert_eq!(saved.state().unwrap(), expected);
+                assert!(
+                    plan_npc(&saved, &runtime, &body)
+                        .unwrap()
+                        .unwrap()
+                        .is_none()
+                );
+                assert_eq!(row.state().unwrap(), initial);
+
+                let mut incorrect = row.clone();
+                incorrect.job = if job == 3 { 4 } else { 3 };
+                assert!(plan_npc(&incorrect, &runtime, &body).unwrap().is_none());
+                if job == 12 {
+                    incorrect = row.clone();
+                    let mut state = initial.clone();
+                    state["grow_type"] = json!(if branch == 1 { 2 } else { 1 });
+                    incorrect.state_json = state.to_string();
+                    assert!(plan_npc(&incorrect, &runtime, &body).unwrap().is_none());
+                }
+                let mut wrong = runtime.clone();
+                wrong.area = 9;
+                assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+                wrong = runtime.clone();
+                wrong.town = 6;
+                assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+                wrong = runtime.clone();
+                wrong.phase = "Dungeon".into();
+                assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+                wrong = runtime.clone();
+                wrong.accepted_quests.clear();
+                assert!(plan_npc(&row, &wrong, &body).unwrap().is_none());
+                assert!(
+                    plan_npc(&row, &runtime, &meeting(quest, 1))
+                        .unwrap()
+                        .is_none()
+                );
+                let mut stale = row.clone();
+                let mut state = initial.clone();
+                state["accepted_quests"] = json!([]);
+                stale.state_json = state.to_string();
+                assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
+                state = initial.clone();
+                state["completed_quests"] = json!([quest]);
+                stale.state_json = state.to_string();
+                assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
+
+                // Original minimum level is required for a new offer, but
+                // not imposed again on an already accepted ordinary task.
+                let mut retained = row.clone();
+                retained.level -= 1;
+                assert!(plan_npc(&retained, &runtime, &body).unwrap().is_some());
+            }
+        }
+    }
+
+    #[test]
     fn unknown_and_unimplemented_cost_or_event_meetings_stay_outside_scope() {
         for id in [0, 3182, 3209, 3270, 3346, 3609, 6420, 8925, 30000] {
             assert!(!request(&meeting(id, 0)));
@@ -715,5 +899,69 @@ mod early_4873_negative {
         assert!(plan_npc(&stale, &runtime, &body).unwrap().is_none());
         assert_eq!(row.state_json, unchanged);
         assert_eq!(stale.state_json, stale_before);
+    }
+    #[test]
+    fn original_two_side_meetings_use_npc2_source_locations() {
+        for id in [3100u32, 3101] {
+            assert_eq!(npc_locations(id), Some(&[(38, 1), (68, 0)][..]));
+        }
+        // Detached unaccepted request only: never a live role or actual
+        // successful meeting. No destination grants task eligibility.
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "detached".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Detached".into(),
+            level: 1,
+            job: 9,
+            state_json: json!({"accepted_quests":[],"completed_quests":[]}).to_string(),
+            other: BTreeMap::new(),
+        };
+        for id in [3100u16, 3101] {
+            let mut body = vec![33, 0];
+            body.extend(id.to_le_bytes());
+            body.extend([0, 0]);
+            let runtime = RoomRuntime {
+                phase: "Town".into(),
+                town: 38,
+                area: 1,
+                accepted_quests: vec![u32::from(id)],
+                ..Default::default()
+            };
+            assert!(request(&body));
+            assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        }
+    }
+    #[test]
+    fn fourth_story_meeting_does_not_admit_a_detached_accepted_id() {
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "detached".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Detached".into(),
+            level: 1,
+            job: 9,
+            state_json: json!({"accepted_quests":[4875],"completed_quests":[]}).to_string(),
+            other: BTreeMap::new(),
+        };
+        let mut body = vec![33, 0];
+        body.extend(4875u16.to_le_bytes());
+        body.extend([0, 0]);
+        assert!(request(&body));
+        let mut runtime = RoomRuntime {
+            phase: "Town".into(),
+            town: 38,
+            area: 0,
+            accepted_quests: vec![4875],
+            ..Default::default()
+        };
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        runtime.area = 2;
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
+        runtime.area = 0;
+        runtime.phase = "Dungeon".into();
+        assert!(plan_npc(&row, &runtime, &body).unwrap().is_none());
     }
 }
