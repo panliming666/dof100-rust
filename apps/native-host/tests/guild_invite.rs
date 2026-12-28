@@ -47,9 +47,14 @@ impl Client {
         assert!((16..=1_048_576).contains(&len));
         let mut f = vec![0; len];
         f[..16].copy_from_slice(&head);
-        self.stream.read_exact(&mut f[16..]).unwrap_or_else(|error| {
-            panic!("{} body after C{}: {error}", self.account, self.last_command)
-        });
+        self.stream
+            .read_exact(&mut f[16..])
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{} body after C{}: {error}",
+                    self.account, self.last_command
+                )
+            });
         if f[15] == 0 {
             assert_eq!(dof100_wire::checksum(&f[11..]).to_le_bytes(), f[7..11]);
         }
@@ -269,7 +274,7 @@ fn source_guild_invites_current_roles_reservations_and_join() {
     let before = store.world_revision().unwrap();
     let globals = store.world_globals().unwrap();
     ack(
-        &peer.exchange(151, &request("GuildCandidate")),
+        &peer.exchange(151, &request("GuildCand")),
         151,
         &[0, 36, 0],
     );
@@ -279,7 +284,7 @@ fn source_guild_invites_current_roles_reservations_and_join() {
         &[0, 39, 0],
     );
     ack(
-        &owner.exchange(151, &request("guildcandidate")),
+        &owner.exchange(151, &request("guildcand")),
         151,
         &[0, 3, 0],
     );
@@ -288,14 +293,14 @@ fn source_guild_invites_current_roles_reservations_and_join() {
         151,
         &[0, 36, 0],
     );
-    let mut bad = request("GuildCandidate");
+    let mut bad = request("GuildCand");
     bad[0] = 1;
     ack(&owner.exchange(151, &bad), 151, &[0, 3, 0]);
     assert!(body(&candidate.exchange(152, &[0]), 1, 152).is_none());
     invite(
         &mut owner,
         &mut candidate,
-        "GuildCandidate",
+        "GuildCand",
         &source["FirstInvite"],
     );
     ack(
@@ -309,7 +314,7 @@ fn source_guild_invites_current_roles_reservations_and_join() {
     invite(
         &mut owner,
         &mut candidate,
-        "GuildCandidate",
+        "GuildCand",
         &source["FirstInvite"],
     );
     clock.1.fetch_add(15_001, Ordering::SeqCst);
@@ -332,7 +337,7 @@ fn source_guild_invites_current_roles_reservations_and_join() {
         &mut candidate,
         &store,
         &mut sql,
-        "GuildCandidate",
+        "GuildCand",
         &cases[0],
     );
     source_join(
@@ -340,11 +345,11 @@ fn source_guild_invites_current_roles_reservations_and_join() {
         &mut candidate,
         &store,
         &mut sql,
-        "GuildCandidate",
+        "GuildCand",
         &cases[1],
     );
     ack(
-        &owner.exchange(151, &request("GuildCandidate")),
+        &owner.exchange(151, &request("GuildCand")),
         151,
         &[0, 39, 0],
     );

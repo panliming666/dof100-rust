@@ -277,14 +277,7 @@ impl NativeGameServer {
                         let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         let shared = Arc::clone(&services);
                         clients.push(thread::spawn(move || {
-                            let result = connection(stream, peer, &shared);
-                            if cfg!(debug_assertions)
-                                && std::env::var_os("RUST_NATIVE_GUILD_INVITE_TEST_DIAGNOSTICS")
-                                    .is_some()
-                                && let Err(error) = &result
-                            {
-                                eprintln!("isolated native peer {peer}: {:?}: {error}", error.kind());
-                            }
+                            let _ = connection(stream, peer, &shared);
                         }));
                     }
                     Ok(_) => {}

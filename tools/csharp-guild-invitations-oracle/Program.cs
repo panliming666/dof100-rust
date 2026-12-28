@@ -23,7 +23,7 @@ var store=new CharStore(cfg,log,root);
 const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
 var players=new Dictionary<string,CharRow>();
-foreach(var (account,name) in new[]{("guild_owner","GuildOwner"),("guild_other","GuildOther"),("guild_peer","GuildPeer"),("guild_third","GuildThird"),("guild_candidate","GuildCandidate")})
+foreach(var (account,name) in new[]{("guild_owner","GuildOwner"),("guild_other","GuildOther"),("guild_peer","GuildPeer"),("guild_third","GuildThird"),("guild_candidate","GuildCand")})
 {
     if(!store.CreateAccount(account,"social-test-only"))throw new InvalidDataException("Source account creation rejected");
     var row=store.CreateCharacter(account,name,0,0,0)??throw new InvalidDataException("Source role creation rejected");
