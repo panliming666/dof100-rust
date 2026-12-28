@@ -41,6 +41,44 @@ try
         digest.AppendData(actual);
     }
     Console.WriteLine($"CSHARP_EXPERT_DISPLAY_PASS cases={values.Length} professions=4 sha256={Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()} no_state=true");
+    // Observe only the fixed source's scene writer. The existing N205
+    // proof above stays byte-identical; no production admission is changed.
+    var sceneCases = new List<(JsonObject State, byte Id, int Exp)> {
+        (new JsonObject(), 0, 0),
+        (new JsonObject { ["expert_job"] = null }, 0, 0)
+    };
+    for (byte id = 1; id <= 4; id++)
+    {
+        var positive = values[id+2]!.DeepClone().AsObject();
+        sceneCases.Add((new JsonObject { ["expert_job"] = positive }, id, positive["exp"]!.GetValue<int>()));
+        var absent = positive.DeepClone().AsObject();
+        absent.Remove("exp");
+        sceneCases.Add((new JsonObject { ["expert_job"] = absent }, id, 0));
+        var explicitNull = positive.DeepClone().AsObject();
+        explicitNull["exp"] = null;
+        sceneCases.Add((new JsonObject { ["expert_job"] = explicitNull }, id, 0));
+    }
+    const int expertOffset = 151 + 4 + 6 + 14 * 25 + 66;
+    using var sceneDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    var sceneViews = 0;
+    foreach(var sample in sceneCases)
+    {
+        var existing = row with { StateJson = sample.State.ToJsonString() };
+        var before = existing.StateJson;
+        foreach(var template in new[] { S100LogBytes.TownUserInfo637.ToArray(), S100LogBytes.DungeonOp2_637.ToArray() })
+        {
+            var actual = template.ToArray();
+            ExpertJobs.WriteScene(actual, existing);
+            Check(actual[expertOffset] == sample.Id && BitConverter.ToInt32(actual, expertOffset+1) == sample.Exp);
+            Check(actual.AsSpan(0, expertOffset).SequenceEqual(template.AsSpan(0, expertOffset)) &&
+                actual.AsSpan(expertOffset+5).SequenceEqual(template.AsSpan(expertOffset+5)));
+            Check(existing.StateJson == before && sample.State.ToJsonString() == before);
+            sceneDigest.AppendData(actual.AsSpan(expertOffset,5));
+            sceneViews++;
+        }
+    }
+    Check(sceneCases.Count == 14 && sceneViews == 28);
+    Console.WriteLine($"CSHARP_EXPERT_SCENE_NULL_OBSERVATION_PASS cases={sceneCases.Count} views={sceneViews} sha256={Convert.ToHexString(sceneDigest.GetHashAndReset()).ToLowerInvariant()} no_state=true");
     return 0;
 }
 catch
