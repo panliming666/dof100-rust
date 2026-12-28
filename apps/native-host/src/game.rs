@@ -72,6 +72,7 @@ struct Services {
     online: Mutex<BTreeMap<u16, u32>>,
     peer_endpoints: Mutex<BTreeMap<u32, Arc<PeerEndpoint>>>,
     town_presence: Mutex<crate::town_presence::TownPresence>,
+    guild_invitations: Mutex<guild_application_delivery::Invitations>,
     peer_delivery_failures: Arc<AtomicU32>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
@@ -252,6 +253,7 @@ impl NativeGameServer {
             online: Mutex::new(BTreeMap::new()),
             peer_endpoints: Mutex::new(BTreeMap::new()),
             town_presence: Mutex::new(crate::town_presence::TownPresence::default()),
+            guild_invitations: Mutex::new(guild_application_delivery::Invitations::default()),
             peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
             auction: Mutex::new(None),
@@ -1550,6 +1552,7 @@ fn try_staged_selection(
                 session.rename_replay = None;
                 // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
                 session.purify_ready_at.clear();
+                guild_application_delivery::clear_invites(services, session).map_err(|_| StoreError::Unavailable)?;
                 session.endpoint.bind(None)?;
                 let logical = session.selected.clone();
                 let physical = if authority_current {
@@ -5480,6 +5483,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         Err(error) => return Err(db(error)),
                     };
+                    guild_application_delivery::clear_invites(services, &session)?;
                     session.endpoint.bind(None).map_err(db)?;
                     online.retain(|_, owner| *owner != peer);
                     online.insert(selected.id, peer);
@@ -7358,6 +7362,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                151 => {
+                    guild_application_delivery::invite(&mut writer, &mut session, services, &packet.body, now)?;
+                }
+                152 => {
+                    guild_application_delivery::answer(&mut writer, &mut session, services, &packet.body, now)?;
+                }
                 347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
                     guild_application_delivery::dispatch(
                         &mut writer,
@@ -7560,6 +7570,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .retain(|_, owner| *owner != peer);
                     session.purify_ready_at.clear();
                     session.selected = None;
+                    guild_application_delivery::clear_invites(services, &session)?;
                     session.endpoint.bind(None).map_err(db)?;
                     session.endpoint.set_adventure(None).map_err(db)?;
                     session.journey_shown = None;
@@ -8587,6 +8598,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let invitation_cleanup = guild_application_delivery::clear_invites(services, &session);
     let _ = live_activity_delivery::refresh(&mut session, services);
     let _ = services
         .clock
@@ -8611,6 +8623,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .and(remembered)
         .and(cleanup)
         .and(friend_refresh)
+        .and(invitation_cleanup)
         .and(presence)
 }
 

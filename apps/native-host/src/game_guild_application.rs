@@ -10,7 +10,7 @@ use crate::{
 use dof100_wire::MessageKey;
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     sync::{Arc, atomic::Ordering},
 };
@@ -418,4 +418,91 @@ pub(super) fn dispatch(
         }
         _ => fail(writer),
     }
+}
+
+#[derive(Default)]
+pub(super) struct Invitations {
+    pending:BTreeMap<u16,Invitation>,
+}
+struct Invitation {
+    from:Peer,
+    to:Peer,
+    guild:i64,
+    deadline:i64,
+}
+impl Invitation {
+    fn involves(&self,endpoint:&Arc<PeerEndpoint>)->bool{
+        Arc::ptr_eq(&self.from.endpoint,endpoint)||Arc::ptr_eq(&self.to.endpoint,endpoint)
+    }
+}
+fn current_peer(peer:&Peer)->bool{peer.endpoint.binding().ok().flatten().as_ref()==Some(&peer.binding)}
+fn town_peer(services:&Services,peer:&Peer)->io::Result<bool>{
+    Ok(current_peer(peer)&&services.town_presence.lock().map_err(|_|io::Error::other("town membership lock"))?.current_town_binding(&peer.binding))
+}
+pub(super) fn clear_invites(services:&Services,session:&Session)->io::Result<()>{
+    services.guild_invitations.lock().map_err(|_|io::Error::other("guild invitation lock"))?.pending.retain(|_,invite|!invite.involves(&session.endpoint));
+    Ok(())
+}
+fn same_session(peer:&Peer,session:&Session)->bool{Arc::ptr_eq(&peer.endpoint,&session.endpoint)}
+pub(super) fn invite(writer:&mut SharedWriter,session:&mut Session,services:&Services,body:&[u8],now:u64)->io::Result<()>{
+    let reject=|writer:&mut SharedWriter,error:u8|send(writer,1,151,&[0,error,0]);
+    if !current_town_owner(session,services)?{return reject(writer,3);}
+    let Some(name)=app::parse_invite(body).map_err(db)?else{return reject(writer,3);};
+    let origin=session.selected.as_ref().expect("current guild inviter");
+    let (snapshot,roster)=services.store.account_snapshot_with_all_characters(&origin.account_id).map_err(db)?;
+    let mut all=peers(services)?;
+    let targets=all.iter().filter(|p|roster.iter().any(|row|row.id==p.binding.character&&row.account_id==p.binding.account&&row.name==name)).take(2).collect::<Vec<_>>();
+    if targets.len()!=1{return reject(writer,3);}
+    let target=targets[0];
+    if same_session(target,session)||target.binding.account==origin.account_id||!town_peer(services,target)?{return reject(writer,3);}
+    let now=(now/1000) as i64;
+    let Some(view)=app::invite_view(&snapshot,origin,&roster,now).map_err(db)?else{return reject(writer,36);};
+    let Some((target_snapshot,target_row,target_roster))=snapshot_for(services,&target.binding)?else{return reject(writer,3);};
+    if app::view_for(&target_snapshot,&target_row,&target_roster,now).map_err(db)?.is_some(){return reject(writer,39);}
+    if view.members.len()>=300{return reject(writer,38);}
+    let payload=app::invite_packet(&view,&origin.name).map_err(db)?;
+    let tick=services.clock.monotonic_millis()?;
+    let target=Peer{binding:target.binding.clone(),endpoint:Arc::clone(&target.endpoint)};
+    let Some(index)=all.iter().position(|p|same_session(p,session)&&p.binding.character==origin.id&&p.binding.account==origin.account_id)else{return reject(writer,3);};
+    let source=all.swap_remove(index);
+    {
+        let mut invites=services.guild_invitations.lock().map_err(|_|io::Error::other("guild invitation lock"))?;
+        invites.pending.retain(|_,i|i.deadline>tick&&current_peer(&i.from)&&current_peer(&i.to));
+        if invites.pending.values().any(|i|i.involves(&source.endpoint)||i.involves(&target.endpoint)){return reject(writer,103);}
+        invites.pending.insert(target.binding.character,Invitation{from:source,to:Peer{binding:target.binding.clone(),endpoint:Arc::clone(&target.endpoint)},guild:guild::n(&view.group,"Id").map_err(db)?,deadline:tick.saturating_add(15_000)});
+    }
+    send(writer,1,151,&[1])?;
+    to_peer(services,&target,&[packet(0,147,payload)],None)
+}
+pub(super) fn answer(writer:&mut SharedWriter,session:&mut Session,services:&Services,body:&[u8],now:u64)->io::Result<()>{
+    let reject=|writer:&mut SharedWriter|send(writer,1,152,&[0,103,0]);
+    if body.len()!=1||body[0]>1{return reject(writer);}
+    let Some(binding)=session.endpoint.binding().map_err(db)?else{return reject(writer);};
+    let Some(recipient)=session.selected.as_ref().filter(|r|r.id==binding.character&&r.account_id==binding.account&&session.account.as_deref()==Some(r.account_id.as_str())).cloned()else{return reject(writer);};
+    let all=peers(services)?;
+    if !all.iter().any(|p|same_session(p,session)&&p.binding==binding){return reject(writer);}
+    let invite=services.guild_invitations.lock().map_err(|_|io::Error::other("guild invitation lock"))?.pending.remove(&recipient.id);
+    let now=(now/1000) as i64;let tick=services.clock.monotonic_millis()?;
+    let mut joined=None;
+    if let Some(invite)=invite.as_ref(){
+        if body[0]==1&&invite.to.binding==binding&&same_session(&invite.to,session)&&invite.deadline>tick&&town_peer(services,&invite.from)?&&town_peer(services,&invite.to)?
+            &&let Some((snapshot,inviter,roster))=snapshot_for(services,&invite.from.binding)?{
+            joined=app::join_invitation(&services.store,&snapshot,&inviter,&recipient,&roster,invite.guild,now).map_err(db)?;
+        }
+    }
+    if body[0]==1{
+        if joined.is_some(){send(writer,1,152,&[1])?;}else{reject(writer)?;}
+    }
+    if let Some(invite)=invite.as_ref().filter(|i|current_peer(&i.from)){
+        to_peer(services,&invite.from,&[packet(0,148,app::invite_result(joined.is_some(),&recipient.name).map_err(db)?)],None)?;
+    }
+    if let Some(result)=joined{
+        let id=result.directory.id().map_err(db)?;
+        login_self(writer,session,services,&all,now)?;
+        refresh_views(services,&all,id,now)?;
+        if let Some(leader)=all.iter().find(|p|p.binding.character==result.directory.leader.id&&p.binding.account==result.directory.leader.account_id){
+            applications_peer(services,leader)?;
+        }
+    }
+    Ok(())
 }
