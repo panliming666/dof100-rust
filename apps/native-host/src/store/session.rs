@@ -20,6 +20,7 @@ pub struct VerifiedStory3147Entry {
     revision: i64,
     entered_ticks: i64,
     previous_clear_entry: i64,
+    abandoned_history: Option<Value>,
     baseline: dof100_domain::native_ordinary_pickup_receipt::third_visit::ClosedTwoVisitBaseline,
 }
 
@@ -73,6 +74,7 @@ impl VerifiedStory3147Entry {
             revision: next_revision,
             entered_ticks,
             previous_clear_entry,
+            abandoned_history: state.get("story3147_abandoned_visits").cloned(),
             baseline: draft.observation.baseline,
         };
         let receipts = state
@@ -142,7 +144,8 @@ impl VerifiedStory3147Entry {
             return Ok(false);
         }
         let state = row.state()?;
-        if state["accepted_quests"] != serde_json::json!([3147])
+        if state.get("story3147_abandoned_visits") != self.abandoned_history.as_ref()
+            || state["accepted_quests"] != serde_json::json!([3147])
             || state["completed_quests"] != serde_json::json!([3145, 4873, 3157, 3054, 3146])
             || state["tutorial_finished"].as_bool() != Some(true)
         {
@@ -215,6 +218,106 @@ impl VerifiedStory3147Entry {
                 snapshot, row, runtime, current_owner,
                 dof100_domain::native_ordinary_pickup_receipt::CardReceiptPhase::BeforeCurrentClaim,
             )?)
+    }
+
+    /// Prepare a durable internal record only from the live paid entry and
+    /// its successful physical pickup ledger. The caller must run the
+    /// ordinary retreat/rest stages first, then commit this candidate before
+    /// adopting the Town runtime. This is not an entry or reward authority.
+    pub(crate) fn abandoned_record_candidate(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &crate::room_loading::RoomRuntime,
+        current_owner: bool,
+    ) -> Result<Option<CharacterRecord>, StoreError> {
+        use dof100_domain::native_ordinary_pickup_receipt::{
+            ReceiptVisit, third_visit::observe_abandoned_visit,
+        };
+        if !self.matches_room_scope(snapshot, row, runtime, current_owner)?
+            || runtime.op31_sent
+            || runtime.story3147_terminal.is_some()
+            || runtime.story3147_settled.is_some()
+            || runtime.cards.round.is_some()
+            || runtime.pre_dungeon_x <= 0
+            || runtime.pre_dungeon_y <= 0
+            || runtime.pre_dungeon_dir > 7
+        {
+            return Ok(None);
+        }
+        let Some(confirmed) =
+            crate::story3147_pickup::confirmed_keys(snapshot, row, runtime, current_owner)?
+        else {
+            return Ok(None);
+        };
+        let Some(current) = ReceiptVisit::from_ticks(self.entered_ticks) else {
+            return Ok(None);
+        };
+        let mut state = row.state()?;
+        let Some(receipts) = state["dungeon_reward_receipts"].as_object() else {
+            return Ok(None);
+        };
+        if observe_abandoned_visit(
+            &self.baseline,
+            current,
+            receipts.iter().map(|(key, value)| (key.as_str(), value.as_bool())),
+            &confirmed,
+        )
+        .is_none()
+        {
+            return Ok(None);
+        }
+        // The exact verified map is retained as historical data, not as a
+        // replacement for the nonserializable active ground ledger.
+        let historical = Value::Object(receipts.clone());
+        let next_revision = snapshot.revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
+        let Some(remaining_fatigue) = state.get("fatigue").and_then(Value::as_u64)
+            .filter(|n| *n <= u64::from(u16::MAX)) else { return Ok(None) };
+        let rest_seconds = crate::town_rest::rest_seconds(row)?;
+        let mut record = serde_json::json!({
+            "version": 1,
+            "account": self.account,
+            "role": self.character,
+            "entry": self.entered_ticks,
+            "previous_clear": self.previous_clear_entry,
+            "entry_revision": self.revision,
+            "exit_revision": next_revision,
+            "paid_fatigue": 1,
+            "remaining_fatigue": remaining_fatigue,
+            "rest_seconds": rest_seconds,
+            "return": [
+                runtime.pre_dungeon_town,
+                runtime.pre_dungeon_area,
+                runtime.pre_dungeon_x,
+                runtime.pre_dungeon_y,
+                runtime.pre_dungeon_dir
+            ],
+            "loaded": runtime.phase == "Dungeon",
+            "receipts": historical
+        });
+        // Capture the actual successful ledger's canonical keys separately
+        // from the complete map. No raw prefix supplies the confirmation.
+        let keys = confirmed.iter().map(|key| key.value()).collect::<Vec<_>>();
+        record["confirmed_pickups"] = serde_json::json!(keys);
+        let history = state
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .entry("story3147_abandoned_visits".to_owned())
+            .or_insert_with(|| serde_json::json!([]));
+        let Some(history) = history.as_array_mut() else {
+            return Ok(None);
+        };
+        if history.len() >= 4096 || history.last().is_some_and(|last| {
+            last["entry"].as_i64().is_none_or(|entry| entry >= self.entered_ticks)
+                || last["account"].as_str() != Some(self.account.as_str())
+                || last["role"].as_u64() != Some(u64::from(self.character))
+        }) {
+            return Ok(None);
+        }
+        history.push(record);
+        let mut next = row.clone();
+        next.state_json = state.to_string();
+        Ok(Some(next))
     }
 
     /// Recheck the same entry after the independent original readiness

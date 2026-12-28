@@ -506,6 +506,175 @@ where
     }
     result
 }
+fn settle_story<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut CardDispatchResult,
+    context: &CardDispatchContext<'_>,
+    selected: (&crate::store::CharacterRecord, &[u8]),
+    clock: &mut C,
+    publisher: &mut P,
+    route: (bool, bool),
+) -> Result<bool, CardDispatchFault>
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    let ctx = &context.command;
+    let (row, body) = selected;
+    let (story3146, story3147) = route;
+    let mut random = TrustedLootRandom;
+    if !result.state.ordinary.runtime.settlement_started
+        || result.state.ordinary.runtime.settlement_published
+    {
+        // Actual duplicate or premature C46 does not save or publish a result.
+        return Ok(false);
+    }
+    let inputs = context
+        .settlement
+        .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+    let at = clock().card;
+    let state = &result.state.ordinary;
+    let settlement_context = ordinary3_settlement::OrdinarySettlementContext {
+        runtime: &state.runtime,
+        cards: &state.runtime.cards,
+        current_owner: ctx.current_owner,
+        now: at.unix_seconds,
+        now_ticks: at.ticks,
+        adventure_level: i32::from(state.adventure.progress.level),
+        remaining_fatigue: inputs.remaining_fatigue,
+        fatigue_limit: inputs.fatigue_limit,
+        boosts: inputs.boosts,
+        opal_active: inputs.opal_active,
+        activities_master_enabled: inputs.activities_master_enabled,
+        guild_present: inputs.guild_present,
+        guild_solo: inputs.guild_solo,
+        store_ok: true,
+    };
+    let plan = if story3147 {
+        crate::story3145_settlement::plan46_story3147(
+            &state.snapshot,
+            row,
+            body,
+            &settlement_context,
+            &mut random,
+        )
+    } else if story3146 {
+        crate::story3145_settlement::plan46_story3146(
+            &state.snapshot,
+            row,
+            body,
+            &settlement_context,
+            &mut random,
+        )
+    } else {
+        crate::story3145_settlement::plan46(
+            &state.snapshot,
+            row,
+            body,
+            &settlement_context,
+            &mut random,
+        )
+    }
+    .map_err(|e| {
+        fault(
+            CardDispatchStage::Common(OrdinaryStage::SettlementExperienceSave),
+            e,
+        )
+    })?;
+    let candidate = plan
+        .candidate
+        .as_ref()
+        .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+    let globals = plan
+        .candidate_globals
+        .as_ref()
+        .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+    if !plan.requires_save || !plan.runtime.settlement_published {
+        return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
+    }
+    // Preserve the original draw before attempting the independent story
+    // clear commit, but do not adopt settlement publication or send N34/N35.
+    result.state.ordinary.runtime.cards = plan.cards.clone();
+    publish(
+        result,
+        CardDispatchStage::Common(OrdinaryStage::SettlementAdopted),
+        Vec::new(),
+        clock,
+        publisher,
+    )?;
+    let saved = store
+        .save_native_world_stage(&result.state.ordinary.snapshot, candidate, globals, true)
+        .map_err(|e| {
+            fault(
+                CardDispatchStage::Common(OrdinaryStage::SettlementExperienceSave),
+                e,
+            )
+        })?;
+    let settled = if story3146 {
+        Some(
+            crate::story3145_settlement::verify_story3146_saved(
+                &result.state.ordinary.snapshot,
+                row,
+                &result.state.ordinary.runtime,
+                ctx.current_owner,
+                &saved.snapshot,
+                candidate,
+                &plan.cards,
+            )
+            .map_err(|e| fault(CardDispatchStage::Guard, e))?
+            .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?,
+        )
+    } else {
+        None
+    };
+    let settled_third = if story3147 {
+        if saved.character != *candidate || saved.snapshot.globals != *globals {
+            return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
+        }
+        Some(
+            crate::story3145_settlement::verify_story3147_saved(
+                &result.state.ordinary.snapshot,
+                row,
+                &result.state.ordinary.runtime,
+                ctx.current_owner,
+                &saved.snapshot,
+                candidate,
+                &plan.cards,
+            )
+            .map_err(|e| fault(CardDispatchStage::Guard, e))?
+            .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?,
+        )
+    } else {
+        None
+    };
+    result.state.ordinary.snapshot = saved.snapshot;
+    result.state.ordinary.character = crate::selection_switch::source_selected_runtime(
+        &result.state.ordinary.snapshot,
+        &saved.character,
+    )
+    .map_err(|e| {
+        fault(
+            CardDispatchStage::Common(OrdinaryStage::SettlementResult),
+            e,
+        )
+    })?;
+    result.state.ordinary.runtime = plan.runtime;
+    if let Some(settled) = settled {
+        result.state.ordinary.runtime.story3146_settled = Some(settled);
+    }
+    if let Some(settled) = settled_third {
+        result.state.ordinary.runtime.story3147_settled = Some(settled);
+    }
+    publish(
+        result,
+        CardDispatchStage::Common(OrdinaryStage::SettlementResult),
+        plan.packets,
+        clock,
+        publisher,
+    )?;
+
+    Ok(true)
+}
 fn story_core<P, C>(
     store: &NativeMysqlStore,
     result: &mut CardDispatchResult,
@@ -521,7 +690,22 @@ where
 {
     let ctx = &context.command;
     let before = result.state.ordinary.character.clone();
-    let row = physical(&result.state.ordinary).map_err(|e| fault(CardDispatchStage::Guard, e))?;
+    let mut row = physical(&result.state.ordinary).map_err(|e| fault(CardDispatchStage::Guard, e))?;
+    let early3147 = story3147
+        && ctx.opcode == 42
+        && ctx.body.is_empty()
+        && result.state.ordinary.runtime.story3147_terminal.is_none()
+        && result.state.ordinary.runtime.story3147_settled.is_none()
+        && result.state.ordinary.runtime.story3147_entry.is_some();
+    let auto3147 = story3147
+        && ctx.opcode == 42
+        && ctx.body.is_empty()
+        && result.state.ordinary.runtime.story3147_terminal.is_some()
+        && result.state.ordinary.runtime.story3147_settled.is_none()
+        && result.state.ordinary.runtime.settlement_started
+        && !result.state.ordinary.runtime.settlement_published
+        && result.state.ordinary.runtime.op31_sent;
+
     if !ordinary3_card_session::selected_matches_current(&result.state.ordinary.snapshot, &before)
         .map_err(|e| fault(CardDispatchStage::Guard, e))?
         || (story3146 && story3147)
@@ -544,168 +728,61 @@ where
         || (story3147
             && (!ctx.current_owner
                 || !matches!(ctx.opcode, 46 | 42)
-                || (ctx.opcode == 42 && result.state.ordinary.runtime.story3147_settled.is_none())
                 || result.state.ordinary.runtime.siroco_chain_quest != 3147
                 || result.state.ordinary.runtime.dungeon_id != 6
-                || result.state.ordinary.runtime.phase != "Dungeon"
-                || result.state.ordinary.runtime.story3147_terminal.is_none()))
+                || (if early3147 {
+                    !matches!(result.state.ordinary.runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+                } else {
+                    (ctx.opcode == 42
+                        && !auto3147
+                        && result.state.ordinary.runtime.story3147_settled.is_none())
+                    || result.state.ordinary.runtime.phase != "Dungeon"
+                    || result.state.ordinary.runtime.story3147_terminal.is_none()
+                })))
     {
         return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
     }
     let mut random = TrustedLootRandom;
-    match ctx.opcode {
-        46 => {
-            if !result.state.ordinary.runtime.settlement_started
-                || result.state.ordinary.runtime.settlement_published
-            {
-                // Actual duplicate or premature C46 does not save or publish a result.
+    if auto3147 {
+        // The original C42 retries the real C46 core before returning.
+        // Reuse the actual terminal authority, save and original frozen draw;
+        // do not invoke the outer command suffix a second time.
+        // The original internal C46 call is empty and selects clearScore=0.
+        // Adapt that internal semantic value to the existing narrow C46
+        // planner's fixed-size normal input; no client input is accepted here.
+        match settle_story(store, result, context, (&row, &[0; 16]), clock, publisher, (false, true)) {
+            Ok(true) => {
+                row = physical(&result.state.ordinary)
+                    .map_err(|e| fault(CardDispatchStage::Guard, e))?;
+            }
+            Ok(false) => return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord)),
+            Err(error) if error.stage == CardDispatchStage::Common(OrdinaryStage::SettlementExperienceSave)
+                && matches!(error.error, StoreError::Unavailable | StoreError::RevisionConflict) => {
+                // The original pending clear stays live for a genuine retry.
+                // The settlement core already retained its original draw.
+                result.caught.push(error);
+                publish(result, CardDispatchStage::Exit, vec![EntryPacket {
+                    class: 1, opcode: 42, body: vec![0,20,0], compressed: false,
+                }], clock, publisher)?;
                 return Ok(());
             }
-            let inputs = context
-                .settlement
-                .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
-            let at = clock().card;
-            let state = &result.state.ordinary;
-            let settlement_context = ordinary3_settlement::OrdinarySettlementContext {
-                runtime: &state.runtime,
-                cards: &state.runtime.cards,
-                current_owner: ctx.current_owner,
-                now: at.unix_seconds,
-                now_ticks: at.ticks,
-                adventure_level: i32::from(state.adventure.progress.level),
-                remaining_fatigue: inputs.remaining_fatigue,
-                fatigue_limit: inputs.fatigue_limit,
-                boosts: inputs.boosts,
-                opal_active: inputs.opal_active,
-                activities_master_enabled: inputs.activities_master_enabled,
-                guild_present: inputs.guild_present,
-                guild_solo: inputs.guild_solo,
-                store_ok: true,
-            };
-            let plan = if story3147 {
-                crate::story3145_settlement::plan46_story3147(
-                    &state.snapshot,
-                    &row,
-                    ctx.body,
-                    &settlement_context,
-                    &mut random,
-                )
-            } else if story3146 {
-                crate::story3145_settlement::plan46_story3146(
-                    &state.snapshot,
-                    &row,
-                    ctx.body,
-                    &settlement_context,
-                    &mut random,
-                )
-            } else {
-                crate::story3145_settlement::plan46(
-                    &state.snapshot,
-                    &row,
-                    ctx.body,
-                    &settlement_context,
-                    &mut random,
-                )
+            Err(error) => return Err(error),
+        }
+    }
+    match ctx.opcode {
+        46 => {
+            if !settle_story(store, result, context, (&row, ctx.body), clock, publisher,
+                (story3146, story3147))? {
+                return Ok(());
             }
-            .map_err(|e| {
-                fault(
-                    CardDispatchStage::Common(OrdinaryStage::SettlementExperienceSave),
-                    e,
-                )
-            })?;
-            let candidate = plan
-                .candidate
-                .as_ref()
-                .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
-            let globals = plan
-                .candidate_globals
-                .as_ref()
-                .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
-            if !plan.requires_save || !plan.runtime.settlement_published {
-                return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
-            }
-            // Preserve the original draw before attempting the independent story
-            // clear commit, but do not adopt settlement publication or send N34/N35.
-            result.state.ordinary.runtime.cards = plan.cards.clone();
-            publish(
-                result,
-                CardDispatchStage::Common(OrdinaryStage::SettlementAdopted),
-                Vec::new(),
-                clock,
-                publisher,
-            )?;
-            let saved = store
-                .save_native_world_stage(&result.state.ordinary.snapshot, candidate, globals, true)
-                .map_err(|e| {
-                    fault(
-                        CardDispatchStage::Common(OrdinaryStage::SettlementExperienceSave),
-                        e,
-                    )
-                })?;
-            let settled = if story3146 {
-                Some(
-                    crate::story3145_settlement::verify_story3146_saved(
-                        &result.state.ordinary.snapshot,
-                        &row,
-                        &result.state.ordinary.runtime,
-                        ctx.current_owner,
-                        &saved.snapshot,
-                        candidate,
-                        &plan.cards,
-                    )
-                    .map_err(|e| fault(CardDispatchStage::Guard, e))?
-                    .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?,
-                )
-            } else {
-                None
-            };
-            let settled_third = if story3147 {
-                if saved.character != *candidate || saved.snapshot.globals != *globals {
-                    return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
-                }
-                Some(
-                    crate::story3145_settlement::verify_story3147_saved(
-                        &result.state.ordinary.snapshot,
-                        &row,
-                        &result.state.ordinary.runtime,
-                        ctx.current_owner,
-                        &saved.snapshot,
-                        candidate,
-                        &plan.cards,
-                    )
-                    .map_err(|e| fault(CardDispatchStage::Guard, e))?
-                    .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?,
-                )
-            } else {
-                None
-            };
-            result.state.ordinary.snapshot = saved.snapshot;
-            result.state.ordinary.character = crate::selection_switch::source_selected_runtime(
-                &result.state.ordinary.snapshot,
-                &saved.character,
-            )
-            .map_err(|e| {
-                fault(
-                    CardDispatchStage::Common(OrdinaryStage::SettlementResult),
-                    e,
-                )
-            })?;
-            result.state.ordinary.runtime = plan.runtime;
-            if let Some(settled) = settled {
-                result.state.ordinary.runtime.story3146_settled = Some(settled);
-            }
-            if let Some(settled) = settled_third {
-                result.state.ordinary.runtime.story3147_settled = Some(settled);
-            }
-            publish(
-                result,
-                CardDispatchStage::Common(OrdinaryStage::SettlementResult),
-                plan.packets,
-                clock,
-                publisher,
-            )?;
         }
         42 if ctx.body.is_empty() => {
+            if early3147 {
+                if !leave(store, result, context, true, clock, publisher)? {
+                    return Ok(());
+                }
+                rest(store, result, context, clock, publisher)?;
+            } else {
             if story3147 {
                 let state = &result.state.ordinary;
                 let witness = state
@@ -902,6 +979,7 @@ where
             }
             leave(store, result, context, true, clock, publisher)?;
             rest(store, result, context, clock, publisher)?;
+            }
         }
         _ => return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord)),
     }
@@ -1037,7 +1115,7 @@ fn leave<P, C>(
     story3145: bool,
     clock: &mut C,
     publisher: &mut P,
-) -> Result<(), CardDispatchFault>
+) -> Result<bool, CardDispatchFault>
 where
     P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
     C: FnMut() -> CardDispatchClock,
@@ -1070,6 +1148,22 @@ where
     } else {
         None
     };
+    let early3147 = story3145
+        && state.runtime.siroco_chain_quest == 3147
+        && state.runtime.story3147_terminal.is_none()
+        && state.runtime.story3147_settled.is_none();
+    if early3147 {
+        let witness = state.runtime.story3147_entry.as_ref()
+            .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+        if !source_current
+            || selected_physical.as_ref() != Some(&row)
+            || witness.abandoned_record_candidate(
+                &state.snapshot, &row, &state.runtime, context.command.current_owner,
+            ).map_err(|e| fault(CardDispatchStage::Guard, e))?.is_none()
+        {
+            return Err(fault(CardDispatchStage::Guard, StoreError::InvalidRecord));
+        }
+    }
     let context = Ordinary3ExitContext {
         selected: true,
         current_owner: context.command.current_owner,
@@ -1080,9 +1174,14 @@ where
         rest_store_ok: source_current,
         title_store_ok: source_current,
         pending_clear: false,
-        unclaimed_free_card: !state.runtime.cards.free_card_claimed,
+        unclaimed_free_card: !early3147 && !state.runtime.cards.free_card_claimed,
     };
-    let next = if story3145 {
+    let mut next = if early3147 {
+        ordinary3_exit_session::prepare_exit(
+            store, &state.snapshot, &row, &[], &context, result.state.rest.as_ref(),
+            || Ok(clock().monotonic),
+        ).map_err(|e| fault(CardDispatchStage::Exit, e))?
+    } else if story3145 {
         if !source_current || selected_physical.as_ref() != Some(&row) {
             return Err(fault(CardDispatchStage::Exit, StoreError::RevisionConflict));
         }
@@ -1173,6 +1272,67 @@ where
             reset_tick,
         }
     };
+    if early3147 {
+        // The source rest prefix is an independent physical save. Retain
+        // that actual state and the original live runtime until our own
+        // durable historical exit CAS is verified. No card or task write.
+        let witness = state.runtime.story3147_entry.as_ref()
+            .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+        if next.runtime.phase != "Town"
+            || next.runtime.town != state.runtime.pre_dungeon_town
+            || next.runtime.area != state.runtime.pre_dungeon_area
+            || next.runtime.x != state.runtime.pre_dungeon_x
+            || next.runtime.y != state.runtime.pre_dungeon_y
+            || next.runtime.dir != state.runtime.pre_dungeon_dir
+            || next.title_failed.is_some()
+        {
+            return Err(fault(CardDispatchStage::Exit, StoreError::InvalidRecord));
+        }
+        let candidate = witness.abandoned_record_candidate(
+            &next.snapshot, &next.character, &state.runtime, context.current_owner,
+        ).map_err(|e| fault(CardDispatchStage::Exit, e))?
+            .ok_or_else(|| fault(CardDispatchStage::Exit, StoreError::InvalidRecord))?;
+        let saved = store.save_native_world_stage(
+            &next.snapshot, &candidate, &next.snapshot.globals, true,
+        );
+        match saved {
+            Ok(saved) => {
+                let mut expected = next.snapshot.characters.clone();
+                let index = expected.iter().position(|r| r.id == candidate.id)
+                    .ok_or_else(|| fault(CardDispatchStage::Exit, StoreError::InvalidRecord))?;
+                expected[index] = candidate.clone();
+                if next.snapshot.revision.checked_add(1) != Some(saved.snapshot.revision)
+                    || saved.character != candidate
+                    || saved.snapshot.characters != expected
+                    || saved.snapshot.globals != next.snapshot.globals
+                    || saved.snapshot.account.id != next.snapshot.account.id
+                    || saved.snapshot.account.created != next.snapshot.account.created
+                    || saved.snapshot.account.other != next.snapshot.account.other
+                    || saved.snapshot.account.password_hash != next.snapshot.account.password_hash
+                {
+                    return Err(fault(CardDispatchStage::Exit, StoreError::InvalidRecord));
+                }
+                next.character = saved.character;
+                next.snapshot = saved.snapshot;
+            }
+            Err(e @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                result.state.ordinary.character = crate::selection_switch::source_selected_runtime(
+                    &next.snapshot, &next.character,
+                ).map_err(|e| fault(CardDispatchStage::Exit, e))?;
+                result.state.ordinary.snapshot = next.snapshot;
+                result.state.rest = next.rest_cache;
+                if let Some(e) = next.rest_failed {
+                    result.caught.push(fault(CardDispatchStage::ExitRest, e));
+                }
+                result.caught.push(fault(CardDispatchStage::Exit, e));
+                publish(result, CardDispatchStage::Exit, vec![EntryPacket {
+                    class: 1, opcode: 42, body: vec![0,20,0], compressed: false,
+                }], clock, publisher)?;
+                return Ok(false);
+            }
+            Err(e) => return Err(fault(CardDispatchStage::Exit, e)),
+        }
+    }
     result.state.ordinary.snapshot = next.snapshot;
     result.state.ordinary.character = if source_current {
         crate::selection_switch::source_selected_runtime(
@@ -1216,7 +1376,7 @@ where
             publisher,
         )?;
     }
-    Ok(())
+    Ok(true)
 }
 /// Source CAS never compares Name/Level metadata. When only that metadata is
 /// stale, plan from the old Selected, but use the actual physical snapshot as
