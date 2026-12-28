@@ -115,7 +115,7 @@ impl Intent {
             .map(|i| i.name)
     }
 }
-fn valid_name(name: &str) -> Result<bool, StoreError> {
+pub(super) fn valid_name(name: &str) -> Result<bool, StoreError> {
     let map = CodePointMapData::<GeneralCategory>::new();
     Ok((2..=16).contains(&name.encode_utf16().count())
         && name.chars().all(|ch| {
@@ -137,7 +137,7 @@ fn upper(ch: char) -> char {
     let first = upper.next().unwrap_or(ch);
     if upper.next().is_none() { first } else { ch }
 }
-fn same_name(a: &str, b: &str) -> bool {
+pub(super) fn same_name(a: &str, b: &str) -> bool {
     a.chars().map(upper).eq(b.chars().map(upper))
 }
 fn gold(row: &CharacterRecord) -> Result<i64, StoreError> {

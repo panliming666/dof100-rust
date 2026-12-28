@@ -28,6 +28,8 @@ use std::{
     time::Duration,
 };
 
+#[path = "game_guild_application.rs"]
+mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
 mod guild_creation_delivery;
 #[path = "game_live_activity.rs"]
@@ -3846,6 +3848,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
                 session.guild_creation.clear();
@@ -5305,12 +5308,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         // following N2 must describe the same real roster.
                         // Never read a newer list after constructing the ACK.
                         let snapshot = services.store.account_snapshot(account).map_err(db)?;
-                        let index = snapshot
-                            .characters
-                            .iter()
-                            .position(|r| {
-                                r.id == row.id && r.account_id == account && r.name == row.name
-                            });
+                        let index = snapshot.characters.iter().position(|r| {
+                            r.id == row.id && r.account_id == account && r.name == row.name
+                        });
                         if let Some(index) = index {
                             let ack = NativeCreation5Reply::Accepted(
                                 NativeCreation5Accepted::new(
@@ -6108,11 +6108,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .ok_or_else(|| db(StoreError::InvalidRecord))?;
                             let hero_saved = services
                                 .store
-                                .save_ordinary3_adventure(
-                                    &saved.snapshot,
-                                    physical,
-                                    &hero_globals,
-                                )
+                                .save_ordinary3_adventure(&saved.snapshot, physical, &hero_globals)
                                 .map_err(db)?;
                             session.owner_snapshot = Some(hero_saved.snapshot.clone());
                             session.adopt_roster_snapshot(&hero_saved.snapshot);
@@ -7330,6 +7326,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                347 | 348 | 349 | 350 | 351 | 352 | 365 | 737 => {
+                    guild_application_delivery::dispatch(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
                 }
                 156 | 158 | 733 | 735 | 68 => {
                     guild_creation_delivery::native(
