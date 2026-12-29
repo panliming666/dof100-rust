@@ -216,7 +216,9 @@ fn dream_connect(
     dream_normal_fixture::connect_dream_with_normal_auth(
         auth,
         game_addr,
-        u64::try_from(dream_now()).unwrap(),
+        dof100_native_host::auth_http::SystemHostClock
+            .unix_millis()
+            .unwrap(),
     )
 }
 fn dream_select(client: &mut dream_normal_fixture::DreamClient, id: u16) {
