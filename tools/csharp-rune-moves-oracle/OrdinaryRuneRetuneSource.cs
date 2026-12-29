@@ -19,13 +19,17 @@ internal static class OrdinaryRuneRetuneSource
         if(!condition)throw new InvalidOperationException("Original ordinary retune assertion failed");
     }
     private sealed record Physical(string[] Accounts,string[] Characters,long Revision,string Globals,string[] Documents);
-    internal static async Task Run(string? privateReceipt=null)
+    internal static async Task Run(string? privateReceipt=null,bool secondTemplate=false)
     {
         string? temp=null;
+        uint stone=secondTemplate?OtherStone:Stone;
+        uint otherStone=secondTemplate?Stone:OtherStone;
+        string marker=secondTemplate?"CSHARP_ORDINARY_RUNE_RETUNE_SECOND_SOURCE":"CSHARP_ORDINARY_RUNE_RETUNE_SOURCE";
         try
         {
             Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
             Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[a-f0-9]{40}$"));
+            Need(!secondTemplate||privateReceipt==null);
             if(privateReceipt!=null)
             {
                 string root=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")!)+Path.DirectorySeparatorChar;
@@ -68,8 +72,8 @@ internal static class OrdinaryRuneRetuneSource
                     :new JsonArray(new JsonArray(ToolSlot,Tool,1));
                 if(main)state["inventory_locks"]=new JsonObject{[LockedSlot.ToString()]=true};
                 state["talisman_inventory"]=JsonSerializer.SerializeToNode(main
-                    ?new CharStore.TalismanItem[]{new(0,Stone,[1,2,3]),new(1,OtherStone,[3,4,5]),new(2,WrongCareer,[2,3,4])}
-                    :new CharStore.TalismanItem[]{new(0,Stone,[1,2,3])});
+                    ?new CharStore.TalismanItem[]{new(0,stone,[1,2,3]),new(1,otherStone,[3,4,5]),new(2,WrongCareer,[2,3,4])}
+                    :new CharStore.TalismanItem[]{new(0,stone,[1,2,3])});
                 state["worn_talisman"]=new JsonArray();
                 Need(commit.Invoke(store,[store.FindCharacter(row.Id)!,state.ToJsonString()])!=null);
                 var saved=store.FindCharacter(row.Id)!;
@@ -78,13 +82,13 @@ internal static class OrdinaryRuneRetuneSource
                     CharStore.GetInventory(saved).Count==(main?2:1)&&
                     CharStore.GetInventory(saved).Any(v=>v.Slot==ToolSlot&&v.ItemId==Tool&&v.Count==(main?2:1))&&
                     CharStore.GetTalismanItems(saved).Count==(main?3:1));
-                var descriptor=RuneBook.Find(Stone)!;
+                var descriptor=RuneBook.Find(stone)!;
                 Need(descriptor.Family==1&&descriptor.Rarity==3&&descriptor.Job==0&&descriptor.Grow==1&&
                     descriptor.Level==95&&descriptor.CanWear(saved)==main&&
-                    CharStore.IsTalisman(Stone)&&CharStore.IsTalisman(OtherStone));
+                    CharStore.IsTalisman(stone)&&CharStore.IsTalisman(otherStone));
                 Need(CharStore.LockedInBag(saved,LockedSlot)==main);
                 if(main)Need(CharStore.AllowedBagPosition(saved,Tool,LockedSlot)&&
-                    RuneBook.Find(OtherStone)!.CanWear(saved)&&!RuneBook.Find(WrongCareer)!.CanWear(saved));
+                    RuneBook.Find(otherStone)!.CanWear(saved)&&!RuneBook.Find(WrongCareer)!.CanWear(saved));
             }
             Prior(first,100,true);Prior(sibling,90,false);
             // Only synthetic controlled prior role fields, not account records,
@@ -203,7 +207,7 @@ internal static class OrdinaryRuneRetuneSource
                 {
                     Need(oldStones[i].Slot==newStones[i].Slot&&oldStones[i].Item==newStones[i].Item);
                     if(oldStones[i].Slot!=0)Need(oldStones[i].Sockets.SequenceEqual(newStones[i].Sockets));
-                    else Need(newStones[i].Item==Stone&&newStones[i].Sockets.Length==3&&
+                    else Need(newStones[i].Item==stone&&newStones[i].Sockets.Length==3&&
                         newStones[i].Sockets.All(v=>v is >=1 and <=5)&&newStones[i].Sockets.Distinct().Count()==3);
                 }
                 var oldState=JsonNode.Parse(old.StateJson)!.AsObject();var newState=JsonNode.Parse(saved.StateJson)!.AsObject();
@@ -216,26 +220,26 @@ internal static class OrdinaryRuneRetuneSource
             }
             await Select(0,first.Id);
             await Step("malformed",[]);
-            await Step("stale-stone",Change(0,OtherStone,ToolSlot));
-            await Step("missing-slot",Change(79,Stone,ToolSlot));
+            await Step("stale-stone",Change(0,otherStone,ToolSlot));
+            await Step("missing-slot",Change(79,stone,ToolSlot));
             await Step("wrong-career",Change(2,WrongCareer,ToolSlot));
-            await Step("missing-tool",Change(0,Stone,67));
-            await Step("locked-tool",Change(0,Stone,LockedSlot));
-            await Step("rollback",Change(0,Stone,ToolSlot),fault:true);
-            await Step("first",Change(0,Stone,ToolSlot),success:true);
+            await Step("missing-tool",Change(0,stone,67));
+            await Step("locked-tool",Change(0,stone,LockedSlot));
+            await Step("rollback",Change(0,stone,ToolSlot),fault:true);
+            await Step("first",Change(0,stone,ToolSlot),success:true);
             Phase="cooldown";
             int key=-2000000000-1818;
             Need(session.PotionReadyAt.TryGetValue(key,out long deadline)&&deadline>Environment.TickCount64);
-            await Step("cooldown",Change(0,Stone,ToolSlot));
+            await Step("cooldown",Change(0,stone,ToolSlot));
             await Task.Delay(1100);
             Need(deadline<=Environment.TickCount64);
-            await Step("second",Change(0,Stone,ToolSlot),success:true);
+            await Step("second",Change(0,stone,ToolSlot),success:true);
             await Task.Delay(1100);
-            await Step("empty-tool",Change(0,Stone,ToolSlot));
+            await Step("empty-tool",Change(0,stone,ToolSlot));
             Phase="reselect";
             string persisted=store.FindCharacter(first.Id)!.StateJson;
             await Select(1,sibling.Id);
-            await Step("low-level",Change(0,Stone,ToolSlot));
+            await Step("low-level",Change(0,stone,ToolSlot));
             Phase="reselect";
             await Select(0,first.Id);
             Need(store.FindCharacter(first.Id)!.StateJson==persisted&&cases==12&&successes==2&&rejected==10);
@@ -248,17 +252,17 @@ internal static class OrdinaryRuneRetuneSource
                     OrdinaryRuneRetune=true,ControlledPrior=true,Complete=true,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     Primary=PriorReceipt(primaryPrior),Sibling=PriorReceipt(siblingPrior),Cases=nativeCases}));
             }
-            Console.WriteLine("CSHARP_ORDINARY_RUNE_RETUNE_SOURCE_PASS cases=12 success=2 rejected=10 consumed=2 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2");
+            Console.WriteLine(marker+"_PASS "+(secondTemplate?"template=100400003 ":"")+"cases=12 success=2 rejected=10 consumed=2 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2");
         }
         catch
         {
-            Console.WriteLine("CSHARP_ORDINARY_RUNE_RETUNE_SOURCE_FAIL phase="+Phase);
+            Console.WriteLine(marker+"_FAIL phase="+Phase);
             Environment.ExitCode=1;
         }
         finally
         {
             try{if(temp!=null&&Directory.Exists(temp))Directory.Delete(temp,true);}
-            catch{Console.WriteLine("CSHARP_ORDINARY_RUNE_RETUNE_SOURCE_FAIL phase=cleanup");Environment.ExitCode=1;}
+            catch{Console.WriteLine(marker+"_FAIL phase=cleanup");Environment.ExitCode=1;}
         }
     }
 }
