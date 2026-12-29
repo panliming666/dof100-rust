@@ -1,0 +1,13 @@
+# C1 C64 普通物品14/15八个商品
+
+固定C# c1a8d2be81b08db83ca07f8595bc9188253f1f09。CashShopCatalog.cs42..71 的100014..100021，物品14/15，各自四个数量和原价格。只处理普通同商品plain legacy请求，保留NativeCashCart前置及其它服务归属，数量1..32，逐行零基ACK。没有额外添加Town限制。
+
+计划按原Bag.cs125..185：先找原getter顺序中可合并且未锁的行，再检查新位置唯一性；新堆优先快捷3..8，后普通65..96+扩容。超过某旧堆剩余容量时可以另开新堆，不将全模板数量错误夹为int32；每个堆保持上限。原WriteReceivedItems仍严格检查最终所有槽唯一性，合并不能绕过其它重复槽。沿用经过coin实证纠正的默认严格writer，没有扩大coin专用入口。
+
+Source76包括每商品1/3/32及合法重复48、余额不足8、原顺序合并/跳过锁位/快捷满转普通/全满/满堆新开/单堆刚好上限/重复槽两阶段拒绝/锁全部快捷/扩容首额外格/未解锁旧行/无Town guard的Dungeon core/角色世界触发器/旧raw和hidden/新格清metadata与合并保留metadata/值false但键存在的锁/周期清理与未知字段。原CategoryRange、SeparateCopies、StackCapacity、RepairMax和VoucherDays与SpecialCashProduct均实际导出核对，元数据不凭商品名称推定。
+
+此提交只含纯计划、独立SQL阶段与SourceCore76，不把它当作完整outer或NativeTCP已通过。Actor前置经原HTTP登录、585、8、4建立，之后明确调用原DispatchCoreAsync。当前编译/严格检查通过，Source和数据库尚待执行；后续实际宿主将保留原公共后置，并按当前ID采用缓存、点券同次镜像、提交成功后失败前缀等契约接线。
+
+两个ignored exact：`stack_cash_purchase::actual_csharp_stack_cash_purchase_catalog_and_quickbar_and_locked_stack_plan`、`stack_cash_purchase::actual_csharp_stack_cash_purchase_sql_cera_mirror_faults_and_concurrency`。预期Source76/8商品，Rust61成功、SQL741完整帧与并发胜者1；最终以实际Source与测试结果记账。
+
+环境RUST_STACK_CASH_ACCOUNT=stackcash_8hex、RUST_STACK_CASH_SQL_USER=cn100_audit_12hex、RUST_STACK_CASH_DATABASE=dnf100_stackcash_rust_数字、RUST_AUTH_TEST_PASSWORD和RUST_STACK_CASH_LOGIN_PASSWORD各48hex、RUST_STACK_CASH_MAC=12hex、CSHARP_STACK_CASH_SOURCE_JSON私有路径；CN100_MYSQL_CONNECTION只使用localhost33360独立dnf100_stackcash_source_数字。工作流精确分支feat/prd-resume-stack-cash-20261229。源/SQL执行按主控安排，不共享其它family数据库。
