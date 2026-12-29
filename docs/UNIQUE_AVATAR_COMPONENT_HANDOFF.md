@@ -22,6 +22,16 @@ Source 成功写时间前后必须同一可信UTC秒，遇跨秒严格失败、�
 
 该新增生产候选已cargo check/严格Clippy；扩展runner的Native真库121及发送中断490为待测，Source输出扩展只读完整SQL快照供其比对。此处尚无真实生产TCP通过声明。旧metadata、原121计划断言和旧Aura测试均保持。
 
+冻结 `d18659346a2c4d71062649f7a7329c2085c25edc` 加 test-only 有界锁排队 `06f14bdfe` 已本地全过：Source121、NativePlan121、NativeSQL121/98保存、490个发布故障；旧角色原StateJson、世界原插入顺序、revision、所有文档断言保留。runner退出0，清理true，Source锁释放。
+
+## 第四块：真实保底模式网络链候选
+
+独立树 `resume-unique-avatar-network-20261229`，起点d186，合入等价锁排队e8ae。`NativeUniqueAvatarNetworkOracle` 取原fd72完整 `DispatchTestSerializedAsync`：四职业0/9/10/15，实际预热C4/C7后的受控Arad输入，C1787保底成功/重复、同角C4、C19穿戴产物/重复、C7/C4重选、坏C1787、重选后重复、C1929静默，40步骤。职业15通过真实Commit加入3033×23，SQL剥离与逻辑池仍按原源权威。
+
+新增真实TCP候选 exact `actual_fd72_unique_avatar_guaranteed_tcp_chain`。28个非C4/C7命令批次全帧比较，C4保留原全部持久状态及完整时装N13比较、C7真实ACK和全部持久状态；本专项不代替现有完整C4/C7包级套件。三模式/随机失败仍由上块121例原Store+完整Native真库、原2048奖励抽样及全部权重边界证明，不据保底TCP声称两种概率模式逐次密码学随机相等。
+
+额外源目录512种产品组合与原选项全部通过现有Native模型穿戴unit（无新增放行）；严格Clippy通过。新增NetworkSource和TCP待真实执行，保留原121/490全部断言，当前尚无该40步骤成功声明。
+
 ## 来源与 fd72 继承
 
 最初固定 Source 为 `c1a8d2be81b08db83ca07f8595bc9188253f1f09`。开发期间源 dev 推进至 `fd72e69992bcdf9cf46257469944832420df8a28`，新树为 `csharp-fd72-20261229`。已实际核对 git diff：UniqueAvatar.cs、UniqueAvatarRules.cs、AvatarOptionRules.cs、AvatarCraftCatalog及其生成表、AvatarServices及其生成表、CharStore.Bag.cs、CharStore.Adventure.cs 均无变化。CharStore.CategoryRange 的新增 MythLight 特例不涉及玄晶或这41种失败奖励；实际入口后续以 fd72 运行并另记证据。

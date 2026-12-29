@@ -384,4 +384,37 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn source_artifact_products_have_existing_native_wear_and_option_models() {
+        let native = crate::skill_switch_projection::SkillSwitchCatalog::pinned().unwrap();
+        let catalog = Catalog::pinned().unwrap();
+        for product in catalog.products.values() {
+            let row = crate::store::CharacterRecord {
+                id: 1,
+                account_id: "unique_model".into(),
+                slot: 0,
+                name: "Unique".into(),
+                level: 1,
+                job: product.job,
+                state_json: "{}".into(),
+                favorite_slot: 0,
+                other: BTreeMap::new(),
+            };
+            assert_eq!(
+                native.avatar_slot(product.item),
+                Some(product.part),
+                "artifact target model {}",
+                product.item
+            );
+            for ability in &product.selectable {
+                assert!(
+                    native.avatar_allowed(&row, product.item, product.part, *ability),
+                    "artifact wear model item={} job={} option={ability}",
+                    product.item,
+                    product.job
+                );
+            }
+        }
+    }
 }
