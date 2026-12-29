@@ -36,7 +36,7 @@ var setup=new List<object>();
 foreach(var source in new[]{12,13}){
     checkpoint=$"original-c19-{source}";
     var worn=CharStore.GetEquipment(s.Selected!).Single(value=>value.EquipSlot==source);
-    ushort target=(ushort)(source-3);byte[] move=new byte[28];move[0]=1;BitConverter.GetBytes((ushort)source).CopyTo(move,1);BitConverter.GetBytes((uint)worn.ItemId).CopyTo(move,3);BitConverter.GetBytes(1u).CopyTo(move,7);BitConverter.GetBytes(target).CopyTo(move,12);
+    ushort target=(ushort)(source-3);byte[] move=new byte[28];move[0]=3;BitConverter.GetBytes((ushort)CharStore.ActorSlotForEquipSlot(source)).CopyTo(move,1);BitConverter.GetBytes((uint)worn.ItemId).CopyTo(move,3);BitConverter.GetBytes(1u).CopyTo(move,7);BitConverter.GetBytes(target).CopyTo(move,12);
     stream.Reset(-1);await Call(19,move);setup.Add(new{Opcode=19,Body=move});
     if(!CharStore.GetInventory(s.Selected!).Any(value=>value.Slot==target&&value.ItemId==worn.ItemId))throw new InvalidDataException("Actual existing creation armor must reach bag through C19");
 }

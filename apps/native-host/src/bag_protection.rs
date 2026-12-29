@@ -1,7 +1,10 @@
 //! fd72 source bag equipment/position protection and ordered restoration.
 //! These records protect existing positions; no item or account right is granted.
 use crate::{
-    store::{CharacterRecord, StoreError},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
     town_entry::EntryPacket,
 };
 use serde::{
@@ -62,6 +65,30 @@ pub enum Plan {
     Unmapped(i64),
     Keep,
     Save(CharacterRecord),
+}
+
+/// Existing verified item families only. None is an implementation boundary,
+/// not a claim that the original source rejected an unknown item.
+pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
+    if let Some(range) =
+        crate::skill_switch_projection::SkillSwitchCatalog::pinned()?.known_equipment_range(item)
+    {
+        return Ok(Some(range));
+    }
+    if crate::main_bag_moves::durable_charm(item) {
+        return Ok(Some((9, 64)));
+    }
+    if let Some(rule) = crate::plain_material_catalog::lookup(item) {
+        return Ok(Some((rule.start, rule.start + 55)));
+    }
+    Ok(match item {
+        1 => Some((1, 1)),
+        // Already-held ordinary recovery/custody templates, independently
+        // verified by the existing C19/C40/C44 routes. No grant occurs here.
+        8 | 68 | 110 | 1065 | 1107 | 1110 | 1111 | 1113 | 1116 | 1117 | 6002 | 6004 | 8474
+        | 2660671 | 10302653 => Some((65, 120)),
+        _ => None,
+    })
 }
 
 /// Source PlanProtection. The category provider must describe the original
@@ -147,6 +174,200 @@ pub fn plan(
     let mut next = row.clone();
     next.state_json = state.to_string();
     Ok(Plan::Save(next))
+}
+
+pub struct Scope<'a> {
+    pub selected: Option<&'a CharacterRecord>,
+    pub account: Option<&'a str>,
+    pub current_player: bool,
+    pub phase: &'a str,
+    pub opcode: u16,
+    pub body: &'a [u8],
+    pub now: i64,
+    pub cached: Option<&'a NativeAccountSnapshot>,
+}
+pub struct Execution {
+    pub after: Option<CharacterRecord>,
+    pub saved: Option<PreparedSessionCommand>,
+    pub packets: Vec<EntryPacket>,
+    pub unsupported_item: Option<i64>,
+}
+fn reject(opcode: u16) -> Execution {
+    Execution {
+        after: None,
+        saved: None,
+        packets: vec![packet(1, opcode, vec![0, 20, 0])],
+        unsupported_item: None,
+    }
+}
+fn success(
+    request: Request,
+    after: CharacterRecord,
+    saved: Option<PreparedSessionCommand>,
+) -> Execution {
+    let mut packets = vec![packet(1, request.opcode, reply(request.slot))];
+    if matches!(request.opcode, 267 | 268) {
+        packets.push(packet(
+            0,
+            251,
+            lock_state(request.slot, request.opcode == 267),
+        ));
+    }
+    Execution {
+        after: Some(after),
+        saved,
+        packets,
+        unsupported_item: None,
+    }
+}
+fn fixed_token<'a>(
+    snapshot: &'a NativeAccountSnapshot,
+    owner: &str,
+) -> Result<Option<&'a serde_json::Value>, StoreError> {
+    if snapshot.globals["AccountFixedMaterialBlocks"]
+        .get(owner)
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let Some(value) = snapshot.globals["AccountFixedMaterials"].get(owner) else {
+        return Ok(None);
+    };
+    let revision = value["Revision"]
+        .as_i64()
+        .filter(|value| *value >= 0)
+        .ok_or(StoreError::InvalidRecord)?;
+    let counts = value["Counts"]
+        .as_array()
+        .filter(|values| values.len() == 12)
+        .ok_or(StoreError::InvalidRecord)?;
+    if value["Version"] != 1
+        || counts.iter().any(|value| {
+            value
+                .as_i64()
+                .is_none_or(|number| !(0..=i64::from(i32::MAX)).contains(&number))
+        })
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok((revision != 0 || counts.iter().any(|value| value.as_i64() != Some(0))).then_some(value))
+}
+pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, StoreError> {
+    use crate::selection_switch::{
+        commit_projection, source_selected_physical, source_selected_runtime,
+    };
+    let Some(row) = scope.selected.filter(|row| {
+        scope.current_player
+            && scope.phase == "Town"
+            && scope.account == Some(row.account_id.as_str())
+    }) else {
+        return Ok(reject(scope.opcode));
+    };
+    let Some(request) = request(scope.opcode, scope.body) else {
+        return Ok(reject(scope.opcode));
+    };
+    let logical = if let Some(cached) = scope
+        .cached
+        .filter(|cached| cached.characters.iter().any(|physical| physical == row))
+    {
+        source_selected_runtime(cached, row)?
+    } else {
+        row.clone()
+    };
+    let next = match plan(&logical, request, scope.now, known_category)? {
+        Plan::Reject => return Ok(reject(scope.opcode)),
+        Plan::Unmapped(item) => {
+            return Ok(Execution {
+                after: None,
+                saved: None,
+                packets: Vec::new(),
+                unsupported_item: Some(item),
+            });
+        }
+        // Source SetProtection returns before without consulting durable CAS.
+        Plan::Keep => return Ok(success(request, logical, None)),
+        Plan::Save(next) => next,
+    };
+    let attempt = (|| {
+        let snapshot = store.account_snapshot(&row.account_id)?;
+        let cached = scope
+            .cached
+            .map(|cached| fixed_token(cached, &row.account_id))
+            .transpose()?
+            .flatten();
+        if fixed_token(&snapshot, &row.account_id)? != cached {
+            return Err(StoreError::RevisionConflict);
+        }
+        let expected = source_selected_physical(scope.cached.unwrap_or(&snapshot), &logical)?;
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|physical| {
+                physical.id == expected.id
+                    && physical.account_id == expected.account_id
+                    && physical.state_json == expected.state_json
+            })
+            .ok_or(StoreError::RevisionConflict)?;
+        let next = source_selected_physical(&snapshot, &next)?;
+        let next = commit_projection(&snapshot, before, &next, scope.now)?;
+        let saved = store.save_native_character_no_cera_delta_stage(&snapshot, &next)?;
+        let after = source_selected_runtime(&saved.snapshot, &saved.character)?;
+        Ok((after, saved))
+    })();
+    match attempt {
+        Ok((after, saved)) => Ok(success(request, after, Some(saved))),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            Ok(reject(scope.opcode))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub struct Publication<'a> {
+    pub selected: &'a mut Option<CharacterRecord>,
+    pub cached: &'a mut Option<NativeAccountSnapshot>,
+    pub roster: &'a mut [CharacterRecord],
+    pub authority:
+        &'a mut std::collections::BTreeMap<u16, crate::selection_session::RequestedRoster>,
+    pub accepted: &'a mut Vec<u32>,
+}
+impl Execution {
+    /// Publish the original ApplyTicketRow before ACK, including its no-op
+    /// accepted-list refresh. No-op never refreshes hidden or sibling authority.
+    pub fn publish(
+        self,
+        publication: Publication<'_>,
+        mut emit: impl FnMut(EntryPacket) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if self.unsupported_item.is_some() {
+            return Err(std::io::Error::other(
+                "bag protection item category is not implemented",
+            ));
+        }
+        if let Some(after) = self.after {
+            let accepted =
+                crate::quests::accepted_ids(&after.state().map_err(std::io::Error::other)?)
+                    .map_err(std::io::Error::other)?;
+            if let Some(saved) = self.saved {
+                let authority = crate::selection_session::RequestedRoster::from_physical(
+                    &saved.snapshot,
+                    &saved.character,
+                )
+                .map_err(std::io::Error::other)?;
+                publication.authority.insert(after.id, authority);
+                *publication.cached = Some(saved.snapshot);
+            }
+            if let Some(current) = publication.roster.iter_mut().find(|row| row.id == after.id) {
+                *current = after.clone();
+            }
+            *publication.selected = Some(after);
+            *publication.accepted = accepted;
+        }
+        for packet in self.packets {
+            emit(packet)?;
+        }
+        Ok(())
+    }
 }
 
 // JsonNode.Parse creates dictionaries lazily. Preserve raw key order locally,
