@@ -16,6 +16,7 @@ static CATALOG: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
 static GIFTS: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
 static SPECIAL_KINDS: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
 static AVATAR_KINDS: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+static COLLECTIONS: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
 
 fn load(
     input: &str,
@@ -140,12 +141,39 @@ pub(super) fn lookup(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
         })
         .as_ref()
         .map_err(|_| StoreError::InvalidRecord)?;
-    Ok(avatars
+    let avatar = avatars
         .entries
         .binary_search_by_key(&item, |row| row[0])
         .ok()
         .map(|index| {
             let row = avatars.entries[index];
+            (row[1] as i32, row[2] as i32)
+        });
+    if avatar.is_some() {
+        return Ok(avatar);
+    }
+    let collections = COLLECTIONS
+        .get_or_init(|| {
+            load(
+                include_str!("../../resources/native-entry/protection-collection-catalog.json"),
+                BTreeMap::from([
+                    ("CharStore.AdditionalGiftEmblems".into(), 23),
+                    ("CharStore.MailAvatarEmblemIds".into(), 1364),
+                    ("MedalDaphne.Emblems".into(), 2117),
+                    ("QuestCollectionDrops.Items".into(), 77),
+                ]),
+                2214,
+                &[(177, 232), (289, 344)],
+            )
+        })
+        .as_ref()
+        .map_err(|_| StoreError::InvalidRecord)?;
+    Ok(collections
+        .entries
+        .binary_search_by_key(&item, |row| row[0])
+        .ok()
+        .map(|index| {
+            let row = collections.entries[index];
             (row[1] as i32, row[2] as i32)
         }))
 }
