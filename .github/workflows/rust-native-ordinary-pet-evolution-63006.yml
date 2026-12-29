@@ -144,6 +144,9 @@ jobs:
           phase=native-run
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test ordinary_pet_growth_additional actual_source_ordinary_controlled_pet_evolution_63006_tcp -- --ignored --exact --nocapture --test-threads=1 > "$work/native.log" 2>&1; then
             grep -Ex 'ordinary controlled pet evolution phase: (source|store|fixture|auth|current|final)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
+            grep -Ex 'ordinary controlled pet evolution settle: (response|growth-projection|physical-custody|repeat-snapshot|notice-presence|normal-result|final-state)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
+            grep -Ex 'ordinary controlled pet evolution growth: source=[01] native=[01]' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
+            grep -Ex 'ordinary controlled pet evolution notice: ordinal=[0-8] check=(kind|body)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
             grep -Ex 'ordinary additional pet growth stage: (select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
             exit 1
           fi

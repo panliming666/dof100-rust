@@ -608,7 +608,14 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
         let before = read_row(&mut db, id);
         let repeated_before = (evolution && name == "settle-repeat").then(|| physical(&mut db));
         let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
+        let evolution_settle = evolution && name == "settle-1";
+        if evolution_settle {
+            eprintln!("ordinary controlled pet evolution settle: response");
+        }
         let frames = peer.command(op, &body);
+        if evolution_settle {
+            eprintln!("ordinary controlled pet evolution settle: growth-projection");
+        }
         if !evolution && name == "settle-1" {
             db.query_drop("DROP TRIGGER ordinary_pet_growth_write_fault")
                 .unwrap();
@@ -634,12 +641,16 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
             );
         }
         if evolution {
+            if evolution_settle {
+                eprintln!("ordinary controlled pet evolution settle: physical-custody");
+            }
             exact_evolution_pet(&mut db);
             check_foreign(&mut db);
             if matches!(name, "select" | "reselect") {
                 assert_eq!(require(&frames, 1, 4)[0], 1);
             }
             if let Some(expected) = repeated_before {
+                eprintln!("ordinary controlled pet evolution settle: repeat-snapshot");
                 assert!(
                     physical(&mut db) == expected,
                     "repeat physical state changed"
@@ -702,6 +713,9 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
             killed += 1;
         }
         if name.starts_with("settle-") {
+            if evolution_settle {
+                eprintln!("ordinary controlled pet evolution settle: notice-presence");
+            }
             let source_frames = step["Frames"]
                 .as_array()
                 .unwrap()
@@ -710,6 +724,13 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                 .collect::<Vec<_>>();
             let original = source_frames.iter().position(|f| packet_key(f) == (0, 102));
             let actual = frames.iter().position(|f| packet_key(f) == (0, 102));
+            if evolution_settle {
+                eprintln!(
+                    "ordinary controlled pet evolution growth: source={} native={}",
+                    u8::from(original.is_some()),
+                    u8::from(actual.is_some())
+                );
+            }
             assert_eq!(
                 actual.is_some(),
                 original.is_some(),
@@ -726,12 +747,22 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                     2
                 };
                 for offset in 0..count {
+                    if evolution_settle {
+                        eprintln!(
+                            "ordinary controlled pet evolution notice: ordinal={offset} check=kind"
+                        );
+                    }
                     assert_eq!(
                         packet_key(&frames[j + offset]),
                         packet_key(&source_frames[i + offset]),
                         "{name}: pet notice order"
                     );
                     if evolution {
+                        if evolution_settle {
+                            eprintln!(
+                                "ordinary controlled pet evolution notice: ordinal={offset} check=body"
+                            );
+                        }
                         assert!(
                             frames[j + offset][16..] == source_frames[i + offset][16..],
                             "source controlled pet notice mismatch"
@@ -746,6 +777,9 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                 }
             }
             if name != "settle-repeat" {
+                if evolution_settle {
+                    eprintln!("ordinary controlled pet evolution settle: normal-result");
+                }
                 assert!(
                     frames.iter().any(|f| packet_key(f) == (0, 35)),
                     "actual normal result retained"
@@ -775,6 +809,7 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
     }
     if evolution {
         eprintln!("ordinary controlled pet evolution phase: final");
+        eprintln!("ordinary controlled pet evolution settle: final-state");
     }
     let final_pet = pet(&mut db);
     assert_eq!(
