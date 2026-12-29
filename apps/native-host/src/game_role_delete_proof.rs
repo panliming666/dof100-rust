@@ -31,16 +31,27 @@ fn removal(stream: &mut TcpStream, seq: &mut u16, body: &[u8], success: Option<u
 #[ignore = "fresh loopback MySQL, normal auth, exclusively synthetic roles"]
 fn native_role_delete_tcp() {
     let db = std::env::var("RUST_ROLE_DELETE_TCP_DATABASE").unwrap();
+    let isolated_user = std::env::var("RUST_ROLE_DELETE_SQL_USER").ok();
     assert!(
         db.strip_prefix("dnf100_role_delete_tcp_rust_")
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            || isolated_user.as_ref().is_some_and(|user| user
+                .strip_prefix("cn100_audit_")
+                .is_some_and(|suffix| suffix.len() == 12
+                    && suffix
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                && db
+                    .strip_prefix("dnf100_golden_rust_")
+                    .is_some_and(|s| s.len() == 23 && s.bytes().all(|b| b.is_ascii_digit())))
     );
+    let user = isolated_user.as_deref().unwrap_or("cn100_audit");
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
     let config = || {
         NativeMysqlConfig::local(
             "127.0.0.1:33360".parse().unwrap(),
             &db,
-            "cn100_audit",
+            user,
             password.clone(),
         )
         .unwrap()
@@ -87,7 +98,7 @@ fn native_role_delete_tcp() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(db.clone()))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password.clone())),
     )
     .unwrap();
@@ -186,8 +197,7 @@ fn native_role_delete_tcp() {
     assert_eq!(before_retry.characters, unchanged.characters);
     assert_eq!(before_retry.globals, unchanged.globals);
     assert_eq!(
-        before_retry.revision,
-        unchanged.revision,
+        before_retry.revision, unchanged.revision,
         "normal authentication/ordinary roster reconnect is read-only"
     );
     removal(&mut stream, &mut seq, &body, Some(target.id), true);
@@ -241,4 +251,5 @@ fn native_role_delete_tcp() {
     println!(
         "NATIVE_ROLE_DELETE_TCP_PASS authenticated=true exact-identity=true guild=true rollback=true replay=true selected-guard=true reopen=true"
     );
+    println!("NATIVE_ROLE_DELETE_SQL_CLOSE_PASS noAck=true reconnect=true fullRollback=true");
 }

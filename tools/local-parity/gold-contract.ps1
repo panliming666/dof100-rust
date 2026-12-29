@@ -16,6 +16,7 @@ param(
     [ValidateRange(30,3600)][int]$MaxStageSeconds = 900,
     [switch]$Offline = $true,
     [switch]$Execute,
+    [switch]$LegacyRoleDeleteRegression,
     [switch]$Plan
 )
 Set-StrictMode -Version Latest
@@ -434,6 +435,7 @@ function RunSuite($Configuration, [int]$Index) {
     $fixture = if($reuse){FullPath $reuse.Fixture}else{Join-Path $suiteDir 'source.json'}
     $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}'avatar-expansion-coupon'{'CSHARP_AVATAR_COUPON_SOURCE_JSON'}'personal-cargo-cash'{'CSHARP_PERSONAL_CARGO_CASH_SOURCE_JSON'}'account-cargo-box-fd72'{'CSHARP_ACCOUNT_BOXES_FD72_SOURCE_JSON'}'myth-light-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}'myth-light-repair-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}'clone-visual-fd72'{'CSHARP_CLONE_VISUAL_STORE_JSON'}'clone-visual-network-fd72'{'CSHARP_CLONE_VISUAL_NETWORK_JSON'}'temporary-relic-sale-fd72'{'CSHARP_RELIC_SALE_STORE_JSON'}'temporary-relic-publication-fd72'{'CSHARP_RELIC_SALE_PUBLICATION_JSON'}'temporary-relic-network-fd72'{'CSHARP_RELIC_SALE_NETWORK_JSON'}'monthly-capsule-feedback-fd72'{'CSHARP_CAPSULE_FEEDBACK_SOURCE_JSON'}'monthly-capsule-network-fd72'{'CSHARP_CAPSULE_FEEDBACK_NETWORK_JSON'}'stale-ground-fd72'{'CSHARP_STALE_GROUND_SOURCE_JSON'}'stale-ground-network-fd72'{'CSHARP_STALE_GROUND_NETWORK_JSON'}'golden-capsule-fd72'{'CSHARP_GOLDEN_CAPSULE_SOURCE_JSON'}'golden-capsule-network-fd72'{'CSHARP_GOLDEN_CAPSULE_NETWORK_JSON'}'golden-capsule-peers-fd72'{'CSHARP_GOLDEN_CAPSULE_PEERS_JSON'}'golden-capsule-dungeon-peers-fd72'{'CSHARP_GOLDEN_CAPSULE_PEERS_JSON'}'blade-delete-storage-fd72'{'CSHARP_BLADE_DELETE_NETWORK_JSON'}'blade-delete-save-fd72'{'CSHARP_BLADE_DELETE_NETWORK_JSON'}'blade-delete-network-fd72'{'CSHARP_BLADE_DELETE_NETWORK_JSON'}'golden-capsule-progress-peers-fd72'{'CSHARP_GOLDEN_CAPSULE_PEERS_JSON'}}
     $environment[$sourceVariable] = $fixture
+    if($name -eq 'blade-delete-storage-fd72'){$environment.RUST_ROLE_DELETE_TCP_DATABASE=$rustDb;$environment.RUST_ROLE_DELETE_SQL_USER=$user}
     if($name -in @('blade-delete-network-fd72','blade-delete-save-fd72','blade-delete-storage-fd72')){$environment['CSHARP_BLADE_DELETE_JSON']=$fixture+'.guard.json'}
     if($name -eq 'account-cargo-box-fd72'){$environment.CSHARP_ACCOUNT_BOXES_FD72_METADATA_JSON=$fixture}
     $null = InvokePrivate $script:Rustfmt (@('--edition', '2024', '--check') + $Configuration.Formats) "format-$Index"
@@ -514,6 +516,11 @@ try {
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     $names = @($Suite)
     $configurations = @($names | ForEach-Object { DiscoverSuite $_ })
+    if($LegacyRoleDeleteRegression){
+        if($Suite -cne 'blade-delete-storage-fd72' -or !$ReuseSourceConfiguration){Fail 'legacy-delete-requires-fixed-storage-source'}
+        $configurations[0].Tests=@([pscustomobject]@{Target='@lib';Exact='game::game_role_delete_proof::native_role_delete_tcp';Marker='^NATIVE_ROLE_DELETE_SQL_CLOSE_PASS noAck=true reconnect=true fullRollback=true\r?$'})
+        $configurations[0].Formats=@('apps/native-host/src/game_role_delete_proof.rs')
+    }
     if ($Plan -or -not $Execute) {
         foreach ($configuration in $configurations) {
             Write-Host "LOCAL_PARITY_PLAN suite=$($configuration.Name) exacts=$($configuration.Tests.Count) source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360"
