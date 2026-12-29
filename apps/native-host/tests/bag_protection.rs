@@ -34,11 +34,16 @@ fn database(variable: &str, prefix: &str) -> (Arc<NativeMysqlStore>, Conn) {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let user = std::env::var("RUST_BAG_PROTECTION_SQL_USER").unwrap();
+    assert!(
+        user.strip_prefix("cn100_audit_")
+            .is_some_and(|v| v.len() == 12 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+    );
     let store = NativeMysqlStore::initialize_empty(
         NativeMysqlConfig::local(
             "127.0.0.1:33360".parse().unwrap(),
             &name,
-            "cn100_audit",
+            &user,
             password.clone(),
         )
         .unwrap(),
@@ -50,7 +55,7 @@ fn database(variable: &str, prefix: &str) -> (Arc<NativeMysqlStore>, Conn) {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(name))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password)),
     )
     .unwrap();
@@ -209,7 +214,7 @@ fn actual_fd72_bag_protection_sql() {
     }
     assert_eq!((writes, rejected), (10, 3));
     println!(
-        "NATIVE_BAG_PROTECTION_SQL_PASS cases=15 writes=10 rejected=3 original-held=true conserved=true"
+        "\nNATIVE_BAG_PROTECTION_SQL_PASS cases=15 writes=10 rejected=3 original-held=true conserved=true"
     );
 }
 
@@ -251,6 +256,6 @@ fn actual_fd72_bag_protection_replay() {
         assert_eq!(count, fail);
     }
     println!(
-        "NATIVE_BAG_PROTECTION_REPLAY_PASS frames=4 send-failures=4 order=source values=ignored"
+        "\nNATIVE_BAG_PROTECTION_REPLAY_PASS frames=4 send-failures=4 order=source values=ignored"
     );
 }

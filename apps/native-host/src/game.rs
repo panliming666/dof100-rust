@@ -1050,23 +1050,6 @@ fn cached_adventure_group(
         .ok_or(StoreError::InvalidRecord)
 }
 
-fn replay_bag_protection(writer: &mut SharedWriter, row: &CharacterRecord) -> io::Result<()> {
-    let mut failure = None;
-    let result = crate::bag_protection::replay(&row.state_json, |packet| {
-        match send(writer, packet.class, packet.opcode, &packet.body) {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                failure = Some(error);
-                Err(StoreError::Unavailable)
-            }
-        }
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    result.map_err(db)
-}
-
 fn publish_town_login_switch(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -1093,7 +1076,6 @@ fn publish_town_login_switch(
             packet.compressed,
         )?;
     }
-    replay_bag_protection(writer, row)?;
     session.room_runtime.town_avatar_refresh_pending = false;
     session.town_login_ready_since = Some(services.clock.monotonic_millis()?);
     Ok(())

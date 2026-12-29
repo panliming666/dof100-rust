@@ -7,11 +7,6 @@ use crate::{
     },
     town_entry::EntryPacket,
 };
-use serde::{
-    Deserialize, Deserializer,
-    de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
-};
-use std::{collections::BTreeSet, fmt};
 
 pub const EQUIPMENT: &str = "equipment_lock";
 pub const POSITION: &str = "sort_lock";
@@ -310,6 +305,8 @@ pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, 
             .ok_or(StoreError::RevisionConflict)?;
         let next = source_selected_physical(&snapshot, &next)?;
         let next = commit_projection(&snapshot, before, &next, scope.now)?;
+        let mut next = next;
+        next.state_json = crate::source_state_json::state(&next.state()?)?;
         let saved = store.save_native_character_no_cera_delta_stage(&snapshot, &next)?;
         let after = source_selected_runtime(&saved.snapshot, &saved.character)?;
         Ok((after, saved))
@@ -370,157 +367,10 @@ impl Execution {
     }
 }
 
-// JsonNode.Parse creates dictionaries lazily. Preserve raw key order locally,
-// including aliases, and delay duplicate lock-key errors until that family is
-// enumerated. A later sort-map error must not erase earlier equipment frames.
-#[derive(Default)]
-struct LockKeys(Option<Vec<String>>);
-impl<'de> Deserialize<'de> for LockKeys {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct KeysVisitor;
-        impl<'de> Visitor<'de> for KeysVisitor {
-            type Value = LockKeys;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a source lock node")
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<LockKeys, M::Error> {
-                let mut keys = Vec::new();
-                while let Some(key) = map.next_key::<String>()? {
-                    map.next_value::<IgnoredAny>()?;
-                    keys.push(key);
-                }
-                Ok(LockKeys(Some(keys)))
-            }
-            fn visit_seq<S: SeqAccess<'de>>(self, mut values: S) -> Result<LockKeys, S::Error> {
-                while values.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(LockKeys(None))
-            }
-            fn visit_unit<E: serde::de::Error>(self) -> Result<LockKeys, E> {
-                Ok(LockKeys(None))
-            }
-            fn visit_none<E: serde::de::Error>(self) -> Result<LockKeys, E> {
-                Ok(LockKeys(None))
-            }
-            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<LockKeys, E> {
-                Ok(LockKeys(None))
-            }
-            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<LockKeys, E> {
-                Ok(LockKeys(None))
-            }
-            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<LockKeys, E> {
-                Ok(LockKeys(None))
-            }
-            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<LockKeys, E> {
-                Ok(LockKeys(None))
-            }
-            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<LockKeys, E> {
-                Ok(LockKeys(None))
-            }
-        }
-        deserializer.deserialize_any(KeysVisitor)
-    }
-}
-#[derive(Default)]
-struct ReplayRoot {
-    equipment: LockKeys,
-    position: LockKeys,
-}
-impl<'de> Deserialize<'de> for ReplayRoot {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct RootVisitor;
-        impl<'de> Visitor<'de> for RootVisitor {
-            type Value = ReplayRoot;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a source state object")
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<ReplayRoot, M::Error> {
-                let mut root = ReplayRoot::default();
-                let mut seen = BTreeSet::new();
-                while let Some(key) = map.next_key::<String>()? {
-                    if !seen.insert(key.clone()) {
-                        return Err(serde::de::Error::custom("duplicate state key"));
-                    }
-                    match key.as_str() {
-                        EQUIPMENT => root.equipment = map.next_value()?,
-                        POSITION => root.position = map.next_value()?,
-                        _ => {
-                            map.next_value::<IgnoredAny>()?;
-                        }
-                    }
-                }
-                Ok(root)
-            }
-        }
-        deserializer.deserialize_map(RootVisitor)
-    }
-}
-fn source_depth(raw: &str) -> bool {
-    let (mut quoted, mut escaped, mut depth) = (false, false, 0u32);
-    for byte in raw.bytes() {
-        if quoted {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                quoted = false;
-            }
-        } else {
-            match byte {
-                b'"' => quoted = true,
-                b'{' | b'[' => {
-                    depth += 1;
-                    if depth > 64 {
-                        return false;
-                    }
-                }
-                b'}' | b']' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-        }
-    }
-    true
-}
-fn replay_slot(key: &str) -> Option<u16> {
-    let key = key.trim_matches(|c: char| c == ' ' || ('\t'..='\r').contains(&c));
-    let key = key.strip_prefix('+').unwrap_or(key);
-    if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    key.parse::<u16>()
-        .ok()
-        .filter(|slot| (3..=360).contains(slot))
-}
-/// Ordered, per-frame source replay. Storage is not read or written here.
-/// Emit errors propagate immediately, preserving the successfully sent prefix.
+/// Shared ordered reader; editing and restoring use the same lock families.
 pub fn replay(
     raw: &str,
-    mut emit: impl FnMut(EntryPacket) -> Result<(), StoreError>,
+    emit: impl FnMut(EntryPacket) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
-    if !raw.contains(EQUIPMENT) && !raw.contains(POSITION) {
-        return Ok(());
-    }
-    if !source_depth(raw) {
-        return Err(StoreError::InvalidRecord);
-    }
-    let root: ReplayRoot = serde_json::from_str(raw).map_err(|_| StoreError::InvalidRecord)?;
-    for (equipment, family) in [(true, root.equipment), (false, root.position)] {
-        let Some(keys) = family.0 else {
-            continue;
-        };
-        let mut unique = BTreeSet::new();
-        if keys.iter().any(|key| !unique.insert(key)) {
-            return Err(StoreError::InvalidRecord);
-        }
-        for key in keys {
-            if let Some(slot) = replay_slot(&key) {
-                emit(if equipment {
-                    packet(0, 251, lock_state(slot, true))
-                } else {
-                    packet(1, 705, reply(slot))
-                })?;
-            }
-        }
-    }
-    Ok(())
+    crate::bag_protection_replay::replay(raw, emit)
 }
