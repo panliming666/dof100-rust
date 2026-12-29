@@ -184,3 +184,55 @@ impl AradCatalog {
             .find(|a| a.job == unit.job && a.grow == unit.grow)
     }
 }
+
+#[cfg(test)]
+mod capsule_boundary_observation_tests {
+    use super::*;
+    use dof100_domain::native_arad_capsule_boundary::{
+        SOURCE_UNIT_EXP_CAPS, observe_capsule_boundary,
+    };
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn original_arad_capsule_boundary_matrix() {
+        let catalog = AradCatalog::pinned().unwrap();
+        let thresholds = &catalog.arad_roster.thresholds;
+        assert_eq!(thresholds.len(), 5);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut cases = 0;
+        for grade in 0i32..=6 {
+            let table = if (1..=5).contains(&grade) {
+                &thresholds[(grade - 1) as usize][..]
+            } else {
+                &[][..]
+            };
+            let mut samples = BTreeSet::from([i32::MIN, -1, 0, 1, i32::MAX]);
+            if let Some(&cap) = table.last() {
+                assert_eq!(table.len(), 49);
+                assert_eq!(cap, SOURCE_UNIT_EXP_CAPS[(grade - 1) as usize]);
+                for threshold in table {
+                    samples.extend([threshold - 1, *threshold, threshold + 1]);
+                }
+                samples.extend([cap - 50_001, cap - 50_000, cap - 49_999]);
+            }
+            for exp in samples {
+                let level = table.partition_point(|&threshold| threshold <= exp.max(0)) as i32 + 1;
+                let boundary = observe_capsule_boundary(grade, exp);
+                let (distance, steps) = boundary.map_or((-1, -1), |v| {
+                    (
+                        v.remaining_exp as i32,
+                        v.nonredundant_step_upper_bound as i32,
+                    )
+                });
+                for value in [grade, exp, level, distance, steps] {
+                    for byte in value.to_le_bytes() {
+                        digest = (digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+                    }
+                }
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 785);
+        assert_eq!(format!("{digest:016x}"), "68a07375ea4c3c4f");
+    }
+}
