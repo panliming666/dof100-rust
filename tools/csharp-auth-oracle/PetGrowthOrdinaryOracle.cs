@@ -175,7 +175,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
-    internal static async Task Run(string output,bool evolutionPrior=false)
+    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false)
     {
         string phase="metadata";
         try{
@@ -303,6 +303,31 @@ internal static class NativeOrdinaryPetGrowthOracle
             RequireExactPetPair();
             if(Artifact()!=artifactBeforeWear)throw new InvalidOperationException("Exact isolated preheld artifact");
         }
+        CharRow? otherRole=null;
+        string? otherOwner=null,otherPhysical=null,otherAccount=null;
+        string OtherAccount(){
+            using var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql);
+            q.Parameters.AddWithValue("@owner",otherOwner);
+            return Convert.ToString(q.ExecuteScalar())!;
+        }
+        void RequireOtherUnchanged(){
+            if(otherRole!=null&&(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={otherRole.Id}")!=otherPhysical||
+               OtherAccount()!=otherAccount))throw new InvalidOperationException("Independent original owner physical state changed");
+        }
+        if(evolutionNativeReceipt){
+            phase="evolution-other-owner";
+            otherOwner=Environment.GetEnvironmentVariable("ORDINARY_PET_EVOLUTION_OTHER_OWNER");
+            string? otherSecret=Environment.GetEnvironmentVariable("ORDINARY_PET_EVOLUTION_OTHER_SECRET");
+            if(!evolutionPrior||otherOwner==null||otherOwner==owner||
+               !Regex.IsMatch(otherOwner,"^pgr_[a-f0-9]{12}$")||string.IsNullOrEmpty(otherSecret)||
+               !store.CreateAccount(otherOwner,otherSecret))throw new InvalidOperationException("Independent synthetic owner creation failed");
+            otherRole=store.CreateCharacter(otherOwner,"独立同行",0,0,0);
+            if(otherRole==null||otherRole.AccountId!=otherOwner||otherRole.Id==role.Id)
+                throw new InvalidOperationException("Independent synthetic role creation failed");
+            otherPhysical=Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={otherRole.Id}");
+            otherAccount=OtherAccount();
+            RequireOtherUnchanged();
+        }
         var initial=Snapshot();
         var game=new GameServer(cfg,store,log,new AuthPending());
         using var stream=new MemoryStream();
@@ -312,6 +337,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         async Task<byte[][]> Step(string name,ushort op,byte[] body){
             phase=name+"-before";
             if(evolutionPrior)RequireExactEvolutionPet();
+            if(evolutionNativeReceipt)RequireOtherUnchanged();
             if(zeroArtifact)RequireExactPetPair();
             var before=Owned();var artBefore=Artifact();int fatigue=CharStore.GetFatigue(Physical());
             stream.SetLength(0);stream.Position=0;
@@ -321,6 +347,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));
             phase=name+"-verify";
             if(evolutionPrior)RequireExactEvolutionPet();
+            if(evolutionNativeReceipt)RequireOtherUnchanged();
             if(zeroArtifact)RequireExactPetPair();
             var after=Owned();var artAfter=Artifact();int remaining=CharStore.GetFatigue(Physical());
             if(zeroArtifact){
@@ -454,6 +481,18 @@ internal static class NativeOrdinaryPetGrowthOracle
             }
         }
         if(evolutionPrior){
+            if(evolutionNativeReceipt){
+                phase="evolution-private-receipt";
+                RequireOtherUnchanged();
+                // Same private runner-only fixture format as the previously
+                // verified native ordinary growth test. Never upload it.
+                using var finalEvolution=JsonDocument.Parse(JsonSerializer.Serialize(Snapshot()));
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
+                    Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,
+                    ControlledEvolutionPrior=true,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
+                Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_NATIVE_RECEIPT_PASS controlled_prior=1 other_unchanged=1");
+            }
             Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1");
             Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0");
             return;
@@ -469,7 +508,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult={adultItem} egg={eggItem}");
         }catch(Exception error){
             if(evolutionPrior){
-                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
+                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
                 Console.WriteLine($"CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase={fixedPhase}");
                 Environment.ExitCode=1;
                 return;

@@ -237,6 +237,7 @@ struct PetChange {
     row: CharacterRecord,
     old: Growth,
     new: Growth,
+    automatic_evolution: bool,
 }
 pub(crate) struct Pending {
     owner: String,
@@ -284,8 +285,9 @@ fn plan_change(
     verified_worn: usize,
 ) -> Result<Option<PetChange>, StoreError> {
     let mut state = row.state()?;
-    // No opaque slot-scoped pet maps, no automatic evolution/quest form, no
-    // experience artifact with an unverified rule, ownership or effect.
+    // No opaque slot-scoped pet maps, quest evolution, or unverified form.
+    // Only the separately proved ordinary automatic edge below is admitted.
+    // No experience artifact with an unverified rule, ownership or effect.
     if state.as_object().ok_or_else(invalid)?.keys().any(|k| {
         k.to_ascii_lowercase().starts_with("pet")
             && !matches!(
@@ -363,8 +365,18 @@ fn plan_change(
             return Err(invalid());
         }
         if p.slot == 1000 {
+            // Fixed original source-controlled prior and real one-paid clear:
+            // only the ordinary 63036 edge before its automatic level-10 form
+            // change. Other evolving forms and subsequent quest forms stay closed.
+            let automatic_edge = p.item == 63036
+                && p.level == 9
+                && p.exp == 70
+                && p.satiety > 0
+                && verified_worn == 0
+                && typed.len() == 1
+                && !map.contains_key("ExpHundredths");
             if p.serial != serial
-                || !catalog()?.forms.iter().any(|v| v[0] == p.item)
+                || (!automatic_edge && !catalog()?.forms.iter().any(|v| v[0] == p.item))
                 || !crate::pet_moves::known_adult(p.item)?
             {
                 return Err(invalid());
@@ -383,8 +395,24 @@ fn plan_change(
             .unwrap_or(0) as u8,
     };
     let new = grow(old, p.satiety)?;
+    let automatic_evolution = p.item == 63036;
+    let next_item = if automatic_evolution {
+        if new.level != 10
+            || new.exp != 71
+            || new.remainder != 0
+            || !crate::pet_moves::known_adult(63037)?
+        {
+            return Err(invalid());
+        }
+        63037
+    } else {
+        p.item
+    };
     if old == new {
         return Ok(None);
+    }
+    if automatic_evolution {
+        raw[i]["Item"] = json!(next_item);
     }
     raw[i]["Level"] = json!(new.level);
     raw[i]["Exp"] = json!(new.exp);
@@ -398,10 +426,13 @@ fn plan_change(
     }
     let mut candidate = row.clone();
     candidate.state_json = crate::pet_artifact_moves::source_state(&state)?;
+    if automatic_evolution && candidate.state()? != state {
+        return Err(invalid());
+    }
     let checked = crate::pet_inventory::read_pets(&candidate)?;
     if checked[i].slot != 1000
         || checked[i].serial != serial
-        || checked[i].item != p.item
+        || checked[i].item != next_item
         || checked[i].level != new.level
         || checked[i].exp != new.exp
     {
@@ -411,6 +442,7 @@ fn plan_change(
         row: candidate,
         old,
         new,
+        automatic_evolution,
     }))
 }
 // Ordinary settlement calls this only after checking current ownership and
@@ -483,12 +515,52 @@ pub(crate) fn prepare(
         changed,
     }))
 }
+// The original SendPets and current-dungeon profile publishers already
+// serve these same read projections in ordinary hosted paths. Only reuse
+// them for the exact fixed automatic form change, never on a failed save.
+fn automatic_evolution_refresh(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    guild: (u32, u32),
+) -> Result<Vec<EntryPacket>, StoreError> {
+    if row.account_id != snapshot.account.id || guild != (0, 0) {
+        return Err(invalid());
+    }
+    let pets = crate::pet_inventory::read_pets(row)?;
+    let profile = crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now)?;
+    let context = crate::ordinary3_exit_session::actor(
+        snapshot,
+        row,
+        &profile.name,
+        profile.level,
+        now,
+        guild,
+    )?;
+    let (worn, weapon) = crate::worn_inventory::ordinary_worn13_and_weapon14(row, now)?;
+    Ok(vec![
+        packet(105, crate::pet_inventory::pet_details_body(&pets)?),
+        packet(13, crate::pet_inventory::pet_bag_body(&pets)?),
+        packet(13, worn),
+        packet(14, weapon),
+        packet(
+            2,
+            crate::entry_actor::dungeon_scene_actor(row, &context, now)?,
+        ),
+        packet(
+            2,
+            crate::entry_actor::dungeon_detailed_actor(row, &context, now)?,
+        ),
+    ])
+}
+
 pub(crate) fn apply(
     store: &NativeMysqlStore,
     snapshot: &NativeAccountSnapshot,
     before: &CharacterRecord,
     pending: Pending,
     now: i64,
+    guild: (u32, u32),
 ) -> Result<ResultStage, StoreError> {
     if pending.owner != before.account_id
         || pending.role != before.id
@@ -523,6 +595,19 @@ pub(crate) fn apply(
         return Err(invalid());
     }
     next.state_json = crate::pet_artifact_moves::source_state(&next.state()?)?;
+    if change.automatic_evolution {
+        // Validate every existing projection against the same prospective
+        // physical row before the CAS; never commit an unsupported refresh.
+        let mut projected = snapshot.clone();
+        let current = projected
+            .characters
+            .iter_mut()
+            .find(|v| v.id == next.id && v.account_id == next.account_id)
+            .ok_or_else(invalid)?;
+        *current = next.clone();
+        let runtime = crate::selection_switch::source_selected_runtime(&projected, &next)?;
+        automatic_evolution_refresh(&projected, &runtime, now, guild)?;
+    }
     let saved = match store.save_native_character_no_cera_delta_stage(snapshot, &next) {
         Ok(v) => v,
         Err(
@@ -541,6 +626,14 @@ pub(crate) fn apply(
     let mut exp = vec![change.new.level, 0];
     exp.extend(change.new.exp.to_le_bytes());
     out.packets.push(packet(102, exp));
+    if change.automatic_evolution {
+        out.packets.extend(automatic_evolution_refresh(
+            &out.snapshot,
+            &out.row,
+            now,
+            guild,
+        )?);
+    }
     let quests = crate::quests::NativeQuestCatalog::pinned()?;
     if change.old.level != change.new.level {
         let events = BTreeSet::new();
@@ -667,6 +760,75 @@ mod tests {
             observe_original_automatic_boundary(Automatic63036, crossed, true, 100, 1).is_err()
         );
         assert!(observe_original_automatic_boundary(Automatic63036, edge, true, 100, 2).is_err());
+    }
+
+    #[test]
+    fn exact_automatic_edge_preserves_original_instance_and_closed_forms() {
+        // Detached mathematical prior, only the internal plan, no live
+        // role, store, settlement, actual EXP or granted form.
+        let before = json!({
+            "pet_inventory": [{
+                "Slot": 1000, "Item": 63036, "Serial": 101, "Name": "",
+                "Level": 9, "Exp": 70, "Satiety": 100,
+                "EnchantCard": 0, "EnchantStage": 0
+            }],
+            "pet_quest_serial": {},
+            "marker": 1
+        });
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 17,
+            job: 0,
+            state_json: before.to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let change = plan_change(&row, 101, 0).unwrap().unwrap();
+        assert!(change.automatic_evolution);
+        assert_eq!(
+            change.new,
+            Growth {
+                level: 10,
+                exp: 71,
+                remainder: 0
+            }
+        );
+        let mut expected = before.clone();
+        expected["pet_inventory"][0]["Item"] = json!(63037);
+        expected["pet_inventory"][0]["Level"] = json!(10);
+        expected["pet_inventory"][0]["Exp"] = json!(71);
+        assert_eq!(change.row.state().unwrap(), expected);
+        assert_eq!(row.state().unwrap(), before);
+        // Quest-tagged next form and all other original rejected paths remain
+        // closed; no second automatic evolution or stale serial can be used.
+        assert!(plan_change(&change.row, 101, 0).is_err());
+        assert!(plan_change(&row, 102, 0).is_err());
+        assert!(plan_change(&row, 101, 1).is_err());
+        for (key, value) in [
+            ("Item", json!(63000)),
+            ("Level", json!(8)),
+            ("Exp", json!(69)),
+            ("Satiety", json!(0)),
+            ("ExpHundredths", json!(1)),
+        ] {
+            let mut bad = before.clone();
+            bad["pet_inventory"][0][key] = value;
+            let mut rejected = row.clone();
+            rejected.state_json = bad.to_string();
+            assert!(plan_change(&rejected, 101, 0).is_err());
+        }
+        let mut extra = before.clone();
+        extra["pet_inventory"].as_array_mut().unwrap().push(json!({
+            "Slot": 0, "Item": 63008, "Serial": 102, "Name": "",
+            "Level": 1, "Exp": 0, "Satiety": 100,
+            "EnchantCard": 0, "EnchantStage": 0
+        }));
+        let mut rejected = row;
+        rejected.state_json = extra.to_string();
+        assert!(plan_change(&rejected, 101, 0).is_err());
     }
 
     #[test]

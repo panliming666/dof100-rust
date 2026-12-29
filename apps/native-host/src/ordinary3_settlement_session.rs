@@ -273,9 +273,15 @@ where
     // it never creates a second attempt from a repeated completed clear.
     let pet_resolved = if let Some(pending) = pending_pet {
         let pet_time = clock();
-        let stage =
-            crate::pet_growth_ordinary::apply(store, &old_snapshot, &before, pending, pet_time.now)
-                .map_err(|error| fault(OrdinaryStage::SettlementPetSave, error))?;
+        let stage = crate::pet_growth_ordinary::apply(
+            store,
+            &old_snapshot,
+            &before,
+            pending,
+            pet_time.now,
+            context.command.guild,
+        )
+        .map_err(|error| fault(OrdinaryStage::SettlementPetSave, error))?;
         if let Some(error) = stage.save_failure {
             result
                 .caught

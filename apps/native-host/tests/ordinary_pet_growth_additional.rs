@@ -149,6 +149,19 @@ fn connect_roster_peer(
 #[test]
 #[ignore = "actual pinned C# ordinary pet acquisition, natural paid clears and native host TCP; dedicated Actions database only"]
 fn actual_source_ordinary_additional_pet_growth_tcp() {
+    run_source_ordinary_pet_growth(false);
+}
+
+#[test]
+#[ignore = "actual original controlled-prior automatic evolution and normal native paid settlement; isolated database only"]
+fn actual_source_ordinary_controlled_pet_evolution_tcp() {
+    run_source_ordinary_pet_growth(true);
+}
+
+fn run_source_ordinary_pet_growth(evolution: bool) {
+    if evolution {
+        eprintln!("ordinary controlled pet evolution phase: source");
+    }
     struct RealClock(u64, Instant);
     impl HostClock for RealClock {
         fn unix_millis(&self) -> io::Result<u64> {
@@ -167,13 +180,20 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    let adult = std::env::var("ORDINARY_PET_GROWTH_ADULT")
-        .unwrap()
-        .parse::<u64>()
-        .unwrap();
+    let adult = if evolution {
+        assert!(std::env::var("ORDINARY_PET_GROWTH_ADULT").is_err());
+        assert_eq!(source["ControlledEvolutionPrior"], true);
+        63036
+    } else {
+        assert!(source.get("ControlledEvolutionPrior").is_none());
+        std::env::var("ORDINARY_PET_GROWTH_ADULT")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
     let artifact_mode = std::env::var("ORDINARY_PET_GROWTH_ZERO_ARTIFACT").ok();
     let zero_artifact = artifact_mode.as_deref() == Some("2747170");
-    assert!(artifact_mode.is_none() || (zero_artifact && adult == 63040));
+    assert!(artifact_mode.is_none() || (!evolution && zero_artifact && adult == 63040));
     if zero_artifact {
         assert_eq!(source["ZeroArtifact"], 2747170);
     } else {
@@ -288,20 +308,27 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         (63475, 63478),
         (63476, 63479),
     ];
-    let expected_egg = EXACT_ADDITIONAL_FORMS
-        .iter()
-        .find(|pair| pair.0 == adult)
-        .expect("exact ordinary adult and egg pair")
-        .1;
+    let expected_egg = if evolution {
+        63035
+    } else {
+        EXACT_ADDITIONAL_FORMS
+            .iter()
+            .find(|pair| pair.0 == adult)
+            .expect("exact ordinary adult and egg pair")
+            .1
+    };
     assert_eq!(source["Adult"], adult);
     assert_eq!(source["Egg"], expected_egg);
-    assert_eq!(source["Paid"], 3);
-    assert_eq!(source["Kills"], 96);
+    assert_eq!(source["Paid"], if evolution { 1 } else { 3 });
+    assert_eq!(source["Kills"], if evolution { 32 } else { 96 });
     let metadata: Value = serde_json::from_str(include_str!(
         "../resources/native-entry/ordinary-pet-growth.json"
     ))
     .unwrap();
     assert_eq!(source["Metadata"], metadata);
+    if evolution {
+        eprintln!("ordinary controlled pet evolution phase: store");
+    }
     let database = std::env::var("RUST_PET_GROWTH_DATABASE").unwrap();
     assert!(
         database
@@ -337,6 +364,9 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             .pass(Some(password)),
     )
     .unwrap();
+    if evolution {
+        eprintln!("ordinary controlled pet evolution phase: fixture");
+    }
     let initial = &source["Initial"];
     for table in ["cn100_documents", "cn100_characters", "cn100_accounts"] {
         db.query_drop(format!("DELETE FROM {table}")).unwrap();
@@ -364,6 +394,78 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         db.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,:rev,:payload)",params!{"key"=>document["Key"].as_str().unwrap(),"rev"=>document["Revision"].as_i64().unwrap(),"payload"=>document["Payload"].to_string()}).unwrap();
     }
     let serial = source["Serial"].as_u64().unwrap();
+    // The source alone creates both synthetic accounts before actual
+    // commands. Never construct a live/real account or modify a selected
+    // role during the current evolution case.
+    let foreign = if evolution {
+        let other = std::env::var("ORDINARY_PET_EVOLUTION_OTHER_OWNER").unwrap();
+        assert_eq!(source["OtherOwner"], other);
+        assert_ne!(other, account.id);
+        assert!(
+            other
+                .strip_prefix("pgr_")
+                .is_some_and(|v| { v.len() == 12 && v.bytes().all(|c| c.is_ascii_hexdigit()) })
+        );
+        assert_eq!(initial["Accounts"].as_array().unwrap().len(), 2);
+        assert_eq!(initial["Characters"].as_array().unwrap().len(), 2);
+        let foreign_id = u16::try_from(source["OtherRole"].as_u64().unwrap()).unwrap();
+        assert_ne!(foreign_id, id);
+        assert_eq!(read_row(&mut db, foreign_id).account_id, other);
+        let foreign_account: String = db
+            .exec_first(
+                "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:id",
+                params! {"id"=>&other},
+            )
+            .unwrap()
+            .unwrap();
+        let foreign_row = read_row(&mut db, foreign_id);
+        Some((other, foreign_id, foreign_account, foreign_row))
+    } else {
+        None
+    };
+    let check_foreign = |db: &mut Conn| {
+        if let Some((other, foreign_id, expected_account, expected_row)) = &foreign {
+            let actual_account: String = db
+                .exec_first(
+                    "SELECT snapshot_json FROM cn100_accounts WHERE account_id=:id",
+                    params! {"id"=>other},
+                )
+                .unwrap()
+                .unwrap();
+            assert!(actual_account == *expected_account);
+            assert!(read_row(db, *foreign_id) == *expected_row);
+        }
+    };
+    let exact_evolution_pet = |db: &mut Conn| {
+        let row = read_row(db, id);
+        assert!(row.id == id && row.account_id == account.id);
+        let state = row.state().unwrap();
+        let pets = state["pet_inventory"].as_array().unwrap();
+        assert_eq!(pets.len(), 1);
+        assert_eq!(pets[0]["Serial"].as_u64(), Some(serial));
+    };
+    let physical = |db: &mut Conn| {
+        let characters: Vec<(u16, String)> = db
+            .query("SELECT character_id,snapshot_json FROM cn100_characters ORDER BY character_id")
+            .unwrap();
+        let accounts: Vec<(String, String)> = db
+            .query("SELECT account_id,snapshot_json FROM cn100_accounts ORDER BY account_id")
+            .unwrap();
+        let documents: Vec<(String, i64, String)> = db
+            .query(
+                "SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",
+            )
+            .unwrap();
+        let world: (i64, String) = db
+            .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .unwrap()
+            .unwrap();
+        (characters, accounts, documents, world)
+    };
+    if evolution {
+        exact_evolution_pet(&mut db);
+        check_foreign(&mut db);
+    }
     let pet = |db: &mut Conn| -> Value {
         read_row(db, id).state().unwrap()["pet_inventory"]
             .as_array()
@@ -407,8 +509,23 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
     } else {
         None
     };
-    db.query_drop("CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM")
+    if evolution {
+        let initial_pet = pet(&mut db);
+        assert_eq!(
+            (
+                initial_pet["Item"].as_u64(),
+                initial_pet["Slot"].as_i64(),
+                initial_pet["Level"].as_u64(),
+                initial_pet["Exp"].as_u64()
+            ),
+            (Some(63036), Some(0), Some(9), Some(70))
+        );
+    } else {
+        db.query_drop(
+            "CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM",
+        )
         .unwrap();
+    }
     let clock = Arc::new(RealClock(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -432,7 +549,13 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         clock.clone(),
     )
     .unwrap();
+    if evolution {
+        eprintln!("ordinary controlled pet evolution phase: auth");
+    }
     let (mut peer, _) = connect_roster_peer(address, &auth, &account, clock.unix_millis().unwrap());
+    if evolution {
+        eprintln!("ordinary controlled pet evolution phase: current");
+    }
     let mut paid = 0;
     let mut killed = 0;
     let mut growth = 0;
@@ -442,7 +565,18 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         let name = step["Name"].as_str().unwrap();
         eprintln!("ordinary additional pet growth stage: {name}");
         let op = step["Opcode"].as_u64().unwrap() as u16;
-        assert_eq!(pet(&mut db), step["Before"], "{name}: original pet before");
+        if evolution {
+            exact_evolution_pet(&mut db);
+            check_foreign(&mut db);
+        }
+        if evolution {
+            assert!(
+                pet(&mut db) == step["Before"],
+                "source controlled pet before mismatch"
+            );
+        } else {
+            assert_eq!(pet(&mut db), step["Before"], "{name}: original pet before");
+        }
         if zero_artifact {
             exact_pair(&mut db);
             assert_eq!(
@@ -451,13 +585,14 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
                 "{name}: original artifact before"
             );
         }
-        if name == "settle-1" {
+        if !evolution && name == "settle-1" {
             db.query_drop(format!("CREATE TRIGGER ordinary_pet_growth_write_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') <> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') THEN INSERT INTO ordinary_pet_growth_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pet growth save failure'; END IF; END")).unwrap();
         }
         let before = read_row(&mut db, id);
+        let repeated_before = (evolution && name == "settle-repeat").then(|| physical(&mut db));
         let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
         let frames = peer.command(op, &body);
-        if name == "settle-1" {
+        if !evolution && name == "settle-1" {
             db.query_drop("DROP TRIGGER ordinary_pet_growth_write_fault")
                 .unwrap();
             fault_attempts = db
@@ -469,11 +604,31 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
                 "actual pet-only save must roll back once"
             );
         }
-        assert_eq!(
-            pet(&mut db),
-            step["After"],
-            "{name}: actual native pet instance and all original fields"
-        );
+        if evolution {
+            assert!(
+                pet(&mut db) == step["After"],
+                "source controlled pet after mismatch"
+            );
+        } else {
+            assert_eq!(
+                pet(&mut db),
+                step["After"],
+                "{name}: actual native pet instance and all original fields"
+            );
+        }
+        if evolution {
+            exact_evolution_pet(&mut db);
+            check_foreign(&mut db);
+            if matches!(name, "select" | "reselect") {
+                assert_eq!(require(&frames, 1, 4)[0], 1);
+            }
+            if let Some(expected) = repeated_before {
+                assert!(
+                    physical(&mut db) == expected,
+                    "repeat physical state changed"
+                );
+            }
+        }
         if zero_artifact {
             exact_pair(&mut db);
             let original = artifact(&mut db);
@@ -545,18 +700,32 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             );
             if let (Some(i), Some(j)) = (original, actual) {
                 growth += 1;
-                let count = if name == "settle-3" { 3 } else { 2 };
+                let count = if evolution {
+                    assert_eq!(name, "settle-1");
+                    9
+                } else if name == "settle-3" {
+                    3
+                } else {
+                    2
+                };
                 for offset in 0..count {
                     assert_eq!(
                         packet_key(&frames[j + offset]),
                         packet_key(&source_frames[i + offset]),
                         "{name}: pet notice order"
                     );
-                    assert_eq!(
-                        &frames[j + offset][16..],
-                        &source_frames[i + offset][16..],
-                        "{name}: actual source pet notice"
-                    );
+                    if evolution {
+                        assert!(
+                            frames[j + offset][16..] == source_frames[i + offset][16..],
+                            "source controlled pet notice mismatch"
+                        );
+                    } else {
+                        assert_eq!(
+                            &frames[j + offset][16..],
+                            &source_frames[i + offset][16..],
+                            "{name}: actual source pet notice"
+                        );
+                    }
                 }
             }
             if name != "settle-repeat" {
@@ -570,7 +739,14 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             assert_eq!(require(&frames, 1, 42)[0], 1);
         }
     }
-    assert_eq!((paid, killed, growth, fault_attempts), (3, 96, 2, 1));
+    assert_eq!(
+        (paid, killed, growth, fault_attempts),
+        if evolution {
+            (1, 32, 1, 0)
+        } else {
+            (3, 96, 2, 1)
+        }
+    );
     assert_eq!(worn, usize::from(zero_artifact));
     if zero_artifact {
         let mut expected = initial_artifact.unwrap();
@@ -579,6 +755,9 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
         println!(
             "NATIVE_ORDINARY_ZERO_ARTIFACT_TCP_PASS worn=1 rate=0 paid=3 kills=96 pet-exp=2 rollback=1"
         );
+    }
+    if evolution {
+        eprintln!("ordinary controlled pet evolution phase: final");
     }
     let final_pet = pet(&mut db);
     assert_eq!(
@@ -589,13 +768,26 @@ fn actual_source_ordinary_additional_pet_growth_tcp() {
             final_pet["Exp"].as_u64(),
             final_pet["Level"].as_u64()
         ),
-        (Some(adult), Some(1000), Some(serial), Some(2), Some(2))
+        if evolution {
+            (Some(63037), Some(1000), Some(serial), Some(71), Some(10))
+        } else {
+            (Some(adult), Some(1000), Some(serial), Some(2), Some(2))
+        }
     );
-    db.query_drop("DROP TABLE ordinary_pet_growth_attempts")
-        .unwrap();
+    if !evolution {
+        db.query_drop("DROP TABLE ordinary_pet_growth_attempts")
+            .unwrap();
+    }
     drop(peer);
     host.stop();
-    println!(
-        "NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_TCP_PASS adult={adult} paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1"
-    );
+    if evolution {
+        check_foreign(&mut db);
+        println!(
+            "NATIVE_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1"
+        );
+    } else {
+        println!(
+            "NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_TCP_PASS adult={adult} paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1"
+        );
+    }
 }
