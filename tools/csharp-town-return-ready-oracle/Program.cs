@@ -38,7 +38,7 @@ var file=typeof(CharStore).GetField("_file",hidden)!.GetValue(store)!;
 var accountProperty=file.GetType().GetProperty("AdventureAccounts")!;
 var accounts=(IDictionary)accountProperty.GetValue(file)!;
 var accountType=accountProperty.PropertyType.GetGenericArguments()[1];
-void SetGauge(string owner,int gauge){var node=JsonSerializer.SerializeToNode(adventure.Invoke(store,[owner]),accountType)!.AsObject();node["UniqueGauge"]=gauge;accounts[owner]=JsonSerializer.Deserialize(node.ToJsonString(),accountType);save.Invoke(store,null);}
+void SetGauge(string owner,int gauge){var node=JsonSerializer.SerializeToNode(adventure.Invoke(store,[owner]),accountType)!.AsObject();node["UniqueGauge"]=gauge;accounts[owner]=JsonSerializer.Deserialize(node.ToJsonString(),accountType);save.Invoke(store,[null]);}
 object View(GameSession session)=>new{session.Phase,Selected=session.Selected?.Id,session.TownLoginReadySince,session.TownAvatarRefreshPending,session.NeedTownAvatarResend,session.TransportFailed};
 var cases=new List<object>();int ordinal=0;
 async Task Scenario(string name,int gauge=0,ushort opcode=1715,string mode="return",int failAfter=-1,bool activeSwitch=false,bool repeat=false)
