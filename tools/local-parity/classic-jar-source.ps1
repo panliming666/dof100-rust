@@ -11,6 +11,9 @@ param(
     [string]$CargoTargetDir,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
     [string]$CSharpReferenceAssembly,
+    [string]$SourceFixture,
+    [string]$SourceFixtureSha256,
+    [string]$SourceFixtureProducer,
     [switch]$SourceOnly,
     [switch]$Execute,
     [switch]$Plan
@@ -209,12 +212,22 @@ try {
     if (-not $hasUser) { Fail 'admin-defaults-user' }
     $script:AdminArguments=@("--defaults-file=$(FullPath $AdminDefaultsFile)",'--no-login-paths','--protocol=TCP','--host=127.0.0.1','--port=33360','--connect-timeout=5','--batch','--raw','--skip-column-names','--default-character-set=utf8mb4','--binary-mode','--local-infile=0','--skip-reconnect')
     VerifyServer
-    if(-not $CSharpReferenceAssembly -or -not (Test-Path -LiteralPath $CSharpReferenceAssembly -PathType Leaf)){Fail 'original-source-assembly-required'}
-    $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
-    if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
-    $formats=@('apps/native-host/src/classic_jar.rs','apps/native-host/src/game_classic_jar.rs','apps/native-host/src/classic_jar/journal.rs','apps/native-host/src/classic_jar/publication.rs','apps/native-host/src/classic_jar/session.rs','apps/native-host/src/classic_jar/transport.rs','apps/native-host/tests/classic_jar.rs','apps/native-host/tests/classic_jar_transaction.rs')
+    $reuse=-not [string]::IsNullOrEmpty($SourceFixture)
+    if($reuse){
+        if($SourceFixtureSha256 -notmatch '^[a-f0-9]{64}$' -or $SourceFixtureProducer -notmatch '^[a-f0-9]{40}$' -or -not (Test-Path -LiteralPath $SourceFixture -PathType Leaf)){Fail 'source-fixture-input'}
+        if((Get-FileHash -LiteralPath $SourceFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $SourceFixtureSha256){Fail 'source-fixture-integrity'}
+        $fixture=Get-Content -LiteralPath $SourceFixture -Raw|ConvertFrom-Json -AsHashtable
+        if($fixture.Schema -ne 1 -or $fixture.SourceCommit -cne $SourcePin -or $fixture.RustCommit -cne $SourceFixtureProducer -or $fixture.Classic.Cases.Count -ne 18 -or -not $fixture.Classic.ContainsKey('UnpaidRecovery')){Fail 'source-fixture-authority'}
+        $script:Environment.RUST_COMMIT=$SourceFixtureProducer;$script:Summary.SourceFixtureSha256=$SourceFixtureSha256;$script:Summary.SourceFixtureProducer=$SourceFixtureProducer
+    }else{
+        if($SourceFixtureSha256 -or $SourceFixtureProducer){Fail 'source-fixture-input'}
+        if(-not $CSharpReferenceAssembly -or -not (Test-Path -LiteralPath $CSharpReferenceAssembly -PathType Leaf)){Fail 'original-source-assembly-required'}
+        $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
+        if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
+    }
+    $formats=@('apps/native-host/src/classic_jar.rs','apps/native-host/src/game_classic_jar.rs','apps/native-host/src/classic_jar/journal.rs','apps/native-host/src/classic_jar/publication.rs','apps/native-host/src/classic_jar/session.rs','apps/native-host/src/classic_jar/transport.rs','apps/native-host/tests/classic_jar.rs','apps/native-host/tests/classic_jar_transaction.rs','apps/native-host/tests/classic_jar_tcp.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','classic_jar','--test','classic_jar_transaction','--locked','--offline','--','-D','warnings') 'owned-clippy'
+    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','classic_jar','--test','classic_jar_transaction','--test','classic_jar_tcp','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_classic_source_$suffix"; $script:RustDb="dnf100_classic_rust_$suffix"
     $script:AuditUser='cn100_classic_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -234,6 +247,10 @@ try {
     $script:Environment.CSHARP_CLASSIC_SOURCE_JSON=Join-Path $script:LogRoot 'source.json'
     $project=Join-Path $script:RepoRoot 'tools/csharp-classic-jar-oracle/Oracle.csproj'
     $properties=@("-p:CSharpReferenceAssembly=$CSharpReferenceAssembly",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
+    if($reuse){
+        [IO.File]::Copy((FullPath $SourceFixture),$script:Environment.CSHARP_CLASSIC_SOURCE_JSON,$false)
+        Write-Host 'CLASSIC_LOCAL_SOURCE_REUSED cases=18 integrity=sha256 producer=verified'
+    }else{
     $script:Stage='freshroot-c1-lock'
     $lockWait=[Diagnostics.Stopwatch]::StartNew()
     while($null -eq $sourceLock) {
@@ -250,10 +267,13 @@ try {
         $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--source',$script:Environment.CSHARP_CLASSIC_SOURCE_JSON)) 'source-requests'
         RequirePass $source.Output '^CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=18 recovery=2 reminder=1\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
+    }
     VerifyServer
     if(-not $SourceOnly){
-        $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
+        $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--test','classic_jar_tcp','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
         RequirePass $sql.Output '^NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=18 commits=5 recovery=2 zero-repeat=3\r?$'
+        $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_tcp','--locked','--offline','actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
+        RequirePass $tcp.Output '^NATIVE_FD72_CLASSIC_JAR_TCP_PASS paid=4 queued-reject=1 repeat-reject=1 c4-recoveries=2 real-system-rng=true\r?$'
     }
     $script:Summary.Status='passed'; $exitCode=0
     if($SourceOnly){Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'}else{Write-Host 'CLASSIC_LOCAL_SQL_PASS source=18 sql=18 commits=5 recovery=2 no-tcp-claim'}
