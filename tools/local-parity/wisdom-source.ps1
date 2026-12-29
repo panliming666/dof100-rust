@@ -7,7 +7,7 @@ param(
     [string]$MysqlBin,[string]$AdminDefaultsFile,[string]$DotnetExe,
     [string]$PublicNugetFeed,[string]$CSharpReferenceAssembly,[string]$TargetDirectory,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
-    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication,[switch]$HostFlow,[switch]$FullDispatch,[switch]$SettlementPublication,[switch]$SettlementFaults,[switch]$Settlement
+    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication,[switch]$HostFlow,[switch]$FullDispatch,[switch]$SettlementPublication,[switch]$SettlementFaults,[switch]$Settlement,[switch]$Tcp
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -181,14 +181,17 @@ try {
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES,'--disable-parallel')+$properties) 'source-restore'
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
     VerifyServer
-    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$(if($SettlementFaults){'--settlement-faults'}elseif($SettlementPublication){'--settlement-io'}elseif($HostFlow -or $Settlement){'--host-flow'}elseif($RoomPublication){'--room-io'}elseif($Publication){'--flow-io'}else{'--flow'}),(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
-    RequirePass $source.Output $(if($SettlementFaults){'^CSHARP_FD72_WISDOM_SETTLEMENT_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true\r?$'}elseif($SettlementPublication){'^CSHARP_FD72_WISDOM_SETTLEMENT_IO_PASS cases=7 actual-entry=true actual-prefix=true\r?$'}elseif($HostFlow -or $Settlement){'^CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true\r?$'}elseif($RoomPublication){'^CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true\r?$'}elseif($Publication){'^CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true\r?$'}else{'^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'})
+    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$(if($SettlementFaults){'--settlement-faults'}elseif($SettlementPublication){'--settlement-io'}elseif($HostFlow -or $Settlement -or $Tcp){'--host-flow'}elseif($RoomPublication){'--room-io'}elseif($Publication){'--flow-io'}else{'--flow'}),(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
+    RequirePass $source.Output $(if($SettlementFaults){'^CSHARP_FD72_WISDOM_SETTLEMENT_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true\r?$'}elseif($SettlementPublication){'^CSHARP_FD72_WISDOM_SETTLEMENT_IO_PASS cases=7 actual-entry=true actual-prefix=true\r?$'}elseif($HostFlow -or $Settlement -or $Tcp){'^CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true\r?$'}elseif($RoomPublication){'^CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true\r?$'}elseif($Publication){'^CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true\r?$'}else{'^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'})
     if($sourceLock){$sourceLock.Dispose();$sourceLock=$null}
     if($Native){
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($Settlement -or $SettlementPublication -or $SettlementFaults){
+        if($Tcp){
+            $tcpResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_tcp','--locked','--offline','actual_fd72_wisdom_paid_host_tcp','--','--ignored','--exact','--nocapture') 'native-wisdom-tcp'
+            RequirePass $tcpResult.Output '^NATIVE_FD72_WISDOM_TCP_PASS families=2 actual-c4-entry=true original-room-bodies=true one-pillar=true explicit46=true direct42-no-fragments=true rng-independent=true\r?$'
+        }elseif($Settlement -or $SettlementPublication -or $SettlementFaults){
             $settlementResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_settlement_sql','--locked','--offline','actual_fd72_wisdom_settlement_sql_and_original_failures','--','--ignored','--exact','--nocapture') 'native-settlement-sql'
             RequirePass $settlementResult.Output $(if($SettlementPublication){'^NATIVE_FD72_WISDOM_SETTLEMENT_SQL_PASS cases=7 full-frames=true full-sql=true original-failures=true host=false\r?$'}elseif($SettlementFaults){'^NATIVE_FD72_WISDOM_SETTLEMENT_SQL_PASS cases=6 full-frames=true full-sql=true original-failures=true host=false\r?$'}else{'^NATIVE_FD72_WISDOM_SETTLEMENT_SQL_PASS cases=4 full-frames=true full-sql=true original-failures=true host=false\r?$'})
         }elseif($HostFlow -and $FullDispatch){
