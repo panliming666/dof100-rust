@@ -1,0 +1,45 @@
+using FreshRoot;
+using System.Collections;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--rewards"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){RewardCases.Read(args[1]);return;}
+if(args.Length!=2||args[0]!="--metadata"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)
+    throw new InvalidDataException("Explicit original fd72 Wisdom metadata");
+const BindingFlags Static=BindingFlags.Static|BindingFlags.NonPublic;
+object LazyValue(Type type,string name){var lazy=type.GetField(name,Static)!.GetValue(null)!;return lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;}
+var original=(IDictionary)LazyValue(typeof(Packets),"ExtendedQuestRooms");
+uint[] maps=[100000222u,100000491u,100000492u,100000493u];
+var rooms=new List<object>();var clears=new List<object>();var ground=new List<object>();
+foreach(uint map in maps)
+{
+    var room=JsonSerializer.SerializeToElement(original[map]);
+    uint actor=Packets.WisdomRewardActor(map);
+    if(actor==0||actor>ushort.MaxValue||Packets.WisdomPhase(map,(ushort)actor)!=8||!Packets.IsWisdomBossMap(map))throw new InvalidDataException("Original Wisdom pillar placement");
+    var enemies=room.GetProperty("Enemies").EnumerateArray().Select(v=>v.GetUInt32()).ToArray();
+    var start=Packets.StartMap(map,523124044u);
+    rooms.Add(new{Map=map,RewardActor=actor,Room=room,RoomMonsterCount=Packets.RoomMonsterCount(map),StartMap=start,IsBossRoom=Packets.IsBossRoom(map),PillarPhase=Packets.WisdomPhase(map,(ushort)actor),PillarTeam=Packets.NativeMonsterTeam(map,(ushort)actor)});
+    var samples=new List<uint[]>{Array.Empty<uint>(),new uint[]{actor},enemies,enemies.Concat(new uint[]{actor,uint.MaxValue}).ToArray()};
+    samples.AddRange(enemies.Select(absent=>enemies.Where(id=>id!=absent).ToArray()));
+    foreach(var killed in samples)clears.Add(new{Map=map,Killed=killed,Count=Packets.ClearedEnemyCount(map,killed.ToHashSet())});
+}
+var rules=((JsonDocument)LazyValue(typeof(DungeonRewards),"WisdomRules")).RootElement;
+var pools=JsonSerializer.SerializeToElement(LazyValue(typeof(DungeonRewards),"WisdomPools"));
+var pieces=(uint[])LazyValue(typeof(DungeonRewards),"CatalogPieces");
+var plans=new List<object>();
+foreach(byte difficulty in new byte[]{0,1})
+foreach(int profile in Enumerable.Range(0,6))
+{
+    var draws=new List<object>();int index=0;
+    long Draw(long bound){long value=profile switch{0=>0,1=>bound-1,2=>bound/2,3=>index++==0?Math.Min(bound-1,rules.GetProperty("rates").GetProperty("mythicWeight").GetInt64()):0,4=>Math.Min(bound-1,12345),_=>index++%2==0?0:bound-1};draws.Add(new{Bound=bound,Value=value});return value;}
+    var plan=DungeonRewards.PrepareWisdom(difficulty,Draw);
+    var rewards=plan.Rewards.Select(r=>new long[]{r.Item,r.Count}).ToArray();
+    plans.Add(new{Difficulty=difficulty,Profile=profile,Draws=draws,NativeType=plan.NativeType,PillarType=plan.PillarType,Rewards=rewards});
+    foreach(uint map in maps){ushort scene=500;var drops=plan.Rewards.Select(r=>new DungeonGroundDrop(10000u+scene,scene++,r.Item,r.Count,map)).ToArray();ground.Add(new{Map=map,Difficulty=difficulty,Profile=profile,Drops=drops,Body=Packets.GroundDeath((ushort)Packets.WisdomRewardActor(map),0,drops)});}
+}
+var items=pools.EnumerateObject().SelectMany(p=>p.Value.EnumerateArray()).Select(v=>v.GetProperty("Id").GetInt64()).Concat(rules.GetProperty("materials").EnumerateArray().Select(v=>v.GetProperty("itemId").GetInt64())).Distinct().ToArray();
+var durability=items.Select(id=>new{Item=id,Maximum=RepairCatalog.MaxDurability(checked((int)id))}).ToArray();
+File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,AssemblySha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(Packets).Assembly.Location))).ToLowerInvariant(),Dungeon=100000151u,Rooms=rooms,Clears=clears,Rules=rules,Pools=pools,Pieces=pieces,Plans=plans,Ground=ground,Durability=durability}));
+Console.WriteLine($"CSHARP_FD72_WISDOM_METADATA_PASS maps={rooms.Count} plans={plans.Count} clears={clears.Count} ground={ground.Count} no-mysql=true");

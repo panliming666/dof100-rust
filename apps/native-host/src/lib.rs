@@ -52,6 +52,7 @@ pub mod clone_visual;
 pub mod closed_market;
 pub mod coin_cash_purchase;
 mod collect_box;
+pub mod wisdom_pillar;
 pub use collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonus};
 mod compass_display;
 pub mod completion_projection;
