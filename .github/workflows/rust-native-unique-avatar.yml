@@ -1,0 +1,103 @@
+name: Native fd72 C1787 unique avatar atomic save and TCP parity
+on:
+  push:
+    branches: ['integration/prd-unique-avatar-20261229']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-unique-avatar-oracle/**'
+      - '.github/workflows/rust-native-unique-avatar-rules.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-unique-avatar-rules-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  unique-avatar-source-sql-tcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile exact frozen unique-avatar gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$(mktemp -d "$RUNNER_TEMP/native-unique-avatar-build-XXXXXX")"
+          chmod 700 "$private"
+          trap 'rm -rf -- "$private"' EXIT
+          {
+            rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/unique_avatar.rs apps/native-host/src/unique_avatar/plan.rs apps/native-host/src/unique_avatar/service.rs apps/native-host/src/game_unique_avatar.rs apps/native-host/tests/unique_avatar.rs apps/native-host/tests/unique_avatar_transaction.rs apps/native-host/tests/unique_avatar_network.rs
+            cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test unique_avatar --test unique_avatar_transaction --test unique_avatar_network --locked --offline -- -D warnings
+            git diff --check
+          } > "$private/build.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=rust-build'; exit 1; }
+          echo 'UNIQUE_AVATAR_CI_BUILD_PASS rust=1.88.0'
+      - name: Original fd72 store121 and full dispatch40 with native atomic SQL and TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = fd72e69992bcdf9cf46257469944832420df8a28
+          export SOURCE_COMMIT=fd72e69992bcdf9cf46257469944832420df8a28
+          export RUST_COMMIT="$GITHUB_SHA"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_UNIQUE_AVATAR_SQL_USER="cn100_unique_$(openssl rand -hex 6)"
+          export CN100_SYNTHETIC_LOGIN_SECRET="$(openssl rand -hex 16)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$RUST_UNIQUE_AVATAR_SQL_USER" "$CN100_SYNTHETIC_LOGIN_SECRET"; do echo "::add-mask::$secret"; done
+          fixture="$(mktemp -d "$RUNNER_TEMP/native-unique-avatar-private-XXXXXX")"
+          chmod 700 "$fixture"
+          label="native-unique-avatar-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$fixture"' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=mysql-start'; exit 1; }
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          source_db="dnf100_unique_source_$suffix"
+          rust_db="dnf100_unique_rust_$suffix"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_UNIQUE_AVATAR_SQL_USER" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_UNIQUE_AVATAR_SQL_USER"; done; } | sql > "$fixture/setup.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=mysql-setup'; exit 1; }
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_UNIQUE_AVATAR_SQL_USER;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_UNIQUE_AVATAR_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CSHARP_UNIQUE_AVATAR_SOURCE_JSON="$fixture/source.json"
+          dotnet run --project tools/csharp-unique-avatar-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- --source "$CSHARP_UNIQUE_AVATAR_SOURCE_JSON" > "$fixture/source.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=csharp-source'; exit 1; }
+          grep -qx 'CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32' "$fixture/source.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-store-marker'; exit 1; }
+          grep -qx 'CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40' "$fixture/source.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-network-marker'; exit 1; }
+          echo 'CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32'
+          echo 'CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test unique_avatar --locked --offline -- --nocapture > "$fixture/core.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-core'; exit 1; }
+          grep -q '^test result: ok. 5 passed; 0 failed;' "$fixture/core.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-core-marker'; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib unique_avatar::tests --locked --offline -- --nocapture > "$fixture/model.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-model'; exit 1; }
+          grep -q '^test result: ok. 3 passed; 0 failed;' "$fixture/model.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-model-marker'; exit 1; }
+          for target in plan sql tcp; do
+            case "$target" in
+              plan) suite=unique_avatar; exact=actual_fd72_unique_avatar_detached_plan_matches_store; marker='NATIVE_FD72_UNIQUE_AVATAR_PLAN_PASS cases=121 commits=98 failures=32';;
+              sql) suite=unique_avatar_transaction; exact=actual_fd72_unique_avatar_atomic_store_and_publication; marker='NATIVE_FD72_UNIQUE_AVATAR_SQL_PASS cases=121 commits=98 publication-faults=490';;
+              tcp) suite=unique_avatar_network; exact=actual_fd72_unique_avatar_guaranteed_tcp_chain; marker='NATIVE_FD72_UNIQUE_AVATAR_TCP_PASS families=4 steps=40 exact-command-batches=28';;
+            esac
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test "$suite" --locked --offline "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture/$target.log" 2>&1 || { echo "UNIQUE_AVATAR_CI_FAIL category=native-$target"; exit 1; }
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/$target.log" && grep -qx "$marker" "$fixture/$target.log" || { echo "UNIQUE_AVATAR_CI_FAIL category=native-$target-marker"; exit 1; }
+            echo "$marker"
+          done
