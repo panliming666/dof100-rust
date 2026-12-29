@@ -1,7 +1,8 @@
 //! Read-only arithmetic of the original Arad unit EXP cap. It neither
 //! establishes a usable seat nor produces a new XP or capsule balance.
 
-pub const SOURCE_UNIT_EXP_CAPS: [i32; 5] = [5_186_544, 9_076_452, 12_966_360, 15_559_632, 12_966_360];
+pub const SOURCE_UNIT_EXP_CAPS: [i32; 5] =
+    [5_186_544, 9_076_452, 12_966_360, 15_559_632, 12_966_360];
 pub const SOURCE_CAPSULE_STEP: u32 = 50_000;
 pub const SOURCE_CAPSULE_LIMIT: u32 = 10_000;
 
