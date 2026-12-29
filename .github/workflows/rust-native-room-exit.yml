@@ -91,15 +91,15 @@ jobs:
             grep -oE 'error CS[0-9]+' artifacts/room-exit/source-private.log | sort -u || true
             exit 1
           fi
-          grep -Fx 'CSHARP_ROOM_EXIT_PASS cases=17' artifacts/room-exit/source-private.log | tee -a artifacts/room-exit/summary.txt
+          grep -Fx 'CSHARP_ROOM_EXIT_PASS cases=23' artifacts/room-exit/source-private.log | tee -a artifacts/room-exit/summary.txt
           sha256sum "$CSHARP_ROOM_EXIT_JSON" > artifacts/room-exit/source.sha256
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test room_exit --locked actual_csharp_room_exit_save_and_publication_boundaries -- --ignored --exact --nocapture > artifacts/room-exit/rust-private.log 2>&1; then
             printf 'Rust room exit failed; raw fixtures are excluded from published artifacts.\n' | tee -a artifacts/room-exit/summary.txt
-            grep -E '^ROOM_EXIT_CHECK case=[0-9]+ frames=[0-9]+ source_sql_delta=-?[0-9]+ source_error=(true|false) injected_fault=(true|false) storage_error=(none|unavailable|conflict|unknown-commit|other)$' artifacts/room-exit/rust-private.log | head -n 17 | tee -a artifacts/room-exit/summary.txt || true
+            grep -E '^ROOM_EXIT_CHECK case=[0-9]+ frames=[0-9]+ source_sql_delta=-?[0-9]+ source_error=(true|false) injected_fault=(true|false) storage_error=(none|unavailable|conflict|unknown-commit|other)$' artifacts/room-exit/rust-private.log | head -n 23 | tee -a artifacts/room-exit/summary.txt || true
             grep -E '^error(\[E[0-9]+\])?:|^test result:|^thread .* panicked at' artifacts/room-exit/rust-private.log | head -n 20 || true
             exit 1
           fi
-          grep -Fx 'NATIVE_ROOM_EXIT_SOURCE_SQL_PASS cases=17 commits=2 send-failures=3 storage-failures=1 replay=true stale-cas=true' artifacts/room-exit/rust-private.log | tee -a artifacts/room-exit/summary.txt
+          grep -Fx 'NATIVE_ROOM_EXIT_SOURCE_SQL_PASS cases=23 legacy=17 public=6 commits=2 send-failures=6 storage-failures=1 replay=true stale-cas=true' artifacts/room-exit/rust-private.log | tee -a artifacts/room-exit/summary.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

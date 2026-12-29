@@ -20,7 +20,7 @@ fn source() -> Value {
         value["SourceCommit"],
         "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
     );
-    assert_eq!(value["Cases"].as_array().unwrap().len(), 17);
+    assert_eq!(value["Cases"].as_array().unwrap().len(), 23);
     value
 }
 
@@ -104,8 +104,14 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
     )
     .unwrap();
     let mut writes = 0;
+    sql.query_drop("CREATE TABLE room_exit_trigger_hits(singleton TINYINT PRIMARY KEY,hits INT NOT NULL) ENGINE=MEMORY").unwrap();
+    sql.query_drop("INSERT INTO room_exit_trigger_hits VALUES(1,0)").unwrap();
     let mut sends = 0;
     let mut storage_failures = 0;
+    let mut source_writes = 0;
+    let mut legacy_writes = 0;
+    let mut public_writes = 0;
+    let mut public_cases = 0;
     for (case_index, case) in source["Cases"].as_array().unwrap().iter().enumerate() {
         let snapshot = seed(&mut sql, case);
         let selected: Option<CharacterRecord> =
@@ -148,8 +154,9 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
         };
         let mut published = Vec::new();
         let failure = case["FailAfter"].as_i64().unwrap();
+        sql.query_drop("UPDATE room_exit_trigger_hits SET hits=0 WHERE singleton=1").unwrap();
         if case["SaveFault"] == true {
-            sql.query_drop("CREATE TRIGGER room_exit_world_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI room exit save failure'").unwrap();
+            sql.query_drop("CREATE TRIGGER room_exit_world_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN UPDATE room_exit_trigger_hits SET hits=hits+1 WHERE singleton=1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI room exit save failure'; END").unwrap();
         }
         let execution = town_movement::execute_with_resume(
             &store,
@@ -179,6 +186,17 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
         sql.query_drop("DROP TRIGGER IF EXISTS room_exit_world_fault")
             .unwrap();
         let frames = case["Frames"].as_array().unwrap();
+        let public_archive = case["PublicArchive"] == true;
+        assert_eq!(public_archive, case_index >= 17);
+        public_cases += usize::from(public_archive);
+        let source_delta = case["After"]["Revision"].as_i64().unwrap()
+            - case["Before"]["Revision"].as_i64().unwrap();
+        assert!((0..=1).contains(&source_delta));
+        source_writes += usize::from(source_delta == 1);
+        let source_trigger_hits = case["TriggerHits"].as_i64().unwrap();
+        assert!((0..=1).contains(&source_trigger_hits));
+        let trigger_hits: i64 = sql.query_first("SELECT hits FROM room_exit_trigger_hits WHERE singleton=1").unwrap().unwrap();
+        assert_eq!(trigger_hits, source_trigger_hits, "actual save attempt: {}", case["Name"]);
         let storage_error = match execution.storage_error {
             None => "none",
             Some(StoreError::Unavailable) => "unavailable",
@@ -223,15 +241,15 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
         );
         assert_eq!(
             execution.storage_error.is_some(),
-            case["SaveFault"] == true,
+            !case["Error"].is_null() && failure < 0,
             "{}",
             case["Name"]
         );
-        if case["SaveFault"] == true {
-            assert!(matches!(
-                execution.storage_error,
-                Some(StoreError::Unavailable)
-            ));
+        if source_trigger_hits == 1 {
+            assert!(public_archive && case["SaveFault"] == true);
+            assert_eq!(source_delta, 0);
+            assert!(case["Error"].is_null());
+            assert_eq!(execution.remember_outcome, Some(resume::RememberOutcome::WriteConflict));
             storage_failures += 1;
         }
         let expected_selected: Option<CharacterRecord> =
@@ -270,12 +288,20 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
             );
         }
         writes += usize::from(revision > case["Before"]["Revision"].as_i64().unwrap());
+        if public_archive {
+            public_writes += usize::from(source_delta == 1);
+        } else {
+            legacy_writes += usize::from(source_delta == 1);
+        }
         sends += usize::from(failure >= 0);
     }
-    assert_eq!(writes, 2);
-    assert_eq!(sends, 3);
+    assert_eq!(writes, source_writes);
+    assert_eq!(legacy_writes, 0);
+    assert_eq!(public_cases, 6);
+    assert_eq!(public_writes, 2);
+    assert_eq!(sends, 6);
     assert_eq!(storage_failures, 1);
     println!(
-        "NATIVE_ROOM_EXIT_SOURCE_SQL_PASS cases=17 commits=2 send-failures=3 storage-failures=1 replay=true stale-cas=true"
+        "NATIVE_ROOM_EXIT_SOURCE_SQL_PASS cases=23 legacy=17 public=6 commits=2 send-failures=6 storage-failures=1 replay=true stale-cas=true"
     );
 }

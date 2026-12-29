@@ -4,10 +4,7 @@ use super::{
     RememberTransition, ResumeAuthority, ResumeMovementPlan, TownMovementContext, default_exit,
     finish, packet, resume_plan,
 };
-use crate::{
-    selection_switch::source_selected_runtime,
-    store::{CharacterRecord, NativeMysqlStore, StoreError},
-};
+use crate::store::{CharacterRecord, NativeMysqlStore, StoreError};
 use serde_json::Value;
 
 pub fn plan(
@@ -65,8 +62,8 @@ pub fn plan(
     Ok(plan)
 }
 
-/// Source catches malformed state and rejected raw CAS, while a storage
-/// exception aborts the command after the already published area frames.
+/// CommitCharacterState catches a rejected MySQL save and returns null.
+/// RememberPublicTown keeps Selected, and the room transition still ACKs.
 pub(super) fn remember(
     store: &NativeMysqlStore,
     authority: ResumeAuthority<'_>,
@@ -74,47 +71,12 @@ pub(super) fn remember(
     current_owner: bool,
     now: i64,
 ) -> Result<super::resume::RememberOutcome, StoreError> {
-    use super::resume::{RememberOutcome, plan};
-    if state.runtime.position.town != 38 || state.runtime.position.area != 1 {
-        state.runtime.in_login_room = false;
-    }
-    let Some(selected) = state.selected.as_ref() else {
-        return Ok(RememberOutcome::Skipped);
-    };
-    if state.runtime.phase != "Town"
-        || !current_owner
-        || !authority
-            .catalog
-            .can_use(authority.policy, state.runtime.position.town)
-    {
-        return Ok(RememberOutcome::Skipped);
-    }
-    let plan = match plan(
+    super::resume::remember(
+        store,
         authority.catalog,
-        &state.snapshot,
-        selected,
-        state.runtime.position,
+        state,
+        authority.policy,
+        current_owner,
         now,
-    ) {
-        Ok(plan) => plan,
-        Err(StoreError::RevisionConflict) => return Ok(RememberOutcome::WriteConflict),
-        Err(StoreError::InvalidRecord) => return Ok(RememberOutcome::InvalidState),
-        Err(error) => return Err(error),
-    };
-    if !plan.attempted {
-        return Ok(RememberOutcome::Unchanged);
-    }
-    let saved = match store.save_native_world_stage(
-        &state.snapshot,
-        &plan.next,
-        &state.snapshot.globals,
-        true,
-    ) {
-        Ok(saved) => saved,
-        Err(StoreError::RevisionConflict) => return Ok(RememberOutcome::WriteConflict),
-        Err(error) => return Err(error),
-    };
-    state.selected = Some(source_selected_runtime(&saved.snapshot, &saved.character)?);
-    state.snapshot = saved.snapshot;
-    Ok(RememberOutcome::Saved)
+    )
 }
