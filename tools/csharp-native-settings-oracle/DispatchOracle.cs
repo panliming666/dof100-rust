@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -9,6 +10,9 @@ internal static class NativeSettingsDispatchOracle
 {
     internal static async Task Run(string output)
     {
+        // Match Program.Main before dispatching a real settings failure whose
+        // feedback path encodes GB18030 without initializing Packets first.
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         const string pin="c1a8d2be81b08db83ca07f8595bc9188253f1f09";
         const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated source connection required");
