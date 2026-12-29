@@ -109,14 +109,82 @@ internal static class PrivateQuestIsolation
             before.Characters.Length == after.Characters.Length);
     }
 
+    // This is a detached, read-only source oracle for the *one* independent
+    // account display save during the first A selection after real B creation.
+    // No other account field, role, receipt, or document may change.
+    private static void FirstRosterDisplayWrite(Physical before, Physical after, string account,
+        int selectedId, DateTimeOffset started)
+    {
+        Require(after.Revision == checked(before.Revision + 1) &&
+            before.Accounts.SequenceEqual(after.Accounts) &&
+            before.Characters.SequenceEqual(after.Characters) &&
+            before.Documents.SequenceEqual(after.Documents));
+        var rows = Rows(before).OrderBy(row => row.Slot).ThenBy(row => row.Id).ToArray();
+        Require(rows.Length == 2 && rows.All(row => row.AccountId == account) &&
+            rows.Any(row => row.Id == selectedId));
+        var second = rows.Single(row => row.Id != selectedId);
+        Require(second.Level == 1 && second.Job == 9 && CharStore.GetGrowType(second) == 0 &&
+            CharStore.GetExp(second) == 0);
+        var now = DateTimeOffset.UtcNow;
+        var serviceDate = started.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date;
+        Require(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date == serviceDate);
+        int day = DateOnly.FromDateTime(serviceDate).DayNumber;
+        int week = (serviceDate - new DateTime(2018, 2, 22)).Days / 7;
+        int month = serviceDate.Year * 100 + serviceDate.Month;
+
+        var expected = JsonNode.Parse(before.Globals)!.AsObject();
+        var owner = expected["AdventureAccounts"]?[account] as JsonObject ??
+            throw new InvalidOperationException();
+        Require(owner["LoginDay"]?.GetValue<int>() >= day &&
+            owner["CapsuleWeek"]?.GetValue<int>() == week &&
+            owner["Month"]?.GetValue<int>() == month);
+        string original = owner["AradState"]?.GetValue<string>() ??
+            throw new InvalidOperationException();
+        var detached = JsonSerializer.Deserialize<AradAccount>(original) ??
+            throw new InvalidOperationException();
+        var old = JsonNode.Parse(original)!.AsObject();
+        Require(JsonNode.DeepEquals(old, JsonSerializer.SerializeToNode(detached)) &&
+            detached.Roster.Heroes.Count == 1 && detached.Roster.Heroes[0].Id == selectedId &&
+            detached.Current == null && detached.Campaign.Runs.Count == 0 &&
+            detached.Campaign.RestUntil.Count == 0 && detached.Gabriel.Day >= day);
+        var previousHero = JsonSerializer.SerializeToNode(detached.Roster.Heroes.Single());
+
+        // These routines operate on a newly deserialized, detached copy only.
+        // Guard against rollover or time-driven campaign changes rather than
+        // accepting them as part of this one permitted roster display update.
+        AradGabriel.RollOver(detached.Gabriel, day);
+        AradCampaign.Advance(detached.Campaign, started, true);
+        AradCampaign.Advance(detached.Campaign, now, true);
+        Require(JsonNode.DeepEquals(old, JsonSerializer.SerializeToNode(detached)));
+        AradRoster.Sync(detached.Roster, rows);
+        Require(detached.Roster.Heroes.Select(hero => hero.Id).SequenceEqual(rows.Select(row => row.Id)) &&
+            JsonNode.DeepEquals(previousHero,
+                JsonSerializer.SerializeToNode(detached.Roster.Heroes.Single(hero => hero.Id == selectedId))));
+        var added = detached.Roster.Heroes.Single(hero => hero.Id == second.Id);
+        Require(added.Job == second.Job && added.Grow == AdventureRules.Branch(second) &&
+            added.Grade == 5 && added.Exp == 0 && added.RewardLevel == 0);
+
+        // All non-hero Arad state, including seats, rewards, and game progress
+        // stays byte-for-byte in the source serialization semantics.
+        var expectedArad = old.DeepClone().AsObject();
+        expectedArad["Roster"]!.AsObject()["Heroes"] = JsonSerializer.SerializeToNode(detached.Roster.Heroes);
+        Require(JsonNode.DeepEquals(expectedArad, JsonSerializer.SerializeToNode(detached)));
+        owner["AradState"] = JsonSerializer.Serialize(detached);
+        // Source SaveAdventureData changes only the expected account record.
+        // Comparing the complete resulting JSON keeps every other global and
+        // all account quest facts intact; do not drop or ignore any field.
+        Require(JsonNode.DeepEquals(expected, JsonNode.Parse(after.Globals)));
+    }
+
     private static async Task SelectAsync(CharStore store, GameServer game, NativeClient client,
         Func<Physical> capture, ConcurrentDictionary<int, GameSession> online, string account,
-        int id, bool done, string label, Action<string> phase)
+        int id, bool done, bool firstRosterDisplay, string label, Action<string> phase)
     {
         var before = capture();
         var roster = store.ListCharacters(account);
         int index = roster.FindIndex(row => row.Id == id);
         Require(index >= 0 && index < ushort.MaxValue && online.IsEmpty);
+        var started = DateTimeOffset.UtcNow;
         Require(Success(await client.Exchange(4, BitConverter.GetBytes((ushort)index)), 4));
         phase(label + "-selected");
         var afterSelection = capture();
@@ -125,7 +193,8 @@ internal static class PrivateQuestIsolation
         // Any ordinary independent C4 save is left as a precise observed
         // failure for this zero-write subset, not silently attributed to sync.
         phase(label + "-selection-physical");
-        Require(EqualPhysical(before, afterSelection));
+        if (firstRosterDisplay) FirstRosterDisplayWrite(before, afterSelection, account, id, started);
+        else Require(EqualPhysical(before, afterSelection));
         Require(selected.EntryQuestSyncPending);
         // The original readiness command publishes the final task snapshot.
         // Use the existing authenticated client exchange; only compare the
@@ -189,7 +258,7 @@ internal static class PrivateQuestIsolation
             }
             phase("private-quest-isolation-switch-" + (i + 1) + "-select");
             GuardNoShared(store, capture(), account, roleA.Id, b.Id);
-            await SelectAsync(store, game, client, capture, online, account, sequence[i], sequence[i] == roleA.Id,
+            await SelectAsync(store, game, client, capture, online, account, sequence[i], sequence[i] == roleA.Id, i == 0,
                 "private-quest-isolation-switch-" + (i + 1), phase);
             GuardNoShared(store, capture(), account, roleA.Id, b.Id);
         }
