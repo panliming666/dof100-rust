@@ -122,9 +122,37 @@ foreach(var input in parserInputs){
     if(!JsonNode.DeepEquals(before,JsonSerializer.SerializeToNode(Checkpoint())))throw new InvalidOperationException("Original unauthenticated parser probe changed persistent state");
     parserCases.Add(new{input.Name,input.Body,NativeFrontHandled=handled,Supported=supported});
 }
+// A legacy nullable PC-room root is accepted by the original world save.
+// Gold/deadlines still commit, then the premium publisher faults after its
+// ACK/N1755/N66 prefix. Do not turn this into a declined/rolled-back purchase.
+Seed(300000000,22,null);
+{
+    var file=fileField.GetValue(store)!;var next=file.GetType().GetMethod("StageRoster",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!.Invoke(file,null)!;
+    next.GetType().GetProperty("PcRoomClaims")!.SetValue(next,null);
+    typeof(CharStore).GetMethods(Private).Single(method=>method.Name=="SaveFile"&&method.GetParameters().Length==1&&method.GetParameters()[0].ParameterType==next.GetType()).Invoke(store,[next]);
+}
+var prefixBefore=Checkpoint();var prefixSelected=JsonSerializer.SerializeToElement(session.Selected);var prefixToken=fixedProperty.GetValue(session.Selected);
+bool prefixRawMatches=store.FindCharacter(main.Id)!.StateJson==session.Selected!.StateJson;
+long prefixStart=DateTimeOffset.UtcNow.ToUnixTimeSeconds();string? prefixError=null;
+stream.SetLength(0);stream.Position=0;
+try{await(Task<bool>)buy.Invoke(game,[stream,session,105770u,1])!;}
+catch(Exception error){prefixError=(error is TargetInvocationException invocation?invocation.InnerException:error)!.GetType().Name;}
+long prefixEnd=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var prefixAfter=Checkpoint();
+stream.Position=0;var prefixFrames=new List<byte[]>();while(stream.Position<stream.Length)prefixFrames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
+if(prefixError!="NullReferenceException"||prefixFrames.Count!=3||prefixFrames[0][0]!=1||BitConverter.ToUInt16(prefixFrames[0],1)!=64||prefixFrames[0][16]!=1||BitConverter.ToUInt16(prefixFrames[1],1)!=1755||BitConverter.ToUInt16(prefixFrames[2],1)!=66)
+    throw new InvalidOperationException("Original late premium publication failure prefix changed");
+var prefixAfterView=JsonSerializer.SerializeToNode(prefixAfter)!;
+if(prefixAfterView["Revision"]!.GetValue<long>()!=JsonSerializer.SerializeToNode(prefixBefore)!["Revision"]!.GetValue<long>()+1||!prefixRawMatches)
+    throw new InvalidOperationException("Original late premium failure must retain its committed transaction");
+long prefixExpiry=prefixAfterView["Globals"]!["PremiumExpirations"]![owner]!["22"]!.GetValue<long>();
+long prefixCommitNow=prefixExpiry-604800,prefixPublishNow=prefixExpiry-checked((long)BitConverter.ToUInt64(prefixFrames[1],18));
+if(prefixCommitNow<prefixStart||prefixCommitNow>prefixEnd||prefixPublishNow<prefixStart||prefixPublishNow>prefixEnd)
+    throw new InvalidOperationException("Observed original prefix UTC clock outside dispatch bounds");
+var publicationFault=new{Name="legacy-pc-root-publication",Body=Body(105770,1),Before=prefixBefore,After=prefixAfter,Selected=prefixSelected,SelectedFixedRevision=prefixToken,RawMatchesCurrent=prefixRawMatches,CommitNow=prefixCommitNow,PublishNow=prefixPublishNow,Start=prefixStart,End=prefixEnd,Error=prefixError,Frames=prefixFrames};
 JsonElement account;using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",owner);account=JsonSerializer.Deserialize<JsonElement>((string)q.ExecuteScalar()!);}
 var perks=new{RoomType=session.Perks.HasRewardGrade?(byte?)session.Perks.RoomType:null,session.Perks.BlackDiamond,RewardGrade=session.Perks.HasRewardGrade,session.Perks.Epic};
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyGoldContractAsync",Account=account,Owner=owner,Perks=perks,Offers=offers,Cases=cases,ParserCases=parserCases}));
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyGoldContractAsync",Account=account,Owner=owner,Perks=perks,Offers=offers,Cases=cases,ParserCases=parserCases,PublicationFault=publicationFault}));
 Console.WriteLine("CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4");
 Console.WriteLine("CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19");
+Console.WriteLine("CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3");

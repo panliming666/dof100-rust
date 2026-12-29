@@ -75,8 +75,10 @@ jobs:
           echo 'CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4'
           grep -q '^CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19$' "$fixture_dir/source.log"
           echo 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19'
-          for target in actual_csharp_gold_contract_native_front_parser_boundaries actual_csharp_gold_contract_catalog_plan_and_packets actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase; do
+          grep -q '^CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3$' "$fixture_dir/source.log"
+          echo 'CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3'
+          for target in actual_csharp_gold_contract_native_front_parser_boundaries actual_csharp_gold_contract_catalog_plan_and_packets actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gold_contract_purchase "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo 'Rust gold contract parity failed (private fixture log withheld)'; grep -E '^GOLD_CONTRACT_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
-            grep -E '^RUST_GOLD_CONTRACT_(SQL_|PARSER_)?SOURCE_PASS ' "$fixture_dir/$target.log"
+            grep -E '^RUST_GOLD_CONTRACT_(SQL_|PARSER_|PREFIX_)?SOURCE_PASS ' "$fixture_dir/$target.log"
           done

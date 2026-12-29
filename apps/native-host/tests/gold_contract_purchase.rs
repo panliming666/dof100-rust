@@ -3,7 +3,7 @@ use dof100_native_host::{
     gold_contract_purchase::{self as contract, Perks},
     selection_session::RequestedRoster,
     selection_switch::{source_selected_physical, source_selected_runtime},
-    store::{AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlConfig, NativeMysqlStore},
+    store::{AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlConfig, NativeMysqlStore, StoreError},
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
@@ -229,4 +229,37 @@ fn actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase() {
     assert_eq!(outcomes.iter().filter(|outcome| outcome.prepared.is_some()).count(), 1);
     checkpoint(&store, &source, &case["After"]);
     println!("RUST_GOLD_CONTRACT_SQL_SOURCE_PASS commands=33 concurrent_winners=1");
+}
+
+#[test]
+#[ignore = "run after gold SQL schema setup: actual original late publication error retains durable grant and exact wire prefix"]
+fn actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix() {
+    let source = fixture();
+    let case = &source["PublicationFault"];
+    assert_eq!(case["Error"], "NullReferenceException");
+    assert!(case["RawMatchesCurrent"].as_bool().unwrap());
+    assert!(case["Before"]["Globals"]["PcRoomClaims"].is_null());
+    let database = std::env::var("RUST_GOLD_CONTRACT_DATABASE").unwrap();
+    assert!(database.strip_prefix("dnf100_gold_rust_").is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())));
+    let user = std::env::var("RUST_GOLD_CONTRACT_SQL_USER").unwrap();
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    assert!(user.starts_with("cn100_audit_") && password.len() == 48);
+    let config = NativeMysqlConfig::local("127.0.0.1:33360".parse().unwrap(), &database, &user, password.clone()).unwrap();
+    let store = NativeMysqlStore::open(config).unwrap();
+    let mut sql = Conn::new(OptsBuilder::new().ip_or_hostname(Some("127.0.0.1")).tcp_port(33360).prefer_socket(false).db_name(Some(database)).user(Some(user)).pass(Some(password))).unwrap();
+    install(&mut sql, &source, &case["Before"]);
+    let outcome = call(&store, &source, case);
+    assert!(outcome.prepared.is_some(), "publication error cannot undo the committed role/world");
+    assert_eq!(outcome.publication_failure, Some(StoreError::InvalidRecord));
+    assert_eq!(outcome.packets.len(), 3);
+    for (packet, expected) in outcome.packets.iter().zip(case["Frames"].as_array().unwrap()) {
+        let expected = bytes(expected);
+        assert_eq!(packet.class, expected[0]);
+        assert_eq!(packet.opcode, u16::from_le_bytes(expected[1..3].try_into().unwrap()));
+        assert_eq!(packet.body, expected[16..], "complete pre-failure success prefix");
+        assert!(!packet.compressed);
+    }
+    assert_eq!(outcome.packets.iter().map(|packet| packet.opcode).collect::<Vec<_>>(), [64, 1755, 66]);
+    checkpoint(&store, &source, &case["After"]);
+    println!("RUST_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3");
 }
