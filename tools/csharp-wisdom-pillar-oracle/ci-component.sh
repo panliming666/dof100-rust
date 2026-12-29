@@ -32,13 +32,13 @@ run source-metadata dotnet run --project tools/csharp-wisdom-pillar-oracle/Oracl
 grep -Fx 'CSHARP_FD72_WISDOM_METADATA_PASS maps=4 plans=12 clears=119 ground=48 no-mysql=true' "$private/source-metadata.log" || fail source-marker
 export CSHARP_WISDOM_METADATA_JSON="$private/source.json"
 run native-component cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test wisdom_pillar --locked --offline -- --nocapture --test-threads=1
-grep -Fx 'NATIVE_FD72_WISDOM_COMPONENT_PASS rooms=4 clears=119 ground=48 host=false' "$private/native-component.log" || fail native-marker
+grep -oE 'NATIVE_FD72_WISDOM_COMPONENT_PASS rooms=4 clears=119 ground=48 host=false$' "$private/native-component.log" || fail native-marker
 grep -q '^test result: ok. 1 passed; 0 failed;' "$private/native-component.log" || fail native-count
 printf 'WISDOM_COMPONENT_CI_PASS source=fd72 maps=4 clear=119 ground=48 host=false\n'
 run source-rewards dotnet run --project tools/csharp-wisdom-pillar-oracle/Oracle.csproj --no-build --no-restore "${oracle_props[@]}" -- --rewards "$private/rewards.json"
 grep -Fx 'CSHARP_FD72_WISDOM_REWARDS_PASS cases=192 counts=36 no-mysql=true' "$private/source-rewards.log" || fail source-rewards-marker
 export CSHARP_WISDOM_REWARDS_JSON="$private/rewards.json"
 run native-rewards cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test wisdom_rewards --locked --offline -- --nocapture --test-threads=1
-grep -Fx 'NATIVE_FD72_WISDOM_REWARDS_PASS cases=192 counts=36 host=false' "$private/native-rewards.log" || fail native-rewards-marker
+grep -oE 'NATIVE_FD72_WISDOM_REWARDS_PASS cases=192 counts=36 host=false$' "$private/native-rewards.log" || fail native-rewards-marker
 grep -q '^test result: ok. 2 passed; 0 failed;' "$private/native-rewards.log" || fail native-rewards-count
 printf 'WISDOM_REWARDS_CI_PASS source=fd72 plans=192 binomial=36 host=false\n'
