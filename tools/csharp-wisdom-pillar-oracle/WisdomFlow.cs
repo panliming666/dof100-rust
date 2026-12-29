@@ -143,10 +143,12 @@ internal static class WisdomFlow
             if(actor.GroundDrops.Count<groundBefore.Count+actor.WisdomLootPlan!.Count)throw new InvalidDataException("Original retained pillar ground drops");
             var replay=await Step("pillar-repeat",39,Death(pillar));
             if(replay.Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==38))throw new InvalidDataException("Original granted pillar silent repeat");
+            uint? oldPickupKey=null;
             if(pickupFlow){
                 await Step("pickup-short",43,[0]);await Step("pickup-unknown",43,BitConverter.GetBytes(uint.MaxValue));
                 var drops=actor.GroundDrops.Values.Where(d=>d.Map==actor.MapId&&!d.Picked).ToArray();
                 if(drops.Length==0)throw new InvalidDataException("Original paid pillar pickup ground");
+                oldPickupKey=drops[0].Key;
                 foreach(var drop in drops){
                     long revision=long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"));
                     var picked=await Step("pickup-"+drop.Key,43,BitConverter.GetBytes(drop.Key));
@@ -155,11 +157,9 @@ internal static class WisdomFlow
                     await Step("pickup-repeat-"+drop.Key,43,BitConverter.GetBytes(drop.Key));
                     if(long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"))!=revision)throw new InvalidDataException("Original picked replay no second save");
                 }
-                await Step("pickup-old-room",45,[0,0]);await Step("pickup-old-load",37,[]);
-                var stale=await Step("pickup-stale-map",43,BitConverter.GetBytes(drops[0].Key));
-                if(stale.Count(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f[16]==0&&f[17]==22)!=1)throw new InvalidDataException("Original retained ground old-map rejection");
-                await Step("pickup-back-room",45,[1,0]);await Step("pickup-back-load",37,[]);
-                await Step("pickup-back-repeat",43,BitConverter.GetBytes(drops[0].Key));
+                await Step("pickup-clear-move-denied",45,[0,0]);
+                if(actor.MapId!=actor.WisdomBossMap)throw new InvalidDataException("Original cleared Wisdom cannot leave reward room");
+                await Step("pickup-after-denied-repeat",43,BitConverter.GetBytes(drops[0].Key));
             }
             if(difficulty==0){
                 if(guildFaults){
@@ -207,6 +207,10 @@ internal static class WisdomFlow
                 }
                 if(!actor.SettlementPublished)throw new InvalidDataException("Original Wisdom settlement published");await Step("settle-repeat",46,[]);}
             var beforeExit=Snapshot();var exit=await Step("exit",42,[]);if(actor.Phase!="Town")throw new InvalidDataException("Original Wisdom return");
+            if(oldPickupKey is {} oldKey){
+                var stale=await Step("pickup-after-return",43,BitConverter.GetBytes(oldKey));
+                if(stale.Count(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f[16]==0&&f[17]==22)!=1)throw new InvalidDataException("Original old ground after actual return rejected");
+            }
             if(difficulty==1&&(exit.Any(f=>BitConverter.ToUInt16(f,1)==1140)||JsonSerializer.SerializeToElement(beforeExit).GetProperty("Revision").GetInt64()!=JsonSerializer.SerializeToElement(Snapshot()).GetProperty("Revision").GetInt64()))throw new InvalidDataException("Original C42 does not substitute Wisdom C46");
             families.Add(new{Difficulty=difficulty,Owner=owner,Created=created,Seed=staged,Commands=steps});
         }
