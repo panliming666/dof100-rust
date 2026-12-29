@@ -3,6 +3,8 @@ use crate::store::{CharacterRecord, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
+mod service;
+pub use service::{Context, Outcome, execute, publish};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
