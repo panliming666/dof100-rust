@@ -1,5 +1,13 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#438 / 可信关闭配置下保留的旧报名
+
+业务dev为57e6dfe9ff7063846fdf1d8d1fa756b2581dc1e6。[#438](https://github.com/panliming666/dof100-rust/pull/438)最终f509a1cbff03ed2143e2aa7fbac4f2d550aa0a07主控独立2条原保守保护单元、Source217只读谓词、关闭活动后实际C6删/重复/外户3命令21帧与全部物理raw/world/docs通过，ResourcesCleaned=true；原配置及Source散列完整校验。[Actions52638280640](https://github.com/panliming666/dof100-rust/actions/runs/52638280640)/job162893356126 fresh Source/Native、受影响strictClippy及格式全部通过，精确head合入，原分支已清理。
+
+报名输入通过原HTTP入口函数/585/8、原GM开2107及实际C681[368,1,0,0]保存一次取得，并证明活动仍开时原C6拒删零改；主验收关闭活动后开启原新host。Native不冒称已实现该报名流程。修复只由可信services.activity_file=None的固定关闭上下文决定旧报名不额外禁删，客户端无该选择；配置操作员文件的环境保持原注册保护。legacy标记、双等级、公会、在线、身份、raw/hidden均保持，未扩展活动开放、热切换或多在线。
+
+本项扩展F-020已有窄范围，不重复增加叶：613分类仍16/189/49/356/3。后续三组为F-117普通选项礼包、F-120完成券与type13战令同事务、智慧C43/神话词条；智慧默认/携宠/公会三个阶段已有本地及CI证明，完整宿主草稿仍待拾取阶段。
+
 ## 最新增量：#435 / F-020旧角色删除实际窄范围
 
 业务dev为6c25f75743464846437d74224ef8a60487ae6e7a。[#435](https://github.com/panliming666/dof100-rust/pull/435)最终18be2f42ec4b8606cc116d8b9eb6a1d61cbce3ff主控四套独立本地通过且清理：原只读谓词217；正常16状态/33条C6、10删5转换/231帧；转换SQL失败5条C6/35帧；删除事务异常/重登2条C6/7帧；另独立新schema跑Native-only原全部身份/公会/外户/回滚/重复/Selected/重开保护。三类真实Source共40命令/273帧，不将217记作实际删除。

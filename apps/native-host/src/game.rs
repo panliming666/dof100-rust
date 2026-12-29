@@ -7961,6 +7961,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &request,
                                 expected,
                                 (now / 1000) as i64,
+                                // No operator file means the supported fixed
+                                // factory activity profile; growth is closed.
+                                services.activity_file.is_none(),
                             ) {
                                 Ok(removed) => removed,
                                 Err(crate::store::StoreError::CommitOutcomeUnknown) => {
