@@ -642,6 +642,10 @@ pub(crate) fn execute(
 const RETUNE_STONE: u32 = 100400002;
 const RETUNE_SECOND_STONE: u32 = 100400003;
 const RETUNE_TOOL: i64 = 10317421;
+const REFORGE_MATERIAL: i64 = 490014022;
+pub(crate) const REFORGE_TIMER_KEY: i64 = -2000001766;
+const REFORGE_FEEDBACK: &str =
+    "重锻未执行。请放入本职业的魔界大战护石，稀有需 1 个不稳定的护石碎片，神器需 2 个。";
 pub(crate) const RETUNE_TIMER_KEY: i64 = -2000001818;
 const RETUNE_FEEDBACK: &str = "重调未执行。请核对本职业护石与重调器的背包位置。";
 
@@ -661,6 +665,57 @@ fn retune_request(body: &[u8]) -> Option<RetuneRequest> {
         tool_slot: u16at(body, 19)?,
     })
 }
+// Only the source-verified ordinary Family1 rarity3 instance and its
+// ordinary base material slot. The original two locations are signed DWORDs.
+fn reforge_request(body: &[u8]) -> Option<RetuneRequest> {
+    if body.len() != 21 {
+        return None;
+    }
+    Some(RetuneRequest {
+        stone_slot: u16::try_from(i32::from_le_bytes(body[17..21].try_into().ok()?)).ok()?,
+        stone: RETUNE_STONE,
+        tool_slot: u16::try_from(i32::from_le_bytes(body[13..17].try_into().ok()?)).ok()?,
+    })
+}
+
+#[derive(Clone, Copy)]
+enum RerollKind {
+    Retune,
+    Reforge,
+}
+impl RerollKind {
+    fn material(self) -> (i64, i64) {
+        match self {
+            Self::Retune => (RETUNE_TOOL, 1),
+            Self::Reforge => (REFORGE_MATERIAL, 2),
+        }
+    }
+    fn opcode(self) -> u16 {
+        match self {
+            Self::Retune => 1818,
+            Self::Reforge => 1766,
+        }
+    }
+    fn ack(self, request: RetuneRequest) -> Vec<u8> {
+        let mut ack = vec![1];
+        if matches!(self, Self::Reforge) {
+            ack.extend(request.stone.to_le_bytes());
+            ack.extend(u32::from(request.stone_slot).to_le_bytes());
+            ack.extend(0u32.to_le_bytes());
+        }
+        ack
+    }
+}
+
+pub(crate) fn reforge_ready(timers: &BTreeMap<i64, i64>, now_ms: i64) -> bool {
+    timers
+        .get(&REFORGE_TIMER_KEY)
+        .is_none_or(|deadline| *deadline <= now_ms)
+}
+pub(crate) fn mark_reforge_ready(timers: &mut BTreeMap<i64, i64>, now_ms: i64) {
+    timers.insert(REFORGE_TIMER_KEY, now_ms.saturating_add(1000));
+}
+
 pub(crate) fn retune_ready(timers: &BTreeMap<i64, i64>, now_ms: i64) -> bool {
     timers
         .get(&RETUNE_TIMER_KEY)
@@ -678,11 +733,41 @@ fn retune_plan(
     now: i64,
     random: &mut impl crate::ordinary3_combat::LootRandom,
 ) -> Result<Option<CharacterRecord>, StoreError> {
+    reroll_plan(row, request, now, random, RerollKind::Retune)
+}
+
+fn reforge_plan(
+    row: &CharacterRecord,
+    request: RetuneRequest,
+    now: i64,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    reroll_plan(row, request, now, random, RerollKind::Reforge)
+}
+
+fn reroll_plan(
+    row: &CharacterRecord,
+    request: RetuneRequest,
+    now: i64,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+    kind: RerollKind,
+) -> Result<Option<CharacterRecord>, StoreError> {
     use dof100_domain::native_rune_reroll_observation::{RerollShape, observe_reroll_shape};
-    if !(request.stone == RETUNE_STONE
-        || (request.stone == RETUNE_SECOND_STONE && request.stone_slot == 0))
+    let (material, cost) = kind.material();
+    let legal_slot = match kind {
+        RerollKind::Retune => (65..=96).contains(&request.tool_slot),
+        RerollKind::Reforge => (121..=152).contains(&request.tool_slot),
+    };
+    let legal_stone = match kind {
+        RerollKind::Retune => {
+            request.stone == RETUNE_STONE
+                || (request.stone == RETUNE_SECOND_STONE && request.stone_slot == 0)
+        }
+        RerollKind::Reforge => request.stone == RETUNE_STONE,
+    };
+    if !legal_stone
         || request.stone_slot >= 80
-        || !(65..=96).contains(&request.tool_slot)
+        || !legal_slot
         || !(1..i64::from(u32::MAX)).contains(&now)
     {
         return Ok(None);
@@ -732,8 +817,8 @@ fn retune_plan(
     if state.get("inventory") != Some(&canonical)
         || bag.iter().map(|item| item.0).collect::<BTreeSet<_>>().len() != bag.len()
         || crate::tutorial_flags::locked(&state, tool_slot)
-        || crate::period_inventory::classify(RETUNE_TOOL) != 0
-        || crate::period_inventory::voucher_days(RETUNE_TOOL) != 0
+        || crate::period_inventory::classify(material) != 0
+        || crate::period_inventory::voucher_days(material) != 0
     {
         return Ok(None);
     }
@@ -748,18 +833,24 @@ fn retune_plan(
     .any(|name| {
         state.get(*name).is_some_and(|v| {
             !v.is_null()
-                && v.as_object()
-                    .is_none_or(|m| m.keys().any(|k| k.parse::<i32>().ok() == Some(tool_slot)))
+                && v.as_object().is_none_or(|m| {
+                    m.keys().any(|k| {
+                        k.parse::<i32>().ok() == Some(tool_slot)
+                            || (matches!(kind, RerollKind::Reforge)
+                                && (k.trim().parse::<i32>().ok() == Some(tool_slot)
+                                    || crate::personal_cargo::display_slot(k) == Some(tool_slot)))
+                    })
+                })
         })
     }) {
         return Ok(None);
     }
     let Some(tool_at) = bag.iter().position(|item| {
-        item.0 == tool_slot && item.1 == RETUNE_TOOL && (1..=i64::from(i32::MAX)).contains(&item.2)
+        item.0 == tool_slot && item.1 == material && (cost..=i64::from(i32::MAX)).contains(&item.2)
     }) else {
         return Ok(None);
     };
-    bag[tool_at].2 -= 1;
+    bag[tool_at].2 -= cost;
     if bag[tool_at].2 == 0 {
         bag.remove(tool_at);
         if !crate::tutorial_flags::clear_position(&mut state, &before, tool_slot, false, now) {
@@ -810,13 +901,22 @@ fn retune_plan(
 }
 
 fn retune_failure(current: bool) -> Result<Outcome, StoreError> {
-    let mut packets = vec![packet(1, 1818, vec![0, 20, 0])];
+    reroll_failure(current, RerollKind::Retune)
+}
+fn reroll_failure(current: bool, kind: RerollKind) -> Result<Outcome, StoreError> {
+    let mut packets = vec![packet(1, kind.opcode(), vec![0, 20, 0])];
     if current {
         for short in [false, true] {
             packets.push(packet(
                 0,
                 488,
-                crate::town_entry::activity_body(RETUNE_FEEDBACK, short)?,
+                crate::town_entry::activity_body(
+                    match kind {
+                        RerollKind::Retune => RETUNE_FEEDBACK,
+                        RerollKind::Reforge => REFORGE_FEEDBACK,
+                    },
+                    short,
+                )?,
             ));
         }
     }
@@ -836,8 +936,53 @@ pub(crate) fn execute_retune(
     ordinary: bool,
     ready: bool,
 ) -> Result<Outcome, StoreError> {
-    let deny = || retune_failure(context.current);
-    let Some(request) = retune_request(body) else {
+    execute_reroll(
+        store,
+        selected,
+        body,
+        context,
+        ordinary,
+        ready,
+        RerollKind::Retune,
+    )
+}
+
+pub(crate) fn execute_reforge(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: Context<'_>,
+    ordinary: bool,
+    ready: bool,
+) -> Result<Outcome, StoreError> {
+    execute_reroll(
+        store,
+        selected,
+        body,
+        context,
+        ordinary,
+        ready,
+        RerollKind::Reforge,
+    )
+}
+
+fn execute_reroll(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: Context<'_>,
+    ordinary: bool,
+    ready: bool,
+    kind: RerollKind,
+) -> Result<Outcome, StoreError> {
+    let deny = || match kind {
+        RerollKind::Retune => retune_failure(context.current),
+        RerollKind::Reforge => reroll_failure(context.current, kind),
+    };
+    let Some(request) = (match kind {
+        RerollKind::Retune => retune_request(body),
+        RerollKind::Reforge => reforge_request(body),
+    }) else {
         return deny();
     };
     let Some(selected) =
@@ -894,12 +1039,21 @@ pub(crate) fn execute_retune(
     {
         return deny();
     }
-    let next = match retune_plan(
-        &row,
-        request,
-        context.now,
-        &mut crate::ordinary3_combat::TrustedLootRandom,
-    ) {
+    let planned = match kind {
+        RerollKind::Retune => retune_plan(
+            &row,
+            request,
+            context.now,
+            &mut crate::ordinary3_combat::TrustedLootRandom,
+        ),
+        RerollKind::Reforge => reforge_plan(
+            &row,
+            request,
+            context.now,
+            &mut crate::ordinary3_combat::TrustedLootRandom,
+        ),
+    };
+    let next = match planned {
         Ok(Some(next)) => next,
         _ => return deny(),
     };
@@ -921,7 +1075,7 @@ pub(crate) fn execute_retune(
     let packets = vec![
         packet(0, 13, list),
         packet(0, 13, main),
-        packet(1, 1818, vec![1]),
+        packet(1, kind.opcode(), kind.ack(request)),
     ];
     let saved = match store.save_native_character_no_cera_delta_stage(&snapshot, &physical_next) {
         Ok(saved) => saved,
@@ -1609,6 +1763,190 @@ mod retune_tests {
         assert_eq!(timers[&-2000001766], 99999);
         assert_eq!(timers[&0], 88888);
         assert_eq!(timers[&-400], 77777);
+    }
+}
+
+#[cfg(test)]
+mod reforge_tests {
+    use super::retune_tests::{Draws, NOW, prior, request};
+    use super::*;
+    use serde_json::json;
+
+    fn reforge_prior() -> CharacterRecord {
+        let mut original = prior();
+        let mut state = original.state().unwrap();
+        state["inventory"] = json!([
+            [121, REFORGE_MATERIAL, 4],
+            [122, REFORGE_MATERIAL, 2],
+            [124, REFORGE_MATERIAL, 1]
+        ]);
+        state["inventory_locks"] = json!({"122":true});
+        original.state_json = state.to_string();
+        original
+    }
+    #[test]
+    fn source_reforge_all_sixty_same_stone_and_exact_two_material_debit() {
+        let original = reforge_prior();
+        let old = original.state().unwrap();
+        let mut outputs = BTreeSet::new();
+        for a in 0..5 {
+            for b in 1..5 {
+                for c in 2..5 {
+                    let mut rng = Draws::new([a, b, c]);
+                    let next =
+                        reforge_plan(&original, request(0, RETUNE_STONE, 121), NOW, &mut rng)
+                            .unwrap()
+                            .unwrap();
+                    assert_eq!(rng.used, 3);
+                    let observed = next.state().unwrap();
+                    let stone = read(&observed, "talisman_inventory").unwrap().remove(0);
+                    assert_eq!((stone.slot, stone.item), (0, RETUNE_STONE));
+                    let colors = stone.bytes().unwrap();
+                    assert_eq!(colors.len(), 3);
+                    assert!(colors.iter().all(|v| (1..=5).contains(v)));
+                    assert_eq!(colors.iter().collect::<BTreeSet<_>>().len(), 3);
+                    assert!(outputs.insert(colors.clone()));
+                    let mut expected = old.clone();
+                    expected["inventory"][0][2] = json!(2);
+                    expected["talisman_inventory"][0]["Sockets"] = json!(STANDARD.encode(colors));
+                    assert_eq!(observed, expected);
+                }
+            }
+        }
+        assert_eq!(outputs.len(), 60);
+        let mut rng = Draws::new([4, 3, 2]);
+        let first = reforge_plan(&original, request(0, RETUNE_STONE, 121), NOW, &mut rng)
+            .unwrap()
+            .unwrap();
+        let mut rng = Draws::new([0, 1, 2]);
+        let second = reforge_plan(&first, request(0, RETUNE_STONE, 121), NOW, &mut rng)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            second.state().unwrap()["inventory"],
+            json!([[122, REFORGE_MATERIAL, 2], [124, REFORGE_MATERIAL, 1]])
+        );
+        assert_eq!(original, reforge_prior());
+    }
+    #[test]
+    fn source_reforge_rejects_invalid_material_and_stone_without_rng_or_write() {
+        let original = reforge_prior();
+        for req in [
+            request(79, RETUNE_STONE, 121),
+            request(0, RETUNE_SECOND_STONE, 121),
+            request(1, RETUNE_STONE, 121),
+            request(2, RETUNE_STONE, 121),
+            request(0, RETUNE_STONE, 122),
+            request(0, RETUNE_STONE, 123),
+            request(0, RETUNE_STONE, 124),
+            request(0, RETUNE_STONE, 65),
+            request(0, RETUNE_STONE, 153),
+        ] {
+            let mut rng = Draws::new([0, 1, 2]);
+            assert!(
+                reforge_plan(&original, req, NOW, &mut rng)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(rng.used, 0);
+        }
+        // The independently supported second C1818 source specimen is
+        // still not a C1766 target, even when actually held in slot zero.
+        let mut second_stone = original.clone();
+        let mut second_state = second_stone.state().unwrap();
+        second_state["talisman_inventory"][0]["Item"] = json!(RETUNE_SECOND_STONE);
+        second_state["talisman_inventory"][1]["Item"] = json!(RETUNE_STONE);
+        second_stone.state_json = second_state.to_string();
+        let mut rng = Draws::new([0, 1, 2]);
+        assert!(
+            reforge_plan(
+                &second_stone,
+                request(0, RETUNE_SECOND_STONE, 121),
+                NOW,
+                &mut rng
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(rng.used, 0);
+        let mut low = original.clone();
+        low.level = 90;
+        let mut rng = Draws::new([0, 1, 2]);
+        assert!(
+            reforge_plan(&low, request(0, RETUNE_STONE, 121), NOW, &mut rng)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(rng.used, 0);
+        for alteration in ["wrong-material", "duplicate-slot", "timed", "nul-seal"] {
+            let mut row = original.clone();
+            let mut state = row.state().unwrap();
+            match alteration {
+                "wrong-material" => state["inventory"][0][1] = json!(RETUNE_TOOL),
+                "duplicate-slot" => state["inventory"].as_array_mut().unwrap().push(json!([
+                    121,
+                    REFORGE_MATERIAL,
+                    4
+                ])),
+                "timed" => state["adventure_item_expiry"] = json!({"121":[REFORGE_MATERIAL,NOW+1]}),
+                "nul-seal" => state["unsealed"] = json!({"121\u{0000}":{}}),
+                _ => unreachable!(),
+            }
+            row.state_json = state.to_string();
+            let mut rng = Draws::new([0, 1, 2]);
+            assert!(
+                reforge_plan(&row, request(0, RETUNE_STONE, 121), NOW, &mut rng)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(rng.used, 0);
+        }
+        assert_eq!(original, reforge_prior());
+    }
+    #[test]
+    fn source_reforge_original_signed_request_ack_failure_and_independent_timer() {
+        let mut body = vec![0; 21];
+        body[13..17].copy_from_slice(&121i32.to_le_bytes());
+        body[17..21].copy_from_slice(&0i32.to_le_bytes());
+        let req = reforge_request(&body).unwrap();
+        assert_eq!(
+            (req.stone_slot, req.stone, req.tool_slot),
+            (0, RETUNE_STONE, 121)
+        );
+        let mut expected = vec![1];
+        expected.extend(RETUNE_STONE.to_le_bytes());
+        expected.extend([0u8; 8]);
+        assert_eq!(RerollKind::Reforge.ack(req), expected);
+        body[17..21].copy_from_slice(&(-1i32).to_le_bytes());
+        assert!(reforge_request(&body).is_none());
+        assert!(reforge_request(&[0; 20]).is_none());
+        let out = reroll_failure(true, RerollKind::Reforge).unwrap();
+        assert!(out.prepared.is_none());
+        assert_eq!(
+            out.packets
+                .iter()
+                .map(|p| (p.class, p.opcode))
+                .collect::<Vec<_>>(),
+            [(1, 1766), (0, 488), (0, 488)]
+        );
+        assert_eq!(out.packets[0].body, vec![0, 20, 0]);
+        assert_eq!(
+            out.packets[1].body,
+            crate::town_entry::activity_body(REFORGE_FEEDBACK, false).unwrap()
+        );
+        assert_eq!(
+            out.packets[2].body,
+            crate::town_entry::activity_body(REFORGE_FEEDBACK, true).unwrap()
+        );
+        let mut timers = BTreeMap::new();
+        mark_reforge_ready(&mut timers, 5000);
+        assert!(
+            !reforge_ready(&timers, 5999)
+                && reforge_ready(&timers, 6000)
+                && retune_ready(&timers, 5000)
+        );
+        mark_retune_ready(&mut timers, 7000);
+        assert!(reforge_ready(&timers, 7000) && !retune_ready(&timers, 7000));
     }
 }
 
