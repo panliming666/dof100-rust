@@ -410,6 +410,56 @@ pub(crate) fn catalog_digest() -> (usize, String, Vec<u8>) {
 mod tests {
     use super::*;
     #[test]
+    fn original_detached_ordinary_avatar_dye_color_matrix() {
+        // These four original templates already have the ordinary actual
+        // dye fixture. Only the existing read-only color function runs.
+        // No role, item custody, consumption, or inventory is constructed.
+        let avatars = [39000, 39020, 39032, 401500091];
+        let mut hash = 14695981039346656037u64;
+        let (mut cases, mut changed, mut rejected, mut erased) = (0, 0, 0, 0);
+        for avatar in avatars {
+            for material in 490704667..=490704738 {
+                for job in 0..16 {
+                    let fresh = color(material, avatar, 0, job)
+                        .unwrap()
+                        .map_or(-1, i32::from);
+                    for old in 0..=47 {
+                        let actual = color(material, avatar, old, job)
+                            .unwrap()
+                            .map_or(-1, i32::from);
+                        assert!((-1..=47).contains(&actual));
+                        if material == FIRST {
+                            assert_eq!(actual, if old == 0 { -1 } else { 0 });
+                        } else {
+                            assert_eq!(
+                                actual,
+                                if fresh <= 0 || fresh == i32::from(old) {
+                                    -1
+                                } else {
+                                    fresh
+                                }
+                            );
+                        }
+                        match actual {
+                            -1 => rejected += 1,
+                            0 => erased += 1,
+                            _ => changed += 1,
+                        }
+                        hash =
+                            (hash ^ u64::try_from(actual + 1).unwrap()).wrapping_mul(1099511628211);
+                        cases += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            (cases, changed, rejected, erased),
+            (221184, 87232, 130944, 3008)
+        );
+        assert_eq!(hash, 0x33c3842452fb7725);
+    }
+
+    #[test]
     fn raw_target_must_be_unique_before_consumption() {
         let original = json!({"avatar_inventory":[[1,39000,3,0,1,0],[2,39000,3,0,1,0]]});
         assert!(unique_physical_target(&original, 1));

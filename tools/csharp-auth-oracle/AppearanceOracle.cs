@@ -52,6 +52,62 @@ internal static class NativeAppearanceOracle
         Need(offers==6&&periodMatches==6&&periodMismatches==24);
         Console.WriteLine("CSHARP_ORDINARY_AVATAR_PRICE_PERIOD_PASS parents=2 offers=6 periods=3 matches=6 mismatches=24 unknown=2 read_only=1");
     }
+    // Independently exercise all original color/no-change boundaries for
+    // the five already observed ordinary dye-test templates. No held item,
+    // role, inventory, consumption, tint write or transaction is constructed.
+    internal static void OrdinaryAvatarDyeColorPure()
+    {
+        int templateIndex=-1,materialIndex=-1,jobIndex=-1,oldIndex=-1;
+        void Need(bool condition,string check)
+        {
+            if(!condition){
+                Console.WriteLine($"CSHARP_ORDINARY_AVATAR_DYE_COLOR_FAIL check={check} template={templateIndex} material={materialIndex} job={jobIndex} old={oldIndex}");
+                throw new InvalidOperationException("Original detached avatar dye color mismatch");
+            }
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f","source-pin");
+        long[] avatars=[39000,39020,39032,401500091];
+        Need(MayRewardsCN.PandaOutfit(401500284),"excluded-panda");
+        ulong hash=14695981039346656037UL;
+        int cases=0,changed=0,rejected=0,erased=0;
+        foreach(long avatar in avatars)
+        {
+            templateIndex++;
+            materialIndex=jobIndex=oldIndex=-1;
+            Need(GiftCatalog.AvatarSlot(avatar) is >=0 and <=7,"slot");
+            Need(!MayRewardsCN.PandaOutfit(avatar),"panda");
+            Need(!ModCatalog.Data.Avatars.ContainsKey((int)avatar),"mod");
+            for(long material=490704667;material<=490704738;material++)
+            for(int job=0;job<16;job++)
+            {
+                materialIndex=(int)(material-490704667);
+                jobIndex=job;
+                oldIndex=-1;
+                int fresh=AvatarDyes.Color(material,avatar,0,job);
+                for(ushort old=0;old<=47;old++)
+                {
+                    oldIndex=old;
+                    int color=AvatarDyes.Color(material,avatar,old,job);
+                    Need(color is >=-1 and <=47,"result-range");
+                    if(material==490704668){
+                        Need(color==(old==0?-1:0),"erase");
+                    }else{
+                        Need(color==(fresh<=0||fresh==old?-1:fresh),"same-color");
+                    }
+                    if(color<0)rejected++;
+                    else if(color==0)erased++;
+                    else changed++;
+                    // Encode only the discrete observed result; no player
+                    // data, item instance or serialized state is captured.
+                    hash=unchecked((hash^(byte)(color+1))*1099511628211UL);
+                    cases++;
+                }
+            }
+        }
+        Need(cases==221184&&changed>0&&rejected>0&&erased==3008&&
+            cases==changed+rejected+erased,"counts");
+        Console.WriteLine($"CSHARP_ORDINARY_AVATAR_DYE_COLOR_PURE_PASS templates=4 materials=72 jobs=16 old_colors=48 cases={cases} changed={changed} rejected={rejected} erased={erased} digest={hash:x16} excluded_panda=1");
+    }
     private static long[] Parts(CharRow row)=>Enumerable.Range(0,11).Select(part=>Rules.Keys.Where(id=>CharStore.AvatarWornSlot(id)==part&&AvatarOptionRules.CanWear(row,id,AvatarOptionRules.Default(id))).Order().First()).ToArray();
     internal static CharRow Row(CharRow prototype,int variant){
         var state=JsonNode.Parse(prototype.StateJson)!.AsObject();
