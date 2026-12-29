@@ -122,6 +122,8 @@ impl PeerEndpoint {
             actor.group = profile.name.clone();
         }
         state.adventure_group_update = Some(profile.name.clone());
+        #[cfg(test)]
+        source_transport_fixture::observe_adventure_prefix(state.adventure.as_ref().unwrap());
         if renamed {
             self.writer.write_packet(
                 MessageKey {

@@ -13509,3 +13509,7 @@ mod game_role_create_proof;
 #[cfg(test)]
 #[path = "game_privilege_view_proof.rs"]
 mod game_privilege_view_proof;
+
+#[cfg(test)]
+#[path = "game_golden_peer_send_proof.rs"]
+mod golden_peer_send_proof;

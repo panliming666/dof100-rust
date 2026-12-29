@@ -654,6 +654,7 @@ pub(crate) mod source_transport_fixture {
         fired: bool,
         actual_error: Option<io::ErrorKind>,
         attempted_frame: Option<Vec<u8>>,
+        adventure_prefix: Option<AdventureSession>,
     }
 
     static CUT: Mutex<Option<WriteCut>> = Mutex::new(None);
@@ -670,6 +671,7 @@ pub(crate) mod source_transport_fixture {
             fired: false,
             actual_error: None,
             attempted_frame: None,
+            adventure_prefix: None,
         });
     }
 
@@ -733,8 +735,19 @@ pub(crate) mod source_transport_fixture {
             *slot = None;
         }
     }
+    /// Observe only the real helper's cache immediately before its shared
+    /// writes. This test-only field never changes the cache or send outcome.
+    pub(crate) fn observe_adventure_prefix(cache: &AdventureSession) {
+        if let Some(cut) = CUT.lock().unwrap().as_mut() {
+            cut.adventure_prefix = Some(cache.clone());
+        }
+    }
 
     pub(crate) fn finish() -> (io::ErrorKind, Vec<u8>) {
+        let (error, frame, _) = finish_with_adventure();
+        (error, frame)
+    }
+    pub(crate) fn finish_with_adventure() -> (io::ErrorKind, Vec<u8>, Option<AdventureSession>) {
         let cut = CUT
             .lock()
             .unwrap()
@@ -744,6 +757,7 @@ pub(crate) mod source_transport_fixture {
         (
             cut.actual_error.expect("actual socket write result"),
             cut.attempted_frame.expect("actual encoded attempted frame"),
+            cut.adventure_prefix,
         )
     }
 }

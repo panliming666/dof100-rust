@@ -206,6 +206,8 @@ fn share_progress(
             continue;
         }
         cache.progress = progress.clone();
+        #[cfg(test)]
+        crate::online_delivery::source_transport_fixture::observe_adventure_prefix(&cache);
         // Source updates this cache before its caught SendToSession write;
         // the challenge/mastery/login-day fields are not replaced here.
         endpoint.set_adventure(Some(cache)).map_err(db)?;
