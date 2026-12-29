@@ -416,6 +416,18 @@ internal static class NativeOrdinaryPetGrowthOracle
                 }
                 steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining,WornDurability=evidence});
                 Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 wear_bound=1");
+                phase="evolution-weapon-physical";
+                // Original SendPetsAsync fourth inventory refresh: current
+                // own equipped weapon projection, using original source
+                // durability and seal helpers. No extra payload is exported.
+                var weapon=CharStore.GetEquipment(current).FirstOrDefault(e=>e.EquipSlot==11);
+                var projectedWeapon=Packets.WornUpdate14(12,11,weapon.ItemId,
+                    CharStore.GetUnsealed(current),CharStore.GetDurability(current));
+                if(growth+4>=frames.Count||frames[growth+4].Length<16||
+                   frames[growth+4][0]!=0||BitConverter.ToUInt16(frames[growth+4],1)!=14||
+                   !frames[growth+4].AsSpan(16).SequenceEqual(projectedWeapon))
+                    throw new InvalidOperationException("Original actual weapon notification is not own physical projection");
+                Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_WEAPON_PHYSICAL_PASS own_projection=1");
             }else steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining});
             return frames.ToArray();
         }
@@ -575,7 +587,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult={adultItem} egg={eggItem}");
         }catch(Exception error){
             if(evolutionPrior){
-                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|evolution-worn-physical|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
+                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|evolution-worn-physical|evolution-weapon-physical|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
                 Console.WriteLine($"CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase={fixedPhase}");
                 Environment.ExitCode=1;
                 return;

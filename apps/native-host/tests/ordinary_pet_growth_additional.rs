@@ -308,6 +308,24 @@ fn verify_63006_worn_combat_observation(
     );
 }
 
+// The original single weapon refresh is the same owned actor12/internal11
+// row as the already verified full worn snapshot. Require both sides'
+// entire row to match their respective physical-state-bound snapshot.
+fn worn_main_weapon(body: &[u8]) -> Option<&[u8]> {
+    if body.len() < 3 || body[0] != 3 {
+        return None;
+    }
+    let count = usize::from(u16::from_le_bytes([body[1], body[2]]));
+    if body.len() != 3 + count * 153 {
+        return None;
+    }
+    let mut rows = body[3..]
+        .chunks_exact(153)
+        .filter(|row| u16::from_le_bytes([row[0], row[1]]) == 12);
+    let weapon = rows.next()?;
+    rows.next().is_none().then_some(weapon)
+}
+
 fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
     assert!(!evolution63006 || evolution);
     if evolution {
@@ -935,6 +953,50 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                             );
                             eprintln!(
                                 "NATIVE_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 nonrandom_equal=1 wear_bound=1"
+                            );
+                        } else if evolution63006 && evolution_settle && offset == 4 {
+                            let source_weapon = &source_frames[i + offset][16..];
+                            let native_weapon = &frames[j + offset][16..];
+                            let is_weapon = |body: &[u8]| {
+                                body.len() == 156
+                                    && body[..3] == [3, 1, 0]
+                                    && u16::from_le_bytes([body[3], body[4]]) == 12
+                            };
+                            let (shape, non_durability, durability_diff) =
+                                worn_combat_durability_observation(source_weapon, native_weapon);
+                            let (_, own_weapon) =
+                                dof100_native_host::worn_inventory::ordinary_worn13_and_weapon14(
+                                    &read_row(&mut db, id),
+                                    i64::try_from(clock.unix_millis().unwrap() / 1000).unwrap(),
+                                )
+                                .unwrap();
+                            let own_projection = native_weapon == own_weapon.as_slice();
+                            eprintln!(
+                                "ordinary controlled pet evolution weapon: shape={} non_durability_equal={} durability_diff={} own_projection={}",
+                                u8::from(
+                                    shape && is_weapon(source_weapon) && is_weapon(native_weapon)
+                                ),
+                                u8::from(non_durability),
+                                u8::from(durability_diff),
+                                u8::from(own_projection)
+                            );
+                            assert!(
+                                shape
+                                    && is_weapon(source_weapon)
+                                    && is_weapon(native_weapon)
+                                    && non_durability
+                                    && own_projection,
+                                "original weapon nonrandom/own projection mismatch"
+                            );
+                            assert!(
+                                worn_main_weapon(&source_frames[i + 3][16..])
+                                    == Some(&source_weapon[3..])
+                                    && worn_main_weapon(&frames[j + 3][16..])
+                                        == Some(&native_weapon[3..]),
+                                "actual weapon does not retain its own verified worn slot/field values"
+                            );
+                            eprintln!(
+                                "NATIVE_ORDINARY_PET_EVOLUTION_WEAPON_PHYSICAL_PASS own_projection=1 nonrandom_equal=1 wear_bound=1"
                             );
                         } else {
                             assert!(
