@@ -4,6 +4,14 @@
 
 > 更新时间：2026-12-29 16:36（北京时间，暂停时点）。重启读此页时先与 GitHub 最新 dev、相关 PR、Actions 实际状态核对，不把历史快照当实时事实。长期工作规则见根目录 [AGENTS.md](../AGENTS.md)。
 
+## 2026-12-29 本地验证恢复进展
+
+- 当前业务 dev 为 `86a3c9e1ef80b085cbf05a3d88651b8094186c9d`，包含 PR #362 设置/排序及 PR #365 新版增幅书；原功能短期分支均已自动清理。
+- PR #365 验证 head `a365915b6507917e82e88d84f93bad89d61ae12a`，[Actions52504203824](https://github.com/panliming666/dof100-rust/actions/runs/52504203824) / job162433532843 通过：Source39、SQL/完整状态、普通与黄金书 NativeTCP、CP936 单字节/双字节/请求形状。随机分支证明为相容抽样映射，不宣称隐藏 RNG 位序列相同。
+- PR #361 新 head `b2169602871ae5c2002784addc5216e3fd935e86` 本地全专项通过：Source27/Rust27、SQL54/并发1、TCP6/frames9，临时资源清理完成；[Actions52516943957](https://github.com/panliming666/dof100-rust/actions/runs/52516943957) 补充验证中，尚未合入。此前 C4 随机选择差异已按真实输入依赖处理，完整断言保留。
+- PR #364 五项曾在 c5b04df2 通过，C64 原 TCP 在独立随机 C4 状态比较失败；已同步 dev 并接入同一可信随机输入依赖，新增 siblings2/c1schema3，当前本地验证中，尚未合入。
+- 三个子 agent 继续 c1 技能切换/进城就绪、C272 称号附魔、金币契约。环境与使用入口见 [本地验证记录](LOCAL_PARITY_ENVIRONMENT_20261229.md)。下方较早记录保留其当时状态，以上事实优先。
+
 ## 当前已核交付与继续队列
 
 - 最新业务 dev：`6b24e46712989bd788b9b5b356b2deaea5ef7982`，PR [#362](https://github.com/panliming666/dof100-rust/pull/362) 已合入，原短期分支已自动清理。
