@@ -33,7 +33,10 @@ var apply=typeof(GameServer).GetMethod("ApplyTicketRow",BindingFlags.Static|Bind
 var baseline=JsonNode.Parse(store.FindCharacter(main.Id)!.StateJson)!.AsObject();
 void Seed(int stage,long coupon,int quantity=1,int slot=65,Action<JsonObject>? edit=null,bool missingSwitch=false){
     var root=(JsonObject)baseline.DeepClone();root["avatar_expansion_stage"]=stage;root["inventory_expansion_stage"]=0;root.Remove("skill_switch_cn");root["avatar_inventory"]=new JsonArray();root["future_asset_state"]=new JsonObject{["keep"]=new JsonArray(7,"x",true)};
-    root["inventory"]=new JsonArray(new JsonArray(slot,coupon,quantity),new JsonArray(363,3033,23));edit?.Invoke(root);
+    root["inventory"]=new JsonArray(new JsonArray(slot,coupon,quantity));edit?.Invoke(root);
+    // Keep the source gameplay logical ordering: ordinary rows precede projected fixed rows.
+    // Even malformed duplicate ordinary rows retain their original mutual order and are rejected by C44.
+    if(!root["inventory"]!.AsArray().Any(raw=>raw is JsonArray row&&row.Count>=3&&row[0]!.GetValue<int>()==363&&row[1]!.GetValue<long>()==3033))root["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
     var saved=Save(store.FindCharacter(main.Id)!,root);
     if(missingSwitch){var data=JsonNode.Parse(saved.StateJson)!.AsObject();data["skill_switch_cn"]=new JsonObject{["Skill"]=1,["Parts"]=new JsonArray(new JsonObject{["Target"]=12,["List"]=0,["Slot"]=12,["Item"]=1001})};var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;var characters=(IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!;int index=characters.Select((row,index)=>(row,index)).Single(pair=>pair.row.Id==main.Id).index;typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(store,[index,saved with{StateJson=data.ToJsonString()}]);}
     apply.Invoke(null,[session,store.FindCharacter(main.Id)!]);session.Phase="Town";
