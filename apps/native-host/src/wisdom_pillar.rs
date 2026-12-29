@@ -12,6 +12,7 @@ pub mod entry;
 pub mod exit;
 pub mod loading;
 pub mod movement;
+pub mod pet_progress;
 pub mod rewards;
 pub mod session;
 pub mod settlement;

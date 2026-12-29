@@ -46,6 +46,7 @@ pub fn execute_factory46(
         &mut core,
         context.current_owner,
         context.body,
+        context.guild,
         random,
         &mut clock,
         |publication| {
