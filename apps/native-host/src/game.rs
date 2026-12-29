@@ -395,6 +395,7 @@ struct Session {
     list_due: Option<u64>,
     options_sent: bool,
     adventure_sent: bool,
+    adventure_group: String,
     pending_adventure_name: Option<crate::adventure_name::Intent>,
     roster: Vec<CharacterRecord>,
     roster_authority: BTreeMap<u16, crate::selection_session::RequestedRoster>,
@@ -408,6 +409,8 @@ struct Session {
     arad_refresh_at: i64,
     arad_region: u8,
     entry_quest_pending: bool,
+    /// Source sets this only after the real TownBurst switch replay succeeds.
+    town_login_ready_since: Option<i64>,
     guild_circles: Value,
     guild_creation: crate::guild::create::Intent,
     guild_grade_receipts: guild_application_delivery::GradeReceipts,
@@ -815,6 +818,47 @@ fn finish_town_appearance(
     body: &[u8],
     now: u64,
 ) -> io::Result<()> {
+    if crate::town_login_ready::begin(
+        &mut session.town_login_ready_since,
+        session.selected.is_some(),
+        &session.room_runtime.phase,
+        session.room_runtime.town_avatar_refresh_pending,
+        opcode,
+    ) {
+        // Source clears the marker before every lazy getter and send. Do not
+        // require CurrentPlayer, infer a marker, or normalize Selected here.
+        let row = session.selected.clone().expect("eligible first TownReady");
+        let current = (services.clock.unix_millis()? / 1000) as i64;
+        return crate::town_login_ready::publish(
+            &row,
+            current,
+            |detail| initial_town_ready_actor(session, services, &row, detail),
+            || {
+                let now = (services
+                    .clock
+                    .unix_millis()
+                    .map_err(|_| StoreError::Unavailable)?
+                    / 1000) as i64;
+                let globals = services.store.world_globals()?;
+                let growth = crate::premium_state::PremiumView::read(&globals, &row.account_id)?
+                    .active(22, now);
+                crate::skill_switch_projection::active_switch(&row, now, growth)
+            },
+            |packet| {
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)
+            },
+        )
+        .map_err(db);
+    }
     poll_town_door(writer, session, services, now)?;
     if !session.room_runtime.town_avatar_refresh_pending
         || session.room_runtime.phase != "Town"
@@ -825,6 +869,14 @@ fn finish_town_appearance(
     let Some(row) = session.selected.as_ref() else {
         return Ok(());
     };
+    let exit_movement = session.room_runtime.need_town_avatar_resend
+        && (opcode == 35 && body.len() == 7 || opcode == 623 && body.len() == 13);
+    if !exit_movement && !matches!(opcode, 143 | 1715) {
+        return Ok(());
+    }
+    // The distinct return-ready branch also consumes an older login marker,
+    // including when its subsequent getter or socket publication fails.
+    session.town_login_ready_since = None;
     let (prepared, runtime) = services
         .store
         .prepare_town_exit_command(
@@ -867,6 +919,112 @@ fn finish_town_appearance(
             packet.compressed,
         )?;
     }
+    Ok(())
+}
+
+fn initial_town_ready_actor(
+    session: &mut Session,
+    services: &Services,
+    row: &CharacterRecord,
+    detail: bool,
+) -> Result<Vec<u8>, StoreError> {
+    let now = (services
+        .clock
+        .unix_millis()
+        .map_err(|_| StoreError::Unavailable)?
+        / 1000) as i64;
+    let snapshot = services.store.account_snapshot(&row.account_id)?;
+    let adventure = NativeAdventureProfile::from_snapshot(&snapshot, now)?;
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
+    let context = crate::entry_actor::ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &session.adventure_group,
+        adventure_level: if session.account.as_deref() == Some(row.account_id.as_str()) {
+            adventure.level
+        } else {
+            0
+        },
+        has_room: true,
+        black_diamond: false,
+        skill_contract: premium.skill_contract(now),
+        speech_standing: crate::social_state::standing(
+            &snapshot.globals,
+            &row.account_id,
+            i32::from(row.id),
+        )?,
+        guild_id: session.scene_guild,
+        guild_group: session.scene_circle,
+    };
+    let mut body = if detail {
+        crate::entry_actor::detailed_actor(row, &context, true, now)?
+    } else {
+        crate::entry_actor::scene_actor(row, &context, now)?
+    };
+    if detail {
+        session.rest_cache = crate::town_rest_session::profile(
+            Some(row),
+            &session.room_runtime.phase,
+            session.rest_cache.as_ref(),
+            services
+                .clock
+                .monotonic_millis()
+                .map_err(|_| StoreError::Unavailable)?,
+            !body.is_empty(),
+        )?;
+    } else if let Some(binding) = session.endpoint.binding()? {
+        let (action, kind) = session.endpoint.beast_appearance(&binding, row, now)?;
+        body[136] = action;
+        body[137] = kind;
+    }
+    crate::craft::NativeCraftView::read(&row.state()?)?.project_packet(0, 2, &mut body)?;
+    Ok(body)
+}
+
+fn town_switch_boundary(packet: &crate::town_entry::EntryPacket) -> bool {
+    packet.class == 0 && packet.opcode == 183 && packet.body == [1, 0]
+}
+
+fn cached_adventure_group(
+    snapshot: &crate::store::NativeAccountSnapshot,
+) -> Result<String, StoreError> {
+    snapshot
+        .globals
+        .get("AdventureGroups")
+        .and_then(|names| names.get(&snapshot.account.id))
+        .map_or(Some(""), Value::as_str)
+        .map(str::to_owned)
+        .ok_or(StoreError::InvalidRecord)
+}
+
+fn publish_town_login_switch(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+) -> io::Result<()> {
+    session.room_runtime.phase = "Town".to_owned();
+    let row = session
+        .selected
+        .as_ref()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let now = (services.clock.unix_millis()? / 1000) as i64;
+    let globals = services.store.world_globals().map_err(db)?;
+    let growth = crate::premium_state::PremiumView::read(&globals, &row.account_id)
+        .map_err(db)?
+        .active(22, now);
+    let active = crate::skill_switch_projection::active_switch(row, now, growth).map_err(db)?;
+    for packet in crate::skill_switch_c1::inventory_packets(&active) {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    session.room_runtime.town_avatar_refresh_pending = false;
+    session.town_login_ready_since = Some(services.clock.monotonic_millis()?);
     Ok(())
 }
 
@@ -1781,6 +1939,9 @@ fn aura_travel(
             adopt_repeat_town(session, &publication.state)?;
             *auction = publication.state.auction;
             for mut packet in publication.packets {
+                if packet.class == 0 && packet.opcode == 1361 {
+                    continue;
+                }
                 if packet.class == 0
                     && packet.opcode == 1605
                     && services.journey_schedule.current().weekly_enabled
@@ -1820,6 +1981,14 @@ fn aura_travel(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
+                if publication.stage == SelectionServiceStage::AradPublish
+                    && town_switch_boundary(&packet)
+                {
+                    publish_town_login_switch(writer, session, services)
+                        .map_err(|_| StoreError::Unavailable)?;
+                    current.runtime.phase = session.room_runtime.phase.clone();
+                    current.runtime.town_avatar_refresh_pending = false;
+                }
                 if packet.class == 0 && packet.opcode == 108 {
                     session.live_activity.display_published(packet.body.clone());
                 }
@@ -1963,6 +2132,9 @@ fn try_staged_selection(
         |publication, current| {
             adopt_selection(session, &publication.state)?;
             *auction = publication.state.auction;
+            if publication.stage == SelectionServiceStage::Selected {
+                session.adventure_group = cached_adventure_group(&publication.state.snapshot)?;
+            }
             if publication.stage == SelectionServiceStage::Unregister {
                 session.rename_replay = None;
                 // Source UnregisterOnline clears PotionReadyAt even for a same-ID C4.
@@ -2016,6 +2188,9 @@ fn try_staged_selection(
                     .insert(target, session.peer);
             }
             for mut packet in publication.packets {
+                if packet.class == 0 && packet.opcode == 1361 {
+                    continue;
+                }
                 if packet.class == 0
                     && packet.opcode == 1605
                     && services.journey_schedule.current().weekly_enabled
@@ -2058,6 +2233,14 @@ fn try_staged_selection(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
+                if publication.stage == SelectionServiceStage::AradPublish
+                    && town_switch_boundary(&packet)
+                {
+                    publish_town_login_switch(writer, session, services)
+                        .map_err(|_| StoreError::Unavailable)?;
+                    current.runtime.phase = session.room_runtime.phase.clone();
+                    current.runtime.town_avatar_refresh_pending = false;
+                }
                 if packet.class == 0 && packet.opcode == 108 {
                     session.live_activity.display_published(packet.body.clone());
                 }
@@ -4271,6 +4454,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         list_due: None,
         options_sent: false,
         adventure_sent: false,
+        adventure_group: String::new(),
         pending_adventure_name: None,
         roster: Vec::new(),
         roster_authority: BTreeMap::new(),
@@ -4284,6 +4468,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         arad_refresh_at: 0,
         arad_region: 0,
         entry_quest_pending: false,
+        town_login_ready_since: None,
         guild_circles: Value::Null,
         guild_creation: crate::guild::create::Intent::default(),
         guild_grade_receipts: guild_application_delivery::GradeReceipts::new()?,
@@ -5572,7 +5757,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .get(&row.id)
                             .map_or(row, |view| &view.row)
                     });
-                    crate::switch_commands::publish_skill_change(
+                    crate::switch_commands::publish_skill_change_c1(
                         &services.store,
                         switch_before.as_ref(),
                         switch_after,
@@ -6947,6 +7132,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     session.selected = Some(prepared.character);
+                    session.adventure_group =
+                        cached_adventure_group(&prepared.snapshot).map_err(db)?;
                     session.owner_snapshot = Some(prepared.snapshot.clone());
                     session.adopt_roster_snapshot(&prepared.snapshot);
                     cache_selected_resume_view(&mut session, &prepared.snapshot);
@@ -6958,6 +7145,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.completion_projection_character = None;
                     let mut town_burst = false;
                     for mut packet in prepared.packets {
+                        if packet.class == 0 && packet.opcode == 1361 {
+                            continue;
+                        }
                         if packet.class == 0
                             && packet.opcode == 1605
                             && services.journey_schedule.current().weekly_enabled
@@ -6989,6 +7179,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                             packet.compressed,
                         )?;
+                        if town_burst && town_switch_boundary(&packet) {
+                            publish_town_login_switch(&mut writer, &mut session, services)?;
+                        }
                         if packet.class == 0 && packet.opcode == 108 {
                             session.live_activity.display_published(packet.body.clone());
                         }
@@ -7772,7 +7965,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let current = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
-                    let result = crate::switch_commands::execute(
+                    let result = crate::switch_commands::execute_c1(
                         &services.store,
                         crate::switch_commands::SwitchScope {
                             selected: session.selected.as_ref(),
@@ -7834,7 +8027,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .get(&row.id)
                             .map_or(row, |view| &view.row)
                     });
-                    crate::switch_commands::publish_skill_change(
+                    crate::switch_commands::publish_skill_change_c1(
                         &services.store,
                         switch_before.as_ref(),
                         switch_after,
@@ -7885,7 +8078,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .get(&row.id)
                             .map_or(row, |view| &view.row)
                     });
-                    crate::switch_commands::publish_skill_change(
+                    crate::switch_commands::publish_skill_change_c1(
                         &services.store,
                         switch_before.as_ref(),
                         switch_after,

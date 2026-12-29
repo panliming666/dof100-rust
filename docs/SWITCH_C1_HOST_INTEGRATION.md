@@ -1,0 +1,22 @@
+# c1 TownReady and switch host integration
+
+Base: Rust dev `86a3c9e1ef80b085cbf05a3d88651b8094186c9d`. Source: `c1a8d2be81b08db83ca07f8595bc9188253f1f09`. Dependency content is the six previously frozen TownReady/switch commits through `70543ad2`; the controller's reference tree has equivalent commits `ede2ff36`, `a9026324`, `8adb0416`, `f0963423`, `fb2b2220`, `1091d7c8`. This work was done in `resume-switch-c1-host-20261229`, leaving the controller's reference tree untouched.
+
+## Actual production changes
+
+- Register `town_login_ready` and `skill_switch_c1` in the host library.
+- Add the actual nullable first-ready marker to Session. It is not derived from UTC, gear or the selected role. Actual staged C4, legacy C4 and repeat TownBurst suppress the old early N1361 and publish the c1 full batch after the second ordinary auction-service N183 (body `01 00`), before GuildLogin's work/packets. The pending-return flag and marker are changed only after both full writes succeed; Phase is Town before the lookup/writes. This keeps a completed marker when a later Guild stage fails.
+- C143/C1715 post-dispatch handles the new first-ready branch before the existing door/return path: clear the marker, lazily send avatar bag, summary/details only if worn avatars exist, optional weapon, and literal-key-present switch inventory. This adds neither CurrentPlayer gating nor a body-length condition. It performs no persistence operation. The existing separate return-ready branch clears an older first-ready marker at its own original eligibility boundary, including before later getter/send failure. C7 and selection-start do not clear the marker.
+- Actor callbacks retain Selected as their input. Entitlements, standing and adventure level use current read-only account state; scene guild/circle use the session scene. The adventure-group display name is cached at the actual Selected publication, as in Source `s.AdventureGroup`, rather than silently taking a later renamed SQL value. The existing rest full-profile reset and endpoint beast summary hooks remain at their respective build points.
+- Actual C1421 uses `execute_c1`; existing C29/C483/C18 suffix call sites use `publish_skill_change_c1`. Their validation, authoritative save/CAS, adoption, rollback and feedback rules remain the existing ones.
+- The one per-connection `SharedWriter` applies `upgrade_legacy_packet` to every class-0 N1361 before writing. This covers the other admitted appearance/career/loading/gear producers without changing their old pure planners or Source pins. Already-full c1 frames are retained, so explicit clear/replay batches are not expanded twice. Each resulting frame still goes through the same writer lock, transport fixture, sequence cursor, retirement and failed-prefix handling. A failed clear stops replay.
+
+Only the factory ordinary auction-service boundary already emitted by these TownBurst planners is matched. This integration does not enable other auction services, alter qualification, merge storage stages, or claim that old archive shapes outside the existing host admission have become supported.
+
+## Verification scope
+
+The controller previously executed the Source/Rust pure 43-case comparison, metadata SHA256 `28c6d9513c6f2bc8d0545b0a9f077edfddda833457b064f3f10eb02d3428436f`. That is serialization evidence, not proof of C4, SQL or readiness behavior.
+
+This host tree uses its own local Cargo target `local-env/target-switch-c1-host`, Rust 1.88.0 and the prepared offline Cargo cache. The three affected integration targets are compiled and strictly checked (`town_login_ready`, `skill_switch_c1`, `skill_switch_c1_pure`). Formatting uses the fixed 1.88 rustfmt on the explicit affected file list; Windows whole-crate `cargo fmt --all` exceeds the command-line length because this repository has many targets. The dependency formatting changes are delivered separately from production wiring. No database or client was run by this agent.
+
+The existing two TownReady and three switch full-source exacts remain the pending behavioral acceptance gates. Their fixtures/assertions and privacy rules are preserved. C4's new switch test deliberately asserts its switch substream and selection ACK, not the entire C4 migration. SQL persistence, real command rejection/rollback, actual send-failure prefixes and first/repeated readiness are still reported only when the controller executes their corresponding gates.
