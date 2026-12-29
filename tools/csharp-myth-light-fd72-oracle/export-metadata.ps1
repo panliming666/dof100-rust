@@ -1,0 +1,94 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [string]$CSharpCheckout='D:/dnf/rust-parity-audit/csharp-fd72-20261229',
+    [string]$ToolRoot='D:/dnf/rust-parity-audit/local-env',
+    [string]$PublicNugetFeed,
+    [string]$OutputCatalog,
+    [switch]$Execute
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$pin='fd72e69992bcdf9cf46257469944832420df8a28'
+if(!$Execute){Write-Output "MYTH_LIGHT_METADATA_PLAN boxes=3 bindings=54 source=$pin mysql=false tcp=false";exit 0}
+if(!$IsWindows){throw 'Windows PowerShell 7 required'}
+$checkout=(Resolve-Path -LiteralPath $CSharpCheckout).Path
+$tools=(Resolve-Path -LiteralPath $ToolRoot).Path
+$root=Join-Path $checkout '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+if(!$PublicNugetFeed){$PublicNugetFeed=Join-Path $checkout '100CN/构建支持/离线包'}
+$dotnet=(Get-Command dotnet.exe -ErrorAction Stop).Source
+$work=Join-Path $tools ('private-myth-light-metadata/'+[Guid]::NewGuid().ToString('N'))
+$phase='preflight';$lock=$null;$previous=@{};$status='failed'
+function PrivateDirectory([string]$Path){
+    $null=[IO.Directory]::CreateDirectory($Path);$directory=[IO.DirectoryInfo]::new($Path)
+    $acl=[IO.FileSystemAclExtensions]::GetAccessControl($directory,[Security.AccessControl.AccessControlSections]::Access)
+    $inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $propagate=[Security.AccessControl.PropagationFlags]::None;$allow=[Security.AccessControl.AccessControlType]::Allow
+    $acl.SetAccessRuleProtection($true,$false)
+    foreach($rule in @($acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]))){$acl.RemoveAccessRuleSpecific($rule)}
+    foreach($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl',$inherit,$propagate,$allow))}
+    [IO.FileSystemAclExtensions]::SetAccessControl($directory,$acl)
+}
+PrivateDirectory $work
+$log=Join-Path $work 'private.log';$metadata=Join-Path $work 'metadata.json'
+function Run([string]$File,[string[]]$Arguments){
+    $info=[Diagnostics.ProcessStartInfo]::new($File);$info.UseShellExecute=$false;$info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+    foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
+    $process=[Diagnostics.Process]::new();$process.StartInfo=$info
+    try{
+        if(!$process.Start()){throw 'owned child start failed'}
+        $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
+        if(!$process.WaitForExit(300000)){try{$process.Kill($true)}catch{};$process.WaitForExit();throw 'owned child timeout'}
+        $text=$stdout.GetAwaiter().GetResult()+$stderr.GetAwaiter().GetResult()
+        [IO.File]::AppendAllText($log,$text,[Text.UTF8Encoding]::new($false))
+        if($process.ExitCode -ne 0){throw 'owned child failure'}
+        return $text
+    }finally{$process.Dispose()}
+}
+function Pin{
+    if((Run 'git.exe' @('-C',$checkout,'rev-parse','HEAD')).Trim() -cne $pin){throw 'source pin mismatch'}
+    if((Run 'git.exe' @('-C',$checkout,'status','--porcelain=v1','--untracked-files=normal')).Trim().Length){throw 'source checkout dirty'}
+}
+try{
+    Pin
+    if((Run $dotnet @('--version')).Trim() -notmatch '^10\.0\.[0-9]+$'){throw 'dotnet version'}
+    $feed=Join-Path $work 'public-feed';PrivateDirectory $feed
+    $packages=@(
+        @('npgsql.9.0.3.nupkg','nOuOWgxLAM+FR5cjROLgOaxY9P/FifQTYY8/yEc/CSd+Bppg1hAjVR959uZCjXRjAz2tM0uy6D8oFXdJqUxW+A=='),
+        @('mysqlconnector.3.0.0.nupkg','FGVX3nevLZo2gfTRVwKBmldhDam9OewwBP0Y8sXKHSquKcE7BDHfs8CRVkcWrW+rxAE8b1l/t3dYcm4cfIMYRg=='),
+        @('microsoft.extensions.logging.abstractions.10.0.15.nupkg','BxDcU6n0HWlprUFwWrpkNocsSmojQT9hb+mwDqKdk3CtwTuynGPM0zmRLoWXrE7Z/6QYK5TAVcGLPRp/qukYBg=='),
+        @('microsoft.extensions.dependencyinjection.abstractions.10.0.15.nupkg','/BgAnpJqGZShUhmN819eO638XinCiSfAhd6msE/Wa3Hp18bj+9YpV7PQiZRXtUYlEWy+fuR8dKCGDxuTtmG1Tw==')
+    )
+    foreach($package in $packages){
+        $file=Join-Path $PublicNugetFeed $package[0];$hash=[Security.Cryptography.SHA512]::Create();$inputFile=[IO.File]::OpenRead($file)
+        try{$actual=[Convert]::ToBase64String($hash.ComputeHash($inputFile))}finally{$inputFile.Dispose();$hash.Dispose()}
+        if($actual -cne $package[1]){throw 'public package integrity'}
+        [IO.File]::Copy($file,(Join-Path $feed $package[0]),$false)
+    }
+    $config=Join-Path $work 'NuGet.Config';$escaped=[Security.SecurityElement]::Escape($feed)
+    [IO.File]::WriteAllText($config,"<configuration><packageSources><clear/><add key=`"public-offline`" value=`"$escaped`"/></packageSources><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>",[Text.UTF8Encoding]::new($false))
+    $environment=@{DOTNET_CLI_HOME=(Join-Path $work 'dotnet-home');DOTNET_CLI_TELEMETRY_OPTOUT='1';DOTNET_NOLOGO='1';DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1';NUGET_PACKAGES=(Join-Path $work 'nuget-packages');NUGET_PLUGIN_PATHS='';NUGET_FALLBACK_PACKAGES='';NUGET_HTTP_CACHE_PATH=(Join-Path $work 'nuget-http');NUGET_SCRATCH=(Join-Path $work 'nuget-scratch')}
+    foreach($key in $environment.Keys){$previous[$key]=[Environment]::GetEnvironmentVariable($key,'Process');[Environment]::SetEnvironmentVariable($key,$environment[$key],'Process')}
+    $project=Join-Path $PSScriptRoot 'Oracle.csproj'
+    $properties=@("-p:CSharpSourceRoot=$root",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $work 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreSources=$feed","-p:RestoreConfigFile=$config","-p:RestorePackagesPath=$($environment.NUGET_PACKAGES)",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
+    $phase='source-lock';$null=[IO.Directory]::CreateDirectory((Join-Path $tools 'locks'))
+    $lock=[IO.File]::Open((Join-Path $tools 'locks/freshroot-c1-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $phase='restore';$null=Run $dotnet (@('restore',$project,'--configfile',$config,'--packages',$environment.NUGET_PACKAGES,'--disable-parallel')+$properties)
+    $phase='build';$null=Run $dotnet (@('build',$project,'--no-restore','--nologo')+$properties)
+    $phase='metadata';$text=Run $dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--metadata',$metadata))
+    Pin
+    if($text -notmatch '(?m)^CSHARP_MYTH_LIGHT_FD72_METADATA_PASS items=1\r?$'){throw 'source marker'}
+    $data=Get-Content -LiteralPath $metadata -Raw|ConvertFrom-Json
+    if($data.SourceCommit -cne $pin -or $data.Item -ne 490023249 -or $data.Start -ne 121 -or $data.End -ne 176 -or $data.FactoryBindings -ne 0){throw 'source metadata shape'}
+    $digest=(Get-FileHash -LiteralPath $metadata -Algorithm SHA256).Hash.ToLowerInvariant()
+    if($OutputCatalog){[IO.File]::Copy($metadata,[IO.Path]::GetFullPath($OutputCatalog),$false)}
+    $status='passed';Write-Output "MYTH_LIGHT_METADATA_PASS items=1 source=$pin sha256=$digest mysql=false tcp=false"
+}catch{
+    Write-Output "MYTH_LIGHT_METADATA_FAIL phase=$phase"
+    [IO.File]::AppendAllText($log,$_.Exception.ToString(),[Text.UTF8Encoding]::new($false));exit 1
+}finally{
+    if($lock){$lock.Dispose()}
+    foreach($key in $previous.Keys){[Environment]::SetEnvironmentVariable($key,$previous[$key],'Process')}
+    [IO.File]::WriteAllText((Join-Path $work 'summary.json'),(@{Status=$status;SourceCommit=$pin;Mysql=$false;Tcp=$false;Metadata=$metadata}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+}

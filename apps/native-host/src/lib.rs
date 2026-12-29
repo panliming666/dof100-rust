@@ -54,6 +54,7 @@ mod compass_display;
 pub mod completion_projection;
 pub mod craft;
 pub mod creature_hatch;
+pub mod custody_replay;
 pub mod daily_fatigue;
 pub mod daily_session;
 pub mod dungeon_entry;
@@ -287,3 +288,5 @@ pub(crate) mod level_gold_shop;
 pub(crate) mod seria_gold_shop;
 
 pub(crate) mod title_return_query;
+
+pub mod myth_light_fd72;

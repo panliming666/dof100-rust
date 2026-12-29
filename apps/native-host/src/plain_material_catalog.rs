@@ -60,6 +60,9 @@ fn load() -> Option<BTreeMap<i64, PlainMaterial>> {
     parse(&text)
 }
 pub(crate) fn lookup(item: i64) -> Option<PlainMaterial> {
+    if item == crate::myth_light_fd72::ITEM {
+        return crate::myth_light_fd72::plain();
+    }
     static DATA: OnceLock<Option<BTreeMap<i64, PlainMaterial>>> = OnceLock::new();
     DATA.get_or_init(load).as_ref()?.get(&item).copied()
 }

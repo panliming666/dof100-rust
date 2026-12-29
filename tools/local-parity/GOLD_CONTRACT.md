@@ -60,3 +60,5 @@
 `-Suite personal-cargo-cash` 强制c1 Source64/16商品、SQL64/152完整帧/并发胜者1、FullDispatch与NativeTCP11（6成功5拒绝）三项exact。独立前缀`dnf100_personalcash_*`，保留旧68专项pin、旧raw/hidden、原Level旧头保存、缺失切装清理与旁角色缓存全断言。仍默认Plan、固定离线包和实例确认清理；所有子进程显式`CARGO_INCREMENTAL=0`，同family复用明确指定的target。
 
 FD72 独立套件：使用 -Suite account-cargo-box-fd72，自动选择固定 fd72e69992bcdf9cf46257469944832420df8a28 源树，完整执行绑定策略54、三箱存取原始60、SQL60（含两类回滚及并发）和真实TCP12。其它套件继续保持各自 c1 pin。默认Plan，只有 -Execute 建立独立临时schema/user；共享Source锁沿用原有有界保护，日志保持私有。
+
+FD72神话之光套件：-Suite myth-light-fd72，三项exact覆盖原目录/分类、43条真实持久存取及并发、12条实际TCP。Source成功后在本轮私有suite目录写synthetic-replay.json，仅保留合成登录证明、MAC、账号和Source fixture路径/完整SHA256及pin，不保留管理或数据库凭据；文件继承current SID+SYSTEM DACL，禁止提交或公开内容。可供主控复用同一Source输入，仅为Native测试创建新的隔离schema/user，无需重建Source。
