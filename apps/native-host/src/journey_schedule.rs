@@ -244,3 +244,81 @@ pub(crate) fn parse_offset(value: &str) -> Option<(i64, u32)> {
         frac,
     ))
 }
+
+/// Detached comparison with the original .NET DateTimeOffset field reader.
+/// This is not the active activity configuration parser. No caller may
+/// interpret an observed timestamp as an enabled event or an entitlement.
+#[cfg(test)]
+fn observe_explicit_offset_metadata(value: &str) -> Option<(i64, u32)> {
+    let bytes = value.as_bytes();
+    let normalized;
+    let candidate = if bytes.get(19) == Some(&b'.') {
+        let end = bytes[20..]
+            .iter()
+            .position(|b| !b.is_ascii_digit())
+            .map_or(bytes.len(), |index| index + 20);
+        let digits = end - 20;
+        if digits > 16 {
+            return None;
+        }
+        if digits > 7 {
+            normalized = format!("{}{}", value.get(..27)?, value.get(end..)?);
+            normalized.as_str()
+        } else {
+            value
+        }
+    } else {
+        value
+    };
+    let (unix, ticks) = parse_offset(candidate)?;
+    // DateTimeOffset represents UTC year 1 to 9999 inclusive. Local civil
+    // date validity alone is insufficient when an explicit offset crosses
+    // either UTC boundary.
+    (-62_135_596_800..=253_402_300_799)
+        .contains(&unix)
+        .then_some((unix, ticks))
+}
+
+#[cfg(test)]
+mod explicit_offset_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn original_explicit_offset_metadata_boundaries() {
+        let baseline = observe_explicit_offset_metadata("2026-01-01T12:34:56.1234567+08:00")
+            .expect("seven fractional digits");
+        assert_eq!(baseline.1, 1_234_567);
+        for value in [
+            "2026-01-01T12:34:56.12345678+08:00",
+            "2026-01-01T12:34:56.1234567890123456+08:00",
+            "2026-01-01T04:34:56.123456789Z",
+        ] {
+            assert_eq!(observe_explicit_offset_metadata(value), Some(baseline));
+        }
+        for value in [
+            "2026-01-01T12:34:56.12345678901234567+08:00",
+            "0001-01-01T00:00:00+14:00",
+            "9999-12-31T23:59:59-14:00",
+        ] {
+            assert_eq!(observe_explicit_offset_metadata(value), None);
+        }
+        for value in ["0001-01-01T14:00:00+14:00", "0001-01-01T00:00:00Z"] {
+            assert_eq!(
+                observe_explicit_offset_metadata(value),
+                Some((-62_135_596_800, 0))
+            );
+        }
+        for value in [
+            "9999-12-31T09:59:59.9999999-14:00",
+            "9999-12-31T23:59:59.9999999Z",
+        ] {
+            assert_eq!(
+                observe_explicit_offset_metadata(value),
+                Some((253_402_300_799, 9_999_999))
+            );
+        }
+        // Keeping the active parser unchanged is intentional: detached
+        // acceptance is not permission to load an activity profile.
+        assert!(parse_offset("2026-01-01T12:34:56.12345678+08:00").is_none());
+    }
+}
