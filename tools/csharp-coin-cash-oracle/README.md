@@ -1,0 +1,13 @@
+# C1 C64 五个普通复活币商品
+
+固定源c1a8d2be81b08db83ca07f8595bc9188253f1f09。CashShopCatalog五SKU100000..100004，物品1，数量10/30/50/100/1，点券880/2480/3880/7280/100。原GameServer.cs3576..3666同商品普通购买调用原PurchaseItem/PlanPurchaseItem，再逐购物行ACK64、绝对币数N14（槽1）、Cera53。重复请求在上一结果后合法再次扣款加币；过期原始行或隐藏材料版本不能重新授权。
+
+Source48：每商品数量1/3/32与合法重复30条，余额不足5条，历史币行合并、普通满包、锁定canonical币槽、同槽非币双行及乱序/额外列、int32刚好上限/溢出、没有Town guard的Dungeon core、角色/世界真实SQL故障、旧raw及同值旧hidden、周期清理/未知字段、空canonical槽metadata清理。每条完整前后角色与World、原协议字节、原GetInventory非币序列均记录。
+
+原CharStore.Bag.cs140..151在普通槽唯一性和锁位处理前特殊合并item1，保留全部非币有效行；WithInventory按slot稳定排序并重写三列，历史额外列按原源丢弃，顶层及其它未知字段保留。新增tutorial_flags::write_cash_coins只接受1..3200币增量和真实正点券扣减，内部自构造唯一canonical币行，非币行从原getter逐项保留，无任意新增行入口。原write_received_items仍默认严格拒重复槽；只coin专用口可保留其它历史重复槽，共用后续元数据/期限/职业工具写入和完整getter相等验证。新增单位测试实际确认默认严格行为和专用上限，不把新增物品塞进removal API。
+
+当前交付是纯计划/独立SQL阶段及源Core48 gate，尚未声明完整outer或NativeTCP已验证；后续宿主仍须真实公共后置。CommitOutcomeUnknown传播，确定失败按源ACK+Cera53；若已提交后显示构造错误，Outcome保留prepared与已形成ACK前缀，宿主必须先采用再发布。
+
+环境RUST_COIN_CASH_ACCOUNT=coincash_8hex、RUST_COIN_CASH_SQL_USER=cn100_audit_12hex、RUST_COIN_CASH_DATABASE=dnf100_coincash_rust_数字、RUST_AUTH_TEST_PASSWORD与RUST_COIN_CASH_LOGIN_PASSWORD各48hex、RUST_COIN_CASH_MAC=12hex、CSHARP_COIN_CASH_SOURCE_JSON=私有路径；CN100_MYSQL_CONNECTION仅127.0.0.1:33360的dnf100_coincash_source_数字。精确触发分支feat/prd-resume-coin-cash-20261229。
+
+两个ignored exact：coin_cash_purchase::actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows、coin_cash_purchase::actual_csharp_coin_cash_purchase_sql_cera_mirror_faults_and_concurrency。Source/SQL由主控统一运行，本地仅独立target的单位测试与严格检查。
