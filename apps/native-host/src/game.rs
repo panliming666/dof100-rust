@@ -52,6 +52,8 @@ mod rest_registration;
 mod role_friend_delivery;
 #[path = "game_title_bead.rs"]
 mod title_bead_delivery;
+#[path = "game_unique_avatar.rs"]
+mod unique_avatar_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -5201,6 +5203,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             poll_ordinary_card_locked(&mut writer, &mut session, services)?;
             if packet.key.opcode == 102 {
                 hatch_creature(&mut writer, &mut session, services, &packet.body, now)?;
+                continue;
+            }
+            if packet.key.opcode == 1787 {
+                unique_avatar_delivery::execute(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    &packet.body,
+                    now,
+                )?;
                 continue;
             }
             if let Some(reply) = crate::activity_routes::unhandled_activity(

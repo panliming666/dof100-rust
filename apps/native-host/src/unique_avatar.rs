@@ -11,6 +11,8 @@ use std::{
 
 mod plan;
 pub use plan::{UpgradePlan, plan};
+mod service;
+pub use service::{Context, Outcome, execute, execute_with_random, publish};
 
 const SOURCE: &str = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
 const HASH: &str = "866408d60f9e96d4c030cce94234f71955f6ffdc4857fb47378d3c8bc60574fa";

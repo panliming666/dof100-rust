@@ -12,6 +12,16 @@ Source 成功写时间前后必须同一可信UTC秒，遇跨秒严格失败、�
 
 必须注意：`CommitTeamAndCharacter` 实际调用 `CommitCharacterState`，因此成功保存要执行原 switch prune、Cera与固定材料保存准备和精确 Selected 原串CAS；它不是裸 `SaveRosterRow`。源返回逻辑角色与SQL物理记录仍应按原真实返回点区分。
 
+上述 Source/纯计划在冻结 `1eb82752a62f1277390a4bdd9d1e8e0927894a42` 已真实全部通过：Source121/98提交/32随机失败奖励、Native121全部角色/账号/世界字段、普通5及严格Clippy。runner退出0，独立资源清理true，共享FreshRoot锁释放。先修复夹具SQL实际列名 `character_id`、真实UTC秒边界，再将通过标记独立成行；所有原业务断言保留。
+
+## 第三块：生产保存与懒发布候选
+
+新增 `unique_avatar::{execute,execute_with_random,publish}`，`store/selection.rs::save_native_unique_avatar_stage`，`game_unique_avatar.rs` 及 game.rs 单独1787段。先读取原角色资格与消费草案，再读当前账号能量；生产入口内置可信系统随机源，客户端不传随机数。原CurrentPlayer/Town/特殊本/团本条件前不抽取；合法上下文中的坏body和保底模式都仍抽原第一次10000范围随机数。
+
+保存检查旧逻辑角色的精确物理CAS与旧fixed revision，成功执行原switch prune和无Cera增量的缺钱包准备，角色与账号在同一world CAS。采用只更新当前角色的physical Selected、当前名册项及其隐藏令牌；失败/重复不刷新siblings或令牌。发布在采用后懒执行ACK1787、N1929、N13-main、N13-avatar、单条N488。普通频道外的特殊本/团本仍沿宿主既有未准入边界，没有新增授权。
+
+该新增生产候选已cargo check/严格Clippy；扩展runner的Native真库121及发送中断490为待测，Source输出扩展只读完整SQL快照供其比对。此处尚无真实生产TCP通过声明。旧metadata、原121计划断言和旧Aura测试均保持。
+
 ## 来源与 fd72 继承
 
 最初固定 Source 为 `c1a8d2be81b08db83ca07f8595bc9188253f1f09`。开发期间源 dev 推进至 `fd72e69992bcdf9cf46257469944832420df8a28`，新树为 `csharp-fd72-20261229`。已实际核对 git diff：UniqueAvatar.cs、UniqueAvatarRules.cs、AvatarOptionRules.cs、AvatarCraftCatalog及其生成表、AvatarServices及其生成表、CharStore.Bag.cs、CharStore.Adventure.cs 均无变化。CharStore.CategoryRange 的新增 MythLight 特例不涉及玄晶或这41种失败奖励；实际入口后续以 fd72 运行并另记证据。

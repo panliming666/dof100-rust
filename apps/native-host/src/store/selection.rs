@@ -820,6 +820,53 @@ impl NativeMysqlStore {
         })
     }
 
+    /// UniqueAvatar CommitTeamAndCharacter is one CommitCharacterState save:
+    /// the selected physical row plus this owner's normalized adventure
+    /// account, with the original missing-wallet preparation. No Cera delta.
+    pub(crate) fn save_native_unique_avatar_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        account: &Value,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == next.account_id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if next.account_id != expected.account.id
+            || !account.is_object()
+            || !account["UniqueGauge"]
+                .as_i64()
+                .is_some_and(|gauge| (0..=4).contains(&gauge))
+            || source_cera(before)? != source_cera(next)?
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut globals = expected.globals.clone();
+        globals
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .entry("AdventureAccounts")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?
+            .insert(next.account_id.clone(), account.clone());
+        let saved = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: saved.snapshot,
+            character: saved.character,
+            packets: Vec::new(),
+        })
+    }
+
     fn save_native_world_stage_inner(
         &self,
         expected: &NativeAccountSnapshot,

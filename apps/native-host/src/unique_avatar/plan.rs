@@ -218,6 +218,29 @@ pub fn plan(
     now: i64,
     random: &mut dyn LootRandom,
 ) -> Result<Option<UpgradePlan>, StoreError> {
+    let Some(inputs) = prepare_inputs(row, body, roll, now)? else {
+        return Ok(None);
+    };
+    finish(globals, row, roll, now, random, inputs)
+}
+
+pub(super) struct Inputs {
+    request: Request,
+    avatars: Vec<Avatar>,
+    dyes: Vec<(i32, Option<Tint>)>,
+    state: Value,
+    bag: Vec<(i32, i64, i64)>,
+    last: i32,
+    product: i64,
+}
+/// Source reads all detached character eligibility before AdventureData.
+/// A malformed/rejected request does not require a SQL owner snapshot.
+pub(super) fn prepare_inputs(
+    row: &CharacterRecord,
+    body: &[u8],
+    roll: i32,
+    now: i64,
+) -> Result<Option<Inputs>, StoreError> {
     if row.job >= 16 || row.level < 1 || !(0..10000).contains(&roll) {
         return Ok(None);
     }
@@ -226,9 +249,9 @@ pub fn plan(
     };
     let catalog = Catalog::pinned()?;
     let before = row.state()?;
-    let mut avatars = avatar_inventory::read_bag(&before);
+    let avatars = avatar_inventory::read_bag(&before);
     let last = 119 + i32::from(avatar_inventory::extra_slots(&before));
-    let mut dyes = tints(&before)?;
+    let dyes = tints(&before)?;
     let mut state = before.clone();
     state.as_object().ok_or_else(invalid)?;
     if before
@@ -307,6 +330,35 @@ pub fn plan(
             }
         }
     }
+    Ok(Some(Inputs {
+        request,
+        avatars,
+        dyes,
+        state,
+        bag,
+        last,
+        product: product.item,
+    }))
+}
+
+pub(super) fn finish(
+    globals: &Value,
+    row: &CharacterRecord,
+    roll: i32,
+    now: i64,
+    random: &mut dyn LootRandom,
+    inputs: Inputs,
+) -> Result<Option<UpgradePlan>, StoreError> {
+    let Inputs {
+        request,
+        mut avatars,
+        mut dyes,
+        state,
+        mut bag,
+        last,
+        product,
+    } = inputs;
+    let catalog = Catalog::pinned()?;
     let previous = globals
         .get("AdventureAccounts")
         .and_then(|book| book.get(&row.account_id));
@@ -327,13 +379,13 @@ pub fn plan(
         if request.mode != Mode::Guaranteed {
             avatars.retain(|a| a.slot != request.target);
             if let Some((_, Some(tint))) = dyes.iter_mut().find(|entry| entry.0 == request.target) {
-                tint.item = product.item;
+                tint.item = product;
                 tint.started = now;
             }
         }
         avatars.push(Avatar {
             slot: request.target,
-            item: product.item,
+            item: product,
             period: 3,
             started: now,
             count: 1,

@@ -29,6 +29,10 @@ internal static class NativeUniqueAvatarSourceOracle
         long Revision()=>long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"));
         JsonElement World()=>JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1"));
         JsonElement Physical(int id)=>JsonSerializer.Deserialize<JsonElement>(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}"));
+        JsonElement[] Rows(string command){using var q=new MySqlCommand(command,sql);using var reader=q.ExecuteReader();var rows=new List<JsonElement>();while(reader.Read())rows.Add(JsonSerializer.Deserialize<JsonElement>(reader.GetString(0)));return rows.ToArray();}
+        object Snapshot()=>new{Accounts=Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value"),
+            Characters=Rows("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value"),Revision=Revision(),Globals=World(),
+            Documents=Rows("SELECT JSON_OBJECT('Key',document_key,'Revision',revision,'Payload',CAST(payload AS JSON)) FROM cn100_documents ORDER BY document_key")};
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         var data=typeof(CharStore).GetMethod("AdventureData",Private)!;
         var saveAccount=typeof(CharStore).GetMethod("SaveAdventureData",Private)!;
@@ -86,7 +90,7 @@ internal static class NativeUniqueAvatarSourceOracle
                     saveRow.Invoke(store,[index,altered]);
                     if(store.FindCharacter(row.Id)!.StateJson==row.StateJson)throw new InvalidDataException("Source real raw stale witness");
                 }
-                var before=Physical(row.Id);var worldBefore=World();long revision=Revision();
+                var before=Physical(row.Id);var worldBefore=World();long revision=Revision();var databaseBefore=Snapshot();
                 if(sqlFault)Sql("CREATE TRIGGER unique_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated unique failure'");
                 // Start at the real second's leading edge, without replacing
                 // the clock the original method reads. Keep the strict range
@@ -102,7 +106,8 @@ internal static class NativeUniqueAvatarSourceOracle
                 if(result!=null){commits++;if(!result.Upgraded)failures++;}
                 cases.Add(new{Name=name,Job=job,Mode=mode,Roll=roll,Gauge=gauge,Now=now,ClockAfter=after,Body=body,
                     Row=row,Before=before,After=Physical(row.Id),WorldBefore=worldBefore,WorldAfter=World(),RevisionBefore=revision,
-                    RevisionAfter=Revision(),Saved=saved,SqlFault=sqlFault,Stale=stale,Result=result});
+                    RevisionAfter=Revision(),Saved=saved,SqlFault=sqlFault,Stale=stale,Result=result,
+                    DatabaseBefore=databaseBefore,DatabaseAfter=Snapshot()});
             }
             for(int mode=0;mode<3;mode++)foreach(int roll in new[]{0,9999})Step(mode,roll,job%5,$"job{job}-mode{mode}-roll{roll}");
             if(job!=0)continue;
