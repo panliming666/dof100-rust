@@ -262,7 +262,7 @@ impl SkillEditResult {
         self,
         selected: &mut Option<CharacterRecord>,
         owner_snapshot: &mut Option<NativeAccountSnapshot>,
-        roster: &mut Vec<CharacterRecord>,
+        roster: &mut [CharacterRecord],
         send: impl FnOnce(&[u8]) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         if let Some(saved) = self.saved {
