@@ -24,3 +24,7 @@ dotnet run --project tools/csharp-pure-social-oracle/Oracle.csproj \
 - 初始/离队后的实时队伍视图由原源 `Packets.PartyRealtime` 生成。
 
 这里没有模拟响应的金样硬编码，不证明服务端认证、实际会话归属、邀请校验、容量准入、聊天投递范围、数据库事务或真实联机行为。原 helper 只管理集合，不能当作权限入口。真正 SQL/TCP 专项仍由对应业务改动触发；本工具是可重用的本地预验，不新增功能完成项，也不增加 Actions。
+
+## 独立喇叭文本纯规范化
+
+同一固定源和编译方式，显式参数 `--horn-text` 仅运行独立合成文本边界（旧 `--pure` 行为不变）。复用实际 `NativeSocialText.Write` 的原严格字符及编码长度限制，并对照原 .NET UTF-16 长度、百分号替换和空白拒绝；不调用喇叭处理器。输出固定汇总标记，不输出文本或字节。Rust 对应 `cargo test --locked -p dof100-domain --test native_horn_text`。这不证明物品、活动、请求格式、权限或投递，未连接任何实际会话。

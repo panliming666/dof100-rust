@@ -99,6 +99,25 @@ impl VerifiedNativeNameProfile {
         Ok(decoded)
     }
 
+    /// Detached original horn-text normalization only. This grants no right
+    /// to send a message or perform any associated operation.
+    pub fn normalize_horn_text(self, text: &str) -> Result<String, NativeEncodedNameError> {
+        use NativeEncodedNameError as E;
+        // The source checks the original encoded and UTF-16 lengths before
+        // replacing percent signs, not the length of the normalized result.
+        let encoded = self.encode_text(text)?;
+        let decoded = self.decode_optional_text(&encoded, 511)?;
+        if decoded.encode_utf16().count() >= 255 {
+            return Err(E::InvalidLength);
+        }
+        let normalized = decoded.replace('%', " ");
+        let t = table()?;
+        if normalized.encode_utf16().all(|u| flag(&t.whitespace, u)) {
+            return Err(E::Blank);
+        }
+        Ok(normalized)
+    }
+
     /// Compare existing SQL names and reserved spellings, including imported
     /// names longer than the new-role byte limit, using the pinned .NET relation.
     pub fn ordinal_ignore_case_equal(
