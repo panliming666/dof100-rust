@@ -1,0 +1,79 @@
+name: Native fd72 jar contracts Source64 and TCP32
+on:
+  push:
+    branches: ['feat/prd-jar-contract-candidate-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-jar-request-oracle/**', '.github/workflows/rust-native-jar-contract.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-jar-contract-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  jar-contract-source-sql-tcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exact source and native contract gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$(mktemp -d "$RUNNER_TEMP/native-jar-XXXXXX")"; chmod 700 "$private"
+          cid=''; label="native-jar-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() { if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$private"; }
+          trap cleanup EXIT
+          fail() { echo "JAR_CONTRACT_CI_FAIL category=$1"; exit 1; }
+          {
+            rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/game_jar_contract.rs apps/native-host/src/jar_contract.rs apps/native-host/src/jar_contract/service.rs apps/native-host/tests/jar_contract.rs apps/native-host/tests/jar_contract_transaction.rs
+            cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test jar_contract --test jar_contract_transaction --locked --offline -- -D warnings
+            git diff --check
+          } > "$private/build.log" 2>&1
+          echo 'JAR_CONTRACT_CI_BUILD_PASS rust=1.88.0'
+          test "$(git -C .csharp-reference rev-parse HEAD)" = fd72e69992bcdf9cf46257469944832420df8a28
+          export SOURCE_COMMIT=fd72e69992bcdf9cf46257469944832420df8a28 RUST_COMMIT="$GITHUB_SHA"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)" RUST_JAR_SQL_USER="cn100_jar_$(openssl rand -hex 6)"
+          password="$(openssl rand -hex 24)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$RUST_JAR_SQL_USER"; do echo "::add-mask::$secret"; done
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0; for _ in $(seq 1 90); do if echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          test "$ready" = 1 || fail mysql-start
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          source_db="dnf100_jar_source_$suffix"; export RUST_JAR_DATABASE="dnf100_jar_rust_$suffix"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_JAR_SQL_USER" "$password"; for database in "$source_db" "$RUST_JAR_DATABASE"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_JAR_SQL_USER"; done; } | sql > "$private/setup.log" 2>&1 || fail mysql-setup
+          export RUST_AUTH_TEST_PASSWORD="$password" CSHARP_JAR_SOURCE_JSON="$private/source.json"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_JAR_SQL_USER;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" > "$private/NuGet.Config"
+          dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" -p:NuGetAudit=false > "$private/original.log" 2>&1 || fail original-build
+          dotnet run --project tools/csharp-jar-request-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" -p:NuGetAudit=false -- --source "$CSHARP_JAR_SOURCE_JSON" > "$private/source.log" 2>&1 || fail source
+          for marker in 'CSHARP_FD72_JAR_CONTRACT_SOURCE_PASS families=4 cases=64 commits=24' 'CSHARP_FD72_JAR_CONTRACT_NETWORK_PASS families=4 cases=32 commits=16'; do grep -qx "$marker" "$private/source.log"; echo "$marker"; done
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jar_contract --locked --offline -- --nocapture > "$private/pure.log" 2>&1 || fail native-pure
+          grep -q '^test result: ok. 4 passed; 0 failed;' "$private/pure.log"
+          for kind in sql tcp; do
+            if [[ "$kind" == sql ]]; then exact=actual_fd72_jar_contract_atomic_store_and_lazy_prefixes; marker='NATIVE_FD72_JAR_CONTRACT_SQL_PASS families=4 cases=64 commits=24'; else exact=actual_fd72_jar_contract_positive_pool_and_repeated_use_through_tcp; marker='NATIVE_FD72_JAR_CONTRACT_TCP_PASS families=4 cases=32 commits=16'; fi
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jar_contract_transaction --locked --offline "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$private/$kind.log" 2>&1 || fail "native-$kind"
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$private/$kind.log"
+            grep -qx "$marker" "$private/$kind.log"; echo "$marker"
+          done

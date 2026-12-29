@@ -36,12 +36,12 @@ mod adventure_warm_peer;
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
 mod forest_title_delivery;
-#[path = "game_jar_contract.rs"]
-mod jar_contract_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
 mod guild_creation_delivery;
+#[path = "game_jar_contract.rs"]
+mod jar_contract_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "ordinary_quality_window.rs"]
