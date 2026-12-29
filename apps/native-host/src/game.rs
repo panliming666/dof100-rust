@@ -6806,6 +6806,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     }
                     if let Some(request) = crate::avatar_moves::parse(&packet.body) {
+                        let hero_binding = sole_ordinary_hero_owner(&session, services, None);
                         let context = crate::avatar_moves::Context {
                             current: current_town_owner(&session, services)?,
                             phase: &session.room_runtime.phase,
@@ -6824,7 +6825,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             context,
                         )
                         .map_err(db)?;
+                        let mut hero_after = None;
                         if let Some(saved) = outcome.prepared {
+                            if outcome.committed_before.is_some() {
+                                hero_after = Some(saved.snapshot.clone());
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
                             session.adopt_roster_snapshot(&saved.snapshot);
@@ -6874,6 +6879,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             services
                                 .peer_delivery_failures
                                 .fetch_add(failures, Ordering::AcqRel);
+                        }
+                        if let (Some(before), Some(after), Some(binding)) =
+                            (outcome.committed_before, hero_after, hero_binding)
+                        {
+                            post_ordinary_gear_hero(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &before,
+                                &after,
+                                &binding,
+                                (now / 1000) as i64,
+                            )?;
                         }
                         continue;
                     }
@@ -8893,7 +8911,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     if let Some(saved) = result.saved.as_ref() {
-                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.roster_authority.insert(
+                            saved.character.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &saved.snapshot,
+                                &saved.character,
+                            )
+                            .map_err(db)?,
+                        );
                     }
                     result.publish(
                         &mut session.selected,

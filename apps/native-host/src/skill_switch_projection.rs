@@ -204,9 +204,17 @@ impl SkillSwitchCatalog {
         ability: i32,
     ) -> bool {
         self.avatars.get(&item).is_some_and(|rule| {
+            // c1a8d2 AvatarOptionRules: these four shared auroras explicitly
+            // declare [usable job] [all], despite their swordman resource path.
+            // Keep the historical catalog and every other native rule intact.
+            let jobs = if (401590160..=401590163).contains(&item) {
+                0xffff
+            } else {
+                rule.jobs
+            };
             rule.slot == i32::from(target)
                 && row.job < 16
-                && rule.jobs & (1 << row.job) != 0
+                && jobs & (1 << row.job) != 0
                 && rule
                     .options
                     .as_ref()
@@ -922,4 +930,95 @@ pub fn change_packet(
     let mut body = vec![count];
     body.extend(updates);
     Ok(Some((1360, body)))
+}
+
+#[cfg(test)]
+mod c1_aurora_tests {
+    use super::*;
+
+    fn role(job: u8) -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "aurora_fixture".into(),
+            slot: 0,
+            name: "Aurora".into(),
+            level: 1,
+            job,
+            state_json: "{}".into(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn c1_four_auroras_allow_all_sixteen_jobs_without_changing_parts() {
+        let catalog = SkillSwitchCatalog::pinned().unwrap();
+        for item in 401590160..=401590163 {
+            assert_eq!(catalog.avatar_slot(item), Some(9));
+            for job in 0..16 {
+                for ability in [-1, 0, 1, 7, 255, i32::MAX] {
+                    assert!(catalog.avatar_allowed(&role(job), item, 9, ability));
+                    for target in [0, 8, 10, 24] {
+                        assert!(!catalog.avatar_allowed(&role(job), item, target, ability));
+                    }
+                }
+            }
+            assert!(!catalog.avatar_allowed(&role(16), item, 9, 0));
+        }
+    }
+
+    #[test]
+    fn c1_aurora_overlay_preserves_all_other_historical_avatar_rules() {
+        let catalog = SkillSwitchCatalog::pinned().unwrap();
+        for (&item, rule) in &catalog.avatars {
+            if (401590160..=401590163).contains(&item) {
+                continue;
+            }
+            let target = u8::try_from(rule.slot).unwrap();
+            for job in 0..16 {
+                for ability in [-1, 0, 7, 255] {
+                    let old = rule.jobs & (1 << job) != 0
+                        && rule
+                            .options
+                            .as_ref()
+                            .is_none_or(|options| options.contains(&ability));
+                    assert_eq!(
+                        catalog.avatar_allowed(&role(job), item, target, ability),
+                        old,
+                        "unchanged item={item} job={job} ability={ability}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "fresh C1 aurora metadata, explicit isolated Source runner"]
+    fn actual_csharp_c1_aurora_qualification() {
+        let path = std::env::var("CSHARP_AURORA_SOURCE_JSON").unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+        let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
+        );
+        assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+        let rows = source["Qualification"].as_array().unwrap();
+        assert_eq!(rows.len(), 384);
+        let catalog = SkillSwitchCatalog::pinned().unwrap();
+        let mut seen = BTreeSet::new();
+        for value in rows {
+            let item = value["Item"].as_i64().unwrap();
+            let job = u8::try_from(value["Job"].as_u64().unwrap()).unwrap();
+            let ability = i32::try_from(value["Ability"].as_i64().unwrap()).unwrap();
+            assert!((401590160..=401590163).contains(&item) && job < 16);
+            assert!(seen.insert((item, job, ability)));
+            assert_eq!(
+                catalog.avatar_allowed(&role(job), item, 9, ability),
+                value["Allowed"].as_bool().unwrap()
+            );
+            assert_eq!(value["Part"], 9);
+        }
+        println!("NATIVE_C1_AURORA_QUALIFICATION_PASS rows=384");
+    }
 }
