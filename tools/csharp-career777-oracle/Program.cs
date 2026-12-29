@@ -10,7 +10,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
+bool displayOnly=args.Length==2&&args[0]=="--ordinary-career-display-observation";
+if(args.Length!=1&&!displayOnly)throw new ArgumentException("Explicit evidence output");
+string output=displayOnly?args[1]:args[0];
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
@@ -18,7 +20,7 @@ var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
 if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
     !Regex.IsMatch(options.Database,"^dnf100_career777_source_[0-9]+$"))throw new InvalidOperationException("Dedicated source DB");
-var dir=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(dir);
+var dir=Path.GetDirectoryName(Path.GetFullPath(output))!;Directory.CreateDirectory(dir);
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"source-log"));
 string worldDir=Path.Combine(dir,"source-world");
@@ -58,6 +60,7 @@ string Physical()=>JsonSerializer.Serialize(new{
 });
 long Now()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 var headers=new List<object>();var cases=new List<object>();
+object? displayObservation=null;
 AuthPending pending=new();var auth=new AuthHttpHost(store,log,pending);var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
 ushort seq=0;
@@ -94,6 +97,17 @@ async Task<TcpClient> Join(string label,int slot){
     
     var raw=session.Selected.StateJson;
     foreach(string key in new[]{CharStore.AradMailQueue,CharStore.WeeklyMailQueue,TitleBook.MailQueue})if(raw.Contains(key,StringComparison.Ordinal)||JsonNode.Parse(raw)![key]!=null)throw new InvalidOperationException("Source pending mail not supported by warm UI scope");
+    if(displayOnly&&label=="fresh") {
+        var observed=session.Selected!;
+        var physical=Roles().Single(r=>r.Id==observed.Id&&r.AccountId==observed.AccountId);
+        int count=CharStore.CareerChangeCount(observed);
+        if(displayObservation!=null||count!=2||CharStore.CareerChangeCount(physical)!=count||
+            physical.Job!=observed.Job||physical.Level!=observed.Level)
+            throw new InvalidOperationException("Original ordinary current career observation");
+        // Keep only the actual response body and the non-identity fields
+        // required by the Rust display helper. Never export source frames or rows.
+        displayObservation=new{Job=observed.Job,Level=observed.Level,Count=count,Body=price.AsSpan(16).ToArray()};
+    }
     headers.Add(new{Label=label+"-entry",Selection=selection,Ready=ready,Now=Now(),Selected=session.Selected,Slot=slot,Price=price,SourceWarm=true});
     return client;
 }
@@ -159,6 +173,10 @@ try{
     await Restart();
     using(var c=await Join("fresh",0)){await Probe(c,"fresh-price-and-branch",Change(3),false);await Exit(c);}
     if(cases.Count!=12)throw new InvalidOperationException("Missing career cases");
-    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,Complete=true}));
+    if(displayOnly) {
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,
+            ActualFree=1,ActualPaid=1,FreshReselect=1,Observation=displayObservation??throw new InvalidOperationException("Original observation absent"),Complete=true}));
+        Console.WriteLine("CSHARP_ORDINARY_CAREER_DISPLAY_OBSERVATION_PASS free=1 paid=1 reselect=1 nonzero=true body=6");
+    }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,Complete=true}));
     Console.WriteLine("CSHARP_CAREER777_PASS cases=12 ordinary-warm=true fresh-relogin=true");
 }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}

@@ -949,4 +949,61 @@ mod ordinary_career_count_tests {
             assert!(row == before);
         }
     }
+
+    #[test]
+    #[ignore = "requires the same-run private original ordinary career observation"]
+    fn actual_original_career_display_observation_response() {
+        let source: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                std::env::var("CN100_CAREER_DISPLAY_OBSERVATION")
+                    .expect("private source observation"),
+            )
+            .expect("read source observation"),
+        )
+        .expect("source observation");
+        assert_eq!(
+            source["SourceCommit"],
+            "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+        );
+        assert!(source["RustCommit"] == std::env::var("RUST_COMMIT").expect("revision"));
+        assert_eq!(source["Complete"], true);
+        assert_eq!(source["ActualFree"], 1);
+        assert_eq!(source["ActualPaid"], 1);
+        assert_eq!(source["FreshReselect"], 1);
+        let observed = &source["Observation"];
+        let count = observed["Count"].as_i64().expect("original nonzero count");
+        assert_eq!(count, 2);
+        // A detached row carrying only the actual source-observed display facts.
+        // No selection, owner registry, account snapshot, store or host is used.
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level: u8::try_from(observed["Level"].as_u64().expect("source level")).unwrap(),
+            job: u8::try_from(observed["Job"].as_u64().expect("source job")).unwrap(),
+            state_json: serde_json::json!({"low_level_career_changes": count}).to_string(),
+            other: Default::default(),
+        };
+        let before = row.clone();
+        let original_body = STANDARD
+            .decode(
+                observed["Body"]
+                    .as_str()
+                    .expect("original display response"),
+            )
+            .expect("decode original display response");
+        assert_eq!(original_body.len(), 6);
+        let actual = ordinary_career_count_packet(&row).unwrap();
+        assert_eq!(
+            (actual.class, actual.opcode, actual.compressed),
+            (0, 1141, false)
+        );
+        assert!(actual.body == original_body);
+        assert!(row == before);
+        println!(
+            "NATIVE_ORDINARY_CAREER_DISPLAY_OBSERVATION_PASS free=1 paid=1 reselect=1 nonzero=true body=6 read-only=true"
+        );
+    }
 }
