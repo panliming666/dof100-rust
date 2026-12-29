@@ -314,10 +314,14 @@ fn compare_tcp(actual: &[Vec<u8>], expected: &[&Value]) {
     );
     for (actual, expected) in actual.iter().zip(expected) {
         let mut expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
-        assert_eq!(actual[15], 0);
-        expected[11..13].copy_from_slice(&actual[11..13]);
-        let checksum = dof100_wire::checksum(&expected[11..]);
-        expected[7..11].copy_from_slice(&checksum.to_le_bytes());
+        assert_eq!(actual[15], expected[15], "original compression flag");
+        if expected[15] == 0 {
+            expected[11..13].copy_from_slice(&actual[11..13]);
+            let checksum = dof100_wire::checksum(&expected[11..]);
+            expected[7..11].copy_from_slice(&checksum.to_le_bytes());
+        } else {
+            assert_eq!(&actual[7..16], &[1, 0, 0, 0, 0, 0, 0, 0, 1]);
+        }
         assert_eq!(actual, &expected);
     }
 }
