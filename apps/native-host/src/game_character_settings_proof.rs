@@ -94,6 +94,12 @@ fn actual_native_settings_tcp_and_relogin() {
     );
     let _ = exchange(&mut stream, &mut seq, 198, &counted(b"preselect\t1\n"));
     assert!(store.world_globals().unwrap()["NativeOptions"][owner]["Characters"].is_null());
+    let revision = store.world_revision().unwrap();
+    for (opcode, body) in [(1417, vec![0, 0]), (498, vec![0])] {
+        let frames = exchange(&mut stream, &mut seq, opcode, &body);
+        assert!(matching(&frames, 488).is_empty());
+        assert_eq!(store.world_revision().unwrap(), revision);
+    }
     let selected = exchange(&mut stream, &mut seq, 4, &[0, 0]);
     assert!(
         selected.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1),
@@ -133,11 +139,50 @@ fn actual_native_settings_tcp_and_relogin() {
     )
     .unwrap();
     let prior = store.world_globals().unwrap();
+    let revision = store.world_revision().unwrap();
+    let _ = exchange(&mut stream, &mut seq, 1438, &[99, 0, 0, 0]);
+    assert_eq!(store.world_revision().unwrap(), revision, "story hidden by default");
+    sql.exec_drop(
+        "INSERT INTO cn100_documents(document_key,revision,payload) VALUES('client-view-settings',1,:payload)",
+        mysql::params! {"payload"=>r#"{"Revision":0,"HideStory":false}"#},
+    ).unwrap();
+    let c1_requests = [
+        (1417, vec![0, 0]),
+        (498, vec![2, 2, 0, 0, 0, 1, 0, 0, 0]),
+        (1438, vec![99, 0, 0, 0]),
+    ];
+    for (opcode, body) in &c1_requests {
+        let revision = store.world_revision().unwrap();
+        let frames = exchange(&mut stream, &mut seq, *opcode, body);
+        assert!(frames.iter().all(|frame| frame[0] != 1 || frame[1..3] != opcode.to_le_bytes()));
+        assert!(matching(&frames, 488).is_empty());
+        assert_eq!(store.world_revision().unwrap(), revision + 1);
+        let _ = exchange(&mut stream, &mut seq, *opcode, body);
+        assert_eq!(store.world_revision().unwrap(), revision + 1);
+    }
+    let globals = store.world_globals().unwrap();
+    let profile = &globals["NativeOptions"][owner]["Characters"][role.as_str()];
+    assert_eq!(profile["SkippedStories"], json!([0]));
+    assert_eq!(profile["TrackedQuests"], json!([2, 1]));
+    assert_eq!(profile["StoryLevel"], row.level);
+    assert_eq!(profile["Bindings"], prior["NativeOptions"][owner]["Characters"][role.as_str()]["Bindings"]);
+    let revision = store.world_revision().unwrap();
+    for (opcode, body) in [(1417, vec![255, 255]), (498, vec![2, 1, 0, 0, 0, 1, 0, 0, 0]), (1438, vec![0; 33])] {
+        let _ = exchange(&mut stream, &mut seq, opcode, &body);
+        assert_eq!(store.world_revision().unwrap(), revision);
+    }
+    let prior = store.world_globals().unwrap();
     sql.query_drop("CREATE TRIGGER settings_tcp_no_world_write BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='settings test rollback'").unwrap();
     let frames = exchange(&mut stream, &mut seq, 198, &counted(b"other\t42\n"));
     assert_eq!(matching(&frames, 488).len(), 2);
     assert!(matching(&frames, 440).is_empty());
     assert_eq!(store.world_globals().unwrap(), prior);
+    for (opcode, body) in [(1417, vec![1, 0]), (498, vec![1, 3, 0, 0, 0])] {
+        let frames = exchange(&mut stream, &mut seq, opcode, &body);
+        assert_eq!(matching(&frames, 488).len(), 2);
+        assert_eq!(store.world_globals().unwrap(), prior);
+        assert_eq!(store.world_revision().unwrap(), revision);
+    }
     sql.query_drop("DROP TRIGGER settings_tcp_no_world_write")
         .unwrap();
     let _ = exchange(&mut stream, &mut seq, 7, &[]);
@@ -160,9 +205,15 @@ fn actual_native_settings_tcp_and_relogin() {
         reopened.world_globals().unwrap()["NativeOptions"][owner]["Main"],
         json!(STANDARD.encode(main))
     );
+    let saved = reopened.world_globals().unwrap();
+    let profile = &saved["NativeOptions"][owner]["Characters"][role.as_str()];
+    assert_eq!(profile["SkippedStories"], json!([0]));
+    assert_eq!(profile["TrackedQuests"], json!([2, 1]));
+    assert_eq!(profile["StoryLevel"], row.level);
     drop(stream);
     game.stop();
     println!(
         "NATIVE_SETTINGS_TCP_PASS authenticated=true roster=true selected=true duplicate=true failure=true relogin=true"
     );
+    println!("NATIVE_SETTINGS_C1_TCP_PASS story=true tracking=true level=true hidden=true visible=true duplicate=true failure=true relogin=true");
 }
