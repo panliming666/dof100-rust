@@ -15,6 +15,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
 
+#[path = "mailbox_commands/mail_record.rs"]
+pub mod mail_record;
+
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -1435,7 +1438,9 @@ pub fn claim_mail_supported(
     let mut pending = BTreeSet::new();
     claim_mail_inner(store, selected, body, now, &mut shared, &mut pending, false)
 }
-pub(crate) fn claim_mail_shared(
+/// Shared-cache service; the game dispatcher supplies its current authorized actor.
+/// Public for isolated Source/SQL parity callers; it exposes no network route.
+pub fn claim_mail_shared(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
     body: &[u8],
@@ -1648,7 +1653,15 @@ fn claim_mail_inner(
         ack.extend(0u32.to_le_bytes());
     }
     let mut out = vec![
-        packet(1, 95, ack),
+        packet(
+            1,
+            95,
+            if claimed.is_empty() && !deferred.is_empty() {
+                vec![0, 20, 0]
+            } else {
+                ack
+            },
+        ),
         packet(0, 97, page.body),
         packet(
             0,
