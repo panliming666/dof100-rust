@@ -1,0 +1,106 @@
+name: Native room exit focused regression
+
+on:
+  push:
+    branches: ['feat/prd-resume-room-exit-20261229']
+    paths:
+      - 'apps/native-host/src/town_movement.rs'
+      - 'apps/native-host/src/room_exit.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/tests/room_exit.rs'
+      - 'tools/csharp-room-exit-oracle/**'
+      - '.github/workflows/rust-native-room-exit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: native-room-exit-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  room-exit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate exact source and native room exit boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/room-exit
+          git rev-parse HEAD > artifacts/room-exit/rust-commit.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = 'c1a8d2be81b08db83ca07f8595bc9188253f1f09'
+          git -C .csharp-reference rev-parse HEAD > artifacts/room-exit/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="room-exit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          source_database="dnf100_room_exit_source_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          export RUST_ROOM_EXIT_DATABASE="dnf100_room_exit_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_database" "$RUST_ROOM_EXIT_DATABASE"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;Database=$source_database;User ID=cn100_audit;Password=$password;SslMode=None;AllowPublicKeyRetrieval=True"
+          export CSHARP_ROOM_EXIT_JSON="$GITHUB_WORKSPACE/artifacts/room-exit/source.json"
+          if ! dotnet run --project tools/csharp-room-exit-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ROOM_EXIT_JSON" > artifacts/room-exit/source-private.log 2>&1; then
+            printf 'CSharp room exit failed; raw fixtures are excluded from published artifacts.\n' | tee -a artifacts/room-exit/summary.txt
+            grep -E 'error CS[0-9]+|Build FAILED|Unhandled exception\.' artifacts/room-exit/source-private.log | head -n 20 || true
+            exit 1
+          fi
+          grep -Fx 'CSHARP_ROOM_EXIT_PASS cases=17' artifacts/room-exit/source-private.log | tee -a artifacts/room-exit/summary.txt
+          sha256sum "$CSHARP_ROOM_EXIT_JSON" > artifacts/room-exit/source.sha256
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test room_exit --locked actual_csharp_room_exit_save_and_publication_boundaries -- --ignored --exact --nocapture > artifacts/room-exit/rust-private.log 2>&1; then
+            printf 'Rust room exit failed; raw fixtures are excluded from published artifacts.\n' | tee -a artifacts/room-exit/summary.txt
+            grep -E '^error(\[E[0-9]+\])?:|^test result:|^thread .* panicked at' artifacts/room-exit/rust-private.log | head -n 20 || true
+            exit 1
+          fi
+          grep -Fx 'NATIVE_ROOM_EXIT_SOURCE_SQL_PASS cases=17 commits=2 send-failures=3 storage-failures=1 replay=true stale-cas=true' artifacts/room-exit/rust-private.log | tee -a artifacts/room-exit/summary.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: room-exit-summary-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            artifacts/room-exit/summary.txt
+            artifacts/room-exit/source.sha256
+            artifacts/room-exit/rust-commit.txt
+            artifacts/room-exit/source-commit.txt
+          retention-days: 7
