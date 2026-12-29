@@ -1,4 +1,4 @@
-//! Wisdom pillar components. Admission, common C39 EXP and C42 storage remain
+//! Wisdom pillar components. Admission, common C39 EXP and C46 storage remain
 //! the caller's original stages; a successful component is not an entered run.
 use crate::{room_loading::RoomRuntime, store::StoreError, town_entry::EntryPacket};
 use serde::{Deserialize, Serialize};

@@ -180,6 +180,27 @@ pub(super) fn enter(
     Ok(true)
 }
 
+pub(super) fn after_entry_core(
+    session: &mut Session,
+    services: &Services,
+    before: Option<&CharacterRecord>,
+) -> io::Result<()> {
+    if session.room_runtime.dungeon_id != wisdom_pillar::DUNGEON {
+        return Ok(());
+    }
+    if let Some((before, after)) = before.zip(command_selected_view(session).map_err(db)?.as_ref())
+    {
+        wisdom_pillar::entry::after_dispatch_fatigue(
+            &mut session.room_runtime,
+            before,
+            after,
+            (services.clock.unix_millis()? / 1000) as i64,
+        )
+        .map_err(db)?;
+    }
+    Ok(())
+}
+
 pub(super) fn room_command(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -261,5 +282,136 @@ pub(super) fn room_command(
         return Err(error);
     }
     result.map_err(db)?;
+    Ok(true)
+}
+
+fn adopt_combat(
+    session: &mut Session,
+    state: &crate::ordinary3_session::OrdinarySessionState,
+    read_current: bool,
+) -> Result<(), StoreError> {
+    session.room_runtime = state.runtime.clone();
+    if read_current {
+        let current = state
+            .snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == state.character.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        let view = crate::selection_switch::source_selected_runtime(&state.snapshot, current)?;
+        session.selected = Some(if state.character == view {
+            current.clone()
+        } else {
+            state.character.clone()
+        });
+        session.owner_snapshot = Some(state.snapshot.clone());
+        crate::gold_contract_purchase::adopt_current_cache(
+            &state.snapshot,
+            current,
+            &mut session.roster,
+            &mut session.roster_authority,
+        )?;
+        cache_selected_resume_view(session, &state.snapshot);
+    }
+    session
+        .endpoint
+        .set_adventure(Some(state.adventure.clone()))?;
+    session.journey_shown = state.journey_shown.clone();
+    Ok(())
+}
+
+pub(super) fn combat(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    if session.room_runtime.dungeon_id != wisdom_pillar::DUNGEON
+        || !matches!(
+            session.room_runtime.phase.as_str(),
+            "DungeonSelect" | "Dungeon"
+        )
+        || session.selected.is_none()
+    {
+        return Ok(false);
+    }
+    let current = current_town_owner(session, services)?;
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let state = ordinary_card_state(session, services, auction.clone())?;
+    let context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+        39,
+        body,
+        current,
+        &services.pickup_rules,
+        (session.scene_guild, session.scene_circle),
+        session.arad_refresh_at,
+    );
+    let now = (now_ms / 1000) as i64;
+    let mut read_current = false;
+    let mut io_error = None;
+    let result = wisdom_pillar::dispatch::execute_factory39(
+        &services.store,
+        state,
+        &context,
+        || {
+            services
+                .clock
+                .unix_millis()
+                .map(|ms| (ms / 1000) as i64)
+                .unwrap_or(now)
+        },
+        crate::room_session::combat_entropy,
+        |publication| {
+            if publication.stage == crate::ordinary3_session::OrdinaryStage::Experience37 {
+                read_current = true;
+            }
+            adopt_combat(session, &publication.state, read_current)?;
+            if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) = publication.stage
+            {
+                share_adventure_day_stage(
+                    session,
+                    services,
+                    stage,
+                    &publication.state.snapshot,
+                    &publication.state.adventure,
+                    now,
+                )
+                .map_err(|_| StoreError::Unavailable)?;
+            }
+            *auction = publication.state.auction;
+            for packet in publication.packets {
+                observe_full_rest_profile(session, services, &packet)
+                    .and_then(|()| {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                    })
+                    .map_err(|error| {
+                        io_error = Some(error);
+                        StoreError::Unavailable
+                    })?;
+            }
+            Ok(())
+        },
+    );
+    adopt_combat(session, &result.state, read_current).map_err(db)?;
+    *auction = result.state.auction;
+    if let Some(error) = io_error {
+        return Err(error);
+    }
+    if result.close_transport {
+        return Err(db(result
+            .failure
+            .map_or(StoreError::Unavailable, |failure| failure.error)));
+    }
     Ok(true)
 }

@@ -161,6 +161,9 @@ pub fn execute_factory_core(
     state.selected = crate::selection_switch::source_selected_runtime(&state.snapshot, &physical)
         .map_err(|e| fault(Stage::Experience, e))?;
     progress.read_current = true;
+    // FindCharacter/Roster adoption precedes building ExpBody itself. This
+    // empty publication preserves that read boundary if body rendering fails.
+    emit(Stage::Experience, state, progress, None)?;
     let mut experience_view = state.selected.clone();
     if scene || previous.level >= 100 {
         experience_view.level = previous.level;

@@ -53,7 +53,7 @@ pub struct Monster {
 pub enum Removal {
     Ignore,
     Replay(EntryPacket),
-    Pillar(GrantPlan),
+    Pillar(Box<GrantPlan>),
     Enemy(Monster),
 }
 pub fn removal(
@@ -73,9 +73,8 @@ pub fn removal(
     // granted pillar is silent; a confirmed ordinary actor repeats N38 only.
     match guard(runtime, run, current_owner, actor)? {
         Guard::Ready => {
-            return Ok(
-                grant(runtime, run, current_owner, actor)?.map_or(Removal::Ignore, Removal::Pillar)
-            );
+            return Ok(grant(runtime, run, current_owner, actor)?
+                .map_or(Removal::Ignore, |plan| Removal::Pillar(Box::new(plan))));
         }
         Guard::OtherActor => {}
         _ => return Ok(Removal::Ignore),

@@ -4765,6 +4765,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     post.now,
                 )?;
                 poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+                wisdom_delivery::after_entry_core(
+                    &mut session,
+                    services,
+                    post.fatigue_before.as_ref(),
+                )?;
                 if let Some(before) = post.fatigue_before.as_ref() {
                     journey_fatigue(
                         &mut session,
@@ -4919,7 +4924,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 packet.key.opcode,
                 (now / 1000) as i64,
             )?;
-            if services.journey_schedule.current().enabled
+            if (services.journey_schedule.current().enabled
+                || session.room_runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
+                || packet.key.opcode == 16
+                    && packet.body.get(..4).is_some_and(|bytes| {
+                        u32::from_le_bytes(bytes.try_into().expect("four dungeon bytes"))
+                            == crate::wisdom_pillar::DUNGEON
+                    }))
                 && matches!(packet.key.opcode, 16 | 45)
                 && let Some(post) = post_dispatch.as_mut()
             {
@@ -8120,6 +8131,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if packet.key.opcode == 39
+                        && wisdom_delivery::combat(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
                     if packet.key.opcode == 43
                         && session.selected.is_some()
                         && !current_town_owner(&session, services)?
