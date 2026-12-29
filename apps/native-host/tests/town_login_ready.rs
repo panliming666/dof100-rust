@@ -420,7 +420,22 @@ fn actual_native_first_town_ready_tcp_and_repeat() {
         compare_tcp(&actual, &expected);
         assert_eq!(physical(&mut sql), before, "first-ready zero SQL");
         let repeated = client.exchange(opcode, &body, true);
-        let command: Vec<_> = case["CommandFrames"].as_array().unwrap().iter().collect();
+        let repeat_source = source["Cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|repeat| {
+                repeat["Kind"] == case["Kind"]
+                    && repeat["Name"].as_str().unwrap().ends_with("-repeat")
+            })
+            .unwrap();
+        assert!(repeat_source["BeforeRuntime"]["TownLoginReadySince"].is_null());
+        let command: Vec<_> = repeat_source["CommandFrames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(repeat_source["Frames"].as_array().unwrap())
+            .collect();
         println!("FIXTURE_CHECKPOINT town_ready_repeat index={tested}");
         compare_tcp(&repeated, &command);
         assert_eq!(physical(&mut sql), before, "repeated readiness zero SQL");
