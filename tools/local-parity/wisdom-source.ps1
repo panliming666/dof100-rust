@@ -187,13 +187,18 @@ try {
     if($Native){
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
+        if($Publication){
+            $ioResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry_io','--locked','--offline','actual_fd72_wisdom_entry_original_send_failures_and_volatile_stages','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-entry-io'
+            RequirePass $ioResult.Output '^NATIVE_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-source-prefix=true source-bodies-except-rng=true host=false\r?$'
+        }else{
         $pure=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry','--locked','--offline','actual_fd72_wisdom_paid_entry_state_and_complete_packets','--','--ignored','--exact','--nocapture') 'native-entry'
         RequirePass $pure.Output '^NATIVE_FD72_WISDOM_ENTRY_PASS families=2 frames=86 source-candidate=true host=false\r?$'
         $sqlResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry_sql','--locked','--offline','actual_fd72_wisdom_entry_sql_and_publication_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-entry-sql'
         RequirePass $sqlResult.Output '^NATIVE_FD72_WISDOM_ENTRY_SQL_PASS cases=14 original-debit=true source-bodies-except-rng=true host=false\r?$'
+        }
     }
     $script:Summary.Status='passed';$script:Summary.SourceFixtureSha256=(Get-FileHash -LiteralPath (Join-Path $script:LogRoot 'source.json') -Algorithm SHA256).Hash.ToLowerInvariant();$exitCode=0
-    if($Publication){Write-Host 'WISDOM_SOURCE_LOCAL_IO_PASS cases=6 native=false'}elseif($Native){Write-Host 'WISDOM_ENTRY_LOCAL_PASS source=2 entry=2 sql=14 host=false'}else{Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'}
+    if($Publication){Write-Host $(if($Native){'WISDOM_ENTRY_LOCAL_IO_PASS source=6 native=6 host=false'}else{'WISDOM_SOURCE_LOCAL_IO_PASS cases=6 native=false'})}elseif($Native){Write-Host 'WISDOM_ENTRY_LOCAL_PASS source=2 entry=2 sql=14 host=false'}else{Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'}
 } catch {
     $category=if($_.Exception.Message -match '^WISDOM_SOURCE_LOCAL_CATEGORY=([a-z0-9-]+)$'){$Matches[1]}else{'runner-exception'}
     $script:Summary.Status='failed';$script:Summary.Failure=[ordered]@{Category=$category;Stage=$script:Stage}

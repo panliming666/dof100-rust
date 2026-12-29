@@ -341,11 +341,24 @@ fn inner(
         reward,
     )
     .map_err(check)?;
+    let pending = render.runtime.pending_room;
+    let loaded = render.runtime.room_load;
     result.state.runtime = render.runtime;
+    result.state.runtime.pending_room = None;
+    result.state.runtime.room_load = render_runtime.room_load;
     result.admitted = true;
     emit(result, None, publisher)?;
     for packet in render.packets.into_iter().skip(prefix_count) {
+        let map = packet.class == 0 && packet.opcode == 29;
+        if map {
+            result.state.runtime.pending_room = pending;
+            emit(result, None, publisher)?;
+        }
         emit(result, Some(packet), publisher)?;
+        if map {
+            result.state.runtime.room_load = loaded;
+            emit(result, None, publisher)?;
+        }
     }
     Ok(())
 }
