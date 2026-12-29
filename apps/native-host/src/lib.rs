@@ -252,6 +252,7 @@ pub mod town_movement;
 mod town_presence;
 pub mod town_rest;
 pub mod town_rest_session;
+pub mod town_return_ready;
 pub mod town_title;
 pub mod tutorial_bootstrap;
 pub mod tutorial_combat;
