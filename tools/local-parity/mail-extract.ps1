@@ -226,9 +226,9 @@ try {
         $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
         if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
     }
-    $formats=@('apps/native-host/src/mailbox_commands.rs','apps/native-host/src/mailbox_commands/mail_record.rs','apps/native-host/tests/mail_extract.rs','apps/native-host/tests/mail_extract_tcp.rs','apps/native-host/tests/mail_extract_model.rs')
+    $formats=@('apps/native-host/src/mailbox_commands.rs','apps/native-host/src/mailbox_commands/mail_record.rs','apps/native-host/tests/mail_extract.rs','apps/native-host/tests/mail_extract_tcp.rs','apps/native-host/tests/mail_extract_model.rs','apps/native-host/tests/mail_extract_cold.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    if(-not $SourceOnly){$null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','mail_extract','--test','mail_extract_tcp','--test','mail_extract_model','--locked','--offline','--','-D','warnings') 'owned-clippy'}
+    if(-not $SourceOnly){$null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','mail_extract','--test','mail_extract_tcp','--test','mail_extract_model','--test','mail_extract_cold','--locked','--offline','--','-D','warnings') 'owned-clippy'}
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_mailextract_source_$suffix"; $script:RustDb="dnf100_mailextract_rust_$suffix"
     $script:AuditUser='cn100_mailextract_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -271,7 +271,14 @@ try {
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     }
     VerifyServer
-    if(-not $SourceOnly -and $Cold){Fail 'cold-native-not-yet-registered'}
+    if(-not $SourceOnly -and $Cold){
+        $coldResult=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','mail_extract_cold','--locked','--offline','actual_fd72_mail_extract_cold_defaults_foreign_and_invalid_records_zero_write','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-cold'
+        RequirePass $coldResult.Output '^NATIVE_FD72_MAIL_EXTRACT_COLD_PASS cases=8 loaders=2 zero-writes=true\r?$'
+    }
+    if(-not $SourceOnly){
+        $model=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','mail_extract_model','--locked','--offline','--','--nocapture') 'native-model'
+        RequirePass $model.Output '^NATIVE_FD72_MAIL_EXTRACT_MODEL_PASS cases=24 no-mysql=true\r?$'
+    }
     if(-not $SourceOnly -and -not $Cold){
         $native=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','mail_extract','--locked','--offline','actual_fd72_mail_extract_all_denied_partial_and_receipt_retries','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
         RequirePass $native.Output '^NATIVE_FD72_MAIL_EXTRACT_PASS cases=18 full-bodies=true role-and-header-faults=true\r?$'
@@ -279,7 +286,7 @@ try {
         RequirePass $tcp.Output '^NATIVE_FD72_MAIL_EXTRACT_TCP_PASS cases=18 warm-retries=3 full-bodies=true\r?$'
     }
     $script:Summary.Status='passed'; $exitCode=0
-    if($SourceOnly){Write-Host $(if($Cold){'MAIL_EXTRACT_LOCAL_COLD_SOURCE_PASS cases=8 no-native-claim'}else{'MAIL_EXTRACT_LOCAL_SOURCE_PASS cases=18 no-native-claim'})}else{Write-Host 'MAIL_EXTRACT_LOCAL_PASS source=18 native=18 tcp=18 warm-retries=3 full-bodies=true'}
+    if($SourceOnly){Write-Host $(if($Cold){'MAIL_EXTRACT_LOCAL_COLD_SOURCE_PASS cases=8 no-native-claim'}else{'MAIL_EXTRACT_LOCAL_SOURCE_PASS cases=18 no-native-claim'})}elseif($Cold){Write-Host 'MAIL_EXTRACT_LOCAL_COLD_PASS source=8 native=8 loaders=2 model=24 zero-writes=true'}else{Write-Host 'MAIL_EXTRACT_LOCAL_PASS source=18 native=18 tcp=18 warm-retries=3 full-bodies=true'}
 } catch {
     $category=if ($_.Exception.Message -match '^MAIL_EXTRACT_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }
