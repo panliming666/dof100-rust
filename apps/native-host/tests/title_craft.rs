@@ -44,7 +44,11 @@ fn title_fields_require_matching_item_zero_card_and_two_nonzero_values() {
         view.project_packet(0, 14, &mut body).unwrap();
         assert_eq!(
             &body[100..104],
-            if visible { &[0x11, 0x27, 1, 0][..] } else { &[0; 4][..] }
+            if visible {
+                &[0x11, 0x27, 1, 0][..]
+            } else {
+                &[0; 4][..]
+            }
         );
     }
 }
@@ -67,22 +71,35 @@ fn actual_csharp_title_craft_core_projections() {
         let slot = u16::try_from(case["Slot"].as_u64().unwrap()).unwrap();
         let item = u32::try_from(case["State"]["Item"].as_u64().unwrap()).unwrap();
         let mut records = serde_json::Map::new();
-        records.insert(case["Key"].as_i64().unwrap().to_string(), case["State"].clone());
+        records.insert(
+            case["Key"].as_i64().unwrap().to_string(),
+            case["State"].clone(),
+        );
         let state = json!({"equipment_craft":records});
         let mut body = core(list, slot, item);
         NativeCraftView::read(&state)
             .unwrap()
             .project_packet(0, 14, &mut body)
             .unwrap();
-        assert_eq!(body, STANDARD.decode(case["Body"].as_str().unwrap()).unwrap());
+        assert_eq!(
+            body,
+            STANDARD.decode(case["Body"].as_str().unwrap()).unwrap()
+        );
     }
     let changes = source["CraftChanges"].as_array().unwrap();
     assert_eq!(changes.len(), 8);
     for case in changes {
         let before = NativeCraftView::read(&case["Before"]).unwrap();
         let after = NativeCraftView::read(&case["After"]).unwrap();
-        assert_eq!(after.changed_from(&before, 9), case["Changed"].as_bool().unwrap(), "{}", case["Name"]);
+        assert_eq!(
+            after.changed_from(&before, 9),
+            case["Changed"].as_bool().unwrap(),
+            "{}",
+            case["Name"]
+        );
     }
     println!("NATIVE_TITLE_CRAFT_CORE_PASS cases=16 legacy-fields=true source=c1a8d2");
-    println!("NATIVE_TITLE_CRAFT_CHANGES_PASS cases=8 same-title-and-reparsed-records=true source=c1a8d2");
+    println!(
+        "NATIVE_TITLE_CRAFT_CHANGES_PASS cases=8 same-title-and-reparsed-records=true source=c1a8d2"
+    );
 }
