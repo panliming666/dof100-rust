@@ -401,10 +401,12 @@ fn actual_native_first_town_ready_tcp_and_repeat() {
             .iter()
             .chain(case["Frames"].as_array().unwrap())
             .collect();
+        println!("FIXTURE_CHECKPOINT town_ready_first index={tested}");
         compare_tcp(&actual, &expected);
         assert_eq!(physical(&mut sql), before, "first-ready zero SQL");
         let repeated = client.exchange(opcode, &body, true);
         let command: Vec<_> = case["CommandFrames"].as_array().unwrap().iter().collect();
+        println!("FIXTURE_CHECKPOINT town_ready_repeat index={tested}");
         compare_tcp(&repeated, &command);
         assert_eq!(physical(&mut sql), before, "repeated readiness zero SQL");
         client.exchange(7, &[], false);
