@@ -1,0 +1,115 @@
+name: Native ordinary cargo all-known mixed personal sort focused
+on:
+  push:
+    branches: ['feat/prd-ordinary-cargo-all-known-mixed-personal-sort']
+    paths:
+      - 'apps/native-host/tests/ordinary_title_personal_sort.rs'
+      - 'tools/csharp-arad-box-shop-oracle/Program.cs'
+      - 'tools/csharp-arad-box-shop-oracle/OrdinaryCargoAllKnownMixedPersonalSort.cs'
+      - '.github/workflows/rust-native-ordinary-cargo-all-known-mixed-personal-sort.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-cargo-all-known-mixed-personal-sort-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Focused ordinary cargo all-known mixed personal sort validation
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/tests/ordinary_title_personal_sort.rs
+          cargo +1.88.0 clippy --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_title_personal_sort -- -D warnings
+      - name: Actual isolated ordinary cargo all-known mixed personal sort
+        run: |
+          set -euo pipefail
+          umask 077
+          dotnet build tools/csharp-arad-box-shop-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" >/dev/null
+          for group in a b; do (
+          export CN100_TEST_CARGO_ALL_KNOWN_GROUP="$group"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          other_owner="fixture_$(openssl rand -hex 6)"
+          other_password="$(openssl rand -hex 24)"
+          test "$other_owner" != "$game_owner"
+          for secret in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$other_owner" "$other_password"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_TEST_GAME_OTHER_OWNER="$other_owner" CN100_TEST_GAME_OTHER_PASSWORD="$other_password"
+          export RUST_CARGO_ALL_KNOWN_MIXED_SORT_SQL_USER="$db_user" RUST_CARGO_ALL_KNOWN_MIXED_SORT_TEST_ACCOUNT="$game_owner"
+          export RUST_CARGO_ALL_KNOWN_MIXED_SORT_LOGIN_PASSWORD="$game_password" RUST_CARGO_ALL_KNOWN_MIXED_SORT_TEST_MAC="$game_mac"
+          export RUST_CARGO_ALL_KNOWN_MIXED_SORT_OTHER_ACCOUNT="$other_owner" RUST_CARGO_ALL_KNOWN_MIXED_SORT_OTHER_PASSWORD="$other_password"
+          raw="$(mktemp -d "$RUNNER_TEMP/ordinary-cargo-all-known-mixed-personal-sort.XXXXXXXX")"
+          cid=""
+          cleanup() {
+            if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+            rm -rf -- "$raw"
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT$([[ "$group" == a ]] && echo 1 || echo 2)"
+          source_db="dnf100_arad_box_shop_source_$suffix"
+          rust_db="dnf100_cargo_all_known_mixed_sort_rust_$suffix"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql >/dev/null 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_CARGO_ALL_KNOWN_MIXED_SORT_TEST_DATABASE="$rust_db"
+          export CSHARP_CARGO_ALL_KNOWN_MIXED_SORT_SOURCE_JSON="$raw/source.json"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          # Raw source/native evidence, auth material and logs are runner-private;
+          # never print or upload them. Diagnostics below are fixed-category only.
+          if ! dotnet run --no-build --project tools/csharp-arad-box-shop-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_CARGO_ALL_KNOWN_MIXED_SORT_SOURCE_JSON" --ordinary-cargo-all-known-mixed-personal-sort > "$raw/source.log" 2>&1; then
+            grep -Ex 'CSHARP_ORDINARY_CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_FAIL phase=(metadata|ordinary-existing-fixture|prepare-reload|select|sort-invalid-order|sort-rollback|sort-original-stable|sort-repeat-noop|sort-reselect-noop|sort-reconnect-noop|private-fixture)' "$raw/source.log" || true
+            echo "Isolated source ordinary cargo all-known mixed personal sort proof failed"
+            exit 1
+          fi
+          grep -qxF "CSHARP_ORDINARY_CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_PASS group=$group rows=8 title-instances=1 locked=2 cases=6 success=4 rejected=2 rollback=1 controlled-held=1" "$raw/source.log"
+          echo "CSHARP_ORDINARY_CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_PASS group=$group rows=8 title-instances=1 locked=2 cases=6 success=4 rejected=2 rollback=1 controlled-held=1"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test ordinary_title_personal_sort --locked actual_csharp_ordinary_cargo_all_known_mixed_personal_sort_only -- --ignored --exact --nocapture --test-threads=1 > "$raw/rust.log" 2>&1; then
+            grep -Ex 'CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_CASE (sort-invalid-order|sort-rollback|sort-original-stable|sort-repeat-noop|sort-reselect-noop|sort-reconnect-noop)|CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_CHECK (selection|source-frames|physical)' "$raw/rust.log" | tail -n 8 || true
+            echo "Isolated native ordinary cargo all-known mixed personal sort proof failed"
+            exit 1
+          fi
+          grep -qxF "NATIVE_ORDINARY_CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_PASS group=$group rows=8 title-instances=1 locked=2 cases=6 success=4 rejected=2 rollback=1 controlled-held=1" "$raw/rust.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$raw/rust.log"
+          echo "NATIVE_ORDINARY_CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_PASS group=$group rows=8 title-instances=1 locked=2 cases=6 success=4 rejected=2 rollback=1 controlled-held=1"
+          ); done
