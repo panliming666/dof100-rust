@@ -74,9 +74,15 @@ for(int failAt=0;failAt<4;failAt++){
     if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeReplay)throw new InvalidDataException("Source replay send-failure prefix");
     replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs}}));
+checkpoint="actual-c7-c4-restoration";string reentryBefore=Physical();
+await Call(7,[]);stream.Reset(-1);await Call(4,[0,0]);await Call(637,[]);
+var reentryFrames=await Frames(stream);var reentryAfter=Physical();
+var lockFrames=reentryFrames.Where(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==251||frame[0]==1&&BitConverter.ToUInt16(frame,1)==705).ToArray();
+if(s.Selected?.Id!=created.Id||lockFrames.Length!=4||lockFrames.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any())throw new InvalidDataException("Actual C7/C4 lock restoration");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
 File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=created.AccountId,LoginPassword=secret,Mac=mac}));
 Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true");
+Console.WriteLine("CSHARP_BAG_PROTECTION_HTTP_PASS auth=1 original-unequip=2 commands=15 c7-c4-locks=4");
 }
 catch(Exception failure){Console.Error.WriteLine($"CSHARP_BAG_PROTECTION_SOURCE_FAIL checkpoint={checkpoint} type={failure.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
 
