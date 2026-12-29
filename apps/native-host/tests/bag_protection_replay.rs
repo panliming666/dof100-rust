@@ -44,6 +44,6 @@ fn actual_fd72_ordered_bag_replay_number_keys_and_lazy_errors() {
     }
     assert_eq!((errors, total), (3, 18));
     println!(
-        "NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true"
+        "\nNATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true"
     );
 }
