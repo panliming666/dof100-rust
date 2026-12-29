@@ -49,16 +49,18 @@ fn silence(stream: &mut TcpStream) {
     assert!(matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock));
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
 }
-fn drain(stream: &mut TcpStream) {
-    stream.set_read_timeout(Some(Duration::from_millis(1000))).unwrap();
+fn barrier(stream: &mut TcpStream, selected: bool, discard_setup_frames: bool) {
+    client(stream, 637, &[]);
     loop {
-        match frame(stream) {
-            Ok(_) => {},
-            Err(error) if matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => break,
-            Err(error) => panic!("isolated C4 setup {error}"),
+        let packet = frame(stream).expect("actual read-only C637 completion barrier");
+        if packet[0] == 1 && u16::from_le_bytes(packet[1..3].try_into().unwrap()) == 637 {
+            let expected: &[u8] = if selected { &[0, 1, 0] } else { &[1, 0] };
+            assert_eq!(&packet[16..], expected, "source C637 selected/roster ACK");
+            break;
         }
+        assert!(discard_setup_frames, "extra packet before the command completion barrier");
     }
-    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    silence(stream);
 }
 fn install(sql: &mut Conn, checkpoint: &Value) {
     for table in ["cn100_characters", "cn100_accounts", "cn100_documents"] {
@@ -134,17 +136,17 @@ fn actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp()
     stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     frame(&mut stream).unwrap();
     client(&mut stream, 585, &[vec![0; 8], mac.as_bytes().to_vec()].concat());
-    client(&mut stream, 8, &[]);drain(&mut stream);
+    client(&mut stream, 8, &[]);barrier(&mut stream, false, true);
     println!("PERSONAL_CARGO_SWAP_TCP_CASE entry-c4");
-    client(&mut stream, 4, &[0, 0]);drain(&mut stream);
+    client(&mut stream, 4, &[0, 0]);barrier(&mut stream, true, true);
     checkpoint(&mut sql, &fixture["AfterEntry"]);
     let mut frames = 0;
     for case in fixture["Commands"].as_array().unwrap() {
         println!("PERSONAL_CARGO_SWAP_TCP_CASE {}", case["Name"].as_str().unwrap());
         clock.0.store(case["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
         if case["Reselect"].as_bool().unwrap() {
-            client(&mut stream, 7, &[]);drain(&mut stream);
-            client(&mut stream, 4, &[0, 0]);drain(&mut stream);
+            client(&mut stream, 7, &[]);barrier(&mut stream, false, true);
+            client(&mut stream, 4, &[0, 0]);barrier(&mut stream, true, true);
         }
         checkpoint(&mut sql, &case["BeforeExternal"]);
         for step in case["ExternalSteps"].as_array().unwrap() {
@@ -175,7 +177,7 @@ fn actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp()
             assert_eq!(dof100_wire::checksum(&actual[11..]).to_le_bytes(), actual[7..11]);
             frames += 1;
         }
-        silence(&mut stream);
+        barrier(&mut stream, true, false);
         checkpoint(&mut sql, &case["After"]);
     }
     drop(stream);server.stop();

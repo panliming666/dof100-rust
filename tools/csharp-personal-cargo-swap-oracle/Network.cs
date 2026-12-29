@@ -43,14 +43,22 @@ internal static class NativePersonalCargoSwapNetwork
             stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"cargo-swap-network",opcode,body])!;
             stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();
         }
+        async Task Barrier(bool selected){
+            var before=JsonSerializer.SerializeToNode(Checkpoint());var frames=await Call(637,[]);
+            byte[] expected=selected?new byte[]{0,1,0}:new byte[]{1,0};
+            if(frames.Length!=1||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=637||!frames[0].AsSpan(16).SequenceEqual(expected)||
+               !JsonNode.DeepEquals(before,JsonSerializer.SerializeToNode(Checkpoint())))
+                throw new InvalidOperationException("Original C637 read-only completion barrier changed");
+        }
         Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE entry-c4");
         await Call(4,[0,0]);
+        await Barrier(true);
         if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("Original TCP C4 setup failed");
         var afterEntry=Checkpoint();var commands=new List<object>();
         var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
         async Task Check(string name,ushort opcode,byte[] body,bool success,bool reselect=false,bool external=false){
             Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE "+name);
-            if(reselect){await Call(7,[]);await Call(4,[0,0]);}
+            if(reselect){await Call(7,[]);await Barrier(false);await Call(4,[0,0]);await Barrier(true);}
             long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var beforeExternal=Checkpoint();var externalSteps=new List<object>();
             if(external){
                 foreach(int delta in new[]{1,-1}){
