@@ -185,6 +185,7 @@ fn context<'a>(case: &'a Value, metadata: &Value, body: &'a [u8]) -> OrdinaryCom
         body,
         current_owner: case["CurrentOwner"].as_bool().unwrap_or(true),
         scene_power_authority: None,
+        fd72_stale_ground_feedback: false,
         battle_pass_open: case["BattlePassOpen"].as_bool().unwrap_or(false),
         journey_visible: case["JourneyVisible"].as_bool().unwrap_or(false),
         pickup_rules: &case["PickupRules"],

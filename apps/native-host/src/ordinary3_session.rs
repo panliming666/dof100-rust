@@ -41,6 +41,9 @@ pub struct OrdinaryCommandContext<'a> {
     pub opcode: u16,
     pub body: &'a [u8],
     pub current_owner: bool,
+    /// Preserve legacy source pins unless the current host explicitly opts
+    /// into fd72's response after a known ground instance becomes stale.
+    pub fd72_stale_ground_feedback: bool,
     pub scene_power_authority: Option<ScenePowerAuthority>,
     pub battle_pass_open: bool,
     pub journey_visible: bool,
@@ -66,6 +69,7 @@ impl<'a> OrdinaryCommandContext<'a> {
             opcode,
             body,
             current_owner,
+            fd72_stale_ground_feedback: false,
             scene_power_authority: None,
             battle_pass_open: false,
             journey_visible: false,

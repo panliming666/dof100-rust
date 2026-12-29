@@ -3396,6 +3396,7 @@ fn run_ordinary_card_dispatch(
     // The full ordinary card dispatcher owns the real C43 route. It must
     // receive the same active Journey authority as the narrow core route.
     command.journey_visible = services.journey_schedule.current().enabled;
+    command.fd72_stale_ground_feedback = true;
     if opcode == 39
         && crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body)
             .map_err(db)?
@@ -6295,6 +6296,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 20 => {
+                    let main_sort = crate::main_bag_sort::request(&packet.body).is_some();
                     let result = if let Some(request) = crate::main_bag_sort::request(&packet.body)
                     {
                         let selected = if matches!(request, Some((1, _)))
@@ -6362,6 +6364,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &response.body,
                                 response.compressed,
                             )?;
+                            // C20 differs from C19: restore only after the main
+                            // sort's successful ACK, before any merged quest561.
+                            let mut send_failure = None;
+                            let replay = crate::bag_sort_replay::after_ack::<StoreError>(
+                                main_sort,
+                                &response,
+                                || {
+                                    command_selected_view(&session)?
+                                        .ok_or(StoreError::InvalidRecord)
+                                },
+                                |restored| {
+                                    writer
+                                        .write_packet(
+                                            MessageKey {
+                                                class: restored.class,
+                                                opcode: restored.opcode,
+                                            },
+                                            &restored.body,
+                                            restored.compressed,
+                                        )
+                                        .map_err(|error| {
+                                            send_failure = Some(error);
+                                            StoreError::Unavailable
+                                        })
+                                },
+                            );
+                            if let Some(error) = send_failure {
+                                return Err(error);
+                            }
+                            replay.map_err(db)?;
                         }
                     }
                 }
@@ -8077,6 +8109,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if packet.key.opcode == 43
+                        && session.selected.is_some()
+                        && !current_town_owner(&session, services)?
+                    {
+                        send(&mut writer, 1, 43, &[0, 20, 0])?;
+                        continue;
+                    }
+                    if packet.key.opcode == 43
+                        && let Some(rejection) = crate::stale_ground_pickup::rejected(
+                            &session.room_runtime,
+                            session.selected.as_ref(),
+                            session.account.as_deref(),
+                            &packet.body,
+                        )
+                    {
+                        send(
+                            &mut writer,
+                            rejection.class,
+                            rejection.opcode,
+                            &rejection.body,
+                        )?;
+                        continue;
+                    }
                     if packet.key.opcode == 39
                         && run_gate19_power_object(
                             &mut writer,
