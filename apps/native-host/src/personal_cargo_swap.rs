@@ -202,6 +202,8 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     }
 }
 
+/// `selected` is the old logical Source view. The returned prepared character
+/// remains physical, matching the host's existing warehouse adoption contract.
 pub fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
@@ -238,13 +240,12 @@ pub fn execute(
         return Ok(reject());
     };
     let candidate = crate::selection_switch::source_selected_physical(&snapshot, &candidate)?;
-    let mut prepared = match store.save_native_character_no_cera_delta_stage(&snapshot, &candidate)
-    {
+    let prepared = match store.save_native_character_no_cera_delta_stage(&snapshot, &candidate) {
         Ok(saved) => saved,
         Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
         Err(_) => return Ok(reject()),
     };
-    prepared.character =
+    let logical =
         crate::selection_switch::source_selected_runtime(&prepared.snapshot, &prepared.character)?;
     let mut ack = vec![1, 2];
     ack.extend(request.source.to_le_bytes());
@@ -253,7 +254,7 @@ pub fn execute(
     ack.extend(request.target.to_le_bytes());
     let packets = vec![
         packet(1, 19, ack),
-        packet(0, 13, personal_cargo_body(&prepared.character, now)?),
+        packet(0, 13, personal_cargo_body(&logical, now)?),
     ];
     Ok(PersonalMoveResult {
         prepared: Some(prepared),
