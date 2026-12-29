@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 dof100-domain = { path = "../../crates/domain" }
 dof100-wire = { path = "../../crates/wire" }
+dof100-socket-available = { path = "../../crates/socket-available" }
 mysql = { version = "=28.0.4", default-features = false, features = ["minimal-rust"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }

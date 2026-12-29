@@ -184,6 +184,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "dof100-domain",
+ "dof100-socket-available",
  "dof100-wire",
  "flate2",
  "fs2",
@@ -197,6 +198,10 @@ dependencies = [
  "socket2",
  "subtle",
 ]
+
+[[package]]
+name = "dof100-socket-available"
+version = "0.1.0"
 
 [[package]]
 name = "dof100-wire"
