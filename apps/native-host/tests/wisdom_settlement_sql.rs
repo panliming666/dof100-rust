@@ -162,7 +162,7 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                     .find_map(|p| {
                         let raw = decode(&p["Frame"]);
                         (u16::from_le_bytes(raw[1..3].try_into().unwrap()) == 34).then(|| {
-                            u32::from_le_bytes(raw[18..22].try_into().unwrap()) as i64 * 10_000
+                            u32::from_le_bytes(raw[17..21].try_into().unwrap()) as i64 * 10_000
                                 + state.runtime.dungeon_entered_at_ticks
                         })
                     })
@@ -190,7 +190,7 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                         );
                         if packet.opcode == 34 {
                             let mut original = raw[16..].to_vec();
-                            let elapsed = u32::from_le_bytes(original[2..6].try_into().unwrap());
+                            let elapsed = u32::from_le_bytes(original[1..5].try_into().unwrap());
                             let entered =
                                 publication.ordinary.state.runtime.dungeon_entered_at_ticks;
                             if let (Some(start), Some(end)) =
@@ -203,7 +203,8 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                                         .contains(&elapsed)
                                 );
                             }
-                            original[2..6].copy_from_slice(&packet.body[2..6]);
+                            original[1..5].copy_from_slice(&packet.body[1..5]);
+                            original[11..15].copy_from_slice(&packet.body[11..15]);
                             assert_eq!(packet.body, original);
                         } else {
                             assert_eq!(packet.body, raw[16..]);
