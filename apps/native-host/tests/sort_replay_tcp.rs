@@ -192,5 +192,5 @@ fn actual_fd72_sort_lock_replay_tcp() {
         cases += 1;
     }
     assert_eq!((cases, frames), (6, 22));
-    println!("NATIVE_SORT_REPLAY_TCP_PASS cases=6 source-frames=true frames=22");
+    println!("\nNATIVE_SORT_REPLAY_TCP_PASS cases=6 source-frames=true frames=22");
 }
