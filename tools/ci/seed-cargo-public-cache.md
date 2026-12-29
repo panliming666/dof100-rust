@@ -26,6 +26,6 @@ Tests use temporary directories and a mock of Node's HTTPS transport, without ne
 node --test ./tools/ci/seed-cargo-public-cache.test.mjs
 ```
 
-All six tests passed on Node `v24.24.0`, including checksum/format rejection, preservation of bad existing files, read-only complete-cache verification and a measured maximum of four concurrent download tasks. Real downloading remains the main operator's explicit command above.
+All six tests passed on Node `v24.24.0`, including checksum/format rejection, preservation of bad existing files, read-only complete-cache verification and a measured maximum of four concurrent download tasks.
 
 The coordinator subsequently ran the real seed against the stated 118-package lock and independently obtained a fully verified cache: 118 archives and 117 crate-name indexes. Local Rust 1.88 offline builds then succeeded. Cache availability is environment evidence, not application parity evidence. Select the lock of the candidate being tested; package counts can change across branches.
