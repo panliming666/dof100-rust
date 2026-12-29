@@ -50,6 +50,15 @@ pub(crate) fn plan_removal(
     expected: &RequestedRoster,
     now: i64,
 ) -> Result<Option<Value>, StoreError> {
+    plan_removal_with_factory_growth_closed(snapshot, request, expected, now, false)
+}
+fn plan_removal_with_factory_growth_closed(
+    snapshot: &NativeAccountSnapshot,
+    request: &DeleteRequest,
+    expected: &RequestedRoster,
+    now: i64,
+    factory_growth_closed: bool,
+) -> Result<Option<Value>, StoreError> {
     let mut matches = snapshot.characters.iter().filter(|r| {
         r.id == request.id && r.account_id == snapshot.account.id && r.name == request.name
     });
@@ -66,12 +75,15 @@ pub(crate) fn plan_removal(
     let owner = &snapshot.account.id;
     let raw = row.state()?;
     // Read an existing conversion or level exactly; removal never converts a
-    // role. The separate account-growth guard below remains independently
-    // conservative until its original activity/registration path is verified.
+    // role. The supported host's absent operator activity file is a fixed
+    // closed growth profile, so original C6 does not read/enforce the retained
+    // enrollment there. Configured activity profiles keep their independent
+    // registration guard; this never enables enrollment or an event.
     if crate::blade_delete::legacy_blocks_delete(row)
-        || snapshot.globals["BladeSong"]
-            .get(owner)
-            .is_some_and(|x| !x.is_null())
+        || (!factory_growth_closed
+            && snapshot.globals["BladeSong"]
+                .get(owner)
+                .is_some_and(|x| !x.is_null()))
         || snapshot.globals["AccountFixedMaterialBlocks"]
             .get(owner)
             .is_some()
@@ -170,6 +182,7 @@ impl NativeMysqlStore {
         request: &DeleteRequest,
         expected: &RequestedRoster,
         now: i64,
+        factory_growth_closed: bool,
     ) -> Result<bool, StoreError> {
         if owner.is_empty()
             || expected.row.account_id != owner
@@ -215,7 +228,14 @@ impl NativeMysqlStore {
             account,
             characters,
         };
-        let Some(mut globals) = plan_removal(&snapshot, request, expected, now)? else {
+        let Some(mut globals) = plan_removal_with_factory_growth_closed(
+            &snapshot,
+            request,
+            expected,
+            now,
+            factory_growth_closed,
+        )?
+        else {
             return Ok(false);
         };
         // Source SaveFile carries every baseline owner's established wallet
