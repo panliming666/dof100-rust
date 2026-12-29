@@ -98,7 +98,7 @@ async Task Scenario(string name,int gauge=0,ushort opcode=1715,string mode="retu
         cases.Add(new{Name=label,Mode=mode,Now=now,Opcode=opcode,Body=body,Selected=selected,Actor=actor,Loadout=loadout,GrowthContract=store.PremiumExpirations(owner).GetValueOrDefault((byte)22)>now,BeforeRuntime=beforeRuntime,AfterRuntime=View(session),Before=before,After=after,Globals=Globals(),Frames=frames,CommandFrames=commandFrames,SelectionInput=selectionInput,AfterSetup=afterSetup,Owner=owner,FailAfter=failure,Error=error,Gauge=gauge});
     }
     await Capture(name,failAfter);if(repeat)await Capture(name+"-repeat",-1);
-    wire.Reset(-1);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
+    typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
 }
 foreach(int gauge in new[]{int.MinValue,-1,0,1,4,37,int.MaxValue})await Scenario("signed-"+gauge,gauge);
 await Scenario("ready143",37,143);await Scenario("movement35",37,35);await Scenario("movement623",37,623);
