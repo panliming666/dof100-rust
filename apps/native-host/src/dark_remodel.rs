@@ -8,6 +8,8 @@ use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 
 const FIRST: i64 = 490017043;
+mod receipt;
+pub use receipt::received_candidate;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Template {

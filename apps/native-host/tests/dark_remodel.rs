@@ -6,16 +6,61 @@ use dof100_native_host::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+fn source_file(path_key: &str, hash_key: &str, maximum: usize) -> Value {
+    let bytes = std::fs::read(std::env::var(path_key).unwrap()).unwrap();
+    assert!(bytes.len() < maximum);
+    let expected = std::env::var(hash_key).unwrap();
+    assert_eq!(expected.len(), 64);
+    assert!(expected.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), expected);
+    let source: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    source
+}
+
+#[test]
+#[ignore = "actual Source C160 host candidate after real HTTP/C4; native preparation only"]
+fn actual_fd72_dark_remodel_host_commit_candidates() {
+    let source = source_file(
+        "CSHARP_DARK_REMODEL_HOST_JSON",
+        "CSHARP_DARK_REMODEL_HOST_SHA256",
+        67_108_864,
+    );
+    assert_eq!(source["Host"], true);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 70);
+    for (case_index, case) in cases.iter().enumerate() {
+        assert_eq!(case["Opcode"], 160);
+        let before: CharacterRecord =
+            serde_json::from_value(case["SelectedBefore"].clone()).unwrap();
+        let after: CharacterRecord = serde_json::from_value(case["Selected"].clone()).unwrap();
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let now = case["NowMillis"].as_i64().unwrap() / 1000;
+        let plan = dark_remodel::plan(&before, &body, now).unwrap().unwrap();
+        let actual = dark_remodel::received_candidate(&before, &plan, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            actual.state_json, after.state_json,
+            "full original receipt/Apply candidate index={case_index}"
+        );
+    }
+    println!(
+        "\nNATIVE_FD72_DARK_REMODEL_HOST_CANDIDATES_PASS cases=70 opcode=160 sql=false tcp=false"
+    );
+}
+
 #[test]
 #[ignore = "actual original full Build/Preview/Received/Apply with nullable old craft references"]
 fn actual_fd72_dark_remodel_nullable_craft_preservation() {
-    let bytes = std::fs::read(std::env::var("CSHARP_DARK_REMODEL_NULLABLE_JSON").unwrap()).unwrap();
-    assert!(bytes.len() < 1_048_576);
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&bytes)),
-        "f1642fd30b6153f24429bd596e120cff5824a631877e89cd4f7326cb810202cd"
+    let source = source_file(
+        "CSHARP_DARK_REMODEL_NULLABLE_JSON",
+        "CSHARP_DARK_REMODEL_NULLABLE_SHA256",
+        1_048_576,
     );
-    let source: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         source["SourceCommit"],
         "fd72e69992bcdf9cf46257469944832420df8a28"
@@ -60,13 +105,11 @@ fn actual_fd72_dark_remodel_nullable_craft_preservation() {
 #[test]
 #[ignore = "actual fd72 35 native templates, 70 Build plans and 12 ApplyDarkProduct rejection cases; no host claims"]
 fn actual_fd72_dark_remodel_complete_plan_and_apply() {
-    let bytes = std::fs::read(std::env::var("CSHARP_DARK_REMODEL_SOURCE_JSON").unwrap()).unwrap();
-    assert!(bytes.len() < 8_388_608);
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&bytes)),
-        "81d16b9aef7b7b478e700c2774a880d9973c7d81aff926b9fcf3a351e6d99275"
+    let source = source_file(
+        "CSHARP_DARK_REMODEL_SOURCE_JSON",
+        "CSHARP_DARK_REMODEL_SOURCE_SHA256",
+        8_388_608,
     );
-    let source: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         source["SourceCommit"],
         "fd72e69992bcdf9cf46257469944832420df8a28"
