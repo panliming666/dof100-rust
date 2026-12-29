@@ -854,16 +854,11 @@ pub fn execute_confirmed_boxes(
         .iter()
         .find(|row| row.id == selected.id)
         .ok_or_else(invalid)?;
-    let authorized = crate::ordinary3_card_session::selected_matches_current(&snapshot, selected)?
-        && requested.is_some_and(|old| {
-            old.row.id == selected.id
-                && old.row.account_id == selected.account_id
-                && crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)
-                    .ok()
-                    == Some(old.fixed_revision)
-        });
-    let planned = if authorized {
-        let physical = crate::selection_switch::source_selected_physical(&snapshot, selected)?;
+    let authorized_row = requested
+        .map(|old| crate::myth_light_fd72::authorized_physical(&snapshot, selected, old))
+        .transpose()?
+        .flatten();
+    let planned = if let Some(physical) = authorized_row {
         plan(&snapshot, &physical, request, now)?
     } else {
         None
@@ -923,12 +918,9 @@ pub fn execute_confirmed_boxes(
         }
         return Ok(Some(rejected));
     };
-    let saved = match store.save_native_world_stage(
-        &snapshot,
-        &planned.character,
-        &planned.globals,
-        true,
-    ) {
+    let mut candidate = planned.character.clone();
+    candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
+    let saved = match store.save_native_world_stage(&snapshot, &candidate, &planned.globals, true) {
         Ok(v) => v,
         Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
         Err(_) => return Ok(Some(reject())),
@@ -967,6 +959,43 @@ pub fn execute(
     req: AccountRequest,
     now: i64,
 ) -> Result<Option<PersonalMoveResult>, StoreError> {
+    crate::personal_cargo::legacy_move_result(execute_with_authority(
+        store,
+        selected,
+        requested_fixed_revision,
+        phase,
+        req,
+        now,
+        None,
+    ))
+}
+pub fn execute_requested(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested: Option<&crate::selection_session::RequestedRoster>,
+    phase: &str,
+    req: AccountRequest,
+    now: i64,
+) -> Result<Option<crate::personal_cargo::RequestedMoveResult>, StoreError> {
+    execute_with_authority(
+        store,
+        selected,
+        requested.and_then(|old| old.fixed_revision),
+        phase,
+        req,
+        now,
+        Some(requested),
+    )
+}
+fn execute_with_authority(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested_fixed_revision: Option<i64>,
+    phase: &str,
+    req: AccountRequest,
+    now: i64,
+    authority: Option<Option<&crate::selection_session::RequestedRoster>>,
+) -> Result<Option<crate::personal_cargo::RequestedMoveResult>, StoreError> {
     let request = req.route;
     let mut fail = vec![0];
     fail.extend(2u16.to_le_bytes());
@@ -981,9 +1010,10 @@ pub fn execute(
         req.original_destination
     });
     fail.extend(request.item.to_le_bytes());
-    let reject = || PersonalMoveResult {
+    let reject = || crate::personal_cargo::RequestedMoveResult {
         prepared: None,
         packets: vec![packet(1, 19, fail.clone())],
+        publication_failure: None,
     };
     if phase != "Town"
         || selected.is_none()
@@ -1007,14 +1037,27 @@ pub fn execute(
     let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
         return Ok(Some(reject()));
     };
+    let fresh_row = row;
+    let authorized_row = if let Some(Some(requested)) = authority {
+        crate::myth_light_fd72::authorized_physical(&snapshot, selected, requested)?
+    } else {
+        None
+    };
+    let source_authorized = authority.is_some() && authorized_row.is_some();
+    let row = authorized_row.as_ref().unwrap_or(row);
     let current_fixed_revision =
         crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?;
-    let planned = if row == selected && requested_fixed_revision == current_fixed_revision {
+    let planned = if source_authorized
+        || authority.is_none()
+            && row == selected
+            && requested_fixed_revision == current_fixed_revision
+    {
         plan(&snapshot, row, request, now)?
     } else {
         None
     };
     let Some(planned) = planned else {
+        let row = if authority.is_some() { fresh_row } else { row };
         let mut rejected = reject();
         if request.source == 0
             && request.destination == 12
@@ -1042,21 +1085,25 @@ pub fn execute(
                     )?
                     .is_some()
                 {
-                    rejected.packets.push(packet(
-                        0,
-                        13,
-                        crate::inventory::main_bag_body(&snapshot, row, now)?,
-                    ));
-                    rejected.packets.push(packet(
-                        0,
-                        13,
-                        account_cargo::account_cargo_body(&snapshot, row, now)?,
-                    ));
                     rejected.prepared = Some(PreparedSessionCommand {
                         snapshot: snapshot.clone(),
                         character: row.clone(),
                         packets: Vec::new(),
                     });
+                    rejected.publication_failure = (|| {
+                        rejected.packets.push(packet(
+                            0,
+                            13,
+                            crate::inventory::main_bag_body(&snapshot, row, now)?,
+                        ));
+                        rejected.packets.push(packet(
+                            0,
+                            13,
+                            account_cargo::account_cargo_body(&snapshot, row, now)?,
+                        ));
+                        Ok::<(), StoreError>(())
+                    })()
+                    .err();
                 }
             }
         }
@@ -1071,45 +1118,54 @@ pub fn execute(
             return Ok(Some(reject()));
         }
     }
-    let Ok(saved) =
-        store.save_native_world_stage(&snapshot, &planned.character, &planned.globals, true)
-    else {
-        return Ok(Some(reject()));
+    let mut candidate = planned.character.clone();
+    if authority.is_some() {
+        candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
+    }
+    let saved = match store.save_native_world_stage(&snapshot, &candidate, &planned.globals, true) {
+        Ok(saved) => saved,
+        Err(StoreError::CommitOutcomeUnknown) if authority.is_some() => {
+            return Err(StoreError::CommitOutcomeUnknown);
+        }
+        Err(_) => return Ok(Some(reject())),
     };
     let mut ack = vec![1, request.source];
     ack.extend(request.source_slot.to_le_bytes());
     ack.extend(request.count.to_le_bytes());
     ack.push(request.destination);
     ack.extend((planned.target as u16).to_le_bytes());
-    let mut packets = vec![
-        packet(1, 19, ack),
-        packet(
+    let mut packets = vec![packet(1, 19, ack)];
+    let publication_failure = (|| {
+        packets.push(packet(
             0,
             13,
             crate::inventory::main_bag_body(&saved.snapshot, &saved.character, now)?,
-        ),
-        packet(
+        ));
+        packets.push(packet(
             0,
             13,
             account_cargo::account_cargo_body(&saved.snapshot, &saved.character, now)?,
-        ),
-    ];
-    if redirect_material(item) {
-        let visible = crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?;
-        let view = crate::quest_progress::NativeQuestProgressView::new(
-            &visible,
-            crate::quests::NativeQuestCatalog::pinned()?,
-            crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
-            now,
-        )?
-        .active561()?;
-        if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
-            packets.push(packet(0, 561, view));
+        ));
+        if redirect_material(item) {
+            let visible = crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?;
+            let view = crate::quest_progress::NativeQuestProgressView::new(
+                &visible,
+                crate::quests::NativeQuestCatalog::pinned()?,
+                crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+                now,
+            )?
+            .active561()?;
+            if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
+                packets.push(packet(0, 561, view));
+            }
         }
-    }
-    Ok(Some(PersonalMoveResult {
+        Ok::<(), StoreError>(())
+    })()
+    .err();
+    Ok(Some(crate::personal_cargo::RequestedMoveResult {
         prepared: Some(saved),
         packets,
+        publication_failure,
     }))
 }
 

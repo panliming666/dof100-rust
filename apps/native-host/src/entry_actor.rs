@@ -302,7 +302,30 @@ fn detailed_from_template(
     wear: bool,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
-    let state = plain_state(row)?;
+    detailed_source_profile(row, context, template, wear, wear, now)
+}
+/// Source SelectedActorProfile has equipment on the selected template, without
+/// the later town pet/rune/tint/name-decoration injections.
+pub fn selected_equipment_actor(
+    row: &CharacterRecord,
+    context: &ActorContext<'_>,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    detailed_source_profile(row, context, SELECTED, true, false, now)
+}
+fn detailed_source_profile(
+    row: &CharacterRecord,
+    context: &ActorContext<'_>,
+    template: &[u8],
+    wear: bool,
+    extras: bool,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    let state = if wear && !extras {
+        row.state()?
+    } else {
+        plain_state(row)?
+    };
     let grow = grow(row, &state)?;
     let worn = if wear {
         equipment(&state, now)?
@@ -312,12 +335,12 @@ fn detailed_from_template(
     if worn.len() > 255 {
         return Err(StoreError::InvalidRecord);
     }
-    let pets = if wear {
+    let pets = if extras {
         pet_inventory::actor_rows(&pet_inventory::read_pets(row)?)?
     } else {
         Vec::new()
     };
-    let (talismans, runes) = if wear {
+    let (talismans, runes) = if extras {
         crate::medal_rune::actor_rows_and_runes(&state)?
     } else {
         (Vec::new(), vec![0])
@@ -328,7 +351,11 @@ fn detailed_from_template(
             .map_err(|_| StoreError::InvalidRecord)?,
     );
     let avatars = avatar_inventory::read_worn(&state);
-    let colors = avatar_inventory::tints(&state)?;
+    let colors = if extras {
+        avatar_inventory::tints(&state)?
+    } else {
+        Default::default()
+    };
     let craft = NativeCraftView::read(&state)?;
     for (slot, item) in worn {
         if slot <= 10 || slot == 24 {
@@ -341,7 +368,9 @@ fn detailed_from_template(
                 a.map_or(0, |a| a.ability),
                 now,
             )?;
-            avatar_inventory::color_actor(&mut record, &colors);
+            if extras {
+                avatar_inventory::color_actor(&mut record, &colors);
+            }
             body.extend(record);
             continue;
         }
@@ -408,7 +437,7 @@ fn detailed_from_template(
     // Source Mode1 writes to the fixed suffix before inserting rune rows.
     // The initial selection profile deliberately omits the name decoration.
     let mut suffix = template[479..505].to_vec();
-    if wear && template[0] == 1 && suffix[4] == 0 && suffix[5] == 0 && suffix[8] == 0 {
+    if extras && template[0] == 1 && suffix[4] == 0 && suffix[5] == 0 && suffix[8] == 0 {
         write_name_tag(&mut suffix[9..17], &state, now);
     }
     body.extend(&suffix[..4]);

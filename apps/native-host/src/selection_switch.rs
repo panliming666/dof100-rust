@@ -38,7 +38,7 @@ pub fn source_selected_runtime(
         .is_some_and(|v| v.iter().any(|v| v.as_i64().is_some_and(|v| v > 0)));
     let mut row = physical.clone();
     if positive {
-        row.state_json = commit_view(snapshot, physical)?.to_string();
+        row.state_json = crate::source_state_json::state(&commit_view(snapshot, physical)?)?;
     }
     Ok(row)
 }
@@ -307,6 +307,7 @@ pub enum SelectionStage {
     Hunt(u32),
     Perks,
     Avatar,
+    MythLight,
     DailyFatigue,
     LegacyFragments,
     DenseOre,
@@ -452,6 +453,13 @@ pub fn plan_stage_with_perks(
             let next = AvatarOptionCatalog::pinned()?.normalize(row)?;
             let attempted = next != *row;
             (next, attempted, false)
+        }
+        SelectionStage::MythLight => {
+            if let Some(next) = crate::myth_light_fd72::plan_repair(snapshot, row, now)? {
+                (next, true, true)
+            } else {
+                (row.clone(), false, true)
+            }
         }
         SelectionStage::DailyFatigue => {
             let before = row.state()?;
