@@ -127,6 +127,38 @@ pub fn observe_legacy_week_calendar(
     })
 }
 
+/// Detached scalar observation of the original capped addition. A numeric
+/// threshold is not a mission state, accepted fact, or entitlement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CappedCountObservation {
+    Unchanged,
+    Different {
+        capped_count: i32,
+        at_numeric_threshold: bool,
+    },
+}
+
+/// The positive arithmetic input is synthetic or supplied by a future trusted
+/// caller, never an actual event. Unchanged has no new Ready-like value.
+pub fn observe_capped_count(
+    current: i32,
+    required: i32,
+    increment: i32,
+) -> Option<CappedCountObservation> {
+    if current < 0 || required <= 0 || current > required || increment <= 0 {
+        return None;
+    }
+    let next = (i64::from(current) + i64::from(increment)).min(i64::from(required)) as i32;
+    Some(if next == current {
+        CappedCountObservation::Unchanged
+    } else {
+        CappedCountObservation::Different {
+            capped_count: next,
+            at_numeric_threshold: next >= required,
+        }
+    })
+}
+
 fn rows(ids: &[u16]) -> Vec<MissionProgress> {
     ids.iter()
         .map(|&id| MissionProgress {
@@ -270,6 +302,9 @@ impl BattlePass {
             }
             let capped =
                 (u64::from(progress.count) + u64::from(count)).min(u64::from(mission.required));
+            if capped == u64::from(progress.count) {
+                continue;
+            }
             progress.count = capped as u32;
             progress.ready = progress.count >= mission.required;
         }
@@ -496,6 +531,28 @@ mod tests {
         assert_eq!(ids(&pass, MissionCategory::Weekly), catalog::WEEKLY[1]);
         assert!(pass.weekly.iter().all(|m| m.count == 0 && !m.claimed));
         assert_eq!(pass.seasonal, season);
+    }
+
+    #[test]
+    fn private_scalar_fact_preserves_ready_on_equal_count_and_clamps_over_cap() {
+        // Detached private fixture only; no activity, public fact, or claim.
+        let mission = catalog::mission(2).unwrap();
+        let mut pass = BattlePass::new(owner());
+        pass.daily = rows(&[mission.id]);
+        pass.daily[0].count = mission.required;
+        pass.daily[0].ready = false;
+        let prior = pass.clone();
+        assert_eq!(pass.apply_fact(mission.fact_type, 1, mission.param), Ok(()));
+        assert_eq!(pass, prior);
+
+        // The source equality check is not an >= guard: a stored over-cap
+        // count must be clamped and its numerical Ready flag recomputed.
+        pass.daily[0].count = mission.required + 1;
+        let mut expected = pass.clone();
+        expected.daily[0].count = mission.required;
+        expected.daily[0].ready = true;
+        assert_eq!(pass.apply_fact(mission.fact_type, 1, mission.param), Ok(()));
+        assert_eq!(pass, expected);
     }
 
     #[test]
