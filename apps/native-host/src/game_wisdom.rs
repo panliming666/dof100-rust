@@ -327,6 +327,25 @@ pub(super) fn combat(
     body: &[u8],
     now_ms: u64,
 ) -> io::Result<bool> {
+    ground_command(writer, session, services, 39, body, now_ms)
+}
+pub(super) fn pickup(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    ground_command(writer, session, services, 43, body, now_ms)
+}
+fn ground_command(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
     if session.room_runtime.dungeon_id != wisdom_pillar::DUNGEON
         || !matches!(
             session.room_runtime.phase.as_str(),
@@ -343,7 +362,7 @@ pub(super) fn combat(
         .map_err(|_| io::Error::other("shared auction cache"))?;
     let state = ordinary_card_state(session, services, auction.clone())?;
     let context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
-        39,
+        opcode,
         body,
         current,
         &services.pickup_rules,
@@ -353,56 +372,73 @@ pub(super) fn combat(
     let now = (now_ms / 1000) as i64;
     let mut read_current = false;
     let mut io_error = None;
-    let result = wisdom_pillar::dispatch::execute_factory39(
-        &services.store,
-        state,
-        &context,
-        || {
-            services
-                .clock
-                .unix_millis()
-                .map(|ms| (ms / 1000) as i64)
-                .unwrap_or(now)
-        },
-        crate::room_session::combat_entropy,
-        |publication| {
-            if publication.stage == crate::ordinary3_session::OrdinaryStage::Experience37 {
-                read_current = true;
-            }
-            adopt_combat(session, &publication.state, read_current)?;
-            if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) = publication.stage
-            {
-                share_adventure_day_stage(
-                    session,
-                    services,
-                    stage,
-                    &publication.state.snapshot,
-                    &publication.state.adventure,
-                    now,
-                )
-                .map_err(|_| StoreError::Unavailable)?;
-            }
-            *auction = publication.state.auction;
-            for packet in publication.packets {
-                observe_full_rest_profile(session, services, &packet)
-                    .and_then(|()| {
-                        writer.write_packet(
-                            MessageKey {
-                                class: packet.class,
-                                opcode: packet.opcode,
-                            },
-                            &packet.body,
-                            packet.compressed,
-                        )
-                    })
-                    .map_err(|error| {
-                        io_error = Some(error);
-                        StoreError::Unavailable
-                    })?;
-            }
-            Ok(())
-        },
-    );
+    let before_revision = state.snapshot.revision;
+    let before_selected = state.character.clone();
+    let mut clock = || {
+        services
+            .clock
+            .unix_millis()
+            .map(|ms| (ms / 1000) as i64)
+            .unwrap_or(now)
+    };
+    let mut publisher = |publication: crate::ordinary3_session::OrdinaryPublication| {
+        if publication.stage == crate::ordinary3_session::OrdinaryStage::Experience37
+            || opcode == 43
+                && (publication.state.snapshot.revision != before_revision
+                    || publication.state.character != before_selected)
+        {
+            read_current = true;
+        }
+        adopt_combat(session, &publication.state, read_current)?;
+        if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) = publication.stage {
+            share_adventure_day_stage(
+                session,
+                services,
+                stage,
+                &publication.state.snapshot,
+                &publication.state.adventure,
+                now,
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        }
+        *auction = publication.state.auction;
+        for packet in publication.packets {
+            observe_full_rest_profile(session, services, &packet)
+                .and_then(|()| {
+                    writer.write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                })
+                .map_err(|error| {
+                    io_error = Some(error);
+                    StoreError::Unavailable
+                })?;
+        }
+        Ok(())
+    };
+    let result = if opcode == 39 {
+        wisdom_pillar::dispatch::execute_factory39(
+            &services.store,
+            state,
+            &context,
+            &mut clock,
+            crate::room_session::combat_entropy,
+            &mut publisher,
+        )
+    } else {
+        wisdom_pillar::dispatch::execute_factory43(
+            &services.store,
+            state,
+            &context,
+            &mut clock,
+            &mut publisher,
+        )
+    };
     adopt_combat(session, &result.state, read_current).map_err(db)?;
     *auction = result.state.auction;
     if let Some(error) = io_error {

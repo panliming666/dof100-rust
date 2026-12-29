@@ -373,7 +373,20 @@ pub(crate) fn write_received_items(
     now: i64,
     maximum: impl Fn(i64) -> Option<u16>,
 ) -> Result<Option<CharacterRecord>, StoreError> {
-    write_received_items_inner(row, next, items, now, maximum)
+    write_received_items_inner(row, next, items, now, maximum, |_, _, _, _| Ok(true))
+}
+
+/// The source new-copy hook runs after ClearBagPosition/durability and before
+/// voucher/period stamps. Ordinary callers retain the same empty hook.
+pub(crate) fn write_received_items_with_craft(
+    row: &CharacterRecord,
+    next: Value,
+    items: &[(i32, i64, i64)],
+    now: i64,
+    maximum: impl Fn(i64) -> Option<u16>,
+    craft: impl FnMut(&mut Value, i32, i64, i64) -> Result<bool, StoreError>,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    write_received_items_inner(row, next, items, now, maximum, craft)
 }
 
 /// Source C64 aggregates all old coins into canonical slot one, then the
@@ -408,7 +421,14 @@ pub(crate) fn write_cash_coins(
     items.retain(|item| item.1 != 1);
     items.push((1, 1, total));
     next["cera"] = json!(cera_after);
-    write_received_items_inner(row, next, &items, now, |item| (item == 1).then_some(0))
+    write_received_items_inner(
+        row,
+        next,
+        &items,
+        now,
+        |item| (item == 1).then_some(0),
+        |_, _, _, _| Ok(true),
+    )
 }
 
 fn write_received_items_inner(
@@ -417,13 +437,14 @@ fn write_received_items_inner(
     items: &[(i32, i64, i64)],
     now: i64,
     maximum: impl Fn(i64) -> Option<u16>,
+    mut craft: impl FnMut(&mut Value, i32, i64, i64) -> Result<bool, StoreError>,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let before = row.state()?;
     let existing = inventory(&before, now);
     if items.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != items.len() {
         return Ok(None);
     }
-    for &(slot, item, _) in items {
+    for &(slot, item, count) in items {
         if existing.iter().any(|i| i.0 == slot && i.1 == item) {
             continue;
         }
@@ -444,6 +465,9 @@ fn write_received_items_inner(
                 next["durability"] = json!({});
             }
             next["durability"][slot.to_string()] = json!(durability);
+        }
+        if !craft(&mut next, slot, item, count)? {
+            return Ok(None);
         }
     }
     // StampNewVouchers inspects the raw prior array, not effective GetInventory.

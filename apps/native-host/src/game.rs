@@ -8170,6 +8170,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if packet.key.opcode == 43
+                        && wisdom_delivery::pickup(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
                     if packet.key.opcode == 39
                         && wisdom_delivery::combat(
                             &mut writer,

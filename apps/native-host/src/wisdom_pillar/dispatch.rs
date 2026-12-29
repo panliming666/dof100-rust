@@ -134,6 +134,72 @@ fn stage(stage: battle::Stage) -> OrdinaryStage {
         battle::Stage::Clear => OrdinaryStage::RoomClear,
     }
 }
+/// Original ground receipt/Journey stages, followed by the common suffix only
+/// when Source would run it. Wisdom has no ordinary reward cards to auto-claim.
+pub fn execute_factory43(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    mut clock: impl FnMut() -> i64,
+    mut publisher: impl FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+) -> OrdinarySessionResult {
+    let before = state.character.clone();
+    let result = ordinary3_session::execute_wisdom_pickup_core(
+        store,
+        state,
+        context,
+        &mut clock,
+        &mut publisher,
+    );
+    finish_pickup(store, result, &before, context, &mut clock, &mut publisher)
+}
+/// Only a trusted actual-Source edge supplies the observed structured entropy;
+/// production owns its draws through execute_factory43.
+pub fn execute_factory43_observed(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    mut clock: impl FnMut() -> i64,
+    mut publisher: impl FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    options: &mut dyn FnMut(i64) -> Result<String, StoreError>,
+) -> OrdinarySessionResult {
+    let before = state.character.clone();
+    let result = ordinary3_session::execute_wisdom_pickup_core_observed(
+        store,
+        state,
+        context,
+        &mut clock,
+        &mut publisher,
+        options,
+    );
+    finish_pickup(store, result, &before, context, &mut clock, &mut publisher)
+}
+fn finish_pickup(
+    store: &NativeMysqlStore,
+    mut result: OrdinarySessionResult,
+    before: &crate::store::CharacterRecord,
+    context: &OrdinaryCommandContext<'_>,
+    clock: &mut impl FnMut() -> i64,
+    publisher: &mut impl FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+) -> OrdinarySessionResult {
+    if result.close_transport || !context.current_owner {
+        return result;
+    }
+    let now = clock();
+    let day = crate::journey::service_day(now);
+    let needs = before.level != result.state.character.level
+        || before.state_json != result.state.character.state_json
+        || context.arad_refresh_at > 0 && now >= context.arad_refresh_at
+        || day.is_ok_and(|day| result.state.adventure.day < day);
+    if needs
+        && let Err(error) =
+            ordinary3_session::finish_core(store, &mut result, before, context, clock, publisher)
+    {
+        result.close_transport = true;
+        result.failure = Some(error);
+    }
+    result
+}
 pub fn execute_factory39(
     store: &NativeMysqlStore,
     state: OrdinarySessionState,

@@ -31,6 +31,45 @@ fn current(store: &NativeMysqlStore, owner: &str, id: u16) -> CharacterRecord {
         .find(|r| r.id == id)
         .unwrap()
 }
+fn held(row: &CharacterRecord, item: i64) -> i64 {
+    row.state().unwrap()["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r[1].as_i64() == Some(item))
+        .map(|r| r[2].as_i64().unwrap())
+        .sum()
+}
+fn check_ground(row: &[u8], difficulty: u8) -> (u32, i64, i64) {
+    assert_eq!(row.len(), 161);
+    let key = u32::from_le_bytes(row[..4].try_into().unwrap());
+    let scene = u16::from_le_bytes(row[4..6].try_into().unwrap());
+    assert_eq!(key, 10000 + u32::from(scene));
+    let item = i64::from(u32::from_le_bytes(row[6..10].try_into().unwrap()));
+    let count = i64::from(u32::from_le_bytes(row[10..14].try_into().unwrap()));
+    let rule = wisdom_pillar::pickup::metadata().unwrap()["Items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["Item"] == item)
+        .expect("published item belongs to original Wisdom union");
+    if rule["Equipment"] == true {
+        assert_eq!(count, 1);
+    } else {
+        let material = wisdom_pillar::metadata().unwrap()["Rules"]["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["itemId"] == item)
+            .unwrap();
+        let range = &material["quantities"][usize::from(difficulty != 0)];
+        assert!(
+            (range["minimum"].as_i64().unwrap()..=range["maximum"].as_i64().unwrap())
+                .contains(&count)
+        );
+    }
+    (key, item, count)
+}
 #[test]
 #[ignore = "real fd72 Wisdom admission/loading/pillar/explicit settlement and direct return; independent trusted RNG"]
 fn actual_fd72_wisdom_paid_host_tcp() {
@@ -231,6 +270,130 @@ fn actual_fd72_wisdom_paid_host_tcp() {
         assert_eq!(granted.iter().filter(|p| opcode(p) == 31).count(), 1);
         let repeat = command(&mut socket, &mut sequence, 39, &kill(pillar));
         assert!(!repeat.iter().any(|p| opcode(p) == 38 || opcode(p) == 31));
+        let mut old_pickup_key = None;
+        if source["PickupFlow"] == true {
+            for body in [vec![0], u32::MAX.to_le_bytes().to_vec()] {
+                let before = store.account_snapshot(owner).unwrap().revision;
+                let rejected = command(&mut socket, &mut sequence, 43, &body);
+                assert_eq!(rejected.len(), 1);
+                assert_eq!(
+                    (rejected[0][0], opcode(&rejected[0]), &rejected[0][16..]),
+                    (1, 43, &[0, 22, 0][..])
+                );
+                assert_eq!(store.account_snapshot(owner).unwrap().revision, before);
+            }
+            let carried = granted.iter().find(|p| opcode(p) == 38).unwrap();
+            let body = &carried[16..];
+            let count = u16::from_le_bytes(body[2..4].try_into().unwrap()) as usize;
+            assert!(count > 0);
+            assert_eq!(body.len(), 4 + count * 161 + 5);
+            for ground in body[4..4 + count * 161].chunks_exact(161) {
+                let (key, item, count) = check_ground(ground, difficulty);
+                old_pickup_key.get_or_insert(key);
+                let before = store.account_snapshot(owner).unwrap();
+                let previous = before.characters.iter().find(|r| r.id == id).unwrap();
+                let picked = command(&mut socket, &mut sequence, 43, &key.to_le_bytes());
+                assert_eq!(
+                    picked.iter().map(|p| (p[0], opcode(p))).collect::<Vec<_>>(),
+                    vec![(1, 43), (0, 39), (0, 14), (0, 53)],
+                    "complete factory pickup and common suffix"
+                );
+                assert_eq!(&picked[0][16..], &[1]);
+                let after = store.account_snapshot(owner).unwrap();
+                assert_eq!(after.revision, before.revision + 1);
+                let current = after.characters.iter().find(|r| r.id == id).unwrap();
+                assert_eq!(
+                    held(current, item) - held(previous, item),
+                    count,
+                    "exact actual published asset delta"
+                );
+                let value = current.state().unwrap();
+                let receipt = format!(
+                    "pickup:{}:{key}",
+                    621_355_968_000_000_000i64 + now as i64 * 10_000
+                );
+                assert_eq!(value["dungeon_reward_receipts"][receipt], true);
+                let update = &picked[2][16..];
+                assert_eq!(update.len(), 156);
+                assert_eq!(&update[..3], &[0, 1, 0]);
+                let slot = u16::from_le_bytes(update[3..5].try_into().unwrap());
+                assert_eq!(
+                    u32::from_le_bytes(update[5..9].try_into().unwrap()),
+                    item as u32
+                );
+                let saved = value["inventory"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r[0] == slot && r[1] == item)
+                    .unwrap();
+                assert_eq!(
+                    u32::from_le_bytes(update[9..13].try_into().unwrap()) as i64,
+                    saved[2].as_i64().unwrap()
+                );
+                let rule = wisdom_pillar::pickup::metadata().unwrap()["Items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["Item"] == item)
+                    .unwrap();
+                if rule["Rarity"] == 7 {
+                    let myth = value["equipment_craft"][slot.to_string()]["Myth"]
+                        .as_str()
+                        .unwrap();
+                    assert!(wisdom_pillar::pickup::valid_options(item, myth).unwrap());
+                }
+                let mut attributes = [0; 143];
+                attributes[1..3]
+                    .copy_from_slice(&(rule["Durability"].as_u64().unwrap() as u16).to_le_bytes());
+                let mut persisted_update = vec![0, 1, 0];
+                persisted_update.extend(
+                    dof100_wire::InventoryRow153 {
+                        slot,
+                        template: item as u32,
+                        quantity: saved[2].as_u64().unwrap() as u32,
+                        attributes,
+                    }
+                    .encode(),
+                );
+                dof100_native_host::craft::NativeCraftView::read(&value)
+                    .unwrap()
+                    .project_packet(0, 14, &mut persisted_update)
+                    .unwrap();
+                assert_eq!(
+                    update, persisted_update,
+                    "wire attributes match the actual stored one-copy craft"
+                );
+                let mut removed = key.to_le_bytes().to_vec();
+                removed.extend(id.to_le_bytes());
+                removed.extend([0; 8]);
+                removed.extend(id.to_le_bytes());
+                removed.extend(slot.to_le_bytes());
+                removed.push(0);
+                assert_eq!(&picked[1][16..], removed);
+                let repeated = command(&mut socket, &mut sequence, 43, &key.to_le_bytes());
+                assert_eq!(
+                    repeated
+                        .iter()
+                        .map(|p| (p[0], opcode(p)))
+                        .collect::<Vec<_>>(),
+                    vec![(1, 43), (0, 39), (0, 53)]
+                );
+                assert_eq!(&repeated[0][16..], &[1]);
+                assert_eq!(&repeated[1][16..], removed);
+                assert_eq!(
+                    self::current(&store, owner, id),
+                    *current,
+                    "repeated pickup cannot change the stored role"
+                );
+                assert_eq!(
+                    store.account_snapshot(owner).unwrap().revision,
+                    after.revision
+                );
+            }
+            let denied = command(&mut socket, &mut sequence, 45, &[0, 0]);
+            assert!(!denied.iter().any(|p| opcode(p) == 29));
+        }
         let before_settle = store.account_snapshot(owner).unwrap();
         if difficulty == 0 {
             let settled = command(&mut socket, &mut sequence, 46, &[]);
@@ -344,6 +507,18 @@ fn actual_fd72_wisdom_paid_host_tcp() {
             store.account_snapshot(owner).unwrap().revision,
             before_exit.revision
         );
+        if let Some(key) = old_pickup_key {
+            let rejected = command(&mut socket, &mut sequence, 43, &key.to_le_bytes());
+            assert_eq!(rejected.len(), 1);
+            assert_eq!(
+                (rejected[0][0], opcode(&rejected[0]), &rejected[0][16..]),
+                (1, 43, &[0, 22, 0][..])
+            );
+            assert_eq!(
+                store.account_snapshot(owner).unwrap().revision,
+                before_exit.revision
+            );
+        }
         if difficulty == 1 {
             assert_eq!(
                 store.account_snapshot(owner).unwrap().globals["AdventureAccounts"][owner]["EpicPieces"],
@@ -354,6 +529,11 @@ fn actual_fd72_wisdom_paid_host_tcp() {
         server.stop();
     }
     assert!(total_kills >= 40);
+    if source["PickupFlow"] == true {
+        println!(
+            "NATIVE_FD72_WISDOM_PICKUP_TCP_PASS families=2 source-pool=true exact-delta=true duplicate-zero-write=true old-instance-rejected=true"
+        );
+    }
     println!(
         "NATIVE_FD72_WISDOM_TCP_PASS families={family_count} actual-c4-entry=true original-room-bodies=true one-pillar=true explicit46=true direct42-no-fragments=true rng-independent=true"
     );
