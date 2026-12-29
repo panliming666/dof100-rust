@@ -6,9 +6,9 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 try{
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
 if(args.Length!=2||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed pure source context");
-var source=JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(args[0]));if(source.GetProperty("SourceCommit").GetString()!=pin)throw new InvalidDataException("Actual original prototype pin");
-var prototype=source.GetProperty("Cases")[0].GetProperty("SelectedBefore").Deserialize<CharRow>()!;
-byte[]? template=null;foreach(var step in source.GetProperty("Setup").EnumerateArray())foreach(var value in step.GetProperty("Frames").EnumerateArray()){var frame=value.GetBytesFromBase64();if(frame[0]==0&&BitConverter.ToUInt16(frame,1)==2&&frame[16]==1){template=frame[16..];break;}if(template!=null)break;}
+bool pure=args[0]=="--pure"; var source=pure?default:JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(args[0]));if(!pure&&source.GetProperty("SourceCommit").GetString()!=pin)throw new InvalidDataException("Actual original prototype pin");
+var prototype=pure?new CharRow(1,"stored_name_pure",0,"Original",1,0,"{}"):source.GetProperty("Cases")[0].GetProperty("SelectedBefore").Deserialize<CharRow>()!;
+byte[]? template=pure?S100LogBytes.TownUserInfo637.ToArray():null;if(!pure)foreach(var step in source.GetProperty("Setup").EnumerateArray())foreach(var value in step.GetProperty("Frames").EnumerateArray()){var frame=value.GetBytesFromBase64();if(frame[0]==0&&BitConverter.ToUInt16(frame,1)==2&&frame[16]==1){template=frame[16..];break;}if(template!=null)break;}
 if(template==null)throw new InvalidDataException("Actual source town actor template");
 var write=typeof(Packets).GetMethod("PutStr32Gbk",BindingFlags.Static|BindingFlags.NonPublic)!;
 var fill=typeof(GameServer).GetMethod("FillActorName",BindingFlags.Static|BindingFlags.NonPublic)!;

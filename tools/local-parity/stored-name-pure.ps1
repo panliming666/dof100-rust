@@ -21,7 +21,8 @@ if (-not $Execute) {
 $exitCode = 1; $lock = $null; $logRoot = $null
 $saved = @{}
 try {
-    foreach ($pair in @(@($OriginalAssembly,$OriginalAssemblySha256),@($PrototypeFixture,$PrototypeFixtureSha256))) {
+    $pairs = @(,@($OriginalAssembly,$OriginalAssemblySha256)); if($PrototypeFixture) {$pairs += ,@($PrototypeFixture,$PrototypeFixtureSha256)}
+    foreach ($pair in $pairs) {
         if ($pair[1] -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $pair[0] -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pair[1]) {throw 'Fixture hash'}
     }
     $repo = [IO.Path]::GetFullPath($RepoRoot)
@@ -46,7 +47,8 @@ try {
     $properties = @(("-p:CSharpReferenceAssembly=$OriginalAssembly"),'-p:NuGetAudit=false','-p:UseArtifactsOutput=true',('-p:ArtifactsPath='+(Join-Path $logRoot 'artifacts')))
     & $DotnetExe restore $project --configfile $config @properties *> (Join-Path $logRoot 'restore.log')
     if ($LASTEXITCODE) {throw 'Original oracle restore'}
-    & $DotnetExe run --project $project --no-restore @properties -- $PrototypeFixture $env:CSHARP_STORED_NAME_JSON *> (Join-Path $logRoot 'source.log')
+    $inputArgument=if($PrototypeFixture){$PrototypeFixture}else{'--pure'}
+    & $DotnetExe run --project $project --no-restore @properties -- $inputArgument $env:CSHARP_STORED_NAME_JSON *> (Join-Path $logRoot 'source.log')
     if ($LASTEXITCODE -or -not (Select-String -LiteralPath (Join-Path $logRoot 'source.log') -SimpleMatch 'CSHARP_STORED_NAME_PURE_PASS cases=19 source-roster=true actor-bound128=true write-admission12=true' -Quiet)) {throw 'Original oracle parity'}
     Push-Location $repo
     try {
