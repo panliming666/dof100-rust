@@ -987,6 +987,7 @@ fn execute_with_authority(
         }
     };
     match planned {
+        Plan::Unsupported if authority.is_some() => Ok(Some(reject())),
         Plan::Unsupported => Ok(None),
         Plan::Reject(resync) => {
             let row = if authority.is_some() { fresh_row } else { row };
