@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "bb03dc8c35b85f24d75686fa6bc3094030491c0d",
+  "rust_dev": "c8351150f163c151d4f4d041fa8ed85c55bc6cf4",
+  "additional_merged_prs": [371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381],
+  "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
     "narrow_evidence": 186,
