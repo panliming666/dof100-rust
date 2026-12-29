@@ -46,4 +46,8 @@ cargo test --manifest-path apps/native-host/Cargo.toml --test aurora_rules --loc
 
 环境：`SOURCE_COMMIT` 固定 c1；`RUST_COMMIT` 是待验 head；`CSHARP_AURORA_SOURCE_JSON` 是该 head 实际源输出；Native schema 用 `RUST_AURORA_DATABASE`，用户用 `RUST_AURORA_SQL_USER`，口令沿 `RUST_AUTH_TEST_PASSWORD`。原使用 `cn100_audit` 的隔离工作流账号仍兼容，新本地 runner 只创建唯一用户。全部证据文件留私有目录。
 
-截至提交时独立离线 `cargo check --tests`、严格 Clippy（lib 与专用 TCP test）、两个普通纯测试及默认 Plan 均通过；其他旧目录规则的纯回归遍历目录中全部非本次四件的条目。实际 C#384、Source352/SQL/TCP 尚待主控执行，候选状态不当作真实全绿或已合 dev。
+独立离线 `cargo check --tests`、严格 Clippy（lib 与专用 TCP test）、两个普通纯测试及默认 Plan 均通过；其他旧目录规则的纯回归遍历目录中全部非本次四件的条目。
+
+已用 `export-local.ps1` 在共享锁下、私有离线输出执行一次纯 Source：新 C# 工程（包括352场景夹具）编译通过，384 条实际资格导出及 Native exact 全部通过。输出 SHA256 `c67974a8117c99a1de5abc29d6efeb499fceb4f18fb659a9b585aef95fb5bfe1`，producerRust `eb78d80fe65a51128002c1151a176d5ff4fb6d0d`；共享锁已释放，无 DB 调用。脚本只抽取冻结 runner 的工具函数，以 helper SHA256 核验，锁忙即退出，不读取或执行其 SQL runner 主体。
+
+实际 Source352/SQL/TCP 尚待主控执行，候选状态不当作真实全绿或已合 dev。
