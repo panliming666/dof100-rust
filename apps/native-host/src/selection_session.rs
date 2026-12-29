@@ -872,9 +872,11 @@ where
         false,
         publisher,
     )?;
-    let packets =
-        selection_packets::town_details(view(result, context)?, packet_context(context, clock()))
-            .map_err(|e| fault(SelectionServiceStage::Details, e))?;
+    let packets = selection_packets::town_details_c1(
+        view(result, context)?,
+        packet_context(context, clock()),
+    )
+    .map_err(|e| fault(SelectionServiceStage::Details, e))?;
     publish(
         result,
         SelectionServiceStage::Details,
@@ -1547,7 +1549,7 @@ where
         view(result, context)?,
         packet_context(context, clock()),
         &mailbox,
-        SelectionTailPart::BeforeArad,
+        SelectionTailPart::BeforeAradC1,
     )
     .map_err(|e| fault(SelectionServiceStage::Inventory, e))?
     .into_iter();

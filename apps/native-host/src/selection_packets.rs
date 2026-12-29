@@ -468,6 +468,19 @@ pub fn town_details(
     view: SelectionPacketView<'_>,
     context: SelectionPacketContext,
 ) -> Result<Vec<EntryPacket>, StoreError> {
+    town_details_kind(view, context, false)
+}
+pub fn town_details_c1(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    town_details_kind(view, context, true)
+}
+fn town_details_kind(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    early_pets: bool,
+) -> Result<Vec<EntryPacket>, StoreError> {
     let (snapshot, row) = getter_view(view)?;
     let view = SelectionPacketView {
         snapshot: &snapshot,
@@ -489,6 +502,15 @@ pub fn town_details(
                 premium.skill_contract(context.now),
             )?,
         ));
+    }
+    if early_pets {
+        let pets = crate::pet_inventory::read_pets(view.row)?;
+        out.push(packet(105, crate::pet_inventory::pet_details_body(&pets)?));
+        out.push(packet(13, crate::pet_inventory::pet_bag_body(&pets)?));
+        let (worn, weapon) =
+            crate::worn_inventory::ordinary_worn13_and_weapon14(view.row, context.now)?;
+        out.push(packet(13, worn));
+        out.push(packet(14, weapon));
     }
     out.push(packet(2, actor(view, context, Some(true))?));
     let craft = crate::craft::NativeCraftView::read(&view.row.state()?)?;
@@ -543,6 +565,7 @@ pub fn after_mail(
 #[derive(Clone, Copy)]
 pub enum SelectionTailPart {
     BeforeArad,
+    BeforeAradC1,
     AradToGuild,
     AfterGuild,
 }
@@ -561,7 +584,10 @@ pub fn tail_part(
         row: &row,
         guild_roster: view.guild_roster,
     };
-    if let SelectionTailPart::BeforeArad = part {
+    if matches!(
+        part,
+        SelectionTailPart::BeforeArad | SelectionTailPart::BeforeAradC1
+    ) {
         // These sends precede InitializeArad's save. Do not build future Arad
         // notifications from the still-empty account state merely to slice them.
         let mut out = vec![
@@ -578,13 +604,15 @@ pub fn tail_part(
             13,
             crate::avatar_inventory::bag_body(&row, context.now)?,
         ));
-        let pets = crate::pet_inventory::read_pets(&row)?;
-        out.push(packet(105, crate::pet_inventory::pet_details_body(&pets)?));
-        out.push(packet(13, crate::pet_inventory::pet_bag_body(&pets)?));
-        let (worn, weapon) =
-            crate::worn_inventory::ordinary_worn13_and_weapon14(&row, context.now)?;
-        out.push(packet(13, worn));
-        out.push(packet(14, weapon));
+        if !matches!(part, SelectionTailPart::BeforeAradC1) {
+            let pets = crate::pet_inventory::read_pets(&row)?;
+            out.push(packet(105, crate::pet_inventory::pet_details_body(&pets)?));
+            out.push(packet(13, crate::pet_inventory::pet_bag_body(&pets)?));
+            let (worn, weapon) =
+                crate::worn_inventory::ordinary_worn13_and_weapon14(&row, context.now)?;
+            out.push(packet(13, worn));
+            out.push(packet(14, weapon));
+        }
         out.push(packet(13, vec![31, 0, 0]));
         let craft = crate::craft::NativeCraftView::read(&row.state()?)?;
         for packet in &mut out {
@@ -628,7 +656,7 @@ pub fn tail_part(
         return Err(invalid());
     }
     let (start, end) = match part {
-        SelectionTailPart::BeforeArad => (main, arad),
+        SelectionTailPart::BeforeArad | SelectionTailPart::BeforeAradC1 => (main, arad),
         SelectionTailPart::AradToGuild => (arad, guild),
         SelectionTailPart::AfterGuild => (guild, full.len()),
     };
