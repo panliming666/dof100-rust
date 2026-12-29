@@ -1,0 +1,61 @@
+using FreshRoot;
+using System.Collections;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+const string pin="c1a8d2be81b08db83ca07f8595bc9188253f1f09";
+if(args.Length!=2||args[0]!="--metadata"||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)
+    throw new InvalidDataException("Explicit pinned unique avatar metadata output");
+string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
+if(!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidDataException("Unique avatar Rust commitment");
+const BindingFlags statics=BindingFlags.Static|BindingFlags.NonPublic;
+var products=new List<object>();
+for(int season=1;season<=2;season++)for(int job=0;job<16;job++)for(int part=0;part<8;part++)foreach(bool clone in new[]{false,true})
+{
+    long item=UniqueAvatarRules.Product(season,job,part,clone);
+    var entry=AvatarCraftCatalog.Find(job,item);
+    bool defined=AvatarOptionRules.TryDefinition(item,out var definition);
+    var row=new CharRow(1,"unique_metadata",0,"Unique",1,job,"{}");
+    products.Add(new{Season=season,Job=job,Part=part,Clone=clone,Item=item,Entry=entry,
+        Definition=defined?definition:null,Selectable=Enumerable.Range(0,255).Where(option=>
+            AvatarOptionRules.CanPurchase(row,item,option)&&
+            (defined||AvatarCraftCatalog.For(job,part)?.Abilities.Contains(option)==true)).ToArray()});
+}
+var seasonTwo=(HashSet<long>)typeof(UniqueAvatarRules).GetField("SeasonTwo",statics)!.GetValue(null)!;
+var emblems=(uint[])typeof(UniqueAvatarRules).GetField("Emblems",statics)!.GetValue(null)!;
+var lazy=typeof(AvatarCraftCatalog).GetField("Data",statics)!.GetValue(null)!;
+var catalog=lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;
+var entries=(IDictionary)catalog.GetType().GetProperty("Entries")!.GetValue(catalog)!;
+var rare=new List<object>();
+foreach(DictionaryEntry pair in entries)
+{
+    long item=Convert.ToInt64(pair.Key);var entry=(AvatarCraftCatalog.Entry)pair.Value!;
+    if(entry.Grade!=3||entry.Part is <0 or >7)continue;
+    int jobs=0;for(int job=0;job<16;job++)if(AvatarCraftCatalog.Find(job,item)!=null)jobs|=1<<job;
+    if(jobs==0)continue;
+    rare.Add(new{Item=item,entry.Grade,entry.Part,Jobs=jobs,entry.CloneItem,
+        SeasonOne=UniqueAvatarRules.Allowed(1,item),SeasonTwo=UniqueAvatarRules.Allowed(2,item)});
+}
+var ranges=(int[])typeof(AvatarServices).GetField("Ranges",statics)!.GetValue(null)!;
+var materialRanges=new List<int[]>();for(int offset=0;offset<ranges.Length;offset+=6)
+    if(ranges[offset+4]==2)materialRanges.Add(ranges.AsSpan(offset,6).ToArray());
+var belts=Enumerable.Range(1,2).SelectMany(season=>Enumerable.Range(0,16).SelectMany(job=>new[]{false,true}.Select(clone=>(long)UniqueAvatarRules.Product(season,job,7,clone))))
+    .Distinct().Order().Select(item=>new{Item=item,Jobs=UniqueAvatarRules.BeltJobMask(item)}).ToArray();
+var rewards=new List<object>();
+for(int mode=0;mode<=1;mode++)for(int index=0;index<1024;index++)
+{
+    var reward=UniqueAvatarRules.Reward(mode);
+    if(mode==0?(reward.Item!=490706389||reward.Count is <5 or >10):(!emblems.Contains(reward.Item)||reward.Count is <3 or >6))
+        throw new InvalidDataException("Original random reward outside declared envelope");
+    rewards.Add(new{Mode=mode,reward.Item,reward.Count});
+}
+var materialRange=CharStore.CategoryRange(490706388);
+File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=rust,
+    Products=products,RareInputs=rare,AdvancedRanges=materialRanges,SeasonTwo=seasonTwo.Order().ToArray(),Belts=belts,Emblems=emblems,
+    Material=new{Item=490706388,materialRange.Start,materialRange.End},ObservedRewards=rewards,
+    RewardBands=new{Mode0=new[]{new[]{0,5000,5},new[]{5000,7500,6},new[]{7500,9000,7},new[]{9000,9200,8},new[]{9200,9500,9},new[]{9500,10000,10}},
+        Mode1=new[]{new[]{0,4000,3},new[]{4000,7000,4},new[]{7000,9000,5},new[]{9000,10000,6}}}}));
+Console.WriteLine($"CSHARP_UNIQUE_AVATAR_METADATA_PASS products={products.Count} rare={rare.Count} belts={belts.Length} emblems={emblems.Length} draws={rewards.Count}");
