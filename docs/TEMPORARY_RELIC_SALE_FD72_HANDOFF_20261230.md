@@ -28,3 +28,9 @@
 实际覆盖全部25件非正价圣物、正价圣物、非圣物零价阴性、缺/错/null craft、等于当前秒与过期/永久/负期戳、三类锁、装备原堆和请求数量、混合整单成功与后行失败零提交、其它锁N13后重放、金币溢出、重复/错list/截断/校验错误、角色/世界真实UPDATE trigger回滚、合法重试与已卖槽重复。准备失败强比ACK后完整两条488，解析失败及保存冲突仅原ACK；所有回包body与角色/metadata、世界/版本、账户和文档均逐条对照。普通出售Source完整Roster及隐藏版本前后保留，没有用刷新旁缓存通过比较。
 
 精确入口：`--lib temporary_relic_sale::store_tests::actual_fd72_temporary_relic_sale_sql_and_core_packets_match_source -- --ignored --exact --nocapture`，标记 `NATIVE_TEMPORARY_RELIC_SALE_FD72_SQL_PASS commands=51 saved=29 frames=114 setupRejected=0`。后续独立补真实发送失败前缀、并发和完整TCP，继续保留这51条冻结证据。
+
+## Craft 字典数字键独立补充
+
+主控审查指出新reader对数字键使用trim会放宽原 `GetCraftState` 的 Dictionary<int,CraftState> 读取。本补充仅移除fd72新reader的trim，历史reader保持原pin行为。新增实际原Source27条与Native逐项完整类型化字典对照，已全部通过：正负号/前导零/-0/Int32边界、空白/NUL/全角数字/溢出拒绝、转义键、null记录、数字别名最后值覆盖及null前后覆盖。不会因为键别名复制或丢失craft记录。
+
+独立fixture SHA256 `442f7e049a47fb430d1ed9726c8360874d5bfbd46e42ea5c66813dcad40bb493`，无MySQL/Socket。精确入口 `--lib sale::craft_key_tests::actual_fd72_relic_craft_dictionary_keys_match_source -- --ignored --exact --nocapture`；标记 `NATIVE_TEMPORARY_RELIC_CRAFT_KEYS_PASS cases=27 mysql=false tcp=false`。原51/7冻结证据保持，未重建Source。

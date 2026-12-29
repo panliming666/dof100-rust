@@ -8,6 +8,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 
+#[cfg(test)]
+#[path = "temporary_relic_sale/craft_key_tests.rs"]
+mod craft_key_tests;
+
 const CATALOG: &[u8] = include_bytes!("../resources/native-entry/ordinary-sale.bin.gz");
 // Source planner export pin; updated only after actual original source Actions.
 const CATALOG_SHA256: &str = "4691235461b3b92ca4b5919845fc6e2f9b16da957a2e62cb250aecd4d99e93e9";
@@ -183,7 +187,7 @@ fn source_crafting(state: &Value) -> Result<Vec<(i32, Option<CraftState>)>, Stor
     };
     let mut rows: Vec<(i32, Option<CraftState>)> = Vec::new();
     for (key, value) in raw.as_object().ok_or_else(invalid)? {
-        let key = key.trim().parse::<i32>().map_err(|_| invalid())?;
+        let key = key.parse::<i32>().map_err(|_| invalid())?;
         let value =
             serde_json::from_value::<Option<CraftState>>(value.clone()).map_err(|_| invalid())?;
         if let Some((_, previous)) = rows.iter_mut().find(|(position, _)| *position == key) {
