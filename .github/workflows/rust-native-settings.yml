@@ -11,6 +11,10 @@ on:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_character_settings_proof.rs'
       - 'apps/native-host/src/game_weekly_roster_proof.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/tests/personal_cargo_swap.rs'
+      - 'apps/native-host/tests/personal_cargo_swap_tcp.rs'
+      - 'apps/native-host/tests/skill_sort.rs'
       - 'tools/csharp-native-settings-oracle/**'
       - '.github/workflows/rust-native-settings.yml'
   workflow_dispatch:
