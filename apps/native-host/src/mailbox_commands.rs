@@ -1648,7 +1648,15 @@ fn claim_mail_inner(
         ack.extend(0u32.to_le_bytes());
     }
     let mut out = vec![
-        packet(1, 95, ack),
+        packet(
+            1,
+            95,
+            if claimed.is_empty() && !deferred.is_empty() {
+                vec![0, 20, 0]
+            } else {
+                ack
+            },
+        ),
         packet(0, 97, page.body),
         packet(
             0,
