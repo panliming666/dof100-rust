@@ -10,7 +10,18 @@ internal static class NativeClassicJarSourceOracle
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     internal static string Stage{get;private set;}="preflight";
-    internal static async Task<object> Read(string directory)
+    private sealed class FaultStream(int failAt):MemoryStream
+    {
+        internal readonly List<byte[]> Attempted=[];
+        internal Action<byte[]>? Observe;
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default)
+        {
+            var frame=bytes.ToArray();Attempted.Add(frame);Observe?.Invoke(frame);
+            if(Attempted.Count==failAt)throw new IOException("isolated classic publication failure");
+            return base.WriteAsync(bytes,token);
+        }
+    }
+    internal static async Task<object> Read(string directory,bool publication=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";var options=new MySqlConnectionStringBuilder(connection);
@@ -37,7 +48,7 @@ internal static class NativeClassicJarSourceOracle
         var game=new GameServer(config,store,log,new AuthPending());
         var defaults=game.Activities.Read();var settings=game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=e.Id==2636}).ToArray());
         if(!ActivityControl.VisibleEventIds(settings).Contains((ushort)2636))throw new InvalidDataException("Original classic operator schedule");
-        using var wire=new MemoryStream();
+        MemoryStream wire=new();
         GameSession Session()=>new(){Authed=true,Account=owner,Roster=store.ListCharacters(owner),Phase="CharacterList",Town=38,Area=1,Stream=wire,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
         var actor=Session();
         async Task<byte[][]> Frames(){using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();}
@@ -84,6 +95,31 @@ internal static class NativeClassicJarSourceOracle
             cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=checkpoint,CacheBefore=cacheBefore,CacheAfter=cacheAfter,ClockBefore=clockBefore,ClockAfterCommand=ClockView(timer),Row=rowBefore,SelectedAfter=actor.Selected,FixedRevision=rowBefore.FixedMaterialRevision,Cost=cost,Fault=fault,Stale=stale,BeforeReply=beforeReply,Saved=saved,Trace=traces,Frames=frames,Error=error});
         }
         Action<JsonObject> full=s=>{var bag=s["inventory"]!.AsArray();for(int i=66;i<=96;i++)bag.Add(new JsonArray(i,8474,1));for(int i=3;i<=8;i++)bag.Add(new JsonArray(i,8474,1));for(int i=121;i<=152;i++)bag.Add(new JsonArray(i,8474,1));};
+        if(publication)
+        {
+            var faults=new List<object>();
+            for(int failAt=0;failAt<=5;failAt++)
+            {
+                Stage="classic-publication-"+failAt;
+                wire=new MemoryStream();game=new GameServer(config,store,log,new AuthPending());actor=Session();
+                await Dispatch(4,[0,0]);Seed(full);
+                var output=new FaultStream(failAt);wire=output;actor.Stream=output;
+                var timer=clock.Invoke(game,[actor,created.Id])!;
+                var before=Snapshot();var cacheBefore=Cache();var rowBefore=actor.Selected!;var clockBefore=ClockView(timer);
+                var captures=new List<object>();
+                output.Observe=frame=>captures.Add(new{Frame=frame,Image=Snapshot(),Cache=Cache(),Selected=actor.Selected,Clock=ClockView(timer),TransportFailed=actor.TransportFailed});
+                while(DateTimeOffset.UtcNow.Millisecond>100)await Task.Delay(2);
+                long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();string? error=null;
+                try{await Dispatch(1956,Body());}catch(Exception failure){error=failure.GetBaseException().GetType().Name;}
+                long after=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(after!=now)throw new InvalidDataException("Original classic publication second boundary");
+                var frames=await Frames();
+                if(failAt==0&&(error!=null||frames.Length!=5||output.Attempted.Count!=5))throw new InvalidDataException("Original classic complete publication");
+                if(failAt>0&&(error!="IOException"||frames.Length!=failAt-1))throw new InvalidDataException("Original classic failed publication prefix");
+                faults.Add(new{FailAt=failAt,Now=now,Body=Body(),Before=before,After=Snapshot(),CacheBefore=cacheBefore,CacheAfter=Cache(),Row=rowBefore,SelectedAfter=actor.Selected,ClockBefore=clockBefore,ClockAfterCommand=ClockView(timer),TransportFailed=actor.TransportFailed,Attempted=output.Attempted,Captures=captures,Frames=frames,Error=error});
+            }
+            Console.WriteLine("CSHARP_FD72_CLASSIC_JAR_PUBLICATION_PASS cases=6 source-io=5");
+            return new{Owner=owner,Settings=settings,Cases=faults};
+        }
         await Step("single",Body());await Step("repeat-single",Body(),reset:false);
         await Step("ten-split-priority",Body(1,66),mutate:s=>s["inventory"]=new JsonArray(new JsonArray(65,DanjinClassic.Jar,2),new JsonArray(66,DanjinClassic.Jar,3),new JsonArray(67,DanjinClassic.Jar,5)));
         await Step("spent-ten",Body(1,66),reset:false);
