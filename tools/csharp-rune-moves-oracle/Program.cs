@@ -8,6 +8,8 @@ using System.Text.RegularExpressions;
 if(args.Length==1&&args[0]=="--ordinary-rune-retune-source"){await OrdinaryRuneRetuneSource.Run();return;}
 if(args.Length==1&&args[0]=="--ordinary-rune-reforge-source"){await OrdinaryRuneReforgeSource.Run();return;}
 if(args.Length==2&&args[0]=="--ordinary-rune-reforge-native"){await OrdinaryRuneReforgeSource.Run(args[1]);return;}
+if(args.Length==1&&args[0]=="--ordinary-rune-alternating-source"){await OrdinaryRuneAlternatingSource.Run();return;}
+if(args.Length==2&&args[0]=="--ordinary-rune-alternating-native"){await OrdinaryRuneAlternatingSource.Run(args[1]);return;}
 if(args.Length==1&&args[0]=="--ordinary-rune-retune-second-source"){await OrdinaryRuneRetuneSource.Run(secondTemplate:true);return;}
 if(args.Length==2&&args[0]=="--ordinary-rune-retune-native"){await OrdinaryRuneRetuneSource.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--ordinary-rune-retune-second-native"){await OrdinaryRuneRetuneSource.Run(args[1],secondTemplate:true);return;}
