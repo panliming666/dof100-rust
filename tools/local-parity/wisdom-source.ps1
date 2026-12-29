@@ -188,7 +188,10 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($PickupReceipts){
+        if($PickupFlow -and -not $Tcp){
+            $pickup=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_pickup_sql','--locked','--offline','actual_fd72_wisdom_pickup_full_source_sql','--','--ignored','--exact','--nocapture') 'native-pickup-sql'
+            RequirePass $pickup.Output '^NATIVE_FD72_WISDOM_PICKUP_SQL_PASS families=2 all-source-c43=true full-state=true full-frames=true returned-instance=true\r?$'
+        }elseif($PickupReceipts){
             $script:Environment.CSHARP_WISDOM_RECEIPTS_JSON=Join-Path $script:LogRoot 'source.json'
             $receipts=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_pickup','--locked','--offline','actual_fd72_wisdom_received_copy_and_retained_metadata','--','--ignored','--exact','--nocapture') 'native-receipts'
             RequirePass $receipts.Output '^NATIVE_FD72_WISDOM_RECEIPT_PASS cases=773 myth=35 full-state=true retained-no-roll=true host=false\r?$'
