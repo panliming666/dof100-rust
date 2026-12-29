@@ -1050,6 +1050,23 @@ fn cached_adventure_group(
         .ok_or(StoreError::InvalidRecord)
 }
 
+fn replay_bag_protection(writer: &mut SharedWriter, row: &CharacterRecord) -> io::Result<()> {
+    let mut failure = None;
+    let result = crate::bag_protection::replay(&row.state_json, |packet| {
+        match send(writer, packet.class, packet.opcode, &packet.body) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                failure = Some(error);
+                Err(StoreError::Unavailable)
+            }
+        }
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    result.map_err(db)
+}
+
 fn publish_town_login_switch(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -1076,6 +1093,7 @@ fn publish_town_login_switch(
             packet.compressed,
         )?;
     }
+    replay_bag_protection(writer, row)?;
     session.room_runtime.town_avatar_refresh_pending = false;
     session.town_login_ready_since = Some(services.clock.monotonic_millis()?);
     Ok(())
@@ -4971,6 +4989,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     plan,
                     current_owner,
                     now,
+                )?;
+                continue;
+            }
+            if matches!(packet.key.opcode, 267 | 268 | 705 | 706) {
+                let current_player = current_town_owner(&session, services)?;
+                let outcome = crate::bag_protection::execute(
+                    &services.store,
+                    crate::bag_protection::Scope {
+                        selected: session.selected.as_ref(),
+                        account: session.account.as_deref(),
+                        current_player,
+                        phase: &session.room_runtime.phase,
+                        opcode: packet.key.opcode,
+                        body: &packet.body,
+                        now: (now / 1000) as i64,
+                        cached: session.owner_snapshot.as_ref(),
+                    },
+                )
+                .map_err(db)?;
+                outcome.publish(
+                    crate::bag_protection::Publication {
+                        selected: &mut session.selected,
+                        cached: &mut session.owner_snapshot,
+                        roster: &mut session.roster,
+                        authority: &mut session.roster_authority,
+                        accepted: &mut session.room_runtime.accepted_quests,
+                    },
+                    |packet| send(&mut writer, packet.class, packet.opcode, &packet.body),
                 )?;
                 continue;
             }
