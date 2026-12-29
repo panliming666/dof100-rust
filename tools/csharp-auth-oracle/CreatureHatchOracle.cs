@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -69,6 +70,27 @@ internal static class NativeCreatureHatchOracle
     }
     internal static async Task Run(string outputFile)
     {
+        Console.WriteLine("FIXTURE_CHECKPOINT creature_hatch_source index=0");
+        try { await RunCore(outputFile); }
+        catch (Exception error)
+        {
+            while (error is TargetInvocationException { InnerException: { } inner }) error = inner;
+            string category = error switch {
+                ArgumentNullException => "argument_null", ArgumentException => "argument",
+                NotSupportedException => "not_supported", InvalidDataException => "invalid_data",
+                InvalidOperationException => "invalid_operation", JsonException => "json",
+                MySqlException => "mysql", NullReferenceException => "null_reference", IOException => "io", _ => "other"
+            };
+            Console.WriteLine("SOURCE_EXCEPTION creature_hatch category=" + category);
+            throw new InvalidOperationException("Original creature hatch source failed; category=" + category);
+        }
+    }
+    private static async Task RunCore(string outputFile)
+    {
+        // --creature-hatch returns before the shared Program initialization.
+        // Original N105 and scene text require the framework code-page provider.
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Console.WriteLine("FIXTURE_CHECKPOINT creature_hatch_source index=1");
         var options = new MySqlConnectionStringBuilder(Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION"));
         if (options.Server != "127.0.0.1" || options.Port != 33360 || options.UserID != "cn100_audit" ||
             !Regex.IsMatch(options.Database, "^dnf100_game_source_[0-9]+$") || string.IsNullOrEmpty(options.Password))
@@ -82,9 +104,11 @@ internal static class NativeCreatureHatchOracle
         var initial = new CharStore(config, log, Path.Combine(Path.GetDirectoryName(output)!, "creature-hatch-source"));
         if (initial.Counts() != (0, 0) || !initial.CreateAccount("creature_account", FixtureCredentials.LoginSecret))
             throw new InvalidOperationException("Creature source seed failed");
+        Console.WriteLine("FIXTURE_CHECKPOINT creature_hatch_source index=2");
         var commit = typeof(CharStore).GetMethod("CommitCharacterState", Private, null, [typeof(CharRow), typeof(string)], null)!;
         for (int slot = 0; slot < 2; slot++)
         {
+            Console.WriteLine($"FIXTURE_CHECKPOINT creature_hatch_seed index={slot}");
             var row = initial.CreateCharacter("creature_account", "Creature" + slot, 0, slot, 0)!;
             var state = JsonNode.Parse(row.StateJson)!.AsObject(); state["tutorial_finished"] = true;
             state["accepted_quests"] = new JsonArray();
@@ -119,6 +143,7 @@ internal static class NativeCreatureHatchOracle
         var cases = new List<object>();
         foreach (var spec in specs)
         {
+            Console.WriteLine($"FIXTURE_CHECKPOINT creature_hatch_sourcecase index={cases.Count}");
             var fixture = NativeGameOracle.PreviewStore(options.ConnectionString, log, Path.Combine(Path.GetDirectoryName(output)!, "creature-hatch-preview"));
             string sql = Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var row = fixture.Store.ListCharacters("creature_account").Single(value => value.Slot == spec.Target);
@@ -214,6 +239,7 @@ internal static class NativeCreatureHatchOracle
         foreach (bool positive in new[] { false, true })
         foreach (int failAt in Enumerable.Range(1, 3))
         {
+            Console.WriteLine($"FIXTURE_CHECKPOINT creature_hatch_publish index={publications.Count}");
             var fixture = NativeGameOracle.PreviewStore(options.ConnectionString, log, Path.Combine(Path.GetDirectoryName(output)!, "creature-hatch-publication"));
             string sql = Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
             var row = fixture.Store.ListCharacters("creature_account").Single(value => value.Slot == 0);
@@ -256,6 +282,7 @@ internal static class NativeCreatureHatchOracle
                 Attempts = attempts, Frames = frames, session.TransportFailed, Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
             session.Stream = null; unregister.Invoke(game, [session]);
         }
+        Console.WriteLine("FIXTURE_CHECKPOINT creature_hatch_finish index=0");
         var forms = (Dictionary<uint, PetProgress.Form>)typeof(PetProgress).GetField("Forms", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         var thresholds = (uint[])typeof(PetProgress).GetField("Thresholds", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         var eggs = new SortedDictionary<uint, object?>();
