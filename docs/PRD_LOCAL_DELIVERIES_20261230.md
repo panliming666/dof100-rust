@@ -1,5 +1,52 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#416至#417
+
+最新业务dev为fe8d83f881c87894fce3f53a8feb7ed29883d56f。[#417](https://github.com/panliming666/dof100-rust/pull/417)新增有限原目录表：PremiumContracts.Rules55、FatiguePotions.Available33、EnchantCards.Items1239，合计1327个唯一ID；新增覆盖原缺失855条。先查有限目录，其余物品继续原provider；31从独立特例迁入同一目录，未知ID仍Unmapped。原容量公式仅原样提取成可对照函数，交易/资格/锁/owner/raw/hidden边界不变。
+
+主控在不可变head5f0262acc9ac45521d3400381a8278f641e40fec独立通过全部1327条身份和范围、87582次Allowed边界和175164次原位置锁/装备锁计划；有限资源表不得缺项或添加额外身份。代表原Source17、NativeSQL17（6保存/5拒绝/6无操作）及真实TCP17完整帧、物理字符串和缓存权威均通过，ResourcesCleaned=true。Rustfmt、两段CI Bash语法通过；[最终Actions52607265695](https://github.com/panliming666/dof100-rust/actions/runs/52607265695)/job162788139153重新构建fd72、小批Source1327/代表Source17、受影响strictClippy和Native全部通过。原短期远端分支已核实清理。
+
+该目录表约24KB，原192274项的约489MB全目录观察仅作私有缺口依据，不提交、上传或在本次CI重跑。此PR不实现1327种物品的获取、交易、消费或奖励；GiftCatalog.Definitions23559等剩余目录继续独立开发，不以类别覆盖冒充全部资产玩法。
+
+业务dev为4a0f67ec906a35397077cdfa70bf8ded7b248a7b。[#416](https://github.com/panliming666/dof100-rust/pull/416)仅新增原目录已明确的物品31→65..120映射（生产3行），使实际持有31的705/706位置锁按原资格成功/无操作，267装备锁拒绝，268缺锁解除保留原无操作。交易、容量、已有锁、所有权及raw/hidden提交边界均未修改；其它未知类别继续Unmapped。
+
+主控在含#412至#414的整合head407e9b48f96565ddd700c8d209066e2ae2aa41bd独立验证：固定fd72原Plan/Reply4及Native当前4，旧Source4的历史provider Unmapped3/clear1，原HTTP/C8/C4合法持有31后的Source6、NativeSQL6（2保存/1拒绝/3无操作）、真实TCP6完整帧/全部物理字符串及缓存权威全部通过；ResourcesCleaned=true，Rustfmt和两段CI Bash语法通过。[最终Actions52602983533](https://github.com/panliming666/dof100-rust/actions/runs/52602983533)/job162773411182包含受影响strictClippy及新生成的原Source6/当前4，全部通过，原短期远端分支已核实清理。
+
+该项扩展F-113既有窄范围，不增加613唯一叶计数。当前三个子Agent继续合法升95完整服务、智慧柱实际入口与结算、原目录物品类别批量对齐；不按物品31外推其它契约或未知物已支持。
+
+## 最新增量：#412至#414
+
+业务dev已核实为dc204f7b32980bb8bf014fb8447c0e97143e2319。三个候选均经主控独立本地及最终Actions通过，按精确head依次合入；下方#406至#411中的候选状态现已被本节取代。
+
+| PR | 实现效果 | 最终证据及边界 |
+| --- | --- | --- |
+| [412](https://github.com/panliming666/dof100-rust/pull/412) | 已知掉落实例在错阶段、无角色、账号或地图不符时C43拒绝；返回原房间后领取一次，重复零到账 | Source19/Native19（15拒绝、原外层Fail20两例）；真实TCP由各自实际C39发布金币，房间往返领取并验证4次迟到拒绝，保留完整状态/原掉落实例。实际Dungeon路由经ordinary card dispatcher，回退路由互斥。限普通三文档已知金币，不覆盖特殊活动、其它物种或全部自动拾取。[Actions52601168995](https://github.com/panliming666/dof100-rust/actions/runs/52601168995)/job162767155094，head63a534bb，合并a7726838 |
+| [413](https://github.com/panliming666/dof100-rust/pull/413) | 智慧柱四图、柱与怪区别、清怪数/掉落包体、原奖励抽样顺序和非法熵拒绝的纯组件 | 原Source4图/12计划/119清怪计数/48完整GroundDeath包体；奖励计划192/计数输入36，Native两个Source对照及非法熵测试共3个通过，Rust1.88 strictClippy通过。明确host=false，真实C16/C39/C46服务仍开发，不以静态guard矩阵代替真实路由。[Actions52601372744](https://github.com/panliming666/dof100-rust/actions/runs/52601372744)/job162767849473，head1d95f51f，合并ad4eb446 |
+| [414](https://github.com/panliming666/dof100-rust/pull/414) | 主包整理实际Save分支复用唯一Source JSON编码器，别名键保存的raw字符串一致 | 同一原Source真实保存1例，NativeSQL1/TCP1/6帧/完整SQL、raw与缓存通过；before CAS、NoChange和资格判断保持原边界。仅此实际Save编码差异，不扩称全部C20组合。[Actions52601389233](https://github.com/panliming666/dof100-rust/actions/runs/52601389233)/job162767905275，head4578d767，合并dc204f7b |
+
+Source目标已再次核实仍为fd72。413 CI提取静态标记时兼容单线程libtest名称前缀，仍独立检查精确1/2测试通过数；未改动Source或业务断言。412/413/414已核实原远端候选分支自动清理。已有613叶分类保持不变；13组fd72差异也不按通过样本外推全部完成。
+
+当前三个子Agent继续合法升95服务、智慧柱真实入口及显式C46/回城隐式结算、已持有31的类别65锁编辑。主控负责独立验证与合入，开发不等待验证。真实客户端/PVF、其它活动组合、所有特殊附件、泛型畸形Pending、全类别和最终全量回归仍分别开放。
+
+## 最新增量：#406至#411
+
+业务dev已核实为c9ad9a5c763b81cbf12a79f41865742d4eb733f1（#410在#411后合入）。C#目标仍为fd72e69992bcdf9cf46257469944832420df8a28。下列业务改动均经主控独立本地验证和最终Actions通过；#411仅测试代码的字节等价及lint修复，验证方式单列。
+
+| PR | 已实现效果 | 最终证据及范围 |
+| --- | --- | --- |
+| [406](https://github.com/panliming666/dof100-rust/pull/406) | 读取已存角色名字时采用原显示编码，保留长名字；新建/改名校验独立 | 原Source19、Native17个合法标量用例及2个原孤立UTF16替代显示见证；原编码为54936。纯读取/显示组件，不在本PR宣称SQL或真实登录。[Actions52592818017](https://github.com/panliming666/dof100-rust/actions/runs/52592818017)，head0f0aafb6 |
+| [407](https://github.com/panliming666/dof100-rust/pull/407) | 490710140失败后按原优先级追加等级/地点/锁及期限提示，失败不消费 | Source/Native21（20失败及1个原95级成功控制，不拦截该控制），真实TCP17/10次使用拒绝/6反馈/529帧；完整状态和旧缓存均核对。本PR仅失败分支，合法升95服务仍另行开发。[Actions52594022483](https://github.com/panliming666/dof100-rust/actions/runs/52594022483)，headb1b0b3e9 |
+| [408](https://github.com/panliming666/dof100-rust/pull/408) | 正固定池锁编辑发布Source逻辑Selected，随后恢复同次准备的物理Selected供原town rest使用，避免提交后RevisionConflict | SQL10/4保存/2拒绝/4离线无操作，真实TCP10和原类别4见证通过；不重新读库、不放宽raw/hidden CAS、不改兄弟角色缓存。类别见证中31仍为Native Unmapped，未冒充已实现。[Actions52595148527](https://github.com/panliming666/dof100-rust/actions/runs/52595148527)，headcf1258f2 |
+| [409](https://github.com/panliming666/dof100-rust/pull/409) | 邮件全部附件延后时ACK95 Fail20，仍发布收件箱及失败提示；两个入口加载稀疏普通邮件时补原类型默认值 | 原Source18、NativeSQL18/TCP18/暖重试3及完整包体/SQL/缓存；冷Source8、两种loader8/零SQL，类型模型24并与原生成元数据逐字比较。特殊Transfer/GmGear/OnlineProof保留独立读取器，不扩称全部邮件。[Actions52596600121](https://github.com/panliming666/dof100-rust/actions/runs/52596600121)，head065f8c37 |
+| [410](https://github.com/panliming666/dof100-rust/pull/410) | C20普通主包成功按N13→ACK20→旧锁恢复→可选任务561原顺序；拒绝与仓库/护石路径不混用 | Source10、NativeSQL10/5保存/4实际发送故障/29帧及真实TCP6/22帧；复用唯一锁读取器，保留lazy getter前缀。此PR不包括后续别名键Save编码修复。[Actions52597684888](https://github.com/panliming666/dof100-rust/actions/runs/52597684888)，head68ddaad4 |
+| [411](https://github.com/panliming666/dof100-rust/pull/411) | personal_cargo测试中两处NUL字面量及两处冗余字段写法修正，原测试字节不变 | 主控Rustfmt及11个既有personal_cargo单元测试通过；仅4行测试代码，不宣称全targets Clippy已通过，无生产行为变更。head9afd6213 |
+
+613唯一叶保持16卡级/187窄范围/49组件/358未闭环/3历史失败，203项实际范围证据不是全功能完成率。F-113是已有窄范围的消费者增量，F-128至F-133是已有邮件范围扩展，不重复增加独立验收叶。旧68/c1证据仍保持原pin。
+
+当前三个子Agent分别继续合法升95的分阶段服务、智慧柱真实入口及结算、物品31类别65的锁编辑。主控已本地验证并提交#412掉落拾取、#413智慧柱纯组件、#414整理Save编码候选，等待各自补充Actions；候选不预记已合入。
+
+智慧柱协议更正：原GameServer显式C46执行碎片结算；C42回城可进入原隐式C46流程。C39柱负责一次携奖励N38；后续结算不得补发同一批装备。后续真实链必须同时验收显式C46和C42隐式结算，不照旧清单中“C42仅结算碎片”误造奖励入口。
+
 ## 最新增量：#401至#404
 
 业务dev已核实为7cd58db49935484537b57043ff58e02a00211413。以下最终候选均经主控独立本地和精确Actions通过，原远端候选分支已清理；C#仍固定fd72，旧68/c1证据不自动升级。
