@@ -7,7 +7,7 @@
 - `personal-cargo-swap`：原 27 组源/计划、54 次 SQL 与并发，以及正材料池 TCP6。
 - `account-cargo-purchase`：原 36 组源、72 次 SQL 与并发，以及当前候选 workflow 中实际登记的 TCP10、siblings 源缓存见证和 c1 冒险团结构 exact。
 
-脚本读取**待测工作树自身** `.github/workflows/rust-native-<suite>.yml` 的 exact 顺序和源 PASS 标记。所有已登记 exact 都运行；遇到未知新 exact、缺文件或旧源 pin 时明确失败。它不摘取候选提交、不修改工作树、不替换源码或断言。`dev 86a3c9e1` 尚未包含某些仓库候选，执行时应通过 `-RepoRoot` 指向主控已经整合并冻结的候选工作树。
+脚本读取**待测工作树自身** `.github/workflows/rust-native-<suite>.yml` 的 exact 顺序和源 PASS 标记。个人仓库必须完整登记三个 exact；账号仓库必须完整登记五个 exact，包括 TCP10、siblings 源缓存见证和 c1 结构门禁，逐一核对函数确实存在且只登记一次。所有 CI 新增 exact 也都运行；遇到未知新 exact、少登记、缺文件或旧源 pin 时明确失败。它不摘取候选提交、不修改工作树、不替换源码或断言。`dev 86a3c9e1` 尚未包含某些仓库候选，执行时应通过 `-RepoRoot` 指向主控已经整合并冻结的候选工作树。`-Plan` 会输出固定测试函数清单，不接触凭据或数据库。
 
 ## 前置环境和参数
 

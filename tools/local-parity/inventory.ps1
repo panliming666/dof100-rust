@@ -194,8 +194,24 @@ function DiscoverSuite([string]$Name) {
     foreach ($test in $tests) {
         if (-not $known.ContainsKey($test.Exact)) { Fail 'unregistered-ci-exact' }
         $test | Add-Member -NotePropertyName Marker -NotePropertyValue $known[$test.Exact]
-        if (-not (Test-Path -LiteralPath (Join-Path $script:RepoRoot "apps/native-host/tests/$($test.Target).rs") -PathType Leaf)) { Fail 'missing-suite-test' }
+        $testFile = Join-Path $script:RepoRoot "apps/native-host/tests/$($test.Target).rs"
+        if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) { Fail 'missing-suite-test' }
+        if (-not [regex]::IsMatch([System.IO.File]::ReadAllText($testFile), ('\bfn\s+' + [regex]::Escape($test.Exact) + '\s*\('))) { Fail 'missing-ci-exact-function' }
     }
+    $required = if ($Name -eq 'personal-cargo-swap') {
+        @('actual_csharp_personal_cargo_swap_plan_and_metadata', 'actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency', 'actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp')
+    } else {
+        @('actual_csharp_account_cargo_purchase_catalog_and_plan', 'actual_csharp_account_cargo_purchase_atomic_wallet_capacity_and_retries', 'actual_csharp_account_cargo_purchase_positive_pool_and_stale_token_through_tcp', 'actual_csharp_account_cargo_purchase_preserves_sibling_cache', 'actual_csharp_c1_adventure_account_default_schema')
+    }
+    foreach ($exact in $required) {
+        if (@($tests | Where-Object Exact -CEQ $exact).Count -ne 1) { Fail 'incomplete-suite-contract' }
+    }
+    $requiredSource = if ($Name -eq 'personal-cargo-swap') {
+        @('CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27', 'CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6')
+    } else {
+        @('CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_PASS cases=36 offers=27', 'CSHARP_ACCOUNT_CARGO_PURCHASE_NETWORK_SOURCE_PASS commands=10', 'CSHARP_ACCOUNT_CARGO_ROSTER_SOURCE_PASS cases=2', 'CSHARP_C1_ADVENTURE_SCHEMA_SOURCE_PASS cases=3')
+    }
+    foreach ($marker in $requiredSource) { if ($sourceMarkers -cnotcontains $marker) { Fail 'incomplete-source-contract' } }
     [pscustomobject]@{ Name = $Name; Tests = $tests; Formats = @($formats | Select-Object -Unique); SourceMarkers = $sourceMarkers; WorkflowSha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
 function RunSuite($Configuration, [int]$Index) {
@@ -271,7 +287,13 @@ try {
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     $names = if ($Suite -eq 'all') { @('personal-cargo-swap', 'account-cargo-purchase') } else { @($Suite) }
     $configurations = @($names | ForEach-Object { DiscoverSuite $_ })
-    if ($Plan) { foreach ($configuration in $configurations) { Write-Host "LOCAL_PARITY_PLAN suite=$($configuration.Name) exacts=$($configuration.Tests.Count) source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360" }; exit 0 }
+    if ($Plan) {
+        foreach ($configuration in $configurations) {
+            Write-Host "LOCAL_PARITY_PLAN suite=$($configuration.Name) exacts=$($configuration.Tests.Count) source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360"
+            foreach ($test in $configuration.Tests) { Write-Host "LOCAL_PARITY_PLAN_EXACT suite=$($configuration.Name) target=$($test.Target) exact=$($test.Exact)" }
+        }
+        exit 0
+    }
     PrivateDirectory (Join-Path $ToolRoot 'private-inventory-runs')
     $script:LogRoot = Join-Path $ToolRoot ('private-inventory-runs/' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + '-' + (RandomHex 4))
     PrivateDirectory $script:LogRoot
