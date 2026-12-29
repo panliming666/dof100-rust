@@ -76,21 +76,41 @@ fn actual_fd72_custody_replay_sql_prefixes() {
             physical.state_json,
             "exact physical inverse with original cached raw input"
         );
-        for kind in 0..4 {
+        for kind in 0..7 {
             let mut old = requested.clone();
             let mut changed = selected.clone();
             if kind == 0 {
                 old.fixed_revision = old.fixed_revision.map(|v| v + 1);
             } else if kind == 1 {
                 old.row.state_json.push(' ');
+            } else if kind == 4 {
+                old.row.id += 1;
+            } else if kind == 5 {
+                old.row.account_id.push_str("_foreign");
             } else {
                 let mut state = changed.state().unwrap();
                 if kind == 2 {
-                    state["inventory"].as_array_mut().unwrap().reverse();
+                    let amount = state["inventory"][0][2].as_i64().unwrap();
+                    state["inventory"][0][2] = serde_json::json!(amount + 1);
+                } else if kind == 6 {
+                    let rows = state["inventory"].as_array_mut().unwrap();
+                    let ordinary = rows
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row)| !matches!(row[0].as_i64(), Some(363..=374)))
+                        .map(|(i, _)| i)
+                        .collect::<Vec<_>>();
+                    if ordinary.len() < 2 {
+                        continue;
+                    }
+                    rows.swap(ordinary[0], ordinary[1]);
                 } else {
                     state["new_unknown_authority"] = serde_json::json!(true);
                 }
-                changed.state_json = state.to_string();
+                // All synthetic state text is ASCII. Keep the original
+                // default encoder's plus escape, so rejection exercises the
+                // raw authority comparison rather than a formatter mismatch.
+                changed.state_json = state.to_string().replace('+', "\\u002B");
                 old.row = changed.clone();
             }
             assert!(

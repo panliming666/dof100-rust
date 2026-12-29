@@ -858,7 +858,6 @@ pub fn execute_confirmed_boxes(
         .map(|old| crate::myth_light_fd72::authorized_physical(&snapshot, selected, old))
         .transpose()?
         .flatten();
-    let authorized = authorized_row.is_some();
     let planned = if let Some(physical) = authorized_row {
         plan(&snapshot, &physical, request, now)?
     } else {

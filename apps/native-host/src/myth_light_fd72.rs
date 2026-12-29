@@ -72,7 +72,9 @@ pub fn authorized_physical(
         return Ok(None);
     };
     if crate::ordinary3_card_session::selected_matches_current(snapshot, selected)? {
-        return crate::selection_switch::source_selected_physical(snapshot, selected).map(Some);
+        let mut physical = selected.clone();
+        physical.state_json = current.state_json.clone();
+        return Ok(Some(physical));
     }
     // ReplaceFixedRows preserves cached fixed-row positions at equal counts.
     // Require exact trusted raw input and exact stripped physical bytes.

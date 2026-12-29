@@ -154,6 +154,6 @@ fn actual_fd72_custody_replay_native_tcp() {
     }
     assert_eq!((commands, frames, saves), (13, 80, 6));
     println!(
-        "NATIVE_FD72_CUSTODY_REPLAY_TCP_PASS commands=13 frames=80 saves=6 real-auth-c4=true raw-sql=true"
+        "\nNATIVE_FD72_CUSTODY_REPLAY_TCP_PASS commands=13 frames=80 saves=6 real-auth-c4=true raw-sql=true"
     );
 }
