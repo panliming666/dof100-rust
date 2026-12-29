@@ -1,7 +1,7 @@
 name: Native fd72 MythLight selection repair source parity
 on:
   push:
-    branches: ['feat/prd-resume-myth-light-repair-fd72-20261230']
+    branches: ['feat/prd-myth-light-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-myth-light-fd72-oracle/**'
