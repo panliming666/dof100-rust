@@ -239,7 +239,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                FestivalSupplies.EventOf(63035)!=0||FestivalSupplies.EventOf(63036)!=0||
                CharStore.VoucherDays(63035)!=0||CharStore.VoucherDays(63036)!=0)
                 throw new InvalidOperationException("Original controlled prior form mismatch");
-            var detachedPet=hatched with{Slot:1000};
+            var detachedPet=hatched with{Slot=1000};
             string detached=PetInventory.Write("{}",[detachedPet]);
             var priorRow=new CharRow(0,"",0,"",1,0,detached);
             for(uint xp=1;xp<=70;xp++){
@@ -248,7 +248,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                 detached=PetProgress.Grow(prior,before,serial,1);
                 var observed=PetInventory.Read(prior with{StateJson=detached}).Single();
                 if(prior.StateJson!=before||observed.Item!=adultItem||observed.Exp!=xp||
-                   observed!=(detachedPet with{Exp=xp,Level:observed.Level}))
+                   observed!=(detachedPet with{Exp=xp,Level=observed.Level}))
                     throw new InvalidOperationException("Original controlled prior pure observation mismatch");
             }
             var retained=PetInventory.Read(priorRow with{StateJson=detached}).Single();
@@ -256,7 +256,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                 throw new InvalidOperationException("Original controlled prior threshold mismatch");
             // Initial isolated fixture holds the original adult in the bag,
             // never preselects or wears it. Current test starts afterwards.
-            initialHeld=retained with{Slot:0};
+            initialHeld=retained with{Slot=0};
             phase="evolution-initial";
         }
         // Exact already-verified low artifact fixture from #211; no claim of
@@ -347,7 +347,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             throw new InvalidOperationException("Original selected controlled bag pet mismatch");
         await Step("existing-pet-wear",19,Move(7,0,adultItem,3,26));
         if(evolutionPrior){
-            if(Owned()!=(initialHeld with{Slot:1000})||session.Selected?.Id!=role.Id||CharStore.GetFatigue(Physical())<1||
+            if(Owned()!=(initialHeld with{Slot=1000})||session.Selected?.Id!=role.Id||CharStore.GetFatigue(Physical())<1||
                PetArtifacts.Active(Physical(),PetInventory.Read(Physical())).Any())
                 throw new InvalidOperationException("Original controlled primary pet wear or paid entry precondition mismatch");
         }else if(Owned().Item!=adultItem||Owned() is not{Slot:1000,Level:1,Exp:0,Serial:serial})throw new InvalidOperationException("Source legal primary pet wear failed");
@@ -381,7 +381,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         try{
             for(int visit=1;visit<=(evolutionPrior?1:3);visit++){
                 var old=Owned();
-                if(evolutionPrior&&old!=(initialHeld with{Slot:1000}))throw new InvalidOperationException("Original controlled pre-entry pet mismatch");
+                if(evolutionPrior&&old!=(initialHeld with{Slot=1000}))throw new InvalidOperationException("Original controlled pre-entry pet mismatch");
                 int fatigue=CharStore.GetFatigue(Physical());
                 await Step($"entry-{visit}",16,[3,0,0,0,0]);
                 if(session.Phase!="DungeonSelect"||session.EntryPetSerial!=serial||session.PetFatiguePaid!=1||CharStore.GetFatigue(Physical())!=fatigue-1)
@@ -425,7 +425,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             await Step("roster",7,[]);await Step("reselect",4,Select());await Step("town-ready",1715,[]);
             if(evolutionPrior){
                 RequireExactEvolutionPet();
-                if(Owned()!=(initialHeld with{Slot:1000,Item:63037,Level:10,Exp:71})||paid!=1||killed!=32)
+                if(Owned()!=(initialHeld with{Slot=1000,Item=63037,Level=10,Exp=71})||paid!=1||killed!=32)
                     throw new InvalidOperationException("Source actual controlled-prior evolution proof incomplete");
             }else if(Owned().Item!=adultItem||Owned() is not{Slot:1000,Serial:serial,Exp:2,Level:2}||paid!=3||killed!=96)
                 throw new InvalidOperationException("Source actual natural re-entry/reload growth proof incomplete");
