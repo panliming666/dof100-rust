@@ -1,5 +1,6 @@
 //! fd72 source bag equipment/position protection and ordered restoration.
 //! These records protect existing positions; no item or account right is granted.
+mod catalog;
 use crate::{
     store::{
         CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
@@ -65,6 +66,9 @@ pub enum Plan {
 /// Existing verified item families only. None is an implementation boundary,
 /// not a claim that the original source rejected an unknown item.
 pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
+    if let Some(range) = catalog::lookup(item)? {
+        return Ok(Some(range));
+    }
     if let Some(range) =
         crate::skill_switch_projection::SkillSwitchCatalog::pinned()?.known_equipment_range(item)
     {
@@ -78,15 +82,32 @@ pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
     }
     Ok(match item {
         1 => Some((1, 1)),
-        // fd72 CategoryRange/PlanProtection and actual held-item dispatch:
-        // only this independently verified contract is newly classified.
-        31 => Some((65, 120)),
         // Already-held ordinary recovery/custody templates, independently
         // verified by the existing C19/C40/C44 routes. No grant occurs here.
         8 | 68 | 110 | 1065 | 1107 | 1110 | 1111 | 1113 | 1116 | 1117 | 6002 | 6004 | 8474
         | 2660671 | 10302653 => Some((65, 120)),
         _ => None,
     })
+}
+
+/// Existing range/expansion computation, exposed for actual Source boundary
+/// comparison. This does not validate ownership or add another capacity rule.
+pub fn category_position_open(
+    state: &serde_json::Value,
+    slot: u16,
+    (first, last): (i32, i32),
+) -> bool {
+    let extra = crate::tutorial_flags::expansion(state);
+    let last = if matches!(first, 9 | 65 | 121 | 177 | 233) {
+        last.min(first + 31 + extra)
+    } else {
+        last
+    };
+    if (3..=8).contains(&slot) {
+        matches!(first, 9 | 65)
+    } else {
+        (first..=last).contains(&i32::from(slot))
+    }
 }
 
 /// Source PlanProtection. The category provider must describe the original
@@ -127,17 +148,7 @@ pub fn plan(
         let Some((first, last)) = category(entry.1)? else {
             return Ok(Plan::Unmapped(entry.1));
         };
-        let extra = crate::tutorial_flags::expansion(&row.state()?);
-        let last = if matches!(first, 9 | 65 | 121 | 177 | 233) {
-            last.min(first + 31 + extra)
-        } else {
-            last
-        };
-        let allowed = if (3..=8).contains(&slot) {
-            matches!(first, 9 | 65)
-        } else {
-            (first..=last).contains(&i32::from(slot))
-        };
+        let allowed = category_position_open(&row.state()?, slot, (first, last));
         if !allowed || opcode == 267 && first != 9 {
             return Ok(Plan::Reject);
         }
