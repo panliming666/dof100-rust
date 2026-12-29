@@ -92,7 +92,7 @@ internal static class NativeMythLightFd72Source
             await Setup(item,edit:state=>state["inventory_locks"]=new JsonObject{["121"]=false});await Case("source-locked"+suffix,item,true,1,false,121,target,custody:custody);
             await Setup(item,edit:state=>state["inventory_locks"]=new JsonObject{[(custody==0?122:custody==2?131073:131072).ToString()]=true});await Case("target-locked"+suffix,item,true,1,false,121,target,custody:custody);
         }
-        foreach(int custody in new[]{12,2}){await Setup(item);await Case(custody==12?"count-resync-account":"count-resync-personal",item,true,4,false,resync:true,target:cargoSlot,custody:custody);}
+        foreach(int custody in new[]{12,2}){await Setup(item);await Case(custody==12?"count-resync-account":"count-resync-personal",item,true,4,false,resync:true,target:custody==2?1:0,custody:custody);}
         if(cases.Count!=43)throw new InvalidOperationException("All original MythLight custody cases required");Close();
         var network=await NativeMythLightFd72Network.Read(config,store,log,connection,owner,password,mac);
         File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,Metadata=metadata,Cases=cases,Network=network}));
