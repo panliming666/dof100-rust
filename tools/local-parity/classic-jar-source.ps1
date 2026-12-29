@@ -270,7 +270,7 @@ try {
     }
     VerifyServer
     if(-not $SourceOnly){
-        $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--test','classic_jar_tcp','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
+        $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
         RequirePass $sql.Output '^NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=18 commits=5 recovery=2 zero-repeat=3\r?$'
         $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_tcp','--locked','--offline','actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
         RequirePass $tcp.Output '^NATIVE_FD72_CLASSIC_JAR_TCP_PASS paid=4 queued-reject=1 repeat-reject=1 c4-recoveries=2 real-system-rng=true\r?$'
