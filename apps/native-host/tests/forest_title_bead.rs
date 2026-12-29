@@ -59,6 +59,37 @@ fn actor(
 }
 
 #[test]
+#[ignore = "fresh original C1 fixed title metadata; explicit isolated runner"]
+fn actual_csharp_forest_title_metadata_catalog() {
+    let path = std::env::var("CSHARP_FOREST_TITLE_METADATA_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let fresh: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let pinned: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/forest-title-catalog.json"
+    ))
+    .unwrap();
+    assert_eq!(fresh["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    for field in [
+        "Schema",
+        "SourceCommit",
+        "Items",
+        "Beads",
+        "Targets",
+        "Projections",
+        "InternalTitleSlot",
+        "ActorTitleSlot",
+    ] {
+        assert_eq!(
+            fresh[field], pinned[field],
+            "complete original catalog field {field}"
+        );
+    }
+    assert_eq!(fresh["Beads"].as_array().unwrap().len(), 65);
+    assert_eq!(fresh["Projections"].as_array().unwrap().len(), 130);
+    println!("NATIVE_FOREST_TITLE_METADATA_PASS beads=65 projections=130 source=c1a8d2");
+}
+
+#[test]
 #[ignore = "actual c1 fixed title Source181/SQL/TCP and original pet fallback; isolated explicit runner"]
 fn actual_csharp_forest_title_sql_and_publication() {
     let path = std::env::var("CSHARP_FOREST_TITLE_JSON").unwrap();

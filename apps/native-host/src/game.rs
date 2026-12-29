@@ -34,6 +34,8 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
+#[path = "game_forest_title.rs"]
+mod forest_title_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -10360,7 +10362,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now_ms: now as i64,
                         guild: (session.scene_guild, session.scene_circle),
                     };
-                    if title_bead_delivery::open(
+                    if forest_title_delivery::open(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? || title_bead_delivery::open(
                         &mut writer,
                         &mut session,
                         services,
@@ -11119,7 +11127,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 272 => {
-                    if !title_bead_delivery::apply(
+                    if !forest_title_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? && !title_bead_delivery::apply(
                         &mut writer,
                         &mut session,
                         services,

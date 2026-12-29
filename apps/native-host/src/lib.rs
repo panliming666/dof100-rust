@@ -46,7 +46,6 @@ pub use collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonu
 mod compass_display;
 pub mod completion_projection;
 pub mod craft;
-pub mod forest_title_bead;
 pub mod creature_hatch;
 pub mod daily_fatigue;
 pub mod daily_session;
@@ -69,6 +68,7 @@ mod expert_machine;
 mod expert_production;
 mod expert_recipe;
 pub mod festival;
+pub mod forest_title_bead;
 mod forge_zero;
 pub mod game;
 #[cfg(test)]
