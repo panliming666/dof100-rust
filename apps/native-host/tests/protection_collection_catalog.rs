@@ -33,7 +33,7 @@ struct Check {
 }
 
 #[test]
-#[ignore = "fixed fd72 complete GiftCatalog.quest and emblem directories CategoryRange, AllowedBagPosition and actual PlanProtection"]
+#[ignore = "fixed fd72 complete original quest and emblem directories CategoryRange, AllowedBagPosition and actual PlanProtection"]
 fn actual_fd72_protection_collection_catalog_all_source_boundaries() {
     let file =
         std::fs::File::open(std::env::var("CSHARP_PROTECTION_COLLECTION_CATALOG_JSON").unwrap())
