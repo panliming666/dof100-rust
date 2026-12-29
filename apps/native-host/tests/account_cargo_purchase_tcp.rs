@@ -17,6 +17,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "support/observed_arad.rs"]
+mod observed_arad;
+
 struct Clock(AtomicU64);
 impl HostClock for Clock {
     fn unix_millis(&self) -> io::Result<u64> {
@@ -222,7 +225,7 @@ fn actual_csharp_account_cargo_purchase_positive_pool_and_stale_token_through_tc
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     println!("FIXTURE_CHECKPOINT cargo_purchase_tcp index=2");
     let address = listener.local_addr().unwrap();
-    let server = NativeGameServer::start_with_clock(
+    let server = NativeGameServer::start_with_clock_and_arad_entropy(
         listener,
         store.clone(),
         pending,
@@ -232,6 +235,7 @@ fn actual_csharp_account_cargo_purchase_positive_pool_and_stale_token_through_tc
             roster_slots: 50,
         },
         clock.clone(),
+        Arc::new(observed_arad::ObservedArad::new(&owner, &fixture["EntryEntropy"]).unwrap()),
     )
     .unwrap();
     let mut stream = TcpStream::connect(address).unwrap();
