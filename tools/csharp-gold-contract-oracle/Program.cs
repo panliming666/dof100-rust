@@ -98,8 +98,33 @@ Seed(300000000,22,null);await Check("role-write-failure",105770,1,false,"cn100_c
 Seed(300000000,22,null);await Check("world-write-failure",105770,1,false,"cn100_world");
 Seed(300000000,22,null);var oldSelected=session.Selected;await Check("stale-seed-purchase",105770,1,true);session.Selected=oldSelected;await Check("stale-repeat-selected",105770,1,false);
 var offers=products.Select(product=>{var rule=CharStore.GoldContract(product);var premium=PremiumContracts.Rules[rule.Item];return new{Product=product,rule.Item,rule.Gold,Kind=premium.Type,premium.Seconds,Offer=CashShopCatalog.Offers[product]};}).ToArray();
+var parserInputs=new List<(string Name,byte[] Body)>();
+void Parser(string name,byte[] body,Action<byte[]>? mutate=null){mutate?.Invoke(body);parserInputs.Add((name,body));}
+Parser("single",Body(105770,1));Parser("three",Body(105770,3));Parser("thirty-two",Body(105770,32));
+Parser("currency-two",Body(105770,1),body=>body[0]=2);
+Parser("legacy-option-bytes",Body(105770,1),body=>{body[5]=200;body[6]=255;});
+Parser("currency-one",Body(105770,1),body=>body[0]=1);Parser("unknown-currency",Body(105770,1),body=>body[0]=3);
+Parser("gift",Body(105770,1),body=>body[1]=1);Parser("pc-room",Body(105770,1),body=>body[3]=1);
+Parser("payment",Body(105770,1),body=>body[4]=1);Parser("related-item",Body(105770,1),body=>body[13]=1);
+Parser("mixed-products",Body(105770,2),body=>BitConverter.GetBytes(105771u).CopyTo(body,22));
+Parser("mixed-option-bytes",Body(105770,2),body=>body[20]=1);
+Parser("thirty-three",Body(105770,33));Parser("zero-count",new byte[4]);
+Parser("trailing-byte",Body(105770,1).Concat(new byte[1]).ToArray());Parser("short-line",Body(105770,1)[..^1]);
+Parser("zero-product",Body(0,1));Parser("other-product",Body(100534,1));
+var parserCases=new List<object>();
+var nativeCart=typeof(GameServer).GetMethod("TryNativeCashCartAsync",Private)!;
+foreach(var input in parserInputs){
+    using var probeStream=new MemoryStream();var probe=new GameSession{Stream=probeStream,GamePort=10019,Perks=SoloPerks.Legacy,Phase="Town"};
+    var before=JsonSerializer.SerializeToNode(Checkpoint());
+    bool handled=await(Task<bool>)nativeCart.Invoke(game,[probeStream,probe,input.Body])!;
+    var parsed=NativeCashCart.Read(input.Body);
+    bool supported=!handled&&parsed is not null&&parsed.Lines.Length<=32&&CharStore.GoldContract(parsed.Lines[0].Product).Item!=0&&parsed.Lines.All(line=>line.Product==parsed.Lines[0].Product);
+    if(!JsonNode.DeepEquals(before,JsonSerializer.SerializeToNode(Checkpoint())))throw new InvalidOperationException("Original unauthenticated parser probe changed persistent state");
+    parserCases.Add(new{input.Name,input.Body,NativeFrontHandled=handled,Supported=supported});
+}
 JsonElement account;using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",owner);account=JsonSerializer.Deserialize<JsonElement>((string)q.ExecuteScalar()!);}
 var perks=new{RoomType=session.Perks.HasRewardGrade?(byte?)session.Perks.RoomType:null,session.Perks.BlackDiamond,RewardGrade=session.Perks.HasRewardGrade,session.Perks.Epic};
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyGoldContractAsync",Account=account,Owner=owner,Perks=perks,Offers=offers,Cases=cases}));
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyGoldContractAsync",Account=account,Owner=owner,Perks=perks,Offers=offers,Cases=cases,ParserCases=parserCases}));
 Console.WriteLine("CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4");
+Console.WriteLine("CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19");

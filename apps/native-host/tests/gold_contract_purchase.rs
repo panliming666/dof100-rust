@@ -37,6 +37,25 @@ fn perks(source: &Value) -> Perks {
 }
 
 #[test]
+#[ignore = "actual c1 TryNativeCashCartAsync front ownership and original binary request parser; supervisor runner only"]
+fn actual_csharp_gold_contract_native_front_parser_boundaries() {
+    let source = fixture();
+    let cases = source["ParserCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 19);
+    let mut supported = 0;
+    for case in cases {
+        let parsed = contract::parse_request(&bytes(&case["Body"]));
+        assert_eq!(parsed.is_some(), case["Supported"].as_bool().unwrap(), "actual native front decision {}", case["Name"]);
+        if parsed.is_some() {
+            supported += 1;
+            assert!(!case["NativeFrontHandled"].as_bool().unwrap());
+        }
+    }
+    assert_eq!(supported, 5);
+    println!("RUST_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19 supported=5");
+}
+
+#[test]
 #[ignore = "real c1 gold contract original handler, wallet/deadline plan and full per-line premium packets; Actions only"]
 fn actual_csharp_gold_contract_catalog_plan_and_packets() {
     let source = fixture();

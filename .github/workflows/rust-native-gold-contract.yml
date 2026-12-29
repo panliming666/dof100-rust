@@ -73,8 +73,10 @@ jobs:
           dotnet run --project tools/csharp-gold-contract-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_GOLD_CONTRACT_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo 'Original gold contract oracle failed (private fixture log withheld)'; grep -E '^GOLD_CONTRACT_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4$' "$fixture_dir/source.log"
           echo 'CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4'
-          for target in actual_csharp_gold_contract_catalog_plan_and_packets actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase; do
+          grep -q '^CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19$' "$fixture_dir/source.log"
+          echo 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19'
+          for target in actual_csharp_gold_contract_native_front_parser_boundaries actual_csharp_gold_contract_catalog_plan_and_packets actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gold_contract_purchase "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo 'Rust gold contract parity failed (private fixture log withheld)'; grep -E '^GOLD_CONTRACT_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
-            grep -E '^RUST_GOLD_CONTRACT_(SQL_)?SOURCE_PASS ' "$fixture_dir/$target.log"
+            grep -E '^RUST_GOLD_CONTRACT_(SQL_|PARSER_)?SOURCE_PASS ' "$fixture_dir/$target.log"
           done
