@@ -128,6 +128,12 @@ fn ordinary_recovery(item: i64) -> bool {
 fn ordinary_cargo_tool_sort(item: i64) -> bool {
     matches!(item, 110 | 68)
 }
+// The additional mixed scope is exactly the four already-held templates
+// independently observed in the fixed source. With no tool present, the
+// original title/recovery/material behavior is unaffected.
+fn ordinary_cargo_tool_mixed_sort(item: i64) -> bool {
+    ordinary_cargo_tool_sort(item) || matches!(item, 1107 | 400330062)
+}
 fn supported(item: i64) -> bool {
     redirect_material(item)
         || ordinary_recovery(item)
@@ -190,8 +196,9 @@ fn exact_ordinary_stack_sort_safe(
             && !slot_evidence(&opaque, to)
     })
 }
-// Source proof only covers a warehouse containing these two prior tools.
-// Mixed or opaque state remains unsupported, as before this branch.
+// The fixed source additionally proved clean mixed rows from exactly the
+// two tools, one ordinary recovery template, and the bare title. Other
+// combinations or opaque state remain unsupported.
 fn cargo_tool_sort_safe(
     state: &Value,
     ordered: &[ItemStack],
@@ -202,7 +209,7 @@ fn cargo_tool_sort_safe(
         return true;
     }
     if merged
-        || ordered.iter().any(|r| !ordinary_cargo_tool_sort(r.1))
+        || ordered.iter().any(|r| !ordinary_cargo_tool_mixed_sort(r.1))
         || state
             .get("personal_cargo_expansion_stage")
             .is_some_and(|value| {
@@ -234,8 +241,8 @@ fn cargo_tool_sort_safe(
 }
 
 // The ordinary bare title is independent of the worn/other instance
-// catalogs. This narrow sort accepts existing clean title singletons with
-// already-supported ordinary recovery rows only; never coalesce the title,
+// catalogs. Preserve the existing clean recovery-only combination;
+// admit tools only in the newly verified four-template mixed scope; never coalesce the title,
 // interpret a positional attribute or move a locked original cell.
 fn title_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping, merged: bool) -> bool {
     if !ordered
@@ -244,7 +251,9 @@ fn title_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping, merg
     {
         return true;
     }
-    if merged
+    let tool_mix = ordered.iter().any(|r| ordinary_cargo_tool_sort(r.1));
+    if (tool_mix && ordered.iter().any(|r| !ordinary_cargo_tool_mixed_sort(r.1)))
+        || merged
         || unmapped(state, true)
         || state["personal_cargo_items"]
             .as_array()
@@ -254,7 +263,7 @@ fn title_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping, merg
                 || if crate::main_bag_moves::bare_title(r.1) {
                     r.2 != 1 || crate::period_inventory::classify(r.1) != 0
                 } else {
-                    !ordinary_recovery(r.1)
+                    !(ordinary_recovery(r.1) || (tool_mix && ordinary_cargo_tool_sort(r.1)))
                 }
         })
     {
@@ -575,7 +584,7 @@ pub fn plan(
     }
     let tool_sort = ordered.iter().any(|r| ordinary_cargo_tool_sort(r.1));
     if tool_sort
-        && (ordered.iter().any(|r| !ordinary_cargo_tool_sort(r.1))
+        && (ordered.iter().any(|r| !ordinary_cargo_tool_mixed_sort(r.1))
             || row.account_id != snapshot.account.id
             || snapshot
                 .characters
@@ -993,11 +1002,11 @@ mod ordinary_gear_sort_tests {
         for (key, value) in [
             (
                 "personal_cargo_items",
-                json!([[6, 110, 1], [5, 68, 1], [3, 1107, 1]]),
+                json!([[6, 110, 1], [5, 68, 1], [3, 8474, 1]]),
             ),
             (
                 "personal_cargo_items",
-                json!([[6, 110, 1], [5, 400330062, 1]]),
+                json!([[6, 110, 1], [5, 400330062, 2]]),
             ),
             (
                 "personal_cargo_items",
@@ -1048,6 +1057,157 @@ mod ordinary_gear_sort_tests {
             plan(&duplicate, &duplicate.characters[0], 0, now),
             Ok(Plan::Save(_) | Plan::NoChange)
         ));
+        assert_eq!(snapshot.characters, original.characters);
+        assert_eq!(snapshot.globals, original.globals);
+        assert_eq!(snapshot.revision, original.revision);
+    }
+
+    #[test]
+    fn existing_cargo_mixed_sort_matches_four_source_templates_and_anchors() {
+        use crate::store::AccountRecord;
+        use std::collections::BTreeMap;
+        let now = 1_800_000_000;
+        let owner = "mixed-sort-fixture".to_owned();
+        let state = json!({
+            "inventory":[[65,1107,1]], "personal_cargo_expansion_stage":0,
+            "personal_cargo_items":[[7,68,3],[6,68,2],[5,110,4],[4,110,1],
+                [3,1107,2],[2,1107,3],[1,400330062,1],[0,400330062,1]],
+            "inventory_locks":{"131072":true,"131076":true},
+            "gold":7,"cera":0
+        });
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({"AccountFixedMaterials":{(owner.clone()):{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
+            account: AccountRecord {
+                id: owner.clone(),
+                created: 0,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![CharacterRecord {
+                id: 1,
+                account_id: owner,
+                slot: 0,
+                favorite_slot: 0,
+                name: "fixture".into(),
+                level: 1,
+                job: 0,
+                state_json: state.to_string(),
+                other: BTreeMap::new(),
+            }],
+        };
+        let original = snapshot.clone();
+        let Plan::Save(sorted) = plan(&snapshot, &snapshot.characters[0], 0, now).unwrap() else {
+            panic!("source mixed existing personal sort expected")
+        };
+        let next = sorted.state().unwrap();
+        assert_eq!(
+            next["personal_cargo_items"],
+            json!([
+                [1, 68, 2],
+                [2, 68, 3],
+                [4, 110, 1],
+                [3, 110, 4],
+                [5, 1107, 3],
+                [6, 1107, 2],
+                [0, 400330062, 1],
+                [7, 400330062, 1]
+            ])
+        );
+        let mut actual = rows(&next, now).unwrap();
+        actual.sort_unstable();
+        let expected = vec![
+            (0, 400330062, 1),
+            (1, 68, 2),
+            (2, 68, 3),
+            (3, 110, 4),
+            (4, 110, 1),
+            (5, 1107, 3),
+            (6, 1107, 2),
+            (7, 400330062, 1),
+        ];
+        assert_eq!(actual, expected);
+        let mut before = state.clone();
+        let mut after = next.clone();
+        before
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("personal_cargo_items");
+        after
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("personal_cargo_items");
+        assert_eq!(before, after);
+        let body = personal_cargo_body(&sorted, now).unwrap();
+        assert_eq!(&body[..5], &[2, 8, 0, 8, 0]);
+        for (slot, item, count) in actual {
+            let at = 5 + slot as usize * 153;
+            assert_eq!(
+                u16::from_le_bytes(body[at..at + 2].try_into().unwrap()),
+                slot as u16
+            );
+            assert_eq!(
+                u32::from_le_bytes(body[at + 2..at + 6].try_into().unwrap()),
+                item as u32
+            );
+            assert_eq!(
+                u32::from_le_bytes(body[at + 6..at + 10].try_into().unwrap()),
+                count as u32
+            );
+            assert_eq!(&body[at + 11..at + 13], &[0, 0]);
+        }
+        let mut saved = snapshot.clone();
+        saved.characters[0] = sorted;
+        assert!(matches!(
+            plan(&saved, &saved.characters[0], 0, now).unwrap(),
+            Plan::NoChange
+        ));
+        // Mixed scope never admits the other recovery/catalog categories,
+        // an unknown or durable item, a merged title, or opaque slot data.
+        for (key, value) in [
+            (
+                "personal_cargo_items",
+                json!([[6, 68, 1], [5, 110, 1], [4, 8474, 2]]),
+            ),
+            (
+                "personal_cargo_items",
+                json!([[6, 68, 1], [5, 400360007, 1]]),
+            ),
+            (
+                "personal_cargo_items",
+                json!([[6, 68, 1], [5, 400330062, 2]]),
+            ),
+            ("personal_cargo_items", json!([[6, 68, 1], [5, 1107, 0]])),
+            (
+                "personal_cargo_items",
+                json!([[6, 68, 1], [5, 1107, 2147483648i64]]),
+            ),
+            (
+                "personal_cargo_items",
+                json!([[6, 68, 1], [6, 400330062, 1]]),
+            ),
+            (
+                "personal_cargo_items",
+                json!([[8, 68, 1], [5, 400330062, 1]]),
+            ),
+            ("inventory_locks", json!({" +131076":true})),
+            ("durability", json!({"131072":0})),
+            ("unknown_slot_metadata", json!({"131079":1})),
+            ("adventure_item_expiry", json!({"131078":[68,now+1]})),
+        ] {
+            let mut bad = snapshot.clone();
+            let mut bad_state = state.clone();
+            bad_state[key] = value;
+            bad.characters[0].state_json = bad_state.to_string();
+            let unchanged = bad.clone();
+            assert!(!matches!(
+                plan(&bad, &bad.characters[0], 0, now),
+                Ok(Plan::Save(_) | Plan::NoChange)
+            ));
+            assert_eq!(bad.characters, unchanged.characters);
+            assert_eq!(bad.globals, unchanged.globals);
+            assert_eq!(bad.revision, unchanged.revision);
+        }
         assert_eq!(snapshot.characters, original.characters);
         assert_eq!(snapshot.globals, original.globals);
         assert_eq!(snapshot.revision, original.revision);
@@ -1136,7 +1296,7 @@ mod ordinary_gear_sort_tests {
             ),
             (
                 "personal_cargo_items",
-                json!([[6, 110, 1], [5, title, 1], [3, title, 1], [2, 1107, 2]]),
+                json!([[6, 110, 1], [5, title, 1], [3, title, 1], [2, 8474, 2]]),
             ),
             ("inventory_locks", json!({" +131075\0":true})),
             ("durability", json!({"131077":0})),

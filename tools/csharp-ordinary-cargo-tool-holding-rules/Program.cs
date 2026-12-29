@@ -10,6 +10,87 @@ const BindingFlags Private=BindingFlags.Static|BindingFlags.NonPublic;
 string phase="source-pin";
 void Need(bool ok){if(!ok)throw new InvalidDataException();}
 T Read<T>(Type type,string name,long item)=>(T)type.GetMethod(name,Private)!.Invoke(null,[item])!;
+// Separate pure mixed existing-row observation, restricted to the same
+// already proven ordinary title, ordinary recovery and standalone tools.
+// No live SortPersonalCargo call, item creation, eligibility or persistence.
+if(args.Length==1&&args[0]=="--mixed-sort-only"){
+  try{
+    Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
+    const long title=400330062,recovery=1107,gold=68,silver=110;
+    phase="ordinary-mixed-sort-metadata";
+    Need(CharStore.CategoryRange(title)==(9,64)&&CharStore.SeparateCopies(title)&&
+         RepairCatalog.MaxDurability((int)title)==0);
+    foreach(long item in new long[]{gold,silver,recovery}){
+        Need(CharStore.CategoryRange(item)==(65,120)&&!CharStore.SeparateCopies(item)&&
+             !CharStore.IsKnownEquipment(item)&&Read<long>(typeof(CharStore),"StackCapacity",item)==int.MaxValue);
+    }
+    foreach(long item in new long[]{gold,silver,recovery,title}){
+        Need(CharStore.VoucherDays(item)==0&&!CharStore.IsPlainMoveMaterial(item)&&
+             !Read<bool>(typeof(CharStore),"SharedStone",item)&&item!=CharStore.SpiritStone&&
+             !Read<bool>(typeof(CharStore),"RaidWeeklyItem",item)&&!CharStore.DailyShopItem(item)&&
+             !CharStore.SpecialWeekly(item)&&!CharStore.MondayCashItem(item)&&!CharStore.MonthlyCashItem(item));
+    }
+    var compact=typeof(CharStore).GetMethod("CoalescePlainSortRows",Private)!;
+    var attributes=typeof(CharStore).GetMethod("MoveSortedAttributes",Private)!;
+    var locked=typeof(CharStore).GetMethod("LockedForCraft",Private)!;
+    bool Locked(JsonObject root,int slot)=>(bool)locked.Invoke(null,[root,131072+slot])!;
+    var raw=JsonNode.Parse(CharStore.NewState(0))!.AsObject();
+    raw["inventory"]=new JsonArray(new JsonArray(65,recovery,1));
+    raw["personal_cargo_items"]=new JsonArray(new JsonArray(7,gold,3),new JsonArray(6,gold,2),
+        new JsonArray(5,silver,4),new JsonArray(4,silver,1),new JsonArray(3,recovery,2),
+        new JsonArray(2,recovery,3),new JsonArray(1,title,1),new JsonArray(0,title,1));
+    raw["inventory_locks"]=new JsonObject{["131072"]=true,["131076"]=true};
+    var row=new CharRow(1,"",0,"",1,0,raw.ToJsonString());
+    string original=row.StateJson;
+    phase="original-mixed-stable-order";
+    int capacity=CharStore.GetCargoCapacity(row);
+    Need(capacity==8&&Enumerable.Range(0,capacity).Where(slot=>Locked(raw,slot)).SequenceEqual(new[]{0,4}));
+    var ordered=CharStore.GetPersonalCargo(row).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+    Need(ordered.SequenceEqual(new[]{(6,gold,2L),(7,gold,3L),(4,silver,1L),(5,silver,4L),
+        (2,recovery,3L),(3,recovery,2L),(0,title,1L),(1,title,1L)}));
+    object?[] argsForCompact=[row,raw,ordered,true,0,capacity-1,false];
+    var unmerged=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,argsForCompact)!;
+    Need(argsForCompact[6] is false&&ReferenceEquals(unmerged,ordered)&&unmerged.SequenceEqual(ordered));
+    var available=new Queue<int>(Enumerable.Range(0,capacity).Where(slot=>!Locked(raw,slot)));
+    var map=ordered.ToDictionary(r=>131072+r.Slot,r=>Locked(raw,r.Slot)?131072+r.Slot:131072+available.Dequeue());
+    Need(map.Count==8&&map[131078]==131073&&map[131079]==131074&&map[131076]==131076&&
+         map[131077]==131075&&map[131074]==131077&&map[131075]==131078&&map[131072]==131072&&map[131073]==131079);
+    phase="original-mixed-attribute-component";
+    var candidate=JsonNode.Parse(original)!.AsObject();
+    candidate["personal_cargo_items"]=new JsonArray(unmerged.Select(r=>(JsonNode)new JsonArray(map[131072+r.Slot]-131072,r.ItemId,r.Count)).ToArray());
+    Need((bool)attributes.Invoke(null,[row,candidate,map])!);
+    var next=row with{StateJson=candidate.ToJsonString()};
+    var actual=CharStore.GetPersonalCargo(next).OrderBy(r=>r.Slot).ToArray();
+    Need(actual.SequenceEqual(new[]{(0,title,1L),(1,gold,2L),(2,gold,3L),(3,silver,4L),(4,silver,1L),
+        (5,recovery,3L),(6,recovery,2L),(7,title,1L)})&&
+         Enumerable.Range(0,capacity).Where(slot=>Locked(candidate,slot)).SequenceEqual(new[]{0,4})&&
+         CharStore.GetInventory(next).SequenceEqual(CharStore.GetInventory(row))&&CharStore.GetCargoCapacity(next)==capacity);
+    var beforeRest=JsonNode.Parse(original)!.AsObject();
+    var afterRest=JsonNode.Parse(next.StateJson)!.AsObject();
+    beforeRest.Remove("personal_cargo_items");afterRest.Remove("personal_cargo_items");
+    Need(JsonNode.DeepEquals(beforeRest,afterRest)&&row.StateJson==original&&raw.ToJsonString()==original);
+    var body=Packets.PersonalCargo13(next);
+    Need(body.Length==5+8*153+1&&BitConverter.ToUInt16(body,1)==8&&BitConverter.ToUInt16(body,3)==8);
+    foreach(var (slot,item,count) in actual){
+        int at=5+slot*153;
+        Need(BitConverter.ToUInt16(body,at)==slot&&BitConverter.ToUInt32(body,at+2)==item&&
+             BitConverter.ToUInt32(body,at+6)==count&&BitConverter.ToUInt16(body,at+11)==0);
+    }
+    phase="original-mixed-repeat-identity";
+    var sorted=CharStore.GetPersonalCargo(next).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+    object?[] repeatArgs=[next,candidate,sorted,true,0,capacity-1,false];
+    var repeat=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,repeatArgs)!;
+    var remaining=new Queue<int>(Enumerable.Range(0,capacity).Where(slot=>!Locked(candidate,slot)));
+    var repeated=repeat.ToDictionary(r=>r.Slot,r=>Locked(candidate,r.Slot)?r.Slot:remaining.Dequeue());
+    Need(repeatArgs[6] is false&&ReferenceEquals(repeat,sorted)&&repeated.All(kv=>kv.Key==kv.Value));
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_MIXED_SORT_RULES_PASS templates=4 rows=8 title-instances=2 locked=2 compaction=0 stable-map=8 repeat-identity=1 commits=0");
+    return 0;
+  }catch{
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_MIXED_SORT_RULES_FAIL phase="+phase);
+    return 1;
+  }
+}
+
 // Independent original personal sorting observation. No store instance,
 // original SortPersonalCargo commit, capacity mutation, tool use, or grant.
 if(args.Length==1&&args[0]=="--sort-only"){
