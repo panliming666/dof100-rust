@@ -27,3 +27,9 @@ Rust14 SQL与13 TCP（8个owner，6次退出重选）保持完整物理、Select
 三个getter单元测试含原两个和新非正null/正null拒绝对照。
 完整skill-command-null.ps1默认Plan；显式Execute可用已通过私有SourceFixture及SHA256
 跳过重复源编译，仍验证源pin、14/8/2/1合同并执行原Rust全部验收。
+
+2026-12-29 本地真实通过：生产候选21f7a653格式/严格Clippy、getter3（含原signed2）、
+SQL14/8次提交/2次拒绝/1次ACK故障、TCP8owner/13请求/6次退出重选全部通过，
+runner退出0且资源清理成功。源夹具SHA256
+`c07423c60e722c4571cec8ddc831e193a58d0ff42692871bb09fa39d93d1243f`。
+未修改game/lib，也未混入独立CAS/Roster候选；没有扩称整个技能卡或正键null已支持。
