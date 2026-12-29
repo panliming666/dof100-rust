@@ -43,8 +43,8 @@ try {
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-protection-authority-oracle/Program.cs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
-        Write-Host "LOCAL_BAG_PROTECTION_PLAN source=$SourcePin cases=15 writes=10 rejected=3 replay=4 replay-faults=4 source-only=true"
-        Write-Host 'LOCAL_BAG_PROTECTION_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
+        Write-Host "LOCAL_PROTECTION_AUTHORITY_PLAN source=$SourcePin cases=10 saves=4 denied=2 offline-noop=4 source-only=true"
+        Write-Host 'LOCAL_PROTECTION_AUTHORITY_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
         exit 0
     }
     if (-not $IsWindows) {Fail 'windows-required'}

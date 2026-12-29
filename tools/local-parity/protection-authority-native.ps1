@@ -12,6 +12,8 @@ param(
     [string]$TargetDir='D:/dnf/rust-parity-audit/local-env/target-unique-avatar',
     [string]$LoginProof,
     [string]$LoginProofSha256,
+    [string]$CategoryFixture,
+    [string]$CategoryFixtureSha256,
     [switch]$IncludeTcp,
     [switch]$Execute,
     [switch]$Plan
@@ -47,7 +49,7 @@ try {
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'apps/native-host/tests/protection_authority.rs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
-        Write-Host "LOCAL_PROTECTION_AUTHORITY_PLAN source=$SourcePin cases=15 writes=10 rejected=3 native-sql=true"
+        Write-Host "LOCAL_PROTECTION_AUTHORITY_PLAN source=$SourcePin cases=10 saves=4 denied=2 offline-noop=4 native-sql=true"
         Write-Host 'LOCAL_PROTECTION_AUTHORITY_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
         exit 0
     }
@@ -122,6 +124,15 @@ try {
     $result=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','protection_authority','--locked','--offline','actual_fd72_protection_authority_sql','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql' -ExtraEnvironment $envs
     RequirePass $result.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $result.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
+    if ($CategoryFixture) {
+        if ($CategoryFixtureSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $CategoryFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $CategoryFixtureSha256) {Fail 'source-category-hash'}
+        $envs.CSHARP_PROTECTION_CATEGORY_JSON=FullPath $CategoryFixture
+        $category=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','protection_category_boundary','--locked','--offline','actual_fd72_protection_unimplemented_category_boundary','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-category' -ExtraEnvironment $envs
+        RequirePass $category.Output '^test result: ok\. 1 passed; 0 failed;'
+        $categoryMarker='NATIVE_PROTECTION_CATEGORY_BOUNDARY_PASS cases=4 unmapped=3 clear=1 source-rejection-not-assumed=true'
+        RequirePass $category.Output ('^'+[regex]::Escape($categoryMarker)+'\r?$');Write-Host $categoryMarker
+        $script:Summary['CategoryFixtureSha256']=$CategoryFixtureSha256
+    }
     if ($IncludeTcp) {
         if (-not $LoginProof -or $LoginProofSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $LoginProof -Algorithm SHA256).Hash.ToLowerInvariant() -cne $LoginProofSha256) {Fail 'source-proof-hash'}
         $proof=Get-Content -LiteralPath $LoginProof -Raw | ConvertFrom-Json
