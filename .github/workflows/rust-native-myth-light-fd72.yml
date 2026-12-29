@@ -74,7 +74,7 @@ jobs:
           export CSHARP_MYTH_LIGHT_FD72_METADATA_JSON="$fixture_dir/source.json"
           dotnet run --project tools/csharp-myth-light-fd72-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo 'Original MythLight custody oracle failed (private fixture log withheld)'; grep -E '^MYTH_LIGHT_FD72_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1$' "$fixture_dir/source.log"
-          echo 'CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=60 boxes=3'
+          echo 'CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1'
           grep -q '^CSHARP_MYTH_LIGHT_FD72_TCP_SOURCE_PASS commands=12$' "$fixture_dir/source.log"
           echo 'CSHARP_MYTH_LIGHT_FD72_TCP_SOURCE_PASS commands=12'
           for target in actual_fd72_myth_light_material_classification actual_fd72_myth_light_custody_source_sql; do

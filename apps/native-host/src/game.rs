@@ -1095,6 +1095,33 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
 /// These source services take the logical Selected view, while the native
 /// host keeps its exact physical SQL row. Use only the old session snapshot;
 /// projecting a fresh database view would erase a stale hidden-version fence.
+fn replay_custody_main(
+    writer: &mut SharedWriter,
+    session: &Session,
+    route: crate::custody_replay::Route,
+    accepted: bool,
+    packet: &crate::town_entry::EntryPacket,
+) -> io::Result<()> {
+    crate::custody_replay::after_main(
+        route,
+        accepted,
+        packet,
+        || command_selected_view(session)?.ok_or(StoreError::InvalidRecord),
+        |reply| {
+            writer
+                .write_packet(
+                    MessageKey {
+                        class: reply.class,
+                        opcode: reply.opcode,
+                    },
+                    &reply.body,
+                    reply.compressed,
+                )
+                .map_err(|_| StoreError::Unavailable)
+        },
+    )
+    .map_err(db)
+}
 fn command_selected_view(session: &Session) -> Result<Option<CharacterRecord>, StoreError> {
     session
         .selected
@@ -7071,6 +7098,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &response.body,
                                 response.compressed,
                             )?;
+                            replay_custody_main(
+                                &mut writer,
+                                &session,
+                                crate::custody_replay::Route::Storage,
+                                true,
+                                &response,
+                            )?;
                             if response.class == 0
                                 && response.opcode == 13
                                 && response.body.first() == Some(&12)
@@ -7140,6 +7174,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         .map_err(db)?;
                         if let Some(result) = result {
+                            let accepted = result.packets.first().is_some_and(|p| {
+                                p.class == 1 && p.opcode == 19 && p.body.first() == Some(&1)
+                            });
+                            let route = if account.is_some()
+                                || crate::personal_cargo::parse_personal_request(&packet.body)
+                                    .is_some()
+                            {
+                                crate::custody_replay::Route::Storage
+                            } else {
+                                crate::custody_replay::Route::Main
+                            };
                             let committed = account.is_some()
                                 && result.packets.first().is_some_and(|reply| {
                                     reply.class == 1
@@ -7174,6 +7219,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                     &response.body,
                                     response.compressed,
                                 )?;
+                                replay_custody_main(
+                                    &mut writer,
+                                    &session,
+                                    route,
+                                    accepted,
+                                    &response,
+                                )?;
                                 if response.class == 0
                                     && response.opcode == 13
                                     && response.body.first() == Some(&12)
@@ -7186,6 +7238,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                         (now / 1000) as i64,
                                     )?;
                                 }
+                            }
+                            if let Some(error) = result.publication_failure {
+                                return Err(db(error));
                             }
                             continue;
                         }

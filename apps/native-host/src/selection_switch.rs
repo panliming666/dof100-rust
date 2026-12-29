@@ -38,7 +38,7 @@ pub fn source_selected_runtime(
         .is_some_and(|v| v.iter().any(|v| v.as_i64().is_some_and(|v| v > 0)));
     let mut row = physical.clone();
     if positive {
-        row.state_json = commit_view(snapshot, physical)?.to_string();
+        row.state_json = crate::source_state_json::state(&commit_view(snapshot, physical)?)?;
     }
     Ok(row)
 }
