@@ -8,6 +8,50 @@ internal static class NativeAppearanceOracle
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private static Dictionary<long,AvatarOptionRules.Rule> Rules=>((Lazy<Dictionary<long,AvatarOptionRules.Rule>>)typeof(AvatarOptionRules).GetField("Rules",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Value;
     internal static object Metadata()=>new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Repairs=Rules.Where(p=>p.Value.Options.Length>0&&!p.Value.Options.Contains(0)).ToDictionary(p=>p.Key,p=>p.Value.Options.Min())};
+    // Fixed ordinary catalog observation only. No role, selected account,
+    // balance, shopping/cart transaction, placement or entitlement.
+    internal static void OrdinaryAvatarPricePeriodPure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original ordinary avatar price observation mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
+        (long Item,int Grade,uint FirstCommodity,long[] Prices)[] ordinary=[
+            (39000,1,120036,[200,440,1320]),
+            (39032,2,120000,[300,660,4500])
+        ];
+        int offers=0,periodMatches=0,periodMismatches=0;
+        foreach(var (item,grade,first,prices) in ordinary)
+        {
+            // Source-known ordinary materials, not inferred from a price.
+            Need(AvatarCraftCatalog.Find(0,item) is {} form&&form.Grade==grade&&form.Part==0&&
+                GiftCatalog.AvatarSlot(item)==0&&!ModCatalog.Data.Avatars.ContainsKey((int)item)&&
+                FestivalSupplies.EventOf(item)==0);
+            var matching=CashShopCatalog.AvatarOffers.Where(p=>p.Value.Item==item).OrderBy(p=>p.Key).ToArray();
+            Need(matching.Length==3);
+            for(byte period=1;period<=3;period++)
+            {
+                uint commodity=first+(uint)(period-1);
+                Need(matching[period-1].Key==commodity&&
+                    CashShopCatalog.TryGetAvatar(commodity,out var offer)&&offer!=null&&
+                    offer.Item==item&&offer.Period==period&&offer.Cera==prices[period-1]&&offer.Cera>0&&
+                    !CashShopCatalog.Offers.ContainsKey(commodity));
+                // Only compare the returned original period, not purchase
+                // admission or the actual C64 request/response.
+                var actual=matching[period-1].Value;
+                for(int requestPeriod=0;requestPeriod<=4;requestPeriod++)
+                {
+                    if(requestPeriod==actual.Period)periodMatches++;
+                    else periodMismatches++;
+                }
+                offers++;
+            }
+        }
+        Need(!CashShopCatalog.TryGetAvatar(0,out _)&&!CashShopCatalog.TryGetAvatar(uint.MaxValue,out _));
+        Need(offers==6&&periodMatches==6&&periodMismatches==24);
+        Console.WriteLine("CSHARP_ORDINARY_AVATAR_PRICE_PERIOD_PASS parents=2 offers=6 periods=3 matches=6 mismatches=24 unknown=2 read_only=1");
+    }
     private static long[] Parts(CharRow row)=>Enumerable.Range(0,11).Select(part=>Rules.Keys.Where(id=>CharStore.AvatarWornSlot(id)==part&&AvatarOptionRules.CanWear(row,id,AvatarOptionRules.Default(id))).Order().First()).ToArray();
     internal static CharRow Row(CharRow prototype,int variant){
         var state=JsonNode.Parse(prototype.StateJson)!.AsObject();
