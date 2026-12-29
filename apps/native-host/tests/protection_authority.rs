@@ -90,12 +90,19 @@ fn external_authority(store: &NativeMysqlStore, owner: &str, step: &Value) {
 #[test]
 #[ignore = "fd72 original positive pool and retained session authority; isolated MySQL"]
 fn actual_fd72_protection_authority_sql() {
-    let data = authority_source();
-    let cases = data["Cases"].as_array().unwrap();
-    let (store, mut sql) = database(
-        "RUST_PROTECTION_AUTHORITY_DATABASE",
+    run_authority_sql(
+        authority_source(),
         "dnf100_protection_authority_rust_",
+        (4, 2, 4),
     );
+    println!(
+        "\nNATIVE_PROTECTION_AUTHORITY_SQL_PASS cases=10 saves=4 denied=2 offline-noop=4 old-peer-cache=true"
+    );
+}
+
+fn run_authority_sql(data: Value, prefix: &str, expected: (usize, usize, usize)) {
+    let cases = data["Cases"].as_array().unwrap();
+    let (store, mut sql) = database("RUST_PROTECTION_AUTHORITY_DATABASE", prefix);
     seed(&mut sql, &cases[0]["BeforeExternal"]);
     let selected0 = row(&cases[0]["SelectedBefore"]);
     let owner = selected0.account_id.clone();
@@ -200,8 +207,5 @@ fn actual_fd72_protection_authority_sql() {
             );
         }
     }
-    assert_eq!((saves, denied, offline), (4, 2, 4));
-    println!(
-        "\nNATIVE_PROTECTION_AUTHORITY_SQL_PASS cases=10 saves=4 denied=2 offline-noop=4 old-peer-cache=true"
-    );
+    assert_eq!((saves, denied, offline), expected);
 }

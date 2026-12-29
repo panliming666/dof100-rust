@@ -16,7 +16,9 @@ fn actual_fd72_protection_unimplemented_category_boundary() {
     );
     let cases = source["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 4);
-    assert_eq!(bag_protection::known_category(31).unwrap(), None);
+    // Retain the original Unmapped3/clear1 as historical provider evidence.
+    // Actual current production31 admission has its own four-input parity test.
+    let historical = |_: i64| Ok(None);
     for (index, case) in cases.iter().enumerate() {
         assert_eq!(
             (case["Start"].as_i64(), case["End"].as_i64()),
@@ -29,7 +31,7 @@ fn actual_fd72_protection_unimplemented_category_boundary() {
             opcode: case["Opcode"].as_u64().unwrap() as u16,
             slot: 65,
         };
-        match bag_protection::plan(&row, request, 0, bag_protection::known_category).unwrap() {
+        match bag_protection::plan(&row, request, 0, historical).unwrap() {
             Plan::Unmapped(31) => assert_ne!(index, 3),
             Plan::Save(next) => {
                 assert_eq!(index, 3);
