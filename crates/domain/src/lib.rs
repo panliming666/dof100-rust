@@ -562,6 +562,7 @@ pub mod native_blade_song_route_metadata;
 pub mod native_growing_relic_metadata;
 pub mod native_initial_skill_source_metadata;
 mod native_initial_skill_source_metadata_data;
+pub mod native_jewel_deadline_observation;
 pub mod native_low_nonweapon_metadata;
 pub mod native_quest_object_metadata;
 
