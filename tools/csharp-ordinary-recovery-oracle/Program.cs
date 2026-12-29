@@ -13,6 +13,7 @@ string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new 
 bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
 if(args.Length!=1||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException("Pinned source required");
 if(args[0]=="--ordinary-quality-window-source"){await OrdinaryQualityWindowSource.Run();return;}
+if(args[0]=="--ordinary-extractor-window-source"){await OrdinaryExtractorWindowSource.Run();return;}
 // Original metadata observation only. Keep is a stored cooldown flag,
 // not permission to activate, acquire, or apply a future combat effect.
 // Detached UTC arithmetic observation of two fixed ordinary alchemy
