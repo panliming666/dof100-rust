@@ -12,7 +12,28 @@ internal static class NativeTitleBeadSourceOracle
     private const string SourceCommit = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
     private sealed record Spec(string Name, long Item = 490710808, byte List = 0, ushort Target = 9, uint Gear = 400330435,
         int Count = 2, ushort Source = 65, int Context = 0, bool Fault = false, string Ready = "none", bool Repeat = false,
-        ushort Opcode = 272, string Shape = "normal");
+        ushort Opcode = 272, string Shape = "normal", int SendAt = 0);
+    private sealed class TitleSendStream(int failure) : MemoryStream
+    {
+        internal Action<byte[]>? BeforeWrite;
+        internal int Attempts;
+        private void Record(ReadOnlySpan<byte> bytes)
+        {
+            Attempts++; BeforeWrite?.Invoke(bytes.ToArray());
+            if (Attempts == failure) throw new IOException("fixture title publication failure");
+            base.Write(bytes);
+        }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default)
+        {
+            try { Record(buffer.Span); return ValueTask.CompletedTask; }
+            catch (IOException error) { return ValueTask.FromException(error); }
+        }
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token)
+        {
+            try { Record(buffer.AsSpan(offset, count)); return Task.CompletedTask; }
+            catch (IOException error) { return Task.FromException(error); }
+        }
+    }
     private static byte[] Body(Spec spec)
     {
         if (spec.Opcode == 44)
@@ -87,7 +108,13 @@ internal static class NativeTitleBeadSourceOracle
             new("open-unselected", Opcode:44, Context:10), new("open-mismatch", Opcode:44, Shape:"mismatch"),
             new("open-wrong-list", Opcode:44, List:7)
         });
-        var cases = new List<object>();
+        foreach (int context in new[] { 0, 14 })
+        {
+            specs.AddRange(Enumerable.Range(1, 3).Select(failure => new Spec("publish-bag", Context:context, SendAt:failure)));
+            specs.AddRange(Enumerable.Range(1, 4).Select(failure => new Spec("publish-worn", List:3, Target:13, Context:context, SendAt:failure)));
+            specs.AddRange(Enumerable.Range(1, 2).Select(failure => new Spec("publish-open", Context:context, Opcode:44, SendAt:failure)));
+        }
+        var cases = new List<object>(); var publications = new List<object>();
         foreach (var spec in specs)
         {
             var actual = store.FindCharacter(primary.Id)!; var state = JsonNode.Parse(actual.StateJson)!.AsObject();
@@ -107,7 +134,7 @@ internal static class NativeTitleBeadSourceOracle
             if (spec.Context is 1 or 2) state["sort_lock"] = new JsonObject { [(spec.Context == 1 ? (int)spec.Source : key).ToString()] = false };
             if (spec.Context is 14 or 15) bag.Add(new JsonArray(363, 3033, 23));
             var selected = (CharRow)(commit.Invoke(store, [actual, state.ToJsonString()]) ?? throw new InvalidDataException("Title fixture seed"));
-            var game = new GameServer(config, store, log, new AuthPending()); using var stream = new MemoryStream();
+            var game = new GameServer(config, store, log, new AuthPending()); using var stream = new TitleSendStream(spec.SendAt);
             var session = new GameSession { Authed = true, Account = selected.AccountId, Selected = spec.Context == 10 ? null : selected,
                 Roster = store.ListCharacters(selected.AccountId), Phase = spec.Context == 12 ? "Dungeon" : "Town", Town = 38, Area = 1,
                 Stream = stream, Perks = SoloPerks.Legacy, GamePort = 10019, IsLoopback = true };
@@ -130,20 +157,27 @@ internal static class NativeTitleBeadSourceOracle
             }
             async Task Call(int attempt)
             {
-                Console.WriteLine($"FIXTURE_CHECKPOINT title_bead_source index={cases.Count}");
+                Console.WriteLine($"FIXTURE_CHECKPOINT title_bead_source index={cases.Count + publications.Count}");
                 var beforeRows = Rows(db); var beforeGlobals = Read(db, "SELECT globals_json FROM cn100_world"); long revision = Revision(db);
                 var selectedBefore = session.Selected; var rosterBefore = session.Roster.ToArray(); byte[] body = Body(spec);
                 stream.SetLength(0); stream.Position = 0; int timer = checked(-(int)spec.Item);
                 long tick = Environment.TickCount64; long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 if (attempt == 0 && spec.Ready != "none") session.PotionReadyAt[timer] = spec.Ready == "future" ? long.MaxValue : spec.Ready == "past" ? long.MinValue : tick;
                 var readyBefore = session.PotionReadyAt.ToDictionary(pair => pair.Key, pair => pair.Value);
+                var attempts = new List<object>();
+                if (spec.SendAt > 0) stream.BeforeWrite = frame => attempts.Add(new { Frame = frame, Rows = Rows(db),
+                    Globals = Read(db, "SELECT globals_json FROM cn100_world"), Revision = Revision(db), Selected = session.Selected,
+                    Roster = session.Roster.ToArray(), Accepted = session.AcceptedQuests.ToArray(),
+                    Ready = session.PotionReadyAt.ToDictionary(pair => pair.Key, pair => pair.Value) });
                 if (spec.Fault) Sql(db, "CREATE TRIGGER title_bead_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic title bead failure'");
+                bool publicationFailed = false;
                 try
                 {
                     var arguments = new object?[core.GetParameters().Length]; arguments[0] = stream; arguments[1] = session;
                     arguments[2] = "title-bead-fixture"; arguments[3] = spec.Opcode; arguments[4] = body;
                     await (Task)core.Invoke(game, arguments)!;
                 }
+                catch (IOException) when (spec.SendAt > 0) { publicationFailed = true; }
                 finally { if (spec.Fault) Sql(db, "DROP TRIGGER title_bead_fault"); }
                 long afterTick = Environment.TickCount64;
                 using var copy = new MemoryStream(stream.ToArray()); var frames = new List<byte[]>();
@@ -152,7 +186,12 @@ internal static class NativeTitleBeadSourceOracle
                 if (changed && Revision(db) != revision + 1) throw new InvalidDataException("Original title bead storage boundary");
                 if (spec.Opcode == 44 && changed) throw new InvalidDataException("Original title opener spent material");
                 if (spec.Context == 15 && changed) throw new InvalidDataException("Original title stale authority accepted");
-                if (spec.Opcode == 272)
+                if (spec.SendAt > 0)
+                {
+                    if (!publicationFailed || !session.TransportFailed || stream.Attempts != spec.SendAt || frames.Count != spec.SendAt - 1 || changed != (spec.Opcode == 272))
+                        throw new InvalidDataException("Original title publication boundary");
+                }
+                else if (spec.Opcode == 272)
                 {
                     bool positive = spec.Name.StartsWith("table-", StringComparison.Ordinal) || spec.Name is "second-title" or "worn-first" or "worn-last" or
                         "last-copy" or "worn-last-copy" or "clear-old-card" or "replace-old-title" or "equal-cooldown" or "past-cooldown" or "positive-fixed" or "pet-fallback" ||
@@ -165,18 +204,21 @@ internal static class NativeTitleBeadSourceOracle
                     if (frames.Count == 0 || frames[0][0] != 1 || BitConverter.ToUInt16(frames[0], 1) != 44 || (frames[0][16] == 1) != positive ||
                         positive && frames.Count != 2) throw new InvalidDataException("Original title selection window not exercised");
                 }
-                cases.Add(new { Name = spec.Name + "-" + attempt, spec.Opcode, Body = body, spec.Item, spec.Fault, spec.Context,
+                var result = new { Name = spec.Name + "-" + attempt, spec.Opcode, Body = body, spec.Item, spec.Fault, spec.Context, spec.SendAt,
                     CurrentOwner = spec.Context is not (10 or 11), Phase = session.Phase, SupplyAvailable = true,
                     Tick = tick, AfterTick = afterTick, Now = now, ReadyBefore = readyBefore, ReadyAfter = session.PotionReadyAt.ToDictionary(pair => pair.Key, pair => pair.Value),
                     SelectedBefore = selectedBefore, FixedRevision = selectedBefore?.FixedMaterialRevision, RosterBefore = rosterBefore,
                     BeforeRows = beforeRows, BeforeGlobals = beforeGlobals, BeforeRevision = revision,
                     SelectedAfter = session.Selected, RosterAfter = session.Roster.ToArray(), AcceptedAfter = session.AcceptedQuests.ToArray(),
-                    AfterRows = Rows(db), AfterGlobals = Read(db, "SELECT globals_json FROM cn100_world"), AfterRevision = Revision(db), Changed = changed, Frames = frames });
+                    AfterRows = Rows(db), AfterGlobals = Read(db, "SELECT globals_json FROM cn100_world"), AfterRevision = Revision(db), Changed = changed,
+                    Attempts = attempts, Frames = frames, session.TransportFailed };
+                if (spec.SendAt > 0) publications.Add(result); else cases.Add(result);
             }
             await Call(0); if (spec.Repeat) { await Call(1); await Call(2); }
             session.Stream = null; unregister.Invoke(game, [session]);
         }
-        File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, SourceCommit, RustCommit = rustCommit, Account = account, Cases = cases }));
-        Console.WriteLine($"CSHARP_TITLE_BEAD_SOURCE_PASS cases={cases.Count} source=c1a8d2 opcodes=44,272");
+        if (cases.Count != 78 || publications.Count != 18) throw new InvalidDataException("Title source case coverage");
+        File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, SourceCommit, RustCommit = rustCommit, Account = account, Cases = cases, PublicationCases = publications }));
+        Console.WriteLine($"CSHARP_TITLE_BEAD_SOURCE_PASS cases={cases.Count} publications={publications.Count} source=c1a8d2 opcodes=44,272");
     }
 }

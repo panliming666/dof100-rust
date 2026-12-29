@@ -198,7 +198,98 @@ fn actual_csharp_title_bead_sql_and_publication() {
     assert_eq!(saves, 45);
     assert!(fallback >= 4);
     println!("NATIVE_TITLE_BEAD_SQL_PASS cases=78 source=c1a8d2 opcodes=44,272 representative-original-roll=true");
+    title_publications(&store, &mut sql, &account, &source["PublicationCases"]);
     native_title_tcp(&store, &mut sql, &account, cases);
+}
+
+fn title_publications(store: &NativeMysqlStore, sql: &mut Conn, account: &AccountRecord, cases: &Value) {
+    let cases = cases.as_array().unwrap();
+    assert_eq!(cases.len(), 18);
+    for (index, case) in cases.iter().enumerate() {
+        println!("FIXTURE_CHECKPOINT title_bead_publication index={index}");
+        let before = seed(sql, account, case);
+        let mut selected = row(&case["SelectedBefore"]);
+        let mut roster: Vec<CharacterRecord> = serde_json::from_value(case["RosterBefore"].clone()).unwrap();
+        let body = decode(&case["Body"]);
+        let now = case["Now"].as_i64().unwrap();
+        let tick = case["Tick"].as_i64().unwrap();
+        let item = case["Item"].as_i64().unwrap();
+        let timer = -i32::try_from(item).unwrap();
+        let mut ready: BTreeMap<i32, i64> = serde_json::from_value(case["ReadyBefore"].clone()).unwrap();
+        let context = Context { current_owner: true, phase: "Town", now, tick, ready_at: ready.get(&timer).copied(), supply_available: true };
+        let opcode = case["Opcode"].as_u64().unwrap();
+        let title = if opcode == 272 {
+            let target = if body[3] == 3 { "65553" } else { "9" };
+            let after = row(&case["SelectedAfter"]);
+            let option = u16::try_from(after.state().unwrap()["equipment_craft"][target]["TitleOption"].as_u64().unwrap()).unwrap();
+            let mut random = ObservedRoll { item, value: representative(item, option), allowed: true, calls: 0 };
+            let outcome = title_bead::execute_with_random(store, Some(&selected), &body, &context, case["FixedRevision"].as_i64(), &mut random).unwrap().unwrap();
+            assert_eq!(random.calls, 1);
+            let saved = outcome.prepared.as_ref().unwrap();
+            selected = dof100_native_host::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character).unwrap();
+            *roster.iter_mut().find(|row| row.id == selected.id).unwrap() = selected.clone();
+            let (key, value) = outcome.ready_at.unwrap(); ready.insert(key, value);
+            Some(outcome)
+        } else { None };
+        let open = if opcode == 44 {
+            let open = title_bead::open_dialog(Some(&selected), &body, &context).unwrap().unwrap();
+            assert!(open.apply_selected);
+            *roster.iter_mut().find(|row| row.id == selected.id).unwrap() = selected.clone();
+            Some(open)
+        } else { None };
+        let attempts = case["Attempts"].as_array().unwrap();
+        let fail_at = case["SendAt"].as_u64().unwrap() as usize;
+        assert_eq!(attempts.len(), fail_at);
+        let mut sent = 0;
+        let mut observed = 0;
+        let mut send = |packet: dof100_native_host::town_entry::EntryPacket| -> Result<(), StoreError> {
+            let attempt = &attempts[observed]; observed += 1;
+            expected_frame(&packet.body, &attempt["Frame"], packet.class, packet.opcode);
+            assert_eq!(store.world_revision().unwrap(), attempt["Revision"].as_i64().unwrap());
+            assert_eq!(store.world_globals().unwrap(), attempt["Globals"]);
+            let actual = store.characters(&account.id).unwrap();
+            let expected: Vec<CharacterRecord> = serde_json::from_value(attempt["Rows"].clone()).unwrap();
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.into_iter().zip(expected) { same(actual, expected); }
+            same(selected.clone(), row(&attempt["Selected"]));
+            let expected: Vec<CharacterRecord> = serde_json::from_value(attempt["Roster"].clone()).unwrap();
+            assert_eq!(roster.len(), expected.len());
+            for (actual, expected) in roster.iter().cloned().zip(expected) { same(actual, expected); }
+            assert!(attempt["Accepted"].as_array().unwrap().is_empty());
+            let mut source_ready: BTreeMap<i32, i64> = serde_json::from_value(attempt["Ready"].clone()).unwrap();
+            let mut native_ready = ready.clone();
+            if opcode == 272 {
+                let source_tick = source_ready.remove(&timer).unwrap();
+                assert!((tick..=case["AfterTick"].as_i64().unwrap()).contains(&source_tick));
+                assert_eq!(native_ready.remove(&timer), Some(tick));
+            }
+            assert_eq!(native_ready, source_ready);
+            if observed == fail_at { return Err(StoreError::Unavailable); }
+            expected_frame(&packet.body, &case["Frames"][sent], packet.class, packet.opcode);
+            sent += 1; Ok(())
+        };
+        let mut actor_calls = 0;
+        let result = if let Some(title) = title {
+            title_bead::publish(title, now, |saved| { actor_calls += 1; actor(saved, now) }, &mut send)
+        } else {
+            title_bead::publish_open(open.unwrap(), &mut send)
+        };
+        assert_eq!(result, Err(StoreError::Unavailable));
+        assert_eq!(observed, fail_at);
+        assert_eq!(sent, fail_at - 1);
+        assert_eq!(sent, case["Frames"].as_array().unwrap().len());
+        assert_eq!(actor_calls, usize::from(opcode == 272 && body[3] == 3 && fail_at == 4));
+        assert_eq!(case["TransportFailed"], true);
+        assert_eq!(store.world_revision().unwrap(), case["AfterRevision"].as_i64().unwrap());
+        assert_eq!(store.world_globals().unwrap(), case["AfterGlobals"]);
+        let actual = store.characters(&account.id).unwrap();
+        let expected: Vec<CharacterRecord> = serde_json::from_value(case["AfterRows"].clone()).unwrap();
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().cloned().zip(expected) { same(actual, expected); }
+        if opcode == 44 { assert_eq!(actual, before); }
+        same(selected, row(&case["SelectedAfter"]));
+    }
+    println!("NATIVE_TITLE_BEAD_PUBLICATION_PASS cases=18 original-prefix-and-commit-boundaries=true");
 }
 
 fn title_frames(actual: &[Vec<u8>], expected: &Value) {
