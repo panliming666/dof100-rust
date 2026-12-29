@@ -124,14 +124,23 @@ try {
     $script:Summary['FixtureSha256']=$SourceFixtureSha256
     $bin=Join-Path $ToolRoot 'rustup/toolchains/1.88.0-x86_64-pc-windows-msvc/bin'
     $envs=@{RUSTC=(Join-Path $bin 'rustc.exe');RUSTDOC=(Join-Path $bin 'rustdoc.exe');RUSTUP_HOME=(Join-Path $ToolRoot 'rustup');RUSTUP_TOOLCHAIN='1.88.0-x86_64-pc-windows-msvc';CARGO_HOME=(Join-Path $ToolRoot 'cargo');CARGO_TARGET_DIR=(FullPath $TargetDir);CARGO_INCREMENTAL='0';CARGO_BUILD_JOBS='2';CARGO_PROFILE_DEV_DEBUG='0';CARGO_PROFILE_TEST_DEBUG='0';PATH=($bin+';'+$env:PATH);CSHARP_CUSTODY_REPLAY_JSON=(FullPath $SourceFixture);RUST_CUSTODY_REPLAY_DATABASE=$sourceDb;RUST_CUSTODY_REPLAY_SQL_USER=$auditUser;RUST_AUTH_TEST_PASSWORD=$password}
+    $qualified=Get-Content -LiteralPath $SyntheticConfiguration -Raw | ConvertFrom-Json
+    if ($qualified.SourceCommit -cne $SourcePin -or $qualified.Suite -cne 'myth-light-fd72' -or $qualified.LoginPassword -cnotmatch '^[a-f0-9]{48}$' -or $qualified.Mac -cnotmatch '^[a-f0-9]{12}$') {Fail 'qualified-login-input'}
+    $envs.RUST_CUSTODY_REPLAY_LOGIN_PASSWORD=$qualified.LoginPassword
+    $envs.RUST_CUSTODY_REPLAY_MAC=$qualified.Mac
+    $script:Secrets.Add($qualified.LoginPassword);$script:Secrets.Add($qualified.Mac)
     $result=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','custody_replay','--locked','--offline','actual_fd72_custody_replay_sql_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql' -ExtraEnvironment $envs
     RequirePass $result.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $result.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
+    $tcp=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','custody_replay_tcp','--locked','--offline','actual_fd72_custody_replay_native_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp' -ExtraEnvironment $envs
+    RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
+    $tcpMarker='NATIVE_FD72_CUSTODY_REPLAY_TCP_PASS commands=13 frames=80 saves=6 real-auth-c4=true raw-sql=true'
+    RequirePass $tcp.Output ('^'+[regex]::Escape($tcpMarker)+'\r?$');Write-Host $tcpMarker
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
     }
-    $script:Summary.Status='passed';$script:Summary['Tests']=@('actual-csharp-source-only')
+    $script:Summary.Status='passed';$script:Summary['Tests']=@('native-sql-17','native-tcp-13')
     $resultCode=0;Write-Host "LOCAL_HOST_END suite=$Suite status=passed"
 } catch {
     $category=if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') {$Matches[1]} else {'runner-exception'}

@@ -62,18 +62,45 @@ fn actual_fd72_custody_replay_sql_prefixes() {
             .iter()
             .find(|r| r.id == selected.id)
             .unwrap();
-        assert_eq!(
-            source_selected_runtime(&snapshot, physical)
-                .unwrap()
-                .state_json,
-            selected.state_json,
-            "exact fresh source logical input"
-        );
         let requested = RequestedRoster {
             row: selected.clone(),
             fixed_revision: case["FixedRevision"].as_i64(),
         };
-        let (prepared, packets, failure) =
+        assert_eq!(
+            dof100_native_host::myth_light_fd72::authorized_physical(
+                &snapshot, &selected, &requested
+            )
+            .unwrap()
+            .unwrap()
+            .state_json,
+            physical.state_json,
+            "exact physical inverse with original cached raw input"
+        );
+        for kind in 0..4 {
+            let mut old = requested.clone();
+            let mut changed = selected.clone();
+            if kind == 0 {
+                old.fixed_revision = old.fixed_revision.map(|v| v + 1);
+            } else if kind == 1 {
+                old.row.state_json.push(' ');
+            } else {
+                let mut state = changed.state().unwrap();
+                if kind == 2 {
+                    state["inventory"].as_array_mut().unwrap().reverse();
+                } else {
+                    state["new_unknown_authority"] = serde_json::json!(true);
+                }
+                changed.state_json = state.to_string();
+                old.row = changed.clone();
+            }
+            assert!(
+                dof100_native_host::myth_light_fd72::authorized_physical(&snapshot, &changed, &old)
+                    .unwrap()
+                    .is_none(),
+                "unchanged hidden/raw/nonfixed-order/unknown-field fences"
+            );
+        }
+        let (prepared, packets, failure, logical) =
             if dof100_native_host::account_cargo_moves::confirmed_box_request(&body) {
                 let out = dof100_native_host::account_cargo_moves::execute_confirmed_boxes(
                     &store,
@@ -86,10 +113,20 @@ fn actual_fd72_custody_replay_sql_prefixes() {
                 )
                 .unwrap()
                 .unwrap();
-                (out.prepared, out.packets, out.publication_failure)
+                (
+                    out.prepared,
+                    out.packets,
+                    out.publication_failure,
+                    out.logical,
+                )
             } else {
                 let out = execute(&store, &selected, &requested, &body, now);
-                (out.prepared, out.packets, out.publication_failure)
+                (
+                    out.prepared,
+                    out.packets,
+                    out.publication_failure,
+                    out.logical,
+                )
             };
         checkpoint(&mut sql, &case["After"]);
         let rows: Vec<String> = sql
@@ -103,10 +140,12 @@ fn actual_fd72_custody_replay_sql_prefixes() {
                 "all raw physical strings"
             );
         }
-        let current = prepared
-            .as_ref()
-            .map(|p| source_selected_runtime(&p.snapshot, &p.character).unwrap())
-            .unwrap_or(selected.clone());
+        let current = logical.unwrap_or_else(|| {
+            prepared
+                .as_ref()
+                .map(|p| source_selected_runtime(&p.snapshot, &p.character).unwrap())
+                .unwrap_or(selected.clone())
+        });
         let expected_selected: CharacterRecord =
             serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
         assert_eq!(

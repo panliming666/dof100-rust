@@ -942,6 +942,7 @@ pub struct RequestedMoveResult {
     pub prepared: Option<crate::store::PreparedSessionCommand>,
     pub packets: Vec<crate::town_entry::EntryPacket>,
     pub publication_failure: Option<StoreError>,
+    pub logical: Option<CharacterRecord>,
 }
 pub(crate) fn legacy_move_result(
     result: Result<Option<RequestedMoveResult>, StoreError>,
@@ -1003,6 +1004,7 @@ fn execute_with_authority(
         prepared: None,
         packets: vec![packet(1, 19, fail.clone())],
         publication_failure: None,
+        logical: None,
     };
     if phase != "Town" || selected.is_none() {
         return Ok(Some(reject()));
@@ -1094,6 +1096,21 @@ fn execute_with_authority(
             Err(_) => return Ok(Some(reject())),
         };
     let mut ack = vec![1, request.source];
+    let logical = if source_authorized {
+        Some(crate::myth_light_fd72::runtime_after_move(
+            &prepared.snapshot,
+            selected,
+            &prepared.character,
+            &[if request.source == 0 {
+                i32::from(request.source_slot)
+            } else {
+                plan.target
+            }],
+            now,
+        )?)
+    } else {
+        None
+    };
     ack.extend(request.source_slot.to_le_bytes());
     ack.extend(request.count.to_le_bytes());
     ack.push(request.destination);
@@ -1131,6 +1148,7 @@ fn execute_with_authority(
         prepared: Some(prepared),
         packets,
         publication_failure,
+        logical,
     }))
 }
 
