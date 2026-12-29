@@ -50,7 +50,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C .csharp-reference rev-parse HEAD)" = 'c1a8d2be81b08db83ca07f8595bc9188253f1f09'
           git -C .csharp-reference rev-parse HEAD > artifacts/story-display/source-commit.txt
-          rustup toolchain install 1.88.0 --profile minimal
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          git diff --exit-code
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test native_story_display --locked --offline -- -D warnings
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="story-display-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_password="$(openssl rand -hex 24)"

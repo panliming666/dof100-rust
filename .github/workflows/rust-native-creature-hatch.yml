@@ -28,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -52,6 +53,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          git diff --exit-code
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test pet_creature_hatch --locked --offline -- -D warnings
       - name: Actual source creature-hatch and Rust SQL/TCP parity
         shell: bash

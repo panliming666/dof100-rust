@@ -35,6 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = c1a8d2be81b08db83ca07f8595bc9188253f1f09
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/account_cargo.rs apps/native-host/src/account_cargo_purchase.rs apps/native-host/src/store/selection.rs apps/native-host/tests/account_cargo_purchase.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
