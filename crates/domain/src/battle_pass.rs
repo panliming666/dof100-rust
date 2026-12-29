@@ -93,6 +93,40 @@ fn week_for(day: i64) -> i64 {
     day - day.rem_euclid(7)
 }
 
+/// Read-only observation of the original legacy weekly calendar. It does
+/// not return a replacement save, alter mission rows or confer eligibility.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LegacyWeekCalendarObservation {
+    pub preserved_rotation: u8,
+    pub crossed_thursday: bool,
+}
+
+/// Only nonnegative legacy dates are in scope; the caller supplies the clock.
+/// Mirrors the source's legacy Monday-anchor branch before any row changes.
+pub fn observe_legacy_week_calendar(
+    saved_day: i64,
+    saved_week: i64,
+    anchor_day: i64,
+    last_login_day: i64,
+    unix_seconds: i64,
+) -> Result<LegacyWeekCalendarObservation, BattlePassError> {
+    let today = pass_day(unix_seconds)?;
+    if [saved_day, saved_week, anchor_day, last_login_day]
+        .iter()
+        .any(|&value| value < 0)
+    {
+        return Err(BattlePassError::InvalidState);
+    }
+    if saved_day > today || last_login_day > today {
+        return Err(BattlePassError::FuturePeriod);
+    }
+    let rounds = ((saved_week - anchor_day) / 7).max(0);
+    Ok(LegacyWeekCalendarObservation {
+        preserved_rotation: (rounds % catalog::WEEKLY.len() as i64) as u8,
+        crossed_thursday: week_for(today) > week_for(saved_day),
+    })
+}
+
 fn rows(ids: &[u16]) -> Vec<MissionProgress> {
     ids.iter()
         .map(|&id| MissionProgress {
