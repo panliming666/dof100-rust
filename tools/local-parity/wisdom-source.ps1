@@ -7,7 +7,7 @@ param(
     [string]$MysqlBin,[string]$AdminDefaultsFile,[string]$DotnetExe,
     [string]$PublicNugetFeed,[string]$CSharpReferenceAssembly,[string]$TargetDirectory,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
-    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication
+    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication,[switch]$HostFlow
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -181,8 +181,8 @@ try {
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES,'--disable-parallel')+$properties) 'source-restore'
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
     VerifyServer
-    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$(if($RoomPublication){'--room-io'}elseif($Publication){'--flow-io'}else{'--flow'}),(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
-    RequirePass $source.Output $(if($RoomPublication){'^CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true\r?$'}elseif($Publication){'^CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true\r?$'}else{'^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'})
+    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$(if($HostFlow){'--host-flow'}elseif($RoomPublication){'--room-io'}elseif($Publication){'--flow-io'}else{'--flow'}),(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
+    RequirePass $source.Output $(if($HostFlow){'^CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true\r?$'}elseif($RoomPublication){'^CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true\r?$'}elseif($Publication){'^CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true\r?$'}else{'^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'})
     if($sourceLock){$sourceLock.Dispose();$sourceLock=$null}
     if($Native){
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}

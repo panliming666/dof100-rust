@@ -14,11 +14,13 @@ internal static class WisdomFlow
     private sealed class FaultStream:MemoryStream
     {
         internal int? Stop;internal int Written;internal bool Armed;
-        private void Frame(ReadOnlySpan<byte> bytes){if(Armed&&Written==Stop)throw new IOException("isolated wisdom publication");base.Write(bytes);if(Armed)Written++;}
+        internal Func<object>? Observe;
+        internal readonly List<object> Published=new();
+        private void Frame(ReadOnlySpan<byte> bytes){if(Armed&&Written==Stop)throw new IOException("isolated wisdom publication");base.Write(bytes);if(Armed)Written++;if(Observe!=null)Published.Add(new{Frame=bytes.ToArray(),State=Observe()});}
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){Frame(bytes.Span);return ValueTask.CompletedTask;}
         public override Task WriteAsync(byte[] bytes,int offset,int count,CancellationToken token){Frame(bytes.AsSpan(offset,count));return Task.CompletedTask;}
     }
-    internal static async Task Read(string output,bool publication=false,bool roomPublication=false)
+    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
@@ -55,6 +57,7 @@ internal static class WisdomFlow
             state["tutorial_finished"]=true;state["completed_quests"]=new JsonArray(12173,12177);state["accepted_quests"]=new JsonArray();
             state["inventory"]=new JsonArray(new JsonArray(3,10312874,36));
             state["fatigue"]=156;state["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
+            if(hostFlow){state["level"]=96;state["exp"]=CharStore.TotalExpForLevel(96);}
             var staged=created with{Level=96,StateJson=state.ToJsonString()};
             var all=(System.Collections.IEnumerable)file.GetValue(store)!.GetType().GetProperty("Characters")!.GetValue(file.GetValue(store))!;
             int index=all.Cast<CharRow>().ToList().FindIndex(r=>r.Id==created.Id);save.Invoke(store,[index,staged]);
@@ -66,12 +69,15 @@ internal static class WisdomFlow
                 Stage=name;
                 var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeRow=actor.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 wire.SetLength(0);wire.Position=0;
+                wire.Published.Clear();
+                wire.Observe=hostFlow?()=>new{Sql=Snapshot(),Selected=actor.Selected,Runtime=Runtime(actor)}:null;
                 if((publication||roomPublication)&&name==scenario.Target){wire.Armed=true;wire.Stop=scenario.Stop;wire.Written=0;}
                 var a=new object?[dispatch.GetParameters().Length];a[0]=wire;a[1]=actor;a[2]="wisdom-source-flow";a[3]=op;a[4]=body;
                 string? error=null;
                 try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!(publication||roomPublication)||name!=scenario.Target)throw;}
+                finally{wire.Observe=null;}
                 using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));
-                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),Frames=frames});
+                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),Frames=frames,Published=wire.Published.ToArray()});
                 return frames.ToArray();
             }
             await Step("select",4,[0,0]);if(actor.Selected?.Id!=created.Id)throw new InvalidDataException("Original Wisdom C4");
@@ -116,6 +122,6 @@ internal static class WisdomFlow
             families.Add(new{Difficulty=difficulty,Owner=owner,Created=created,Seed=staged,Commands=steps});
         }
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),WisdomFlow=new{Families=families}}));
-        Console.WriteLine(roomPublication?"CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true":publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
+        Console.WriteLine(hostFlow?"CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true":roomPublication?"CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true":publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
     }
 }
