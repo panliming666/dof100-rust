@@ -39,6 +39,6 @@ fn actual_fd72_protection_unimplemented_category_boundary() {
         }
     }
     println!(
-        "NATIVE_PROTECTION_CATEGORY_BOUNDARY_PASS cases=4 unmapped=3 clear=1 source-rejection-not-assumed=true"
+        "\nNATIVE_PROTECTION_CATEGORY_BOUNDARY_PASS cases=4 unmapped=3 clear=1 source-rejection-not-assumed=true"
     );
 }
