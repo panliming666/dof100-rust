@@ -12,6 +12,7 @@ using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string phase="isolated-setup";
 bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
+bool controlledWalk=args.Length==2&&ControlledStoryWalk.Mode(args[1]);
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
 try
@@ -26,7 +27,7 @@ try
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!nameDecoration)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!nameDecoration&&!controlledWalk)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -342,6 +343,17 @@ try
                 value=>phase=value,Pin,Required("RUST_COMMIT"));
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
             Console.WriteLine("CSHARP_NAME_DECORATION_ACTUAL_PASS selected=1 town=1 reselect=1 controlled-preheld=true");
+            return;
+        }
+        if(controlledWalk){
+            phase="controlled-walk-prior";
+            uint walkQuest=ControlledStoryWalk.Quest(args[1]);
+            var result=await ControlledStoryWalk.RunAsync(store,game,born,Capture,Role,Current,Step,
+                Pin,Required("RUST_COMMIT"),walkQuest);
+            phase="controlled-walk-private-summary";
+            using(var target=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                JsonSerializer.Serialize(target,result.Summary);
+            Console.WriteLine($"CSHARP_CONTROLLED_STORY_WALK_PASS quest={walkQuest} accepted=1 area-reset=1 abandon-reset=1 expired=1 ready=1 direct-duplicate-world-delta={result.DuplicateWorldDelta} retry-duplicate-zero=1 controlled-prior=true");
             return;
         }
         Need(Reply(await Step("select",4,[0,0]),4));
@@ -683,7 +695,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":controlledWalk?"CSHARP_CONTROLLED_STORY_WALK_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
