@@ -397,11 +397,11 @@ fn original_weighted_boundaries_preserve_duplicate_goods_and_three_draw_order() 
     assert_eq!(untouched.used, 0);
 }
 #[test]
-#[ignore = "actual original private ClassicBatch typed reader including incomplete and stale records"]
 fn actual_fd72_classic_jar_batch_readability_is_independent_of_reminder_eligibility() {
-    let path = std::env::var("CSHARP_CLASSIC_BATCH_JSON").unwrap();
-    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
-    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let source: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/classic-batch-read.json"
+    ))
+    .unwrap();
     assert_eq!(
         source["SourceCommit"],
         "fd72e69992bcdf9cf46257469944832420df8a28"

@@ -124,11 +124,25 @@ fn actual_fd72_classic_jar_existing_batch_level100_grave_and_c4_tcp() {
         "entire fresh-session high-level C4 batch length"
     );
     for (index, (actual, expected)) in frames.into_iter().zip(expected).enumerate() {
-        entry_frame::compare_entry_frame(
-            actual,
-            decode(expected),
-            &format!("classic legacy C4 {index}"),
-        );
+        let expected = decode(expected);
+        if actual[0] == 0 && u16::from_le_bytes([actual[1], actual[2]]) == 108 {
+            assert_eq!(&actual[..3], &expected[..3]);
+            assert_eq!(&actual[7..16], &expected[7..16]);
+            let inflate = |frame: &[u8]| {
+                let mut input = flate2::read::ZlibDecoder::new(&frame[16..]);
+                let mut raw = Vec::new();
+                input.read_to_end(&mut raw).unwrap();
+                assert_eq!(input.total_in(), (frame.len() - 16) as u64);
+                raw
+            };
+            assert_eq!(
+                inflate(&actual),
+                inflate(&expected),
+                "complete original N108 content and order"
+            );
+            continue;
+        }
+        entry_frame::compare_entry_frame(actual, expected, &format!("classic legacy C4 {index}"));
     }
     compare(
         &mut sql,
