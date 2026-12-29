@@ -10,7 +10,7 @@ try {
     var directories=new SortedDictionary<string,long[]>{["PremiumContracts.Rules"]=PremiumContracts.Rules.Keys.Order().ToArray(),["FatiguePotions.Available"]=FatiguePotions.Available.Keys.Order().ToArray(),["EnchantCards.Items"]=EnchantCards.Items.Keys.Order().ToArray(),["GiftCatalog.Definitions"]=GiftKeys("Definitions"),["GiftCatalog.Kinds"]=GiftKeys("Kinds")};
     if(batch){directories.Remove("GiftCatalog.Definitions");directories.Remove("GiftCatalog.Kinds");}
     var ids=directories.Values.SelectMany(x=>x).Where(x=>x>0).Distinct().Order().ToArray();
-    var entries=new List<object>();
+    long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var entries=new List<object>();
     foreach(long item in ids){
         var range=CharStore.CategoryRange(item);var checks=new List<object>();
         for(int stage=0;stage<=3;stage++){
@@ -19,12 +19,13 @@ try {
             foreach(int slot in new[]{0,1,2,3,8,9,range.Start-1,range.Start,bag.End,bag.End+1,range.End,range.End+1,360,361,363,374,375}.Distinct().Order()){
                 // This is a pure existing-row position model, not an item grant.
                 var row=prototype with {StateJson=$"{{\"inventory_expansion_stage\":{stage},\"inventory\":[[{slot},{item},1]]}}"};
-                checks.Add(new{Stage=stage,Slot=slot,Allowed=CharStore.AllowedBagPosition(row,item,slot)});
+                if(batch)checks.Add(new{Stage=stage,Slot=slot,Allowed=CharStore.AllowedBagPosition(row,item,slot),PositionAccepted=CharStore.PlanProtection(row,705,(ushort)slot)!=null,EquipmentAccepted=CharStore.PlanProtection(row,267,(ushort)slot)!=null});
+                else checks.Add(new{Stage=stage,Slot=slot,Allowed=CharStore.AllowedBagPosition(row,item,slot)});
             }
         }
         entries.Add(new{Item=item,Start=range.Start,End=range.End,Directories=directories.Where(d=>Array.BinarySearch(d.Value,item)>=0).Select(d=>d.Key).ToArray(),Checks=checks});
     }
-    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Schema=1,Directories=directories,Entries=entries}));
+    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Schema=1,NowUnix=now,Directories=directories,Entries=entries}));
     Console.WriteLine($"{(batch?"CSHARP_PROTECTION_CATALOG_BATCH_PASS":"CSHARP_PROTECTION_CATALOG_PASS")} directories={directories.Count} items={ids.Length} allowed-source=true no-mysql=true");
     foreach(var entry in directories)Console.WriteLine($"CSHARP_PROTECTION_CATALOG_DIRECTORY name={entry.Key} items={entry.Value.Length}");
 }catch(Exception ex){Console.Error.WriteLine("CSHARP_PROTECTION_CATALOG_FAIL type="+ex.GetBaseException().GetType().Name);Environment.ExitCode=1;}
