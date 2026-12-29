@@ -59,8 +59,7 @@ foreach(var spec in specs)
 {
     checkpoint=spec.Name;Restore();store=new CharStore(cfg,log,world);
     var main=store.ListCharacters(owner).Single(row=>row.Slot==0);
-    var range=typeof(CharStore).GetMethod("CategoryRange",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[spec.Item])!;
-    int source=(int)range.GetType().GetField("Item1")!.GetValue(range)!;
+    int source=CharStore.CategoryRange(spec.Item).Start;
     Save(main,state=>{state["inventory"]=new JsonArray(new JsonArray(source,spec.Item,3),new JsonArray(363,3033,23));state["equipment_lock"]=new JsonObject{["09"]=null,["10"]=false};state["sort_lock"]=new JsonObject{["+67"]=null,["066"]=false};});
     if(spec.Getter){var ready=store.FindCharacter(main.Id)!;if(spec.Custody==2){if(store.MovePersonalCargo(ready,true,source,1,1,spec.Item).Row==null)throw new InvalidDataException("Original withdrawal preparation");}else if(store.MoveAccountCargo(ready,true,source,0,1,spec.Item).Row==null)throw new InvalidDataException("Original account withdrawal preparation");}
     var initial=Snapshot();var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
