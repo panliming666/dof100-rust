@@ -10,6 +10,8 @@ use std::{collections::BTreeSet, sync::OnceLock};
 const FIRST: i64 = 490017043;
 mod receipt;
 pub use receipt::received_candidate;
+mod service;
+pub use service::{Context, Outcome, execute, publish, recognizes};
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Template {
