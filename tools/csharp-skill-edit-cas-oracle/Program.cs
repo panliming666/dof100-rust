@@ -37,7 +37,7 @@ void ReplaceName(CharRow row)
     var rows = (List<CharRow>)next.GetType().GetProperty("Characters")!.GetValue(next)!;
     int index = rows.FindIndex(value => value.Id == row.Id);
     if (index < 0 || rows[index].StateJson != row.StateJson) throw new InvalidDataException("Original header-only precondition");
-    rows[index] = row with { Name = "HeaderChanged" };
+    rows[index] = row with { Name = $"Header{row.Id:D5}" };
     typeof(CharStore).GetMethod("SaveFile", hidden)!.Invoke(store, [next]);
 }
 async Task<byte[][]> Frames(MemoryStream stream)
@@ -88,7 +88,7 @@ foreach (string kind in new[] { "change", "same", "empty", "save-failure", "raw-
     var selected = s.Selected!;
     ReplaceName(selected);
     var physical = store.ListCharacters(owner).Single();
-    if (physical != (selected with { Name = "HeaderChanged" }) || physical.StateJson != selected.StateJson)
+    if (physical != (selected with { Name = $"Header{selected.Id:D5}" }) || physical.StateJson != selected.StateJson)
         throw new InvalidDataException("Header-only change altered original state or qualifications");
     if (kind == "raw-conflict")
     {
