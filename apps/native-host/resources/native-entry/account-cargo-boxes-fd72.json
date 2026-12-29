@@ -1,0 +1,408 @@
+{
+  "Schema": 1,
+  "SourceCommit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "Profile": "isolated-original-factory-no-mod-overrides",
+  "FactoryBindings": 0,
+  "Items": [
+    {
+      "Item": 490710858,
+      "Binding": "",
+      "Start": 65,
+      "End": 120,
+      "Capacity": 2147483647,
+      "Separate": false,
+      "VoucherDays": 0,
+      "Durability": 0,
+      "SharedStone": false,
+      "Raid": false,
+      "Daily": false,
+      "Special": false,
+      "Monday": false,
+      "Monthly": false,
+      "Adventure": false,
+      "Gift": true,
+      "SealedAllowed": true,
+      "UnsealedAllowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "",
+      "Start": 65,
+      "End": 120,
+      "Capacity": 1000,
+      "Separate": false,
+      "VoucherDays": 0,
+      "Durability": 0,
+      "SharedStone": false,
+      "Raid": false,
+      "Daily": false,
+      "Special": false,
+      "Monday": false,
+      "Monthly": false,
+      "Adventure": false,
+      "Gift": true,
+      "SealedAllowed": true,
+      "UnsealedAllowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "",
+      "Start": 65,
+      "End": 120,
+      "Capacity": 2147483647,
+      "Separate": false,
+      "VoucherDays": 0,
+      "Durability": 0,
+      "SharedStone": false,
+      "Raid": false,
+      "Daily": false,
+      "Special": false,
+      "Monday": false,
+      "Monthly": false,
+      "Adventure": false,
+      "Gift": true,
+      "SealedAllowed": true,
+      "UnsealedAllowed": true
+    }
+  ],
+  "PolicyCases": [
+    {
+      "Item": 490710858,
+      "Binding": "",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": " \t\r\n",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": " \t\r\n",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[free]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[free]",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[account]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[account]",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[sealing]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[sealing]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[sealing trade]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[sealing trade]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[trade]",
+      "Unsealed": false,
+      "Allowed": false
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[trade]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[account restricted]",
+      "Unsealed": false,
+      "Allowed": false
+    },
+    {
+      "Item": 490710858,
+      "Binding": "[account restricted]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711115,
+      "Binding": "",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": " \t\r\n",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": " \t\r\n",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[free]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[free]",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[account]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[account]",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[sealing]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[sealing]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[sealing trade]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[sealing trade]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[trade]",
+      "Unsealed": false,
+      "Allowed": false
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[trade]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[account restricted]",
+      "Unsealed": false,
+      "Allowed": false
+    },
+    {
+      "Item": 490711115,
+      "Binding": "[account restricted]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711030,
+      "Binding": "",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": " \t\r\n",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": " \t\r\n",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[free]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[free]",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[account]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[account]",
+      "Unsealed": true,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[sealing]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[sealing]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[sealing trade]",
+      "Unsealed": false,
+      "Allowed": true
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[sealing trade]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[trade]",
+      "Unsealed": false,
+      "Allowed": false
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[trade]",
+      "Unsealed": true,
+      "Allowed": false
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[account restricted]",
+      "Unsealed": false,
+      "Allowed": false
+    },
+    {
+      "Item": 490711030,
+      "Binding": "[account restricted]",
+      "Unsealed": true,
+      "Allowed": false
+    }
+  ],
+  "Excluded": [
+    {
+      "Item": 401590142,
+      "Binding": "[trade]",
+      "SealedAllowed": false,
+      "UnsealedAllowed": false
+    },
+    {
+      "Item": 499999999,
+      "Binding": null,
+      "SealedAllowed": false,
+      "UnsealedAllowed": false
+    }
+  ]
+}
