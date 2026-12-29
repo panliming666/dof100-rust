@@ -39,7 +39,7 @@ foreach(DictionaryEntry pair in entries)
     rare.Add(new{Item=item,entry.Grade,entry.Part,Jobs=jobs,entry.CloneItem,
         SeasonOne=UniqueAvatarRules.Allowed(1,item),SeasonTwo=UniqueAvatarRules.Allowed(2,item)});
 }
-var ranges=(int[])typeof(AvatarServices).GetField("Ranges",statics)!.GetValue(null)!;
+var ranges=typeof(AvatarServices).GetProperty("Ranges",statics)!.GetMethod!.CreateDelegate<RangeReader>()().ToArray();
 var materialRanges=new List<int[]>();for(int offset=0;offset<ranges.Length;offset+=6)
     if(ranges[offset+4]==2)materialRanges.Add(ranges.AsSpan(offset,6).ToArray());
 var belts=Enumerable.Range(1,2).SelectMany(season=>Enumerable.Range(0,16).SelectMany(job=>new[]{false,true}.Select(clone=>(long)UniqueAvatarRules.Product(season,job,7,clone))))
@@ -59,3 +59,5 @@ File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,Sour
     RewardBands=new{Mode0=new[]{new[]{0,5000,5},new[]{5000,7500,6},new[]{7500,9000,7},new[]{9000,9200,8},new[]{9200,9500,9},new[]{9500,10000,10}},
         Mode1=new[]{new[]{0,4000,3},new[]{4000,7000,4},new[]{7000,9000,5},new[]{9000,10000,6}}}}));
 Console.WriteLine($"CSHARP_UNIQUE_AVATAR_METADATA_PASS products={products.Count} rare={rare.Count} belts={belts.Length} emblems={emblems.Length} draws={rewards.Count}");
+
+delegate ReadOnlySpan<int> RangeReader();
