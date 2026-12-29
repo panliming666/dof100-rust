@@ -1,7 +1,7 @@
 name: Native C44 avatar expansion coupon c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-avatar-coupon-20261229']
+    branches: ['feat/prd-resume-avatar-coupon-20261229', 'feat/prd-avatar-coupon-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-avatar-expansion-coupon-oracle/**'
