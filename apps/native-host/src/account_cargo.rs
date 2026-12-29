@@ -199,9 +199,51 @@ pub fn plan_capacity(
         (306, 24) => (32, 0, 4_000),
         _ => return Ok(None),
     };
+    plan_capacity_change(
+        snapshot,
+        row,
+        CapacityChange {
+            before: capacity,
+            after,
+            gold_cost,
+            cera_cost: 0,
+            material,
+        },
+        now,
+    )
+}
+
+pub(crate) struct CapacityChange {
+    pub before: i64,
+    pub after: i64,
+    pub gold_cost: i64,
+    pub cera_cost: i64,
+    pub material: i64,
+}
+
+pub(crate) fn plan_capacity_change(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    change: CapacityChange,
+    now: i64,
+) -> Result<Option<CapacityPlan>, StoreError> {
+    if row.account_id != snapshot.account.id || row.level < 60 {
+        return Ok(None);
+    }
+    let CapacityChange {
+        before,
+        after,
+        gold_cost,
+        cera_cost,
+        material,
+    } = change;
+    if account_snapshot(&snapshot.globals, &row.account_id)?["Capacity"].as_i64() != Some(before) {
+        return Ok(None);
+    }
     let physical = row.state()?;
     let gold = wallet(&physical, "gold");
-    if gold < gold_cost {
+    let cera = wallet(&physical, "cera");
+    if gold < gold_cost || cera < cera_cost {
         return Ok(None);
     }
     let legacy_fixed = crate::legacy_fixed::blocked(&snapshot.globals, &row.account_id);
@@ -210,7 +252,7 @@ pub fn plan_capacity(
         // manufacture a shared pool. This narrow source gold-only admission
         // also requires an established account Cera wallet and matching
         // physical role mirrors; other legacy wallets still need source audit.
-        if material != 0 || !crate::legacy_fixed::eligible_row(snapshot, row)? {
+        if material != 0 || cera_cost != 0 || !crate::legacy_fixed::eligible_row(snapshot, row)? {
             return Ok(None);
         }
         let Some(cera) = snapshot.globals["AccountCera"][&row.account_id]
@@ -275,7 +317,7 @@ pub fn plan_capacity(
     // WithCera even when there is no material or Cera charge.
     let mut next = crate::period_inventory::write_effective_inventory(&projected, &bag, now)?;
     next["gold"] = json!(gold - gold_cost);
-    next["cera"] = json!(wallet(&physical, "cera"));
+    next["cera"] = json!(cera - cera_cost);
     let mut before_view = row.clone();
     // With a positive shared pool the Source logical row already contains
     // its transient fixed cells; otherwise preserve the literal-key gate.

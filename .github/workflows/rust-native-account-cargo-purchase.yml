@@ -1,0 +1,108 @@
+name: Native account cargo cash purchase c1 source parity
+on:
+  push:
+    branches: ['feat/prd-resume-account-cargo-cash-20261229', 'feat/prd-verified-native-batch-20261229']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-account-cargo-purchase-oracle/**'
+      - '.github/workflows/rust-native-account-cargo-purchase.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-account-cargo-purchase-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  account-cargo-purchase-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build account cargo cash purchase gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/account_cargo.rs apps/native-host/src/account_cargo_purchase.rs apps/native-host/src/store/selection.rs apps/native-host/tests/account_cargo_purchase.rs apps/native-host/tests/account_cargo_purchase_tcp.rs apps/native-host/tests/adventure_account_c1.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test account_cargo_purchase --test account_cargo_purchase_tcp --test adventure_account_c1 --locked --offline -- -D warnings
+          git diff --check
+          git diff --exit-code
+      - name: Actual CSharp service and Rust atomic wallet-capacity SQL against separate schemas
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_PERSONAL_CARGO_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export RUST_PERSONAL_CARGO_TEST_ACCOUNT="personal_$(openssl rand -hex 4)"
+          export RUST_PERSONAL_CARGO_LOGIN_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_PERSONAL_CARGO_TEST_MAC="$(openssl rand -hex 6)"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          echo "::add-mask::$password"
+          echo "::add-mask::$RUST_PERSONAL_CARGO_SQL_USER"
+          echo "::add-mask::$RUST_PERSONAL_CARGO_TEST_ACCOUNT"
+          echo "::add-mask::$RUST_PERSONAL_CARGO_LOGIN_PASSWORD"
+          echo "::add-mask::$RUST_PERSONAL_CARGO_TEST_MAC"
+          # The GitHub console mask does not redact tee artifacts. Scrub
+          # these temporary credentials before writing any diagnostic log.
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_SQL_USER/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_TEST_ACCOUNT/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_LOGIN_PASSWORD/[redacted]/g" -e "s/$RUST_PERSONAL_CARGO_TEST_MAC/[redacted]/g"; }
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-personal-cargo-XXXXXX")"
+          label="native-personal-cargo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$fixture_dir"' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_personal_source_$suffix"
+          rust_db="dnf100_personal_rust_$suffix"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_PERSONAL_CARGO_SQL_USER" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_PERSONAL_CARGO_SQL_USER"; done; } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_PERSONAL_CARGO_SQL_USER;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_PERSONAL_CARGO_TEST_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_JSON="$fixture_dir/source.json"
+          dotnet run --project tools/csharp-account-cargo-purchase-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_(NETWORK_)?CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          grep -q '^CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_PASS cases=36 offers=27$' "$fixture_dir/source.log"
+          echo 'CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_PASS cases=36 offers=27'
+          for target in actual_csharp_account_cargo_purchase_catalog_and_plan actual_csharp_account_cargo_purchase_atomic_wallet_capacity_and_retries; do
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_purchase "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo "Rust account cargo purchase parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_(NETWORK_)?CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; exit 1; }
+            grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
+            grep -E '^RUST_ACCOUNT_CARGO_PURCHASE_(SQL_)?SOURCE_PASS ' "$fixture_dir/$target.log"
+          done
+          grep -q '^CSHARP_ACCOUNT_CARGO_PURCHASE_NETWORK_SOURCE_PASS commands=10$' "$fixture_dir/source.log"
+          echo 'CSHARP_ACCOUNT_CARGO_PURCHASE_NETWORK_SOURCE_PASS commands=10'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_purchase_tcp actual_csharp_account_cargo_purchase_positive_pool_and_stale_token_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo "Rust TCP purchase parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
+          grep -E '^RUST_ACCOUNT_CARGO_PURCHASE_TCP_SOURCE_PASS commands=10 frames=[0-9]+$' "$fixture_dir/tcp.log"
+          grep -q '^CSHARP_ACCOUNT_CARGO_ROSTER_SOURCE_PASS cases=2$' "$fixture_dir/source.log"
+          echo 'CSHARP_ACCOUNT_CARGO_ROSTER_SOURCE_PASS cases=2'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_purchase actual_csharp_account_cargo_purchase_preserves_sibling_cache -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/roster.log" || { echo "C64 source roster witness failed (private fixture log withheld)"; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/roster.log" 1; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/roster.log"
+          grep -E '^RUST_ACCOUNT_CARGO_ROSTER_SOURCE_PASS cases=2$' "$fixture_dir/roster.log"
+          # A separate exact target compares the current c1 typed record;
+          # historical 68 source pins and full-object assertions stay intact.
+          grep -q '^CSHARP_C1_ADVENTURE_SCHEMA_SOURCE_PASS cases=3$' "$fixture_dir/source.log"
+          echo 'CSHARP_C1_ADVENTURE_SCHEMA_SOURCE_PASS cases=3'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test adventure_account_c1 actual_csharp_c1_adventure_account_default_schema -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/schema.log" || { echo "Current c1 adventure schema parity failed (private fixture log withheld)"; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/schema.log" 1; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/schema.log"
+          grep -E '^RUST_C1_ADVENTURE_SCHEMA_SOURCE_PASS cases=3$' "$fixture_dir/schema.log"
