@@ -96,6 +96,7 @@ fn actual_fd72_wisdom_entry_sql_and_publication_prefixes() {
             let costs = CostSettings::default();
             let body = decode(&case["Body"]);
             let context = Context {
+                members: 1,
                 current_owner: true,
                 body: &body,
                 now,
@@ -193,6 +194,7 @@ fn actual_fd72_wisdom_entry_sql_and_publication_prefixes() {
         let costs = CostSettings::default();
         let body = decode(&case["Body"]);
         let context = Context {
+            members: 1,
             current_owner: true,
             body: &body,
             now,

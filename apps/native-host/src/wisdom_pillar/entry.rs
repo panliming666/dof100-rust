@@ -310,6 +310,9 @@ pub fn after_commit(
     runtime.settlement_started = false;
     runtime.settlement_published = false;
     runtime.cards = Default::default();
+    runtime.entry_pet_serial = crate::ordinary3_entry::pet_serial(character)?;
+    runtime.pet_fatigue_paid = 0;
+    runtime.material_run_paid = false;
     runtime.op31_sent = false;
     runtime.special_peer_ready_map = 0;
     runtime.special_peer_published_map = 0;

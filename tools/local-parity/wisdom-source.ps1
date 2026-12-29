@@ -7,7 +7,7 @@ param(
     [string]$MysqlBin,[string]$AdminDefaultsFile,[string]$DotnetExe,
     [string]$PublicNugetFeed,[string]$CSharpReferenceAssembly,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
-    [switch]$Execute,[switch]$Plan,[switch]$Native
+    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -181,8 +181,8 @@ try {
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES,'--disable-parallel')+$properties) 'source-restore'
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
     VerifyServer
-    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--flow',(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
-    RequirePass $source.Output '^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'
+    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$(if($Publication){'--flow-io'}else{'--flow'}),(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
+    RequirePass $source.Output $(if($Publication){'^CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true\r?$'}else{'^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'})
     if($sourceLock){$sourceLock.Dispose();$sourceLock=$null}
     if($Native){
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
@@ -193,7 +193,7 @@ try {
         RequirePass $sqlResult.Output '^NATIVE_FD72_WISDOM_ENTRY_SQL_PASS cases=14 original-debit=true source-bodies-except-rng=true host=false\r?$'
     }
     $script:Summary.Status='passed';$script:Summary.SourceFixtureSha256=(Get-FileHash -LiteralPath (Join-Path $script:LogRoot 'source.json') -Algorithm SHA256).Hash.ToLowerInvariant();$exitCode=0
-    Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'
+    if($Publication){Write-Host 'WISDOM_SOURCE_LOCAL_IO_PASS cases=6 native=false'}elseif($Native){Write-Host 'WISDOM_ENTRY_LOCAL_PASS source=2 entry=2 sql=14 host=false'}else{Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'}
 } catch {
     $category=if($_.Exception.Message -match '^WISDOM_SOURCE_LOCAL_CATEGORY=([a-z0-9-]+)$'){$Matches[1]}else{'runner-exception'}
     $script:Summary.Status='failed';$script:Summary.Failure=[ordered]@{Category=$category;Stage=$script:Stage}

@@ -58,6 +58,8 @@ mod role_friend_delivery;
 mod title_bead_delivery;
 #[path = "game_unique_avatar.rs"]
 mod unique_avatar_delivery;
+#[path = "game_wisdom.rs"]
+mod wisdom_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -7537,6 +7539,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     let dungeon =
                         u32::from_le_bytes(packet.body[..4].try_into().expect("checked C16"));
+                    if wisdom_delivery::enter(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;

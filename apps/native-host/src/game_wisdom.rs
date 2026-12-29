@@ -1,0 +1,181 @@
+//! Wisdom uses one connection-local run created only by its paid C16 stage.
+use super::*;
+use crate::wisdom_pillar::{
+    self,
+    entry::CostSettings,
+    rewards::RewardSettings,
+    session::{self as entry_session, Context, State},
+};
+
+pub(super) fn enter(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    if body
+        .get(..4)
+        .map(|b| u32::from_le_bytes(b.try_into().expect("four bytes")))
+        != Some(wisdom_pillar::DUNGEON)
+    {
+        return Ok(false);
+    }
+    let Some(selected) = command_selected_view(session).map_err(db)? else {
+        return Ok(false);
+    };
+    if session.room_runtime.phase != "Town" {
+        if matches!(
+            session.room_runtime.phase.as_str(),
+            "Selected" | "TutorialPreview"
+        ) && selected.state().map_err(db)?["tutorial_finished"] != true
+        {
+            send(writer, 1, 16, &[0, 20, 0])?;
+        }
+        return Ok(true);
+    }
+    let snapshot = services
+        .store
+        .account_snapshot(&selected.account_id)
+        .map_err(db)?;
+    let now = (now_ms / 1000) as i64;
+    let profile = NativeAdventureProfile::from_snapshot(&snapshot, now).map_err(db)?;
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &selected.account_id)
+        .map_err(db)?;
+    let actor = crate::entry_actor::ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &profile.name,
+        adventure_level: profile.level,
+        has_room: true,
+        black_diamond: false,
+        skill_contract: premium.skill_contract(now),
+        speech_standing: crate::social_state::standing(
+            &snapshot.globals,
+            &selected.account_id,
+            i32::from(selected.id),
+        )
+        .map_err(db)?,
+        guild_id: session.scene_guild,
+        guild_group: session.scene_circle,
+    };
+    let mut costs = CostSettings::default();
+    // The supported live profile can activate weekly stock. Other guide
+    // events and paid service operations retain their separate closed lanes.
+    if services.journey_schedule.current().weekly_enabled {
+        costs.active_events.insert(2208);
+    }
+    let members = if let Some(binding) = session.endpoint.binding().map_err(db)? {
+        if services
+            .town_presence
+            .lock()
+            .map_err(|_| io::Error::other("town-view lock"))?
+            .has_multiple_current(&binding)
+        {
+            2
+        } else {
+            1
+        }
+    } else {
+        1
+    };
+    let context = Context {
+        members,
+        current_owner: current_town_owner(session, services)?,
+        body,
+        now,
+        entered_ticks: crate::room_session::entered_at_ticks(now_ms).map_err(db)?,
+        actor: &actor,
+        costs: &costs,
+        rewards: RewardSettings::default(),
+        fatigue_multiplier: 1,
+        loopback: true,
+    };
+    let state = State {
+        snapshot,
+        selected,
+        runtime: session.room_runtime.clone(),
+    };
+    let admission = match entry_session::prepare(
+        &state,
+        &context,
+        &mut crate::ordinary3_combat::TrustedLootRandom,
+    )
+    .map_err(db)?
+    {
+        entry_session::Decision::Rejected(packets) => {
+            for packet in packets {
+                writer.write_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )?;
+            }
+            return Ok(true);
+        }
+        entry_session::Decision::Allowed(token) => token,
+    };
+    // This source save is independent of the later admission debit. It may
+    // refresh only the current role or fail without suppressing the command.
+    remember_public_town(session, services, now_ms)?;
+    let selected = command_selected_view(session)
+        .map_err(db)?
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let state = State {
+        snapshot: services
+            .store
+            .account_snapshot(&selected.account_id)
+            .map_err(db)?,
+        selected,
+        runtime: session.room_runtime.clone(),
+    };
+    let mut adopted = false;
+    let result = entry_session::execute_prepared(
+        &services.store,
+        state,
+        &context,
+        admission,
+        |publication| {
+            if publication.saved && !adopted {
+                let physical = crate::selection_switch::source_selected_physical(
+                    &publication.state.snapshot,
+                    &publication.state.selected,
+                )?;
+                session.selected = Some(physical.clone());
+                session.owner_snapshot = Some(publication.state.snapshot.clone());
+                crate::gold_contract_purchase::adopt_current_cache(
+                    &publication.state.snapshot,
+                    &physical,
+                    &mut session.roster,
+                    &mut session.roster_authority,
+                )?;
+                cache_selected_resume_view(session, &publication.state.snapshot);
+                adopted = true;
+            }
+            session.room_runtime = publication.state.runtime;
+            if let Some(packet) = publication.packet {
+                observe_full_rest_profile(session, services, &packet)
+                    .map_err(|_| StoreError::Unavailable)?;
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(())
+        },
+    );
+    session.room_runtime = result.state.runtime;
+    if let Some((_, error)) = result.fault {
+        return Err(db(error));
+    }
+    Ok(true)
+}
