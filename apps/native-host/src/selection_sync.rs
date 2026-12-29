@@ -211,3 +211,60 @@ pub fn synchronize_account_quests(
     next.state_json = state.to_string();
     Ok((commit_projection(snapshot, row, &next, now)?, true))
 }
+
+#[cfg(test)]
+mod story_catalog_label_tests {
+    use super::*;
+
+    #[test]
+    fn original_ordinary_story_book_catalog_membership() {
+        // Read the already pinned metadata. No role, quest state, item
+        // instance, use, availability, completion or acceptance is observed.
+        let mut pairs = catalog()
+            .unwrap()
+            .rows
+            .iter()
+            .filter(|row| row.book_item != 0)
+            .map(|row| (row.id, row.book_item))
+            .collect::<Vec<_>>();
+        pairs.sort_unstable();
+        let quests = story_quest_ids().unwrap();
+        let items = pairs
+            .iter()
+            .map(|(_, item)| i64::from(*item))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(pairs.len(), 53);
+        assert_eq!(quests.len(), 53);
+        assert_eq!(items.len(), 53);
+        let mut item_probes = BTreeSet::from([i64::MIN, -1, 0, i64::from(u32::MAX), i64::MAX]);
+        let mut quest_probes = BTreeSet::from([0, u32::MAX]);
+        for &(quest, item) in &pairs {
+            let item = i64::from(item);
+            item_probes.extend([item - 1, item, item + 1]);
+            quest_probes.extend([quest - 1, quest, quest + 1]);
+        }
+        assert_eq!(item_probes.len(), 66);
+        assert_eq!(quest_probes.len(), 63);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut mix = |bytes: &[u8]| {
+            for byte in bytes {
+                digest = (digest ^ u64::from(*byte)).wrapping_mul(1_099_511_628_211);
+            }
+        };
+        for (quest, item) in pairs {
+            mix(&quest.to_le_bytes());
+            mix(&item.to_le_bytes());
+        }
+        for item in item_probes {
+            let known = u32::from(items.contains(&item));
+            mix(&item.to_le_bytes());
+            mix(&known.to_le_bytes());
+        }
+        for quest in quest_probes {
+            let known = u32::from(quests.contains(&quest));
+            mix(&quest.to_le_bytes());
+            mix(&known.to_le_bytes());
+        }
+        assert_eq!(format!("{digest:016x}"), "31dd2812818b233c");
+    }
+}

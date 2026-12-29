@@ -3,6 +3,20 @@ using FreshRoot;
 
 // Local, read-only source preflight: no store, network, gameplay or assets.
 const string Pin = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+if (args.Length == 1 && args[0] == "--story-book-catalog-labels")
+{
+    if (Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
+        throw new InvalidDataException("Fixed source commitment required");
+    StoryBookCatalogLabels.Run();
+    return;
+}
+if (args.Length == 1 && args[0] == "--collection-catalog-labels")
+{
+    if (Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
+        throw new InvalidDataException("Fixed source commitment required");
+    CollectionCatalogLabels.Run();
+    return;
+}
 if (args.Length != 0 || Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
     throw new InvalidDataException("Fixed source commitment required");
 string directory = Path.Combine(Path.GetTempPath(), "cn100-quest-pure-" + Guid.NewGuid().ToString("N"));
