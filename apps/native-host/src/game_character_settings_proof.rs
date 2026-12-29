@@ -2,7 +2,7 @@
 use super::game_weekly_roster_proof::{Clock, barrier, join, request};
 use super::*;
 use crate::{auth::AuthService, store::NativeMysqlConfig};
-use mysql::{Conn, OptsBuilder, prelude::Queryable};
+use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::json;
 
 fn counted(data: &[u8]) -> Vec<u8> {
