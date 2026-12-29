@@ -167,6 +167,54 @@ fn entry_difference(sql: &mut Conn, fixture: &Value) {
     );
     let mut actual: Value = serde_json::from_str(&raw).unwrap();
     let mut source = expected["Globals"].clone();
+    let owner = fixture["Owner"].as_str().unwrap();
+    let mut actual_account = actual["AdventureAccounts"][owner].clone();
+    let mut source_account = source["AdventureAccounts"][owner].clone();
+    fn kind(value: Option<&Value>) -> &'static str {
+        match value {
+            None => "missing",
+            Some(Value::Null) => "null",
+            Some(Value::Bool(_)) => "bool",
+            Some(Value::Number(_)) => "number",
+            Some(Value::String(_)) => "string",
+            Some(Value::Array(_)) => "array",
+            Some(Value::Object(_)) => "object",
+        }
+    }
+    // Names are a closed source-declared schema, never fixture account keys.
+    // Only changed-field booleans/types and parsed-JSON equality are public.
+    for name in ["Retired", "Extra", "Capsule", "Display", "CapsuleWeek", "Redeemed", "Settled", "Crystals", "Month", "Purchases", "LoginDay", "LoginDays", "CreatedDate", "MasteryByCharacter", "Glory", "Coins", "ChallengeState", "AradState", "Materials", "Record", "WeeklyDungeons", "FeaturedChallenge", "EliteState", "RevelationWeek", "RevelationRewards", "SongWeek", "SongEarned", "RevelationEntries", "HopeAlbumWeek", "PalacePurchases", "TreeQuests", "SanctuaryQuests", "SanctuaryDay", "SanctuaryEntries", "SanctuaryKills", "NeoQuests", "Expedition", "Emotes", "FestivalRaidWins", "RecommendedWins", "JourneyDismantled", "EpicPieces", "UniqueGauge"] {
+        let left = actual_account.get(name);
+        let right = source_account.get(name);
+        if left != right {
+            let parsed_left = left.and_then(Value::as_str).and_then(|text| serde_json::from_str::<Value>(text).ok());
+            let parsed_right = right.and_then(Value::as_str).and_then(|text| serde_json::from_str::<Value>(text).ok());
+            let parsed_equal = parsed_left.is_some() && parsed_left == parsed_right;
+            println!("PERSONAL_CARGO_SWAP_ENTRY_ADVENTURE {name} changed=1 source={} rust={} parsed={}", kind(right), kind(left), u8::from(parsed_equal));
+            if name == "ChallengeState" {
+                let normalize = |mut data: Option<Value>| {
+                    if let Some(finished) = data.as_mut().and_then(|v| v.get_mut("Finished")).and_then(Value::as_object_mut) {
+                        for value in finished.values_mut() { *value = serde_json::json!(0); }
+                    }
+                    data
+                };
+                let only_finished_time = parsed_left.is_some() && normalize(parsed_left) == normalize(parsed_right);
+                println!("PERSONAL_CARGO_SWAP_ENTRY_ADVENTURE FinishedTimesOnly changed={} source=bool rust=bool parsed=0", u8::from(only_finished_time));
+            }
+        }
+        if let Some(fields) = actual_account.as_object_mut() { fields.remove(name); }
+        if let Some(fields) = source_account.as_object_mut() { fields.remove(name); }
+    }
+    if actual_account != source_account {
+        println!("PERSONAL_CARGO_SWAP_ENTRY_ADVENTURE OtherFields changed=1 source=object rust=object parsed=0");
+    }
+    let mut actual_others = actual["AdventureAccounts"].clone();
+    let mut source_others = source["AdventureAccounts"].clone();
+    if let Some(fields) = actual_others.as_object_mut() { fields.remove(owner); }
+    if let Some(fields) = source_others.as_object_mut() { fields.remove(owner); }
+    if actual_others != source_others {
+        println!("PERSONAL_CARGO_SWAP_ENTRY_ADVENTURE OtherOwners changed=1 source=object rust=object parsed=0");
+    }
     for (label, names) in [
         ("adventure", &["AdventureAccounts"][..]),
         ("wallet", &["AccountCera"][..]),
