@@ -2,9 +2,9 @@
 //! cache gates. Earlier commits/publications survive a later caught failure.
 use crate::{
     adventure_session::AdventureSession,
+    classic_jar::session::initialize_auction_cache as initialize_shared_auction_cache,
     guild::{GuildRuntime, NativeGuildEntry},
     mailbox::{TownMailbox, prepare_level100_mail, unread},
-    ordinary3_session::initialize_shared_auction_cache,
     room_loading::RoomRuntime,
     selection_packets::{self, SelectionPacketContext, SelectionPacketView, SelectionTailPart},
     selection_switch::{self, SelectionSaveFailure, SelectionStage, SelectionStagePlan},

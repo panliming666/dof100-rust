@@ -45,6 +45,7 @@ pub mod challenges;
 pub mod character_options;
 pub(crate) mod character_order;
 pub(crate) mod character_rename;
+pub mod classic_jar;
 pub(crate) mod client_view_settings;
 pub mod clone_visual;
 pub mod closed_market;

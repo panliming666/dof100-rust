@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_classic_jar.rs"]
+mod classic_jar_delivery;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
@@ -485,6 +487,7 @@ struct Session {
     terranium_window: Option<crate::terranium_sale::Window>,
     epic_catalog_receipts: crate::epic_catalog::Receipts,
     epic_liquid_receipts: crate::epic_catalog::Receipts,
+    classic_clock: crate::classic_jar::transport::Clock,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -846,6 +849,7 @@ fn complete_entry_quest_sync(
                 )?;
             }
         }
+        classic_jar_delivery::remind(writer, session, services)?;
     }
     Ok(())
 }
@@ -4739,6 +4743,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         terranium_window: None,
         epic_catalog_receipts: Default::default(),
         epic_liquid_receipts: Default::default(),
+        classic_clock: Default::default(),
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -4840,6 +4845,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             let Some(packet) = read_native_client_packet(&mut stream)? else {
                 break;
             };
+            if session.classic_clock.character.is_some() {
+                session
+                    .classic_clock
+                    .begin_frame(packet.key.opcode, 13 + packet.body.len())?;
+            }
             stream.set_read_timeout(Some(Duration::from_millis(500)))?;
             let now = services.clock.unix_millis()?;
             command_guard = Some(
@@ -10693,6 +10703,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                1956 => {
+                    classic_jar_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &stream,
+                        &packet.body,
+                    )?;
+                }
                 44 => {
                     if jar_contract_delivery::apply(
                         &mut writer,
@@ -13025,7 +13044,7 @@ fn publish_roster_snapshot(
             .auction
             .lock()
             .map_err(|_| io::Error::other("shared auction cache"))?;
-        crate::ordinary3_session::initialize_shared_auction_cache(
+        crate::classic_jar::session::initialize_auction_cache(
             &services.store,
             &snapshot,
             &mut cache,
@@ -13069,7 +13088,7 @@ fn select_roster_image(
             .auction
             .lock()
             .map_err(|_| io::Error::other("shared auction cache"))?;
-        crate::ordinary3_session::initialize_shared_auction_cache(
+        crate::classic_jar::session::initialize_auction_cache(
             &services.store,
             &snapshot,
             &mut cache,

@@ -1,0 +1,51 @@
+# fd72 C1956 经典袖珍罐交付边界
+
+独立树resume-classic-jar-20261230，起点193c3a5（来自dev0c7004e的罐子原metadata首块），不夹四契约C44生产候选。源fd72e69992bcdf9cf46257469944832420df8a28，元数据jar-request-catalog原53奖励/17商品/grade b97500 a1500 s1000。经典C1956与活动615的A073商店为独立入口。
+
+## 已实现并实际验证的组件
+
+classic_jar::place_reward只接受原53奖励目录，保留原65/121范围、3档扩展、堆叠上限、旧stack优先、锁、重复格、整份放不下回退、一份新库存的属性清理与原receipt writer；没有拓展其它道具资格。原TryPlaceJarReward对53奖励×4阶段×12边界共2544例（1624接受）与Native完整CharacterRecord/StateJson精确一致。边界包括满主包时快捷栏回退/两者满、材料满、旧stack封顶、被锁stack、锁空格、重复旧行、坏属性容器、整份超cap。
+
+roll_with_random保留三个独立权重选择原顺序grade→goods→该grade-item，保留重复商品加权行，生产roll使用已有TrustedLootRandom（系统随机），不将客户端输入作为种子。普通纯用例穷举各目录条目的首末权重点、核3次读取与100000总权重、拒越界rng，176字节结果正文只从已提交draw记录生成，不二次抽取。
+
+实际.NET10原RollClassicJars随机取32份样本（单/十连各16），192种逐份分发（空包/主包满/主+材料+快捷满/重复格/全部锁/坏属性）与Native完整原StateJson、每封信顺序、BagRewards一致；每批严格BagRewards+letters=2×Draws。样本验证只说明原随机结果目录资格与分发，不宣称随机位序列一致，也不将这些组件算成完整C1956已路由。
+
+原Source工具tools/csharp-classic-jar-oracle引用冻结原fd72 DLL，SHA256 fd27c3c166af4068ee899009ab6e31ba0c367eacc70bfc1cdc70fa79e881e806，无DB、未重编FreshRoot。实际fixture D:/dnf/rust-parity-audit/local-env/private/classic-jar-placement/source.json，SHA256 a77ddaf84cfe51ac5bdc298f3d630f4213ce446d3aa463f941e4c09b6c554b80，2025246字节。Source markers CSHARP_FD72_CLASSIC_JAR_PLACEMENT_PASS cases=2544 rewards=53 no-mysql=true 与 CSHARP_FD72_CLASSIC_JAR_DISTRIBUTION_PASS cases=192 samples=32 no-mysql=true。
+
+Native env CSHARP_CLASSIC_PLACEMENT_JSON指向完整原fixture；test classic_jar 的exact actual_fd72_classic_jar_all_reward_partial_and_full_bag_placement（ignored）及普通 original_weighted_boundaries_preserve_duplicate_goods_and_three_draw_order 全部实际PASS，strict Clippy --lib --test classic_jar通过。独立target-classic-jar已热。
+
+## 后续真实入口与存储要求
+
+GameServer.DanjinExchange.cs55 CanUseDanjin：CurrentPlayer、Town、相同Account、SpecialRunKind/PartyId均0、VisibleTogether2636、非Postgres；C1956 body20，13字节prefix后mode0/1、slotU16、jar490711015。ClassicBeforeReply拒绝此前排队的请求，已发结果后相同body仍可再次购买。slot必须唯一且持有原jar，锁/AllowedBagPosition不放宽，mode1原FestivalExchange会从指定格优先、其它合法未锁旧stack按slot消费合计10个；mode0仅指定格1个。
+
+关键：AuctionSettlement.cs370 CommitAuctionChange不是world+doc一笔SQL。先SaveAuctionState含Pending，然后CommitAuctionEdits把角色和LatestAuctionChange同SaveFile，最后SaveAuctionState展开差量。角色保存失败仍尝试展平/清Pending，最后doc保存失败仅记录并仍可成功；重启EnsureAuctionState/RecoverAuctionChange凭原LatestAuctionChange恢复一次。因此后续需三个明确保存stage、原guid receipt、缓存与physical同revision差异、stage失败前缀，避免套单事务或在doc失败时回滚已付费角色。
+
+原FestivalOperation将BagRewards/MailIds保存在同一pending Added.Festivals owner；MailIds按本批Added.Mails实际分配顺序，严格letters+BagRewards=2×Draws。成果ACK1956发生在SendQuestInventoryChanges/邮件提醒之后，MarkClassicReply读取真实socket.Available。完整Source/SQL/TCP、支付/活动前置、三阶段故障与恢复、提醒只读、真实game接线仍为下一交付，不以本组件通过代替。
+
+第二块原完整Dispatch Source17与receipt恢复/提醒已实际PASS，包含首文档失败、角色保存失败、末展平失败、raw旧Selected和下一game恢复。私有fixture local-env/private-classic-runs/20261229170513196-43f01064/source.json SHA256 009ab7bd11134c812d74db07d6c7940ac88bb58cbf48dbb216a858f0cf861073，producer dc4ea5787；两schema/user清理true。原SQL AFTER UPDATE trace证明：正常world+1/doc+2；stale与角色保存失败world0/doc+2；首doc失败world0/doc0；末doc失败world+1/doc+1且缓存已展开；重启只doc+1，当前owner真实RegisterOnline后原提醒1包/重复0包且零写。此前a8aa那份提醒未重新RegisterOnline为0包，已在dc4显式修复并保留真实CurrentPlayer前置，不当成功提醒证据。
+
+Native17独立原FestivalExchange只读成本计划与read/debit完整CharacterRecord/StateJson精确通过，9份费用合格；该原成本计划额外调用已断言不改SQL。原Loot Weight/Flag现完整保存在Draw结构，避免同一个已提交批次丢失原记录字段。三项目标（成本17、入包2544+分发192、普通权重边界）本地全部PASS，strict Clippy --lib --test classic_jar通过；真实Native Pending/receipt/flatten SQL服务及C1956宿主仍在开发。
+
+## 已完成的三阶段服务和真实宿主竖切（4fb28e52b）
+
+以上“下一交付”是早期组件的历史边界；本节记录随后实际通过的生产服务。已合并正式dev8c1及safe Socket.Available桥接，三阶段service、C1956、C4 SharedLoad、角色名单首次读取、ready后的只读提醒均已接入。角色名单在C4之前调用原EnsureAuctionState，因此该首次读取也必须先恢复Pending；旧ordinary3 helper的非空Pending拒绝保留，实际宿主这两处调用完整classic loader。
+
+原Source18（5份成功付费）fixture：D:/dnf/rust-parity-audit/local-env/private-classic-runs/20261229180350890-4c37ced1/source.json，SHA256 611c15b0afde28c7567aa6a1105c1b8511b1673caf1c510c00a9ba22ecc4081a，producer493482b188bede7dc4182a0df819c91e707c86dd。新增原角色与末doc同时失败的unpaid Pending：新game只清提案，不分发信、不改角色/world，重复load零写。
+
+Native实际门禁：actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery（tests/classic_jar_transaction.rs），18例、5成功提交、付款/未付款两种重开恢复和3种重复零写。每个Pending/Receipt/Flatten回调强比原SQL完整image/原文档revision及payload；同一revision运行态展开/持久Pending区别保留。所有原Selected原串、异角色/异owner、全有序帧正文断言均保留。
+
+真实TCP exact：actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp（tests/classic_jar_tcp.rs）。生产系统随机，单socket两份相同原始C1956帧一次write：首份扣1、后份按实际FIONREAD剩余字节拒绝；收到回复后相同body再扣1；十连两次各扣10；余额不足重复零写。逐笔核目录权重合法性、实际记录176字节结果、25→24→23→13→3守恒、满包每份两封原奖励信/实际MailIds及world+1/doc+2、所有无关资料不变。付款/未付款Pending分别启动新服务器，经585/8/C4真实角色名单载入并恢复，再C1715首提醒/重复静默和SQL零写。随机结果验证合法结果/守恒，不宣称两端随机位序列相等。
+
+本地最终执行记录：D:/dnf/rust-parity-audit/local-env/private-classic-runs/20261229181645873-89a0a17e/summary.json，RepoCommit4fb28e52b2e867a460829afac721e4f08aec88eb，Status=passed，ResourcesCleaned=true。原fixture经严格SHA和producer复用，无重复抽样覆盖原证据；fmt/strictClippy、SQL18、真实TCP全部exit0。runner默认Plan，-Execute执行完整Source/SQL/TCP；复用需同时提供SourceFixture/SourceFixtureSha256/SourceFixtureProducer三项。
+
+剩余范围：真实Source各发送点IOException及Native前缀专项尚在开发；当前源码已处理N99 SendToSession捕获后设置reminder的特殊分支，尚不以静态实现冒充故障验收。更高等级带既有LastClassic的旧mailbox支持门及通用畸形Pending反序列化边界仍需独立源见证；本轮真实TCP是原fixture低等级普通城镇，不外推所有高等级/特殊副本准入。
+
+## 原发送故障完整前缀追加（211c9ebd3）
+
+原Source五个输出点故障和成功对照6例已实跑：N14、N99、第一N488、第二N488、最终ACK1956；采用原DispatchTestSerializedAsync和真实IOException，逐write前捕获完整SQL、原Selected、共享缓存、Clock及TransportFailed。所有六例此前三段保存均已成功，发送失败不回滚角色或已展开doc。N99由SendToSession捕获/dispose，最终仍更新reminder；N14/任一N488失败不更新；最终ACK失败已更新。
+
+Source fixture D:/dnf/rust-parity-audit/local-env/private-classic-runs/20261229182004244-84b22d76/source.json，SHA256 9d1a12d4c807c65a11910a056e28c8e9a99e74e07ab53f0611c3d1f2ec57510f，producer00f64e1b96cbdb9ecd25c271c859b613f33cf2d8。原CSHARP_FD72_CLASSIC_JAR_PUBLICATION_PASS cases=6 source-io=5。
+
+Native exact actual_fd72_classic_jar_source_io_committed_prefixes（tests/classic_jar_publication.rs）使用合法原抽样作为可信观测输入，逐write强比原完整正文及顺序、实际已提交SQLimage、Selected原串、同revision缓存和Clock，模拟同一个发布边缘返回实际IO失败类别；最后完整SQL和reminder严格一致。marker NATIVE_FD72_CLASSIC_JAR_PUBLICATION_PASS cases=6 source-io=5 commits=6，实际exit0。summary local-env/private-classic-runs/20261229182146013-0c5d70e6，RepoCommit211c9ebd3da4c13acfb1584e4e871dbd2a5f6c6d，passed/cleaned=true。runner -Publication可执行此独立6例，支持同样SHA/producer复用。
+
+同head补全普通与全部ignored组件5项实际PASS：原权重边界；成本18/合格10；2544入包/1624接受；192分发/32原随机；5已提交批次完整发布及原ready提醒正文；8proposals及paid/unpaid恢复。没有将随机目录合法性外推为相同随机序列。尚未覆盖的高等级mailbox支持门/泛型畸形Pending读仍保留后续核查。

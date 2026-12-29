@@ -397,31 +397,7 @@ pub fn initialize_shared_auction_cache(
         if document.get("Pending").is_some_and(|v| !v.is_null()) {
             return Err(StoreError::InvalidRecord);
         }
-        // The original typed JSON reader also visits foreign owners' books.
-        // Wrong Journey types must not hide behind current-owner isolation.
-        for festival in document["Festivals"]
-            .as_object_mut()
-            .ok_or(StoreError::InvalidRecord)?
-            .values_mut()
-        {
-            if festival.is_null() {
-                continue;
-            }
-            let festival = festival.as_object_mut().ok_or(StoreError::InvalidRecord)?;
-            if festival.get("Journey").is_some_and(Value::is_null) {
-                continue;
-            }
-            let book: JourneyBook = match festival.get("Journey") {
-                Some(value) => {
-                    serde_json::from_value(value.clone()).map_err(|_| StoreError::InvalidRecord)?
-                }
-                None => JourneyBook::default(),
-            };
-            festival.insert(
-                "Journey".to_owned(),
-                serde_json::to_value(book).map_err(|_| StoreError::InvalidRecord)?,
-            );
-        }
+        decode_auction_journeys(&mut document)?;
         if null_festivals {
             document["Festivals"] = Value::Null;
         }
@@ -431,7 +407,38 @@ pub fn initialize_shared_auction_cache(
     }
     Ok(())
 }
-fn restore_journey_kills(globals: &Value, document: &mut Value) -> Result<(), StoreError> {
+pub(crate) fn decode_auction_journeys(document: &mut Value) -> Result<(), StoreError> {
+    // The original typed JSON reader also visits foreign owners' books.
+    // Wrong Journey types must not hide behind current-owner isolation.
+    for festival in document["Festivals"]
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?
+        .values_mut()
+    {
+        if festival.is_null() {
+            continue;
+        }
+        let festival = festival.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+        if festival.get("Journey").is_some_and(Value::is_null) {
+            continue;
+        }
+        let book: JourneyBook = match festival.get("Journey") {
+            Some(value) => {
+                serde_json::from_value(value.clone()).map_err(|_| StoreError::InvalidRecord)?
+            }
+            None => JourneyBook::default(),
+        };
+        festival.insert(
+            "Journey".to_owned(),
+            serde_json::to_value(book).map_err(|_| StoreError::InvalidRecord)?,
+        );
+    }
+    Ok(())
+}
+pub(crate) fn restore_journey_kills(
+    globals: &Value,
+    document: &mut Value,
+) -> Result<(), StoreError> {
     let Some(festivals) = document
         .get_mut("Festivals")
         .and_then(Value::as_object_mut)
