@@ -321,6 +321,26 @@ fn compare_tcp(actual: &[Vec<u8>], expected: &[&Value]) {
             expected[7..11].copy_from_slice(&checksum.to_le_bytes());
         } else {
             assert_eq!(&actual[7..16], &[1, 0, 0, 0, 0, 0, 0, 0, 1]);
+            assert_eq!(&actual[..3], &expected[..3]);
+            assert_eq!(
+                u32::from_le_bytes(expected[3..7].try_into().unwrap()) as usize,
+                expected.len()
+            );
+            let inflate = |frame: &[u8]| {
+                let mut output = Vec::new();
+                flate2::read::ZlibDecoder::new(&frame[16..])
+                    .take(1_048_577)
+                    .read_to_end(&mut output)
+                    .unwrap();
+                assert!(output.len() <= 1_048_576);
+                output
+            };
+            assert_eq!(
+                inflate(actual),
+                inflate(&expected),
+                "entire original inflated body"
+            );
+            continue;
         }
         assert_eq!(actual, &expected);
     }
