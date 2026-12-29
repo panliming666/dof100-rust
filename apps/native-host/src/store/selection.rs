@@ -160,6 +160,42 @@ impl NativeMysqlStore {
         })
     }
 
+    /// Original FileDb SaveAdventureData/SaveFile boundaries without a
+    /// character Cera delta. Prepare only missing baseline wallets inside the
+    /// same existing world transaction; never accept an input wallet edit.
+    pub fn save_native_world_no_cera_delta_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        globals: &Value,
+        attempted: bool,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == next.account_id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if next.account_id != expected.account.id
+            || source_cera(before)? != source_cera(next)?
+            || globals.get("AccountCera") != expected.globals.get("AccountCera")
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let saved = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            globals,
+            attempted,
+            CeraSaveMode::ReconcileMissingWallets,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: saved.snapshot,
+            character: saved.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// One capped daily quest hand-in: the source changes this character
     /// and this owner's adventure account, with the same Cera-preserving
     /// preparation as ordinary CommitCharacterState.
