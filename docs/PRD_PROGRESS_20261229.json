@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "1749805588113bf22a14aa7d08bc3fe67f135c10",
+  "rust_dev": "9e762db06b23cacb7b00325a48313b2b7b48faa0",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; F-113 explicitly mapped fd72 narrow entry evidence; historic pins retained",
+  "counts_scope": "613 unique existing leaves; F-113 and F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
   "additional_merged_prs": [
     371,
     372,
@@ -52,13 +52,16 @@
     422,
     424,
     425,
-    427
+    427,
+    429,
+    430,
+    434
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 187,
-    "open": 358,
+    "narrow_evidence": 188,
+    "open": 357,
     "component_or_static": 49,
     "card_evidence": 16,
     "historical_failure": 3
@@ -84,6 +87,17 @@
       "to": "narrow_evidence",
       "from": "component_or_static",
       "scope": "four protection edits15/10 saves/23frames, originalHTTP C4117/3 saves/unequip2, lockedC19 reject, reselect4; unknown categories and other consumers open"
+    },
+    {
+      "id": "F-121",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 434,
+      "head": "2a4824e9e76083e8561809dbb2f43a958a928943",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "run": 52629177389,
+      "job": 162862886034,
+      "scope": "35 DarkDimension templates C160; pure70/12 nullable4 host70 SQL70 TCP70/69reselects; positive2 deny13 IO3 saves5; C510 network and other families open"
     }
   ],
   "requirements": [
@@ -569,7 +583,7 @@
     },
     {
       "id": "F-121",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-122",
@@ -2612,6 +2626,14 @@
       "pr": 404,
       "run": 52590022415,
       "scope": "Classic typed24 bytecmp; existingbatchlevel100 Grave/read-only +C4 full134; Classic-only2636 N108"
+    },
+    {
+      "requirement": "F-121",
+      "pr": 434,
+      "run": 52629177389,
+      "job": 162862886034,
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "scope": "35 remodel boxes actual C160; Root pure3 SQL70 TCP70 plus positive2 deny13 IO3; C510 network remains open"
     }
   ]
 }

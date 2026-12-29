@@ -1,5 +1,27 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#434 / F-121首次实际窄范围
+
+业务dev为9e762db06b23cacb7b00325a48313b2b7b48faa0，固定C#再次核实仍fd72。[#434](https://github.com/panliming666/dof100-rust/pull/434)在最终head2a4824e9e76083e8561809dbb2f43a958a928943主控独立通过三纯（70计划/12拒绝、nullable4、实际入场候选70）、SQL70/210帧、真实TCP70/69次退选重选/C44零写负例，以及正池2/拒绝13/IO3/保存5边界。最终两套ResourcesCleaned=true。[Actions52629177389](https://github.com/panliming666/dof100-rust/actions/runs/52629177389)/job162862886034重新生成原Source并通过全部10个Source/Native标记、受影响strictClippy与格式检查后，按精确head合入；原远端分支已核实清理。
+
+效果是35种盒子（五产品各七档）只消费一件，在唯一新增装备槽写入对应改造等级，保留旧同产品及旧craft；提交后先采用当前ID缓存，再ACK160与逐槽N14。Source真实入口是C160，C44的14字节选择体按原12字节拒绝并零保存。早期Build(opcode44)参考不当网络成功证据；C510仍缺独立网络验收。nullable4是完整纯链，正池与IO为实际Source/Native SQL+publisher，均不外推其网络组合。详细证据见[交付范围](DARK_REMODEL_C160_FD72_20261230.md)。
+
+Root首轮本地已过纯与SQL，但传错证明文件名，在TCP启动前退出并清理；更正为真实login-proof.json并核对原SHA后完整重跑通过。原Source和全部业务断言未改写。
+
+F-121是原open叶，本次仅推进narrow_evidence一次：613唯一叶变为16卡级/188窄范围/49组件/357未闭环/3历史失败，有实际范围证据204，不是完整功能完成率。智慧#432虽已有默认无宠物链本地六组与Actions通过，仍待真实pet/C43/guild缺口，不最终合入。F-020独立验证中，第三组已继续F-120完成券双入口；本地优先、Actions补充，开发持续。
+
+## 最新增量：#429至#431
+
+最新dev为c8af96dde2a7667647816977e61b53252ca3cfa8，最后业务/测试合并为433fc1d9814fe1a43141d6dc6b9bcf5519de5a00。固定C#仍fd72；以下均已按最终head核验合入，原远端候选分支已核实清理。
+
+| PR | 实际范围 | 最终验证 |
+| --- | --- | --- |
+| [429](https://github.com/panliming666/dof100-rust/pull/429) | 原CreditMaxLevelAdventure累计到冒险团40级及点数上限后，胶囊只向同户另一连接发1337，不发1878/actor，保留旧Selected；满级C4 MailMarker实际保存采用Source JSON编码 | 主控最终a237c95c独立双TCP9命令/533帧、全部SQL/raw/docs/退选隔离通过并清理，受影响strictClippy通过；[Actions52625369954](https://github.com/panliming666/dof100-rust/actions/runs/52625369954)/job162850008399 fresh Source及Native通过，合并dad979cf。前置是原存储API经验累计，不代替完整任务链 |
+| [430](https://github.com/panliming666/dof100-rust/pull/430) | 接收者1331/1878/N2/1337真实写失败，原请求仍完成、重复零奖、失败端释放代际；8项失败前实际缓存与Source相同 | 主控最终1cb1aee2四套固定Source/配置SHA复验，257/258/259/261共1035完整帧及全部物理raw/文档/缓存通过，4套均ResourcesCleaned=true；[Actions52626820751](https://github.com/panliming666/dof100-rust/actions/runs/52626820751)/job162854924913 fresh Source/Native四组及Clippy通过，合并433fc1d9。仅cfg(test)观察器/故障夹具，无新增生产共享规则 |
+| [431](https://github.com/panliming666/dof100-rust/pull/431) | 清理误跟踪的15个C# oracle obj文件，为全部csharp-*工具忽略bin/obj | git cached-only移出、保留本地缓存；git diff --check及实际check-ignore路径通过。无业务代码变更，未额外运行功能测试；合并c8af96dd |
+
+三个Agent继续F-020删除条件、智慧引导实际宿主支线、F-121 C160/C510网络链。主控已复验改造礼包SQL70/210帧及智慧候选全测试目标编译，均不预记尚未合入的完整功能。HoneyTime原计数754组是本地只读Source参考，未代表真实在线服务或重登验收；A-038/A-039/A-042历史失败仍保留。613唯一叶及16/187/49/358/3分类不变。
+
 ## 最新增量：#427
 
 业务dev为1749805588113bf22a14aa7d08bc3fe67f135c10。黄金胶囊升级后的同户双角色共享进度及actor刷新已补齐真实双TCP：原GameServer.HandleAsync两个连接，经真实HTTP登录、585/C8/C4前置，城镇9组/527帧和副本12组/580帧均由主控独立完整复验通过。Source外部删除接收者SQL装备后，N2仍采用该会话原Selected装备；重复C44零重播，C7退出后零投递。只读投影绑定当前OwnerBinding代际，释放/重新绑定清空，不充当保存权威。主控另验共享序号、显示摘要及代际隔离3个单元测试。

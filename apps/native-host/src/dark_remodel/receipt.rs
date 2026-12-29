@@ -1,0 +1,132 @@
+use super::{GiftPlan, apply_dark_product, template};
+use crate::store::{CharacterRecord, StoreError};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+#[derive(Deserialize, Serialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct SourcePet {
+    slot: i32,
+    item: u32,
+    serial: u32,
+    name: Option<String>,
+    level: u8,
+    exp: u32,
+    satiety: u8,
+    enchant_card: u32,
+    enchant_stage: u8,
+    #[serde(skip_serializing_if = "zero")]
+    exp_hundredths: u8,
+}
+fn zero(value: &u8) -> bool {
+    *value == 0
+}
+impl Default for SourcePet {
+    fn default() -> Self {
+        Self {
+            slot: 0,
+            item: 0,
+            serial: 0,
+            name: Some(String::new()),
+            level: 1,
+            exp: 0,
+            satiety: 100,
+            enchant_card: 0,
+            enchant_stage: 0,
+            exp_hundredths: 0,
+        }
+    }
+}
+fn canonical_pets(state: &Value) -> Result<Value, StoreError> {
+    let pets: Vec<Option<SourcePet>> = state
+        .get("pet_inventory")
+        .filter(|value| !value.is_null())
+        .map(|value| serde_json::from_value(value.clone()).map_err(|_| StoreError::InvalidRecord))
+        .transpose()?
+        .unwrap_or_default();
+    let pets: Vec<_> = pets
+        .into_iter()
+        .collect::<Option<_>>()
+        .ok_or(StoreError::InvalidRecord)?;
+    let creatures = pets
+        .iter()
+        .filter(|pet| (0..=159).contains(&pet.slot) || matches!(pet.slot, 1000 | 1001))
+        .collect::<Vec<_>>();
+    if pets.len() > 277
+        || pets.iter().any(|pet| {
+            pet.serial == 0
+                || pet.item == 0
+                || !(0..=271).contains(&pet.slot) && !matches!(pet.slot, 1000 | 1001 | 1027..=1029)
+        })
+        || pets
+            .iter()
+            .map(|pet| pet.slot)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != pets.len()
+        || creatures
+            .iter()
+            .map(|pet| pet.serial)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != creatures.len()
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    serde_json::to_value(pets).map_err(|_| StoreError::InvalidRecord)
+}
+
+/// Original CommitGift's preview/receipt/remodel candidate, before its CAS.
+/// All new inventory copies are the proven single untimed product in this plan.
+pub fn received_candidate(
+    row: &CharacterRecord,
+    plan: &GiftPlan,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let Some(rule) = template(plan.source)? else {
+        return Ok(None);
+    };
+    let before = row.state()?;
+    let mut preview =
+        crate::period_inventory::write_effective_inventory(&before, &plan.inventory, now)?;
+    let mut avatars = crate::avatar_inventory::read_bag(&before);
+    avatars.sort_by_key(|avatar| avatar.slot);
+    preview["avatar_inventory"] = json!(
+        avatars
+            .iter()
+            .map(|avatar| (
+                avatar.slot,
+                avatar.item,
+                avatar.period,
+                avatar.started,
+                avatar.count,
+                avatar.ability
+            ))
+            .collect::<Vec<_>>()
+    );
+    preview["pet_inventory"] = canonical_pets(&before)?;
+    let Some(received) = crate::tutorial_flags::write_received_untimed(
+        row,
+        preview,
+        &plan.inventory,
+        now,
+        |item| (item == rule.item).then_some(rule.durability),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(next) = apply_dark_product(row, plan, &received.state()?, now)? else {
+        return Ok(None);
+    };
+    let mut expected = plan.inventory.clone();
+    expected.sort_by_key(|item| item.0);
+    let mut actual = crate::tutorial_flags::inventory(&next, now);
+    actual.sort_by_key(|item| item.0);
+    if actual != expected {
+        return Ok(None);
+    }
+    let mut candidate = row.clone();
+    candidate.state_json = crate::source_state_json::state(&next)?;
+    Ok(Some(candidate))
+}
