@@ -2,7 +2,7 @@ name: Native C28 C331 preserved sibling roster cache
 
 on:
   push:
-    branches: ['feat/prd-skill-edit-roster-20261229']
+    branches: ['feat/prd-skill-edit-roster-20261229', 'feat/prd-roster-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-skill-edit-roster-oracle/**'
