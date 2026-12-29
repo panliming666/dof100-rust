@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "36d24951643f492f4372e08104dbb1b70de1f498",
+  "rust_dev": "7cd58db49935484537b57043ff58e02a00211413",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
   "counts_scope": "613 unique existing leaves; F-113 explicitly mapped fd72 narrow entry evidence; historic pins retained",
@@ -30,7 +30,11 @@
     395,
     397,
     398,
-    399
+    399,
+    401,
+    402,
+    403,
+    404
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
@@ -2570,6 +2574,26 @@
       "pr": 399,
       "run": 52582760047,
       "scope": "F113 fouredits15/10save/3reject/2noop,replay4/fault4,actualHTTP/C4/unequip/C19reject/reselect4"
+    },
+    {
+      "pr": 401,
+      "run": 52586652465,
+      "scope": "R009 parent C1956 Source18/IO6; NativeSQL18 TCP4paid/FIFO/2recoveries IO6; placement2544/distribution192; no615leaf claim"
+    },
+    {
+      "pr": 402,
+      "run": 52587825520,
+      "scope": "F113 existing narrow ordinary main C19 successful replay7frames/3saves/2locks; allprior15 retained"
+    },
+    {
+      "pr": 403,
+      "run": 52589526523,
+      "scope": "R183 parent ordinary C22 Source51SQL51/IO7/concurrent1/TCP15-523 metadata69/craft27; no shortcutsell claim"
+    },
+    {
+      "pr": 404,
+      "run": 52590022415,
+      "scope": "Classic typed24 bytecmp; existingbatchlevel100 Grave/read-only +C4 full134; Classic-only2636 N108"
     }
   ]
 }

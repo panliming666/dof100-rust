@@ -6,7 +6,7 @@
 
 ## 2026-12-29 用户恢复开发：最新 dev 对齐
 
-**后续源更新**：远端C#已确认到`fd72e69992bcdf9cf46257469944832420df8a28`。当前目标及13组新增差异详见[新版源开发清单](PRD_SOURCE_DELTA_FD72_20261229.md)。最新业务dev为36d24951643f492f4372e08104dbb1b70de1f498（#399），详见[最新交付](PRD_LOCAL_DELIVERIES_20261230.md)。613叶保持唯一，仅已明确映射的新实际证据调整分类，不将该比例当作新版总需求完成率。旧pin和验收记录保留；本地完整验证优先，Actions补充。
+**后续源更新**：远端C#已确认到`fd72e69992bcdf9cf46257469944832420df8a28`。当前目标及13组新增差异详见[新版源开发清单](PRD_SOURCE_DELTA_FD72_20261229.md)。最新业务dev为7cd58db49935484537b57043ff58e02a00211413（#404），详见[最新交付](PRD_LOCAL_DELIVERIES_20261230.md)。613叶保持唯一，仅已明确映射的新实际证据调整分类，不将该比例当作新版总需求完成率。旧pin和验收记录保留；本地完整验证优先，Actions补充。
 
 用户已明确恢复完整目标。Rust 起点为 `86ff9fe2bba098d31545a0f4da326bcaddd792c1`，本轮 C# 新功能目标更新为最新 dev `c1a8d2be81b08db83ca07f8595bc9188253f1f09`。下方旧源 `68d38fbd` 的描述与专项记录作为历史依据保留，新版修改需明确补充本轮源差异，旧证据不自动升级。当前主控加三个子 agent 在可用名额内并行实现会话选项、个人仓库交换和技能快捷栏排序，具体队列见 [本轮恢复记录](PRD_RESUME_20261229.md)。
 
@@ -405,6 +405,8 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 - **C# 依据**：[GameServer.cs:3346](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/GameServer.cs#L3346)；处理入口：[GameServer.Sewing.cs:12](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/GameServer.Sewing.cs#L12)，[GameServer.cs:857](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/GameServer.cs#L857)，[GameServer.CashCart.cs:12](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/GameServer.CashCart.cs#L12)，[GameServer.CollectionMall.cs:58](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/GameServer.CollectionMall.cs#L58)，[CharStore.DevilService.cs:204](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/CharStore.DevilService.cs#L204)，[CharStore.DanjinSale.cs:61](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/CharStore.DanjinSale.cs#L61)，[CharStore.KingContractBox.cs:45](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/CharStore.KingContractBox.cs#L45)，[CharStore.ElfResolveOrb.cs:159](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/CharStore.ElfResolveOrb.cs#L159)，[GameServer.FestivalPrivilege.cs:254](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/GameServer.FestivalPrivilege.cs#L254)，[CharStore.GoldContracts.cs:38](https://github.com/panliming666/dof100/blob/68d38fbd5e2a26e6cbef6a500325a27299ddac1f/100CN/02-%E5%BC%80%E5%8F%91%E6%BA%90%E7%A0%81/%E7%B2%BE%E7%81%B5%E7%9A%84%E8%AF%97%E6%AD%8C/src/FreshRoot/CharStore.GoldContracts.cs#L38)
 
 #### R-183 出售物品
+
+- **fd72实际范围（#403）**：临时圣物非正售价、同槽craft.Item及严格未来GrowthUntil的零价例外、准备失败反馈和C22新鲜读取已通过。Source/NativeSQL51（29保存/114帧）、实际IO7/并发单胜者、完整TCP15/523帧及69元数据/27数字键均有本地与Actions证据，保留整单/锁/数量和失败前缀。其它出售模式及快捷出售F-247不由本范围推定通过；本父路由不增加613叶计数。
 
 - **优先级／状态**：P1；未建立本条完整原生宿主交付证据；需核对现有组件、补实现或接入，再逐项验收。
 
@@ -1075,6 +1077,8 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 ### 4.7 活动与奖励
 
 #### R-009 丹青罐操作
+
+- **fd72实际范围（#401/#404）**：普通城镇经典C1956已接入整份奖励入包或寄信、Pending/receipt/展平三阶段、付款及未付款恢复、真实排队字节和原发布。Source18/IO6、NativeSQL18/生产TCP4次付费及两类新server恢复、原2544放置/192分发均通过；满级已有批次再以类型读24、只读Grave和完整C8/C4的134帧/全SQL验证。详见[交付证据](PRD_LOCAL_DELIVERIES_20261230.md)。其它活动组合/畸形Pending仍开放；本条是父路由，不将活动615的A-071至A-075计作完成。
 
 - **优先级／状态**：P1；未建立本条完整原生宿主交付证据；需核对现有组件、补实现或接入，再逐项验收。
 
@@ -5227,6 +5231,8 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 #### F-113 装备与物品锁定
 
 - **fd72调用点增量（2026-12-30，#391/#392）**：唯一有序reader、C1787发布、真实TownSwitch后及Myth/三箱主N13后的原恢复已交付，保留main拒绝与仓库数量重同步的不同规则。Source17/NativeSQL17（86帧与故障前缀）、真实TCP13/80帧及独立完整选角249帧均有证据。四种编辑操作已由#399在已知类别范围交付：原HTTP/C4117帧/3保存、卸装2、编辑15例（10保存/3拒绝/2无操作、23帧）、已锁C19移动零保存拒绝、重选恢复4锁，Source/NativeSQL/TCP与Replay4/故障4全部本地及[Actions52582760047](https://github.com/panliming666/dof100-rust/actions/runs/52582760047)通过。未知类别、其它消费者及C20等调用点继续单独验收，本条未升级为整卡通过。
+
+- **后续调用点（#402/#403）**：普通主背包C19成功N13后两类旧锁恢复、C22出售后原锁恢复已有真实SQL/TCP，C22另有实际发送故障前缀；其它消费者仍待验收，类别不变更。
 
 - **最新验收状态（2026-12-30）**：实际窄范围已验；四编辑及上述恢复链有真实入口证据，整项其余消费者和类别继续开放。
 
