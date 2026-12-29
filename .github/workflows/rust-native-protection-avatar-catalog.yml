@@ -1,0 +1,129 @@
+name: Native fd72 eleven avatar kind protection parity
+on:
+  push:
+    branches: ['integration/prd-protection-avatar-catalog-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-protection-avatar-cases-oracle/**', 'tools/csharp-protection-catalog-oracle/**', '.github/workflows/rust-native-protection-avatar-catalog.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-protection-avatar-catalog-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  protection-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with: {dotnet-version: '10.0.100'}
+      - name: Format and affected strict compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/protection-avatar-catalog
+          printf 'SOURCE_PIN=fd72e69992bcdf9cf46257469944832420df8a28\nRUST_HEAD=%s\n' "$GITHUB_SHA" > artifacts/protection-avatar-catalog/summary.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/bag_protection.rs apps/native-host/src/bag_protection/catalog.rs apps/native-host/tests/protection_avatar_catalog.rs apps/native-host/tests/protection_avatar_cases.rs apps/native-host/tests/protection_avatar_cases_tcp.rs apps/native-host/tests/support/protection_avatar_cases.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test protection_avatar_catalog --test protection_avatar_cases --test protection_avatar_cases_tcp --locked --offline -- -D warnings
+          git diff --check
+      - name: Original eleven-avatar-kind directory source and native SQL TCP17
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_COMMIT=fd72e69992bcdf9cf46257469944832420df8a28
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_BAG_PROTECTION_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export CN100_SYNTHETIC_LOGIN_SECRET="$(openssl rand -hex 16)"
+          export CN100_BAG_PROTECTION_MAC="$(openssl rand -hex 6)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$CN100_SYNTHETIC_LOGIN_SECRET" "$CN100_BAG_PROTECTION_MAC"; do echo "::add-mask::$secret"; done
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-protection-avatar-catalog-XXXXXX")"
+          chmod 700 "$fixture_dir"
+          label="native-protection-avatar-catalog-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+            if [[ "$fixture_dir" == "$RUNNER_TEMP"/native-protection-avatar-catalog-* && -d "$fixture_dir" ]]; then rm -rf -- "$fixture_dir"; fi
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" --memory=2g --cpus=2 -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_protection_avatars_source_$suffix"
+          rust_db="dnf100_protection_avatars_rust_$suffix"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_BAG_PROTECTION_SQL_USER" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_BAG_PROTECTION_SQL_USER"; done; } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_BAG_PROTECTION_SQL_USER;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_PROTECTION_AUTHORITY_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_PROTECTION_AUTHORITY_LOGIN_PASSWORD="$CN100_SYNTHETIC_LOGIN_SECRET"
+          export RUST_PROTECTION_AUTHORITY_MAC="$CN100_BAG_PROTECTION_MAC"
+          export CSHARP_PROTECTION_AVATAR_CASES_JSON="$fixture_dir/source.json"
+          export DOTNET_CLI_HOME="$fixture_dir/dotnet-home" NUGET_PACKAGES="$fixture_dir/packages"
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_NOLOGO=1
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="public-offline" value="%s"/></packageSources><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>' "$feed" > "$fixture_dir/NuGet.Config"
+          project='tools/csharp-protection-avatar-cases-oracle/Oracle.csproj'
+          properties=("-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" '-p:UseArtifactsOutput=true' "-p:ArtifactsPath=$fixture_dir/dotnet-artifacts" '-p:NuGetAudit=false' "-p:RestoreConfigFile=$fixture_dir/NuGet.Config" "-p:RestorePackagesPath=$NUGET_PACKAGES" "-p:RestoreSources=$feed" '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          if ! dotnet restore "$project" --configfile "$fixture_dir/NuGet.Config" "${properties[@]}" > "$fixture_dir/restore.log" 2>&1; then echo 'PROTECTION_AVATAR_SOURCE_FAIL stage=restore private-log-withheld=true'; exit 1; fi
+          if ! dotnet run --project "$project" --no-restore "${properties[@]}" -- "$CSHARP_PROTECTION_AVATAR_CASES_JSON" > "$fixture_dir/source.log" 2>&1; then
+            echo 'PROTECTION_AVATAR_SOURCE_FAIL stage=source private-log-withheld=true'
+            grep -E '^CSHARP_PROTECTION_AVATAR_CASES_FAIL checkpoint=[a-z0-9-]+ type=[A-Za-z0-9]+$' "$fixture_dir/source.log" || true
+            grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true
+            exit 1
+          fi
+          grep -qx 'CSHARP_PROTECTION_AVATAR_CASES_PASS cases=17 saves=6 denied=5 noop=6 directories=11' "$fixture_dir/source.log"
+          echo 'CSHARP_PROTECTION_AVATAR_CASES_PASS cases=17 saves=6 denied=5 noop=6 directories=11' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          batch_project='tools/csharp-protection-catalog-oracle/Oracle.csproj'
+          export CSHARP_PROTECTION_AVATAR_CATALOG_JSON="$fixture_dir/batch.json"
+          batch_properties=("-p:CSharpReferenceAssembly=$fixture_dir/dotnet-artifacts/bin/Oracle/debug/FreshRoot.dll" '-p:UseArtifactsOutput=true' "-p:ArtifactsPath=$fixture_dir/batch-artifacts" '-p:NuGetAudit=false' "-p:RestoreConfigFile=$fixture_dir/NuGet.Config" "-p:RestorePackagesPath=$NUGET_PACKAGES" "-p:RestoreSources=$feed" '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          if ! dotnet restore "$batch_project" --configfile "$fixture_dir/NuGet.Config" "${batch_properties[@]}" > "$fixture_dir/batch-restore.log" 2>&1; then echo 'PROTECTION_AVATAR_SOURCE_FAIL stage=batch-restore private-log-withheld=true'; exit 1; fi
+          if ! dotnet run --project "$batch_project" --no-restore "${batch_properties[@]}" -- "$CSHARP_PROTECTION_AVATAR_CATALOG_JSON" --avatars > "$fixture_dir/batch.log" 2>&1; then echo 'PROTECTION_AVATAR_SOURCE_FAIL stage=batch private-log-withheld=true'; exit 1; fi
+          grep -qx 'CSHARP_PROTECTION_AVATAR_CATALOG_PASS directories=11 items=131790 allowed-source=true no-mysql=true' "$fixture_dir/batch.log"
+          echo 'CSHARP_PROTECTION_AVATAR_CATALOG_PASS directories=11 items=131790 allowed-source=true no-mysql=true' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test protection_avatar_catalog --locked --offline actual_fd72_protection_avatar_catalog_all_source_boundaries -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-batch.log" 2>&1; then echo 'PROTECTION_AVATAR_NATIVE_FAIL stage=batch private-log-withheld=true'; exit 1; fi
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$fixture_dir/native-batch.log"
+          grep -qx 'NATIVE_PROTECTION_AVATAR_CATALOG_PASS items=131790 allowed=8698060 plan=17396120 unknown-unmapped=true' "$fixture_dir/native-batch.log"
+          echo 'NATIVE_PROTECTION_AVATAR_CATALOG_PASS items=131790 allowed=8698060 plan=17396120 unknown-unmapped=true' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          printf 'BATCH_SHA256=%s\n' "$(sha256sum "$CSHARP_PROTECTION_AVATAR_CATALOG_JSON" | cut -d' ' -f1)" >> artifacts/protection-avatar-catalog/summary.txt
+          export CSHARP_PROTECTION_FULL_CATEGORIES_JSON="$fixture_dir/categories.json"
+          if ! dotnet run --project "$batch_project" --no-build --no-restore "${batch_properties[@]}" -- "$CSHARP_PROTECTION_FULL_CATEGORIES_JSON" --categories > "$fixture_dir/categories-source.log" 2>&1; then echo 'PROTECTION_AVATAR_SOURCE_FAIL stage=categories private-log-withheld=true'; exit 1; fi
+          grep -qx 'CSHARP_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 category-only=true no-mysql=true' "$fixture_dir/categories-source.log"
+          echo 'CSHARP_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 category-only=true no-mysql=true' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test protection_avatar_catalog --locked --offline actual_fd72_protection_five_catalog_categories_no_gaps -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-categories.log" 2>&1; then echo 'PROTECTION_AVATAR_NATIVE_FAIL stage=categories private-log-withheld=true'; exit 1; fi
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$fixture_dir/native-categories.log"
+          grep -qx 'NATIVE_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 missing=0 mismatched=0 unknown-unmapped=true category-only=true' "$fixture_dir/native-categories.log"
+          echo 'NATIVE_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 missing=0 mismatched=0 unknown-unmapped=true category-only=true' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test protection_avatar_cases --locked --offline actual_fd72_protection_avatar_cases_sql -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/sql.log" 2>&1; then echo 'PROTECTION_AVATAR_NATIVE_FAIL stage=sql private-log-withheld=true'; exit 1; fi
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$fixture_dir/sql.log"
+          grep -qx 'NATIVE_PROTECTION_AVATAR_CASES_SQL_PASS cases=17 saves=6 denied=5 noop=6 directories=11' "$fixture_dir/sql.log"
+          echo 'NATIVE_PROTECTION_AVATAR_CASES_SQL_PASS cases=17 saves=6 denied=5 noop=6 directories=11' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test protection_avatar_cases_tcp --locked --offline actual_fd72_protection_avatar_cases_tcp -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/tcp.log" 2>&1; then
+            echo 'PROTECTION_AVATAR_NATIVE_FAIL stage=tcp private-log-withheld=true'
+            grep -E '^PROTECTION_AUTHORITY_TCP_CASE index=[0-9]+$' "$fixture_dir/tcp.log" | tail -1 || true
+            exit 1
+          fi
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$fixture_dir/tcp.log"
+          grep -qx 'NATIVE_PROTECTION_AVATAR_CASES_TCP_PASS cases=17 source-frames=true directories=11' "$fixture_dir/tcp.log"
+          echo 'NATIVE_PROTECTION_AVATAR_CASES_TCP_PASS cases=17 source-frames=true directories=11' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          printf 'SOURCE_SHA256=%s\n' "$(sha256sum "$CSHARP_PROTECTION_AVATAR_CASES_JSON" | cut -d' ' -f1)" >> artifacts/protection-avatar-catalog/summary.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-protection-avatar-catalog-summary-${{ github.sha }}
+          path: artifacts/protection-avatar-catalog/summary.txt
