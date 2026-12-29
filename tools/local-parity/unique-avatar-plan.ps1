@@ -9,6 +9,7 @@ param(
     [string]$DotnetExe,
     [string]$PublicNugetFeed,
     [string]$CargoTargetDir,
+    [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -228,7 +229,14 @@ try {
     $project=Join-Path $script:RepoRoot 'tools/csharp-unique-avatar-oracle/Oracle.csproj'
     $properties=@("-p:CSharpSourceRoot=$script:SourceRoot",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
     $script:Stage='freshroot-c1-lock'
-    $sourceLock=[IO.File]::Open($freshRootLock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $lockWait=[Diagnostics.Stopwatch]::StartNew()
+    while($null -eq $sourceLock) {
+        try { $sourceLock=[IO.File]::Open($freshRootLock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
+        catch [IO.IOException] {
+            if($lockWait.Elapsed.TotalSeconds -ge $SourceLockWaitSeconds) { Fail 'freshroot-lock-timeout' }
+            Start-Sleep -Milliseconds 500
+        }
+    }
     try {
         $null = InvokePrivate $script:Dotnet (@('restore',$project,'--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES,'--disable-parallel')+$properties) 'source-restore'
         $null = InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
