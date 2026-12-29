@@ -3,7 +3,8 @@
 use crate::{
     pet_inventory::PetItem,
     store::{
-        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError,
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -68,7 +69,12 @@ fn valid(pets: &[StoredPet]) -> bool {
                 && pet.serial != 0
                 && matches!(pet.slot, 0..=271 | 1000 | 1001 | 1027..=1029)
         })
-        && pets.iter().map(|pet| pet.slot).collect::<BTreeSet<_>>().len() == pets.len()
+        && pets
+            .iter()
+            .map(|pet| pet.slot)
+            .collect::<BTreeSet<_>>()
+            .len()
+            == pets.len()
         && pets
             .iter()
             .filter(|pet| creature(pet.slot))
@@ -245,10 +251,14 @@ impl HatchResult {
             let wire = view(&pets);
             let bag = crate::pet_inventory::pet_bag_body(&wire).map_err(std::io::Error::other)?;
             send(0, 13, &bag)?;
-            if pets.iter().any(|pet| creature(pet.slot) && pet.name.is_none()) {
+            if pets
+                .iter()
+                .any(|pet| creature(pet.slot) && pet.name.is_none())
+            {
                 return Err(std::io::Error::other(StoreError::InvalidRecord));
             }
-            let details = crate::pet_inventory::pet_details_body(&wire).map_err(std::io::Error::other)?;
+            let details =
+                crate::pet_inventory::pet_details_body(&wire).map_err(std::io::Error::other)?;
             send(0, 105, &details)?;
         }
         Ok(())

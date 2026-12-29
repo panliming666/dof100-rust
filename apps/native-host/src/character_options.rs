@@ -5,9 +5,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 fn profile_object(
     value: Option<&serde_json::Value>,
 ) -> Result<Option<&serde_json::Map<String, serde_json::Value>>, StoreError> {
-    value.filter(|value| !value.is_null()).map(|value| {
-        value.as_object().ok_or(StoreError::InvalidRecord)
-    }).transpose()
+    value
+        .filter(|value| !value.is_null())
+        .map(|value| value.as_object().ok_or(StoreError::InvalidRecord))
+        .transpose()
 }
 
 /// SendAsync's native story digest uses the current store profile, independent
@@ -24,8 +25,10 @@ pub fn story_level(
     let options = profile_object(globals.get("NativeOptions"))?;
     let account = profile_object(options.and_then(|options| options.get(&row.account_id)))?;
     let characters = profile_object(account.and_then(|account| account.get("Characters")))?;
-    let profile = profile_object(characters.and_then(|characters| characters.get(&row.id.to_string())))?;
-    let saved = profile.and_then(|profile| profile.get("StoryLevel"))
+    let profile =
+        profile_object(characters.and_then(|characters| characters.get(&row.id.to_string())))?;
+    let saved = profile
+        .and_then(|profile| profile.get("StoryLevel"))
         .map_or(Some(0), serde_json::Value::as_u64)
         .and_then(|level| u32::try_from(level).ok())
         .ok_or(StoreError::InvalidRecord)?;
@@ -38,8 +41,13 @@ pub fn project_story_packet(
     hide_story: bool,
     packet: &mut crate::town_entry::EntryPacket,
 ) -> Result<(), StoreError> {
-    if packet.class == 0 && packet.opcode == 1370 && let Some(row) = selected {
-        packet.body = story_level(globals, row, hide_story)?.to_le_bytes().to_vec();
+    if packet.class == 0
+        && packet.opcode == 1370
+        && let Some(row) = selected
+    {
+        packet.body = story_level(globals, row, hide_story)?
+            .to_le_bytes()
+            .to_vec();
     }
     Ok(())
 }

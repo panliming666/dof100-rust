@@ -13,7 +13,11 @@ fn drain_hatch(stream: &mut TcpStream, sequence: &mut u16, selected: bool) -> Ve
         if packet[0] == 1 && opcode(&packet) == 637 {
             assert_eq!(
                 &packet[16..],
-                if selected { &[0, 1, 0][..] } else { &[1, 0][..] },
+                if selected {
+                    &[0, 1, 0][..]
+                } else {
+                    &[1, 0][..]
+                },
                 "original C637 completion barrier"
             );
             return frames;
@@ -25,7 +29,11 @@ fn drain_hatch(stream: &mut TcpStream, sequence: &mut u16, selected: bool) -> Ve
 
 fn hatch_tcp_frames(actual: &[Vec<u8>], expected: &Value) {
     let expected = expected.as_array().unwrap();
-    assert_eq!(actual.len(), expected.len(), "complete original frame batch");
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "complete original frame batch"
+    );
     for (actual, expected) in actual.iter().zip(expected) {
         let expected = decode(expected);
         let sequence = u16::from_le_bytes(actual[11..13].try_into().unwrap());
@@ -222,13 +230,16 @@ fn actual_csharp_creature_hatch_sql_and_native_tcp() {
         if !case["Followup"].is_null() {
             let followup = &case["Followup"];
             let current = store.account_snapshot(&account.id).unwrap();
-            let selected_authority = selected
-                .as_ref()
-                .map(|row| dof100_native_host::selection_session::RequestedRoster {
+            let selected_authority = selected.as_ref().map(|row| {
+                dof100_native_host::selection_session::RequestedRoster {
                     row: row.clone(),
                     fixed_revision: case["FixedRevision"].as_i64(),
-                });
-            assert_eq!(current.revision, followup["BeforeRevision"].as_i64().unwrap());
+                }
+            });
+            assert_eq!(
+                current.revision,
+                followup["BeforeRevision"].as_i64().unwrap()
+            );
             let result = skill_training::execute_reset_scoped(
                 &store,
                 skill_training::ResetScope {
@@ -427,7 +438,10 @@ fn actual_csharp_creature_hatch_sql_and_native_tcp() {
             Some(&actual[0]),
             "physical native Selected"
         );
-        assert_eq!(roster[0], actual[0], "only the selected cache row is adopted");
+        assert_eq!(
+            roster[0], actual[0],
+            "only the selected cache row is adopted"
+        );
         assert_eq!(roster[1], before[1], "sibling raw cache remains unchanged");
         assert_eq!(snapshot.as_ref().unwrap().characters, actual);
         assert_eq!(json!(accepted), case["AcceptedAfter"]);
@@ -523,7 +537,8 @@ fn actual_csharp_creature_hatch_sql_and_native_tcp() {
         sql.query_drop("CREATE TRIGGER creature_hatch_tcp_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic native C102 rejected'").unwrap();
         request(&mut stream, &mut sequence, 102, &[7, 1, 0]);
         let frames = drain_hatch(&mut stream, &mut sequence, true);
-        sql.query_drop("DROP TRIGGER creature_hatch_tcp_fault").unwrap();
+        sql.query_drop("DROP TRIGGER creature_hatch_tcp_fault")
+            .unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(
             (frames[0][0], opcode(&frames[0]), &frames[0][16..]),

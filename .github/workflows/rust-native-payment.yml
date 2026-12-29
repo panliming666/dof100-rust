@@ -4,9 +4,7 @@ on:
   push:
     branches: ['feat/prd-resume-payment-20261229']
     paths:
-      - 'apps/native-host/src/native_payment.rs'
-      - 'apps/native-host/src/game.rs'
-      - 'apps/native-host/tests/native_payment.rs'
+      - 'apps/native-host/**'
       - 'tools/csharp-native-payment-oracle/**'
       - '.github/workflows/rust-native-payment.yml'
   workflow_dispatch:

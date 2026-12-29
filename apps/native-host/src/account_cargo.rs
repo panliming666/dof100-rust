@@ -199,7 +199,18 @@ pub fn plan_capacity(
         (306, 24) => (32, 0, 4_000),
         _ => return Ok(None),
     };
-    plan_capacity_change(snapshot, row, CapacityChange { before: capacity, after, gold_cost, cera_cost: 0, material }, now)
+    plan_capacity_change(
+        snapshot,
+        row,
+        CapacityChange {
+            before: capacity,
+            after,
+            gold_cost,
+            cera_cost: 0,
+            material,
+        },
+        now,
+    )
 }
 
 pub(crate) struct CapacityChange {
@@ -219,7 +230,13 @@ pub(crate) fn plan_capacity_change(
     if row.account_id != snapshot.account.id || row.level < 60 {
         return Ok(None);
     }
-    let CapacityChange { before, after, gold_cost, cera_cost, material } = change;
+    let CapacityChange {
+        before,
+        after,
+        gold_cost,
+        cera_cost,
+        material,
+    } = change;
     if account_snapshot(&snapshot.globals, &row.account_id)?["Capacity"].as_i64() != Some(before) {
         return Ok(None);
     }
