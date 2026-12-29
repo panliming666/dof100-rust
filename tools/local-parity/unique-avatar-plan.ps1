@@ -151,7 +151,8 @@ try {
         $fixtureInput=[IO.File]::ReadAllText($SourceFixture)|ConvertFrom-Json
         if ($fixtureInput.SourceCommit -cne $SourcePin -or $fixtureInput.RustCommit -cnotmatch '^[0-9a-f]{40}$' -or
             $fixtureInput.Store.Cases.Count -ne 121 -or $fixtureInput.Network.Families.Count -ne 4 -or
-            $fixtureInput.Network.Steps -ne 40 -or @($fixtureInput.Store.Cases|Where-Object Saved).Count -ne 98) { Fail 'source-fixture-contract' }
+            $fixtureInput.Network.Steps -ne 40 -or $fixtureInput.Publication.Cases.Count -ne 7 -or
+            @($fixtureInput.Store.Cases|Where-Object Saved).Count -ne 98) { Fail 'source-fixture-contract' }
         $script:Summary['SourceFixtureSha256']=$SourceFixtureSha256
         $script:Summary['SourceProducerCommit']=$fixtureInput.RustCommit
     }
@@ -269,7 +270,7 @@ try {
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40\r?$'
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
-    } else {Write-Host "UNIQUE_AVATAR_LOCAL_SOURCE_REUSE sha256=$SourceFixtureSha256 cases=121 network=40"}
+    } else {Write-Host "UNIQUE_AVATAR_LOCAL_SOURCE_REUSE sha256=$SourceFixtureSha256 cases=121 network=40 publication=7"}
     # Reuse the original already-built fd72 assembly; this project has no
     # ProjectReference and never recompiles FreshRoot or touches a database.
     $sourceAssembly=Join-Path ([IO.Path]::GetDirectoryName($script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON)) 'dotnet-artifacts/bin/Oracle/debug/FreshRoot.dll'

@@ -47,7 +47,7 @@ jobs:
             rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
             rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/bag_protection_replay.rs apps/native-host/src/unique_avatar.rs apps/native-host/src/unique_avatar/plan.rs apps/native-host/src/unique_avatar/service.rs apps/native-host/src/game_unique_avatar.rs apps/native-host/tests/unique_avatar.rs apps/native-host/tests/unique_avatar_transaction.rs apps/native-host/tests/unique_avatar_network.rs
             cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test unique_avatar --test unique_avatar_transaction --test unique_avatar_network --test bag_protection_replay --locked --offline -- -D warnings
+            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test unique_avatar --test unique_avatar_transaction --test unique_avatar_network --test unique_avatar_publication --test bag_protection_replay --locked --offline -- -D warnings
             git diff --check
           } > "$private/build.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=rust-build'; exit 1; }
           echo 'UNIQUE_AVATAR_CI_BUILD_PASS rust=1.88.0'
@@ -86,8 +86,10 @@ jobs:
           dotnet run --project tools/csharp-unique-avatar-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- --source "$CSHARP_UNIQUE_AVATAR_SOURCE_JSON" > "$fixture/source.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=csharp-source'; exit 1; }
           grep -qx 'CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32' "$fixture/source.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-store-marker'; exit 1; }
           grep -qx 'CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40' "$fixture/source.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-network-marker'; exit 1; }
+          grep -qx 'CSHARP_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1' "$fixture/source.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-publication-marker'; exit 1; }
           echo 'CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32'
           echo 'CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40'
+          echo 'CSHARP_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1'
           export CSHARP_BAG_REPLAY_JSON="$fixture/bag-replay.json"
           original="$GITHUB_WORKSPACE/tools/csharp-unique-avatar-oracle/bin/Debug/net10.0/FreshRoot.dll"
           test -f "$original" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-replay-assembly'; exit 1; }
@@ -100,11 +102,12 @@ jobs:
           grep -q '^test result: ok. 5 passed; 0 failed;' "$fixture/core.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-core-marker'; exit 1; }
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib unique_avatar::tests --locked --offline -- --nocapture > "$fixture/model.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-model'; exit 1; }
           grep -q '^test result: ok. 3 passed; 0 failed;' "$fixture/model.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-model-marker'; exit 1; }
-          for target in plan sql tcp; do
+          for target in plan sql tcp publication; do
             case "$target" in
               plan) suite=unique_avatar; exact=actual_fd72_unique_avatar_detached_plan_matches_store; marker='NATIVE_FD72_UNIQUE_AVATAR_PLAN_PASS cases=121 commits=98 failures=32';;
               sql) suite=unique_avatar_transaction; exact=actual_fd72_unique_avatar_atomic_store_and_publication; marker='NATIVE_FD72_UNIQUE_AVATAR_SQL_PASS cases=121 commits=98 publication-faults=490';;
               tcp) suite=unique_avatar_network; exact=actual_fd72_unique_avatar_guaranteed_tcp_chain; marker='NATIVE_FD72_UNIQUE_AVATAR_TCP_PASS families=4 steps=40 exact-command-batches=28';;
+              publication) suite=unique_avatar_publication; exact=actual_fd72_unique_avatar_source_publication_faults; marker='NATIVE_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1';;
             esac
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test "$suite" --locked --offline "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture/$target.log" 2>&1 || { echo "UNIQUE_AVATAR_CI_FAIL category=native-$target"; exit 1; }
             grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/$target.log" && grep -qx "$marker" "$fixture/$target.log" || { echo "UNIQUE_AVATAR_CI_FAIL category=native-$target-marker"; exit 1; }
