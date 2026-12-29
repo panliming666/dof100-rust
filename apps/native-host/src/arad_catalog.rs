@@ -236,3 +236,55 @@ mod capsule_boundary_observation_tests {
         assert_eq!(format!("{digest:016x}"), "68a07375ea4c3c4f");
     }
 }
+
+#[cfg(test)]
+mod milestone_interval_observation_tests {
+    use super::*;
+    use dof100_domain::native_arad_milestone_observation::{
+        SOURCE_MILESTONE_LABELS, observe_milestone_interval,
+    };
+
+    #[test]
+    fn original_arad_milestone_interval_matrix() {
+        let catalog = AradCatalog::pinned().unwrap();
+        let labels = catalog
+            .arad_roster
+            .rewards
+            .iter()
+            .map(|row| row[0])
+            .collect::<Vec<_>>();
+        assert_eq!(labels, SOURCE_MILESTONE_LABELS);
+        let levels = [i32::MIN].into_iter().chain(0..=51).chain([i32::MAX]);
+        let markers = [i32::MIN, -1].into_iter().chain(0..=51).chain([i32::MAX]);
+        let mut cases = 0;
+        let mut digest = 14_695_981_039_346_656_037u64;
+        for grade in 0..=6 {
+            for level in levels.clone() {
+                for marker in markers.clone() {
+                    let observed = observe_milestone_interval(grade, level, marker);
+                    let expected =
+                        ((1..=5).contains(&grade) && (1..=50).contains(&level)).then(|| {
+                            labels
+                                .iter()
+                                .copied()
+                                .filter(|v| marker < *v && *v <= level)
+                                .collect::<Vec<_>>()
+                        });
+                    assert_eq!(observed, expected);
+                    let count = observed.as_ref().map_or(-1, |row| row.len() as i32);
+                    for value in [grade, level, marker, count]
+                        .into_iter()
+                        .chain(observed.into_iter().flatten())
+                    {
+                        for byte in value.to_le_bytes() {
+                            digest = (digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+                        }
+                    }
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 20_790);
+        assert_eq!(format!("{digest:016x}"), "2983d054f1991e79");
+    }
+}
