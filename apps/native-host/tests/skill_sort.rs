@@ -139,7 +139,11 @@ fn drain(stream: &mut TcpStream, sequence: &mut u16, selected: bool) -> Vec<Vec<
         if packet[0] == 1 && opcode(&packet) == 637 {
             assert_eq!(
                 &packet[16..],
-                if selected { &[0, 1, 0][..] } else { &[1, 0][..] },
+                if selected {
+                    &[0, 1, 0][..]
+                } else {
+                    &[1, 0][..]
+                },
                 "original C637 barrier response for the current session phase"
             );
             return frames;
