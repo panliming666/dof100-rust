@@ -48,3 +48,49 @@ fn ordinary_natural_skill_panel_pure_preflight() {
         digest.finalize()
     );
 }
+
+// Same detached original EliteLoadingOracle variant-14 skill observations,
+// never a complete role, progression fixture, or granted skill/contract.
+#[test]
+fn ordinary_awakening_observed_panel_response() {
+    let catalog = NativeTpCatalog::pinned().unwrap();
+    let mut digest = Sha256::new();
+    let mut cases = 0;
+    for level in [75, 79, 80, 99, 100] {
+        for contract in [false, true] {
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "synthetic".into(),
+                slot: 0,
+                favorite_slot: 0,
+                name: "Local".into(),
+                level,
+                job: 1,
+                state_json: json!({
+                    "level": level,
+                    "grow_type": 0x21,
+                    "skills": [[174, 5, 0], [67, 1, 2]],
+                    "sp_spent": 0,
+                    "completed_quests": []
+                })
+                .to_string(),
+                other: BTreeMap::new(),
+            };
+            let original = row.state_json.clone();
+            assert_eq!(
+                i32::from(natural_points_for_level(level).unwrap().tp),
+                i32::from(level) - 49
+            );
+            let body = skill19_body(&row, catalog, contract).unwrap();
+            assert!(!body.is_empty());
+            assert_eq!(row.state_json, original);
+            digest.update(body);
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 10);
+    println!(
+        "NATIVE_ORDINARY_AWAKENING_OBSERVED_PANEL_PASS cases={cases} old-rows=2 sha256={:x} read-only=true no-db=true no-grant=true",
+        digest.finalize()
+    );
+}

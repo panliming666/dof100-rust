@@ -1042,3 +1042,67 @@ mod collection_catalog_labels_tests {
         assert_eq!(format!("{digest:016x}"), "421adf05a6c23c2b");
     }
 }
+
+#[cfg(test)]
+mod ordinary_collection_observed_progress_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn ordinary_collection_observed_progress_response() {
+        let quests = NativeQuestCatalog::pinned().unwrap();
+        let catalog = NativeQuestProgressCatalog::pinned().unwrap();
+        let mut digest = Sha256::new();
+        let mut cases = 0;
+        for (level, quest, previous, item, required) in [
+            (30, 3229, 3228, 10164820, 25),
+            (31, 3233, 3232, 10164861, 30),
+        ] {
+            // Detached source-observed quantity and lock boundaries only.
+            // Nothing is issued, accepted, completed or saved.
+            for (first, second, is_locked, held, remaining) in [
+                (required - 1, 1, false, required, 0),
+                (required - 1, 1, true, required - 1, 1),
+                (required, 1, true, required, 0),
+            ] {
+                let locks = if is_locked {
+                    json!({"178": true})
+                } else {
+                    json!({})
+                };
+                let row = CharacterRecord {
+                    id: 1,
+                    account_id: "synthetic".into(),
+                    slot: 0,
+                    favorite_slot: 0,
+                    name: "Local".into(),
+                    level,
+                    job: 9,
+                    state_json: json!({
+                        "level": level, "grow_type": 0,
+                        "accepted_quests": [quest], "completed_quests": [previous],
+                        "inventory": [[177, item, first], [178, item, second]],
+                        "inventory_locks": locks,
+                    })
+                    .to_string(),
+                    other: BTreeMap::new(),
+                };
+                let original = row.state_json.clone();
+                assert_eq!(quests.effective_accepted(&row, false).unwrap(), vec![quest]);
+                let progress =
+                    NativeQuestProgressView::new(&row, quests, catalog, 1_800_000_000).unwrap();
+                assert_eq!(progress.held(item).unwrap(), held);
+                assert_eq!(progress.remaining(quest).unwrap(), remaining);
+                digest.update(progress.active561().unwrap());
+                assert_eq!(row.state_json, original);
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 6);
+        println!(
+            "NATIVE_ORDINARY_COLLECTION_OBSERVED_PROGRESS_PASS cases={cases} quests=2 locks=4 sha256={:x} read-only=true no-db=true no-drop=true",
+            digest.finalize()
+        );
+    }
+}
