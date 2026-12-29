@@ -9,6 +9,14 @@ internal static class NativeAuroraSourceOracle
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     internal static string Stage { get; private set; } = "preflight";
+    private sealed class ObservedStream : MemoryStream
+    {
+        internal Action<byte[]>? BeforeFrame;
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken token = default)
+        { BeforeFrame?.Invoke(bytes.ToArray()); base.Write(bytes.Span); return ValueTask.CompletedTask; }
+        public override Task WriteAsync(byte[] bytes, int offset, int count, CancellationToken token)
+        { BeforeFrame?.Invoke(bytes.AsSpan(offset, count).ToArray()); base.Write(bytes, offset, count); return Task.CompletedTask; }
+    }
     internal static async Task<object> Read(string directory)
     {
         string connection = Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION") ?? "";
@@ -58,7 +66,7 @@ internal static class NativeAuroraSourceOracle
             body[11] = secondList; BitConverter.GetBytes(second).CopyTo(body, 12); BitConverter.GetBytes(secondItem).CopyTo(body, 14);
             return body;
         }
-        var families = new List<object>(); int total = 0, commits = 0;
+        var families = new List<object>(); int total = 0, commits = 0, heroCommits = 0;
         for (int job = 0; job < 16; job++)
         {
             Stage = "create-family-" + job;
@@ -89,7 +97,7 @@ internal static class NativeAuroraSourceOracle
                 await Dispatch(warmGame, warm, warmWire, 7, []);
             }
             var initial = Snapshot(); long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var game = new GameServer(config, store, log, new AuthPending()); using var wire = new MemoryStream(); var actor = Session(wire);
+            var game = new GameServer(config, store, log, new AuthPending()); using var wire = new ObservedStream(); var actor = Session(wire);
             Stage = "actual-c4-" + job;
             var entry = await Dispatch(game, actor, wire, 4, [0, 0]);
             if (!entry.Any(frame => frame[0] == 1 && BitConverter.ToUInt16(frame, 1) == 4 && frame[16] == 1)) throw new InvalidDataException("Source C4");
@@ -97,20 +105,30 @@ internal static class NativeAuroraSourceOracle
             async Task Step(string name, byte[] body, bool saved = false, bool fault = false)
             {
                 Stage = "command-" + job + "-" + name;
-                long revision = Revision(); var before = Snapshot(); string physical = Physical();
+                long revision = Revision(); var before = Snapshot(); string physical = Physical(); var selectedBefore = actor.Selected!;
+                long? coreRevision = null; object? coreAfter = null;
+                wire.BeforeFrame = frame =>
+                {
+                    if (frame.Length > 16 && frame[0] == 1 && BitConverter.ToUInt16(frame, 1) == 19 && frame[16] == 1)
+                    { coreRevision = Revision(); coreAfter = Snapshot(); }
+                };
                 if (fault) Sql("CREATE TRIGGER aurora_move_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated aurora failure'");
                 byte[][] frames;
                 try { frames = await Dispatch(game, actor, wire, 19, body); }
-                finally { if (fault) Sql("DROP TRIGGER aurora_move_fault"); }
+                finally { wire.BeforeFrame = null; if (fault) Sql("DROP TRIGGER aurora_move_fault"); }
+                bool heroChanged = saved && AradRoster.HeroChanged(selectedBefore, actor.Selected!);
                 if (saved)
                 {
-                    if (Revision() != revision + 1 || !frames.Any(frame => frame[0] == 1 && BitConverter.ToUInt16(frame, 1) == 19 && frame[16] == 1))
+                    if (coreRevision != revision + 1 || coreAfter == null || Revision() != coreRevision + (heroChanged ? 1 : 0) ||
+                        frames.Count(frame => frame[0] == 0 && BitConverter.ToUInt16(frame, 1) == 1880) != (heroChanged ? 1 : 0) ||
+                        frames.Count(frame => frame[0] == 0 && BitConverter.ToUInt16(frame, 1) == 1879) != (heroChanged ? 1 : 0))
                         throw new InvalidDataException("Source aurora save witness");
-                    commits++;
+                    commits++; if (heroChanged) heroCommits++;
                 }
-                else if (Physical() != physical || frames.Length != 1 || frames[0][16] != 0)
+                else if (coreRevision != null || coreAfter != null || Physical() != physical || frames.Length != 1 || frames[0][16] != 0)
                     throw new InvalidDataException("Source aurora rejection witness");
-                steps.Add(new { Name = name, Body = body, Frames = frames, Before = before, After = Snapshot(), Saved = saved, SqlFault = fault }); total++;
+                steps.Add(new { Name = name, Body = body, Frames = frames, Before = before, CoreAfter = coreAfter,
+                    CoreRevision = coreRevision, HeroChanged = heroChanged, After = Snapshot(), Saved = saved, SqlFault = fault }); total++;
             }
             for (ushort index = 0; index < 4; index++)
             {
@@ -132,8 +150,8 @@ internal static class NativeAuroraSourceOracle
                 BeforeRelog = beforeRelog, AfterRelog = afterRelog, Relog = relog, Final = Snapshot() });
             Console.WriteLine("FIXTURE_CHECKPOINT aurora_family index=" + job);
         }
-        if (total != 352 || commits != 160) throw new InvalidDataException("Aurora source case accounting");
+        if (total != 352 || commits != 160 || heroCommits != 20) throw new InvalidDataException("Aurora source case accounting");
         Console.WriteLine("CSHARP_C1_AURORA_NETWORK_PASS families=16 steps=352 commits=160");
-        return new { Families = families, Steps = total, Commits = commits };
+        return new { Families = families, Steps = total, Commits = commits, HeroCommits = heroCommits };
     }
 }

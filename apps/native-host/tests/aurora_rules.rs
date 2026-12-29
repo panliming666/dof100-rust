@@ -224,6 +224,7 @@ fn actual_csharp_c1_aurora_moves_tcp() {
     assert_eq!(families.len(), 16);
     assert_eq!(source["Network"]["Steps"], 352);
     assert_eq!(source["Network"]["Commits"], 160);
+    assert_eq!(source["Network"]["HeroCommits"], 20);
     let db = std::env::var("RUST_AURORA_DATABASE").unwrap();
     assert!(db.strip_prefix("dnf100_aurora_rust_").is_some_and(
         |suffix| !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
@@ -262,6 +263,7 @@ fn actual_csharp_c1_aurora_moves_tcp() {
     )
     .unwrap();
     let mut commits = 0;
+    let mut hero_commits = 0;
     for (job, family) in families.iter().enumerate() {
         assert_eq!(family["Job"], job);
         seed(&mut sql, &family["Initial"]);
@@ -295,6 +297,22 @@ fn actual_csharp_c1_aurora_moves_tcp() {
         assert_eq!(steps.len(), 22);
         for step in steps {
             let name = step["Name"].as_str().unwrap();
+            let saved = step["Saved"].as_bool().unwrap();
+            let hero = step["HeroChanged"].as_bool().unwrap();
+            if saved {
+                assert_eq!(
+                    step["CoreRevision"].as_i64().unwrap(),
+                    step["Before"]["Revision"].as_i64().unwrap() + 1
+                );
+                assert_eq!(step["CoreAfter"]["Revision"], step["CoreRevision"]);
+                assert_eq!(
+                    step["After"]["Revision"].as_i64().unwrap(),
+                    step["CoreRevision"].as_i64().unwrap() + i64::from(hero)
+                );
+            } else {
+                assert!(step["CoreRevision"].is_null() && step["CoreAfter"].is_null());
+                assert!(!hero);
+            }
             if name == "remove-after-relog" {
                 compare(&mut sql, &family["BeforeRelog"], "before C7");
                 request(&mut socket, &mut sequence, 7, &[]);
@@ -350,8 +368,23 @@ fn actual_csharp_c1_aurora_moves_tcp() {
                 sql.query_drop("DROP TRIGGER aurora_move_fault").unwrap();
             }
             same_frames(&actual, &step["Frames"], name);
+            assert_eq!(
+                actual
+                    .iter()
+                    .filter(|frame| frame[..3] == [0, 88, 7])
+                    .count(),
+                usize::from(hero)
+            );
+            assert_eq!(
+                actual
+                    .iter()
+                    .filter(|frame| frame[..3] == [0, 87, 7])
+                    .count(),
+                usize::from(hero)
+            );
             compare(&mut sql, &step["After"], name);
-            commits += usize::from(step["Saved"].as_bool().unwrap());
+            commits += usize::from(saved);
+            hero_commits += usize::from(hero);
         }
         request(&mut socket, &mut sequence, 7, &[]);
         barrier(&mut socket, &mut sequence);
@@ -360,5 +393,6 @@ fn actual_csharp_c1_aurora_moves_tcp() {
         game.stop();
     }
     assert_eq!(commits, 160);
+    assert_eq!(hero_commits, 20);
     println!("NATIVE_C1_AURORA_MOVES_TCP_PASS families=16 steps=352 commits=160");
 }

@@ -51,3 +51,11 @@ cargo test --manifest-path apps/native-host/Cargo.toml --test aurora_rules --loc
 已用 `export-local.ps1` 在共享锁下、私有离线输出执行一次纯 Source：新 C# 工程（包括352场景夹具）编译通过，384 条实际资格导出及 Native exact 全部通过。输出 SHA256 `c67974a8117c99a1de5abc29d6efeb499fceb4f18fb659a9b585aef95fb5bfe1`，producerRust `eb78d80fe65a51128002c1151a176d5ff4fb6d0d`；共享锁已释放，无 DB 调用。脚本只抽取冻结 runner 的工具函数，以 helper SHA256 核验，锁忙即退出，不读取或执行其 SQL runner 主体。
 
 实际 Source352/SQL/TCP 尚待主控执行，候选状态不当作真实全绿或已合 dev。
+
+## 完整派发发现的既有 C19 后置缺口
+
+首轮完整源在创建夹具时暴露 `CreateCharacter(account,name,job,slot)` 的参数位置错误；已用具名参数和真实 Job/Slot 强断言修正。第二轮源实际走完职业0..8，职业9首件穿戴成功后，原 `SyncAdventureAfterCommandAsync` 依据 `AradRoster.HeroChanged` 调用 `RefreshAradHeroesAsync`，独立保存冒险团并发送 N1880/N1879。此前“一次成功即总 revision+1”的夹具强断言拒绝了该真实后置。
+
+保留完整源 Dispatch：新增发送 ACK19 时的真实 SQL snapshot/revision 观察，严格断言 core 保存恰为+1；再依据原 `HeroChanged` 断言额外独立保存及两张原通知，完整世界、所有帧仍严格比较。总数仍352请求、160次core保存，另20次原温态hero同步保存。
+
+生产仅为已有 avatar_moves 成功结果附上原 before snapshot，在原 core 帧成功发布后复用已交付的 `post_ordinary_gear_hero`。该 helper 保留温态账号、唯一在线所有者、稳定队员/挑战/无到期运行等原适用前置；不扩活动、随机、多人同步或异步并发范围，不合并 core 与后置事务。原 ordinary_gear 分支行为不变。后置失败前已提交 core 的专项仍作为追加验收项保留，未以这一成功链宣称故障边界全部通过。
