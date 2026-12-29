@@ -832,6 +832,8 @@ mod warm_adventure_peer_tests {
             },
             selected: warm_selection_digest(row),
             cache: AdventureSession {
+                challenge_award_pending: false,
+                last_challenge_state: String::new(),
                 owner: row.id,
                 day: 1,
                 progress: crate::adventure_session::AdventureProgress {

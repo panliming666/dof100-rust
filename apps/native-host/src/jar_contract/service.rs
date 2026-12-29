@@ -137,6 +137,30 @@ pub fn publish<E: From<StoreError>>(
     send(packet(1, 44, ack))?;
     let after =
         crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;
+    publish_craft_changes(&before, &after, &mut clock, &mut send)?;
+    let now = clock()?;
+    for premium in PremiumView::read(&saved.snapshot.globals, &after.account_id)?.packets(
+        now,
+        perks.room_type,
+        perks.black_diamond,
+    )? {
+        send(packet(0, premium.opcode, premium.body))?;
+    }
+    let claims = PcClaimView::read(&saved.snapshot.globals, &after.account_id, clock()?)?;
+    let (login, rental) = claims.flags(Some(after.id), perks.reward_grade, perks.epic);
+    send(packet(0, 1505, login.to_vec()))?;
+    send(packet(0, 1627, rental.to_vec()))?;
+    send(packet(0, 1740, vec![u8::from(perks.epic)]))
+}
+
+/// Shared original SendCraftChanges loop. Keep getters lazy and per-slot so
+/// an earlier ACK or item delta is not retracted by a later malformed row.
+pub(crate) fn publish_craft_changes<E: From<StoreError>>(
+    before: &CharacterRecord,
+    after: &CharacterRecord,
+    mut clock: impl FnMut() -> Result<i64, E>,
+    mut send: impl FnMut(EntryPacket) -> Result<(), E>,
+) -> Result<(), E> {
     let old = before.state()?;
     let next = after.state()?;
     let now = clock()?;
@@ -178,17 +202,5 @@ pub fn publish<E: From<StoreError>>(
             crate::ordinary3_pickup::item_update(&next, slot, item, count, maximum)?,
         ))?;
     }
-    let now = clock()?;
-    for premium in PremiumView::read(&saved.snapshot.globals, &after.account_id)?.packets(
-        now,
-        perks.room_type,
-        perks.black_diamond,
-    )? {
-        send(packet(0, premium.opcode, premium.body))?;
-    }
-    let claims = PcClaimView::read(&saved.snapshot.globals, &after.account_id, clock()?)?;
-    let (login, rental) = claims.flags(Some(after.id), perks.reward_grade, perks.epic);
-    send(packet(0, 1505, login.to_vec()))?;
-    send(packet(0, 1627, rental.to_vec()))?;
-    send(packet(0, 1740, vec![u8::from(perks.epic)]))
+    Ok(())
 }

@@ -165,6 +165,8 @@ fn actual_csharp_selection_packets_all_frames_from_original_stage_rows() {
 pub(crate) fn old_adventure(case: &Value) -> Option<AdventureSession> {
     let input = &case["InputAdventure"];
     (!input.is_null()).then(|| AdventureSession {
+        challenge_award_pending: false,
+        last_challenge_state: String::new(),
         owner: u16::try_from(input["Owner"].as_u64().unwrap()).unwrap(),
         day: i32::try_from(input["Day"].as_i64().unwrap()).unwrap(),
         progress: serde_json::from_value(input["Progress"].clone()).unwrap(),
