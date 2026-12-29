@@ -187,8 +187,8 @@ fn native_role_delete_tcp() {
     assert_eq!(before_retry.globals, unchanged.globals);
     assert_eq!(
         before_retry.revision,
-        unchanged.revision + 1,
-        "independent normal reconnect login save"
+        unchanged.revision,
+        "normal authentication/ordinary roster reconnect is read-only"
     );
     removal(&mut stream, &mut seq, &body, Some(target.id), true);
     let removed = store.account_snapshot(owner).unwrap();
