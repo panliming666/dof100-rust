@@ -77,9 +77,8 @@ fn actual_csharp_c1_switch_pure_serialization() {
         }
         for packet in packets {
             let expected = packet.body.clone();
-            let projected = projection::upgrade_legacy_packet(packet).unwrap();
-            assert_eq!(projected.len(), 1);
-            assert_eq!(projected[0].body, expected);
+            let projected = projection::projected_packet(packet).unwrap();
+            assert_eq!(projected.body, expected);
         }
         let empty = SwitchLoadout {
             skill: active.skill,
@@ -96,5 +95,58 @@ fn actual_csharp_c1_switch_pure_serialization() {
     }
     println!(
         "NATIVE_SWITCH_C1_PURE_PASS full=43 targets=38 legacy-upgrade=true original-deltas=true mysql=false tcp=false"
+    );
+}
+
+#[test]
+#[ignore = "original c1 dense SwitchPacket and saved-reader bounds; no MySQL"]
+fn actual_csharp_c1_dense38_producer_boundaries() {
+    let bytes = std::fs::read(std::env::var("CSHARP_SWITCH_C1_DENSE_JSON").unwrap()).unwrap();
+    assert!(bytes.len() <= 1_048_576);
+    let source: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
+    );
+    assert_eq!(source["Pure"], true);
+    let cases = source["Dense"].as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        let view = view(&case["View"]);
+        assert_eq!(view.parts.len(), 38);
+        let old = skill_switch_projection::inventory_body(&view).unwrap();
+        // Same bytes, distinct producer contracts: legacy needs replay reset;
+        // an explicit c1 frame has already been placed in its source sequence.
+        assert_eq!(old, decode(&case["Body"]));
+        assert_eq!(old.len(), 193);
+        let upgraded = projection::upgrade_legacy_packet(town_entry::EntryPacket {
+            class: 0,
+            opcode: 1361,
+            body: old.clone(),
+            compressed: false,
+        })
+        .unwrap();
+        assert_eq!(upgraded.len(), if view.skill == 0 { 1 } else { 2 });
+        assert_eq!(upgraded.last().unwrap().body, old);
+        if view.skill != 0 {
+            assert_eq!(upgraded[0].body, decode(&case["ClearBody"]));
+        }
+        let projected = projection::projected_packet(town_entry::EntryPacket {
+            class: 0,
+            opcode: 1361,
+            body: old.clone(),
+            compressed: false,
+        })
+        .unwrap();
+        assert_eq!(projected.body, old);
+        assert_eq!(case["ReadAccepted"], false);
+        let row: store::CharacterRecord = serde_json::from_value(case["Role"].clone()).unwrap();
+        assert_eq!(
+            skill_switch_projection::active_switch(&row, 0, false).unwrap(),
+            SwitchLoadout::default()
+        );
+    }
+    println!(
+        "NATIVE_SWITCH_C1_DENSE_PURE_PASS cases=2 explicit-producer=true saved-max=25 active38=false"
     );
 }

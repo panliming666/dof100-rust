@@ -98,15 +98,14 @@ fn actual_csharp_c1_switch_full_and_change_sequences() {
         if view.skill != 0 {
             assert_eq!(upgraded[0].body, decode(&case["ClearBody"]));
         }
-        let projected = skill_switch_c1::upgrade_legacy_packet(EntryPacket {
+        let projected = skill_switch_c1::projected_packet(EntryPacket {
             class: 0,
             opcode: 1361,
             body,
             compressed: false,
         })
         .unwrap();
-        assert_eq!(projected.len(), 1);
-        assert_eq!(projected[0].body, decode(&case["Body"]));
+        assert_eq!(projected.body, decode(&case["Body"]));
     }
     let mut full = 0;
     let mut changed = 0;
@@ -150,6 +149,31 @@ fn actual_csharp_c1_switch_full_and_change_sequences() {
     }
     println!(
         "\nNATIVE_SWITCH_C1_PROJECTION_PASS full=43 steps=17 snapshots=22 targets=38 clear-replay=true legacy-encoder-preserved=true"
+    );
+}
+
+#[test]
+#[ignore = "actual original SendSwitchInventory rejects dense saved archives; Source MySQL witness"]
+fn actual_csharp_c1_dense38_sender_rejects_saved_archives() {
+    let source = source();
+    let cases = source["DenseSend"].as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        assert_eq!(case["ReadAccepted"], false);
+        let row = selected(&case["Role"]);
+        let active =
+            dof100_native_host::skill_switch_projection::active_switch(&row, 0, false).unwrap();
+        assert_eq!(active, SwitchLoadout::default());
+        assert_eq!(active, view(&case["Active"]));
+        compare(
+            &tuples(skill_switch_c1::inventory_packets(&active)),
+            &case["Frames"],
+            "original dense archive sender fallback",
+        );
+        assert_eq!(case["Frames"].as_array().unwrap().len(), 1);
+    }
+    println!(
+        "NATIVE_SWITCH_C1_DENSE_SEND_PASS cases=2 original-send-empty=true saved-max=25 active38=false"
     );
 }
 

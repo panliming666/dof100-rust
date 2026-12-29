@@ -68,6 +68,24 @@ impl SharedWriter {
         }
         self.write_one(key, body, compressed)
     }
+    /// c1 producers are explicit; legacy writers keep using write_packet.
+    pub(crate) fn write_c1_packet(
+        &self,
+        key: MessageKey,
+        body: &[u8],
+        compressed: bool,
+    ) -> io::Result<()> {
+        if key.class == 0 && key.opcode == 1361 {
+            crate::skill_switch_c1::projected_packet(EntryPacket {
+                class: key.class,
+                opcode: key.opcode,
+                body: body.to_vec(),
+                compressed,
+            })
+            .map_err(io::Error::other)?;
+        }
+        self.write_one(key, body, compressed)
+    }
     fn write_one(&self, key: MessageKey, body: &[u8], compressed: bool) -> io::Result<()> {
         if self.retired() {
             return Err(io::Error::new(

@@ -32,7 +32,8 @@ fn full_body(skill: u16, reference: impl Fn(u8) -> Option<(u8, u16)>) -> Vec<u8>
 
 /// Opt-in c1 send-boundary projection for existing legacy full snapshots.
 /// This reads only already computed wire references, never store/actor state.
-/// An already complete c1 packet is retained so clear/replay is not doubled.
+/// The caller explicitly identifies a legacy producer, even when its bytes
+/// happen to equal a c1 full snapshot (for example a dense 38-part list).
 pub fn upgrade_legacy_packet(packet: EntryPacket) -> Result<Vec<EntryPacket>, StoreError> {
     if packet.class != 0 || packet.opcode != 1361 {
         return Ok(vec![packet]);
@@ -42,14 +43,6 @@ pub fn upgrade_legacy_packet(packet: EntryPacket) -> Result<Vec<EntryPacket>, St
         return Err(StoreError::InvalidRecord);
     }
     let selectors = body[3..].chunks_exact(5).collect::<Vec<_>>();
-    if body[2] == 38
-        && selectors
-            .iter()
-            .enumerate()
-            .all(|(target, part)| part[0] <= 1 && usize::from(part[1]) == target)
-    {
-        return Ok(vec![packet]);
-    }
     if selectors.iter().any(|part| part[0] != 1) {
         return Err(StoreError::InvalidRecord);
     }
@@ -74,6 +67,25 @@ pub fn upgrade_legacy_packet(packet: EntryPacket) -> Result<Vec<EntryPacket>, St
             compressed: false,
         })
         .collect())
+}
+
+/// The caller explicitly identifies an already projected c1 producer. The
+/// format check validates that promise; it does not infer producer identity.
+pub fn projected_packet(packet: EntryPacket) -> Result<EntryPacket, StoreError> {
+    if packet.class == 0 && packet.opcode == 1361 {
+        let body = &packet.body;
+        if packet.compressed
+            || body.len() != 193
+            || body[2] != 38
+            || !body[3..]
+                .chunks_exact(5)
+                .enumerate()
+                .all(|(target, part)| part[0] <= 1 && usize::from(part[1]) == target)
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+    }
+    Ok(packet)
 }
 
 fn full_packet(view: &SwitchLoadout, clear_skill: bool) -> EntryPacket {

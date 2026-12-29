@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
@@ -22,6 +23,25 @@ List<object> FullCases()
     Full("unlisted-target-ignored",new(38,[new(255,255,ushort.MaxValue,789)]));
     if(values.Count!=43)throw new InvalidDataException("Original pure switch coverage");
     return values;
+}
+List<object> DenseCases()
+{
+    var encode=typeof(GameServer).GetMethod("SwitchPacket",BindingFlags.Static|BindingFlags.NonPublic)!;
+    return new ushort[]{0,38}.Select(skill=>{
+        var view=new SkillSwitchCN.Loadout(skill,Enumerable.Range(0,38).Select(t=>new SkillSwitchCN.Part((byte)t,3,(ushort)t,1000+t)).ToArray());
+        var state=JsonSerializer.Serialize(new Dictionary<string,object>{{SkillSwitchCN.Key,view}});
+        // A pure malformed-archive reader case, not a qualified dense loadout.
+        var record=new CharRow(1,"projection",0,"Projection",1,0,state);
+        return (object)new{View=view,State=state,Role=record,ReadAccepted=SkillSwitchCN.Read(record)!=null,
+            Body=(byte[])encode.Invoke(null,[view,null])!,ClearBody=(byte[])encode.Invoke(null,[view with{Skill=0},null])!};
+    }).ToList();
+}
+if(args is ["--dense-pure",var denseOutput])
+{
+    var values=DenseCases();var path=Path.GetFullPath(denseOutput);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Pure=true,Dense=values}));
+    Console.WriteLine("CSHARP_SWITCH_C1_DENSE_PURE_PASS cases=2 parts=38 saved-reader-rejected=true mysql=false");
+    return;
 }
 if(args is ["--pure",var pureOutput])
 {
@@ -111,7 +131,23 @@ for(int failAt=0;failAt<5;failAt++)
     if(error==null||frames.Length!=failAt||before!=after)throw new InvalidDataException("Original switch failed prefix");
     faults.Add(new{FailAt=failAt,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Selected=selected,Active=active,Before=before,After=after,Frames=frames,Error=error,live.TransportFailed});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Full=full,Deltas=deltas,Steps=steps,Faults=faults,LoginBody=JsonSerializer.SerializeToUtf8Bytes(new{account=row.AccountId,password=secret,mac="aabbccddeec1"})}));
+var denseSend=new List<object>();
+var sendInventory=typeof(GameServer).GetMethod("SendSwitchInventoryAsync",hidden)!;
+var commitState=typeof(CharStore).GetMethod("CommitCharacterState",hidden,null,[typeof(CharRow),typeof(string)],null)!;
+foreach(var pure in DenseCases().Select(value=>JsonSerializer.SerializeToElement(value)))
+{
+    var actual=store.FindCharacter(row.Id)!;var root=JsonNode.Parse(actual.StateJson)!.AsObject();
+    root[SkillSwitchCN.Key]=JsonNode.Parse(pure.GetProperty("State").GetString()!)![SkillSwitchCN.Key]!.DeepClone();
+    var archived=(CharRow?)commitState.Invoke(store,[actual,root.ToJsonString()])??throw new InvalidDataException("Original dense archive save");
+    var active=store.ActiveSwitch(archived);using var output=new MemoryStream();
+    var owner=new GameSession{Selected=archived,Account=archived.AccountId,Phase="Town",Stream=output,Perks=SoloPerks.Legacy};
+    await(Task)sendInventory.Invoke(game,[output,owner,"dense-reader-inventory"])!;
+    var frames=await Frames(output);
+    if(SkillSwitchCN.Read(archived)!=null||active.Skill!=0||active.Parts.Length!=0||frames.Length!=1||Op(frames[0])!=1361||!frames[0].AsSpan(16).SequenceEqual((byte[])original.Invoke(null,[SkillSwitchCN.Empty,null])!))throw new InvalidDataException("Original dense saved archive must degrade to empty");
+    denseSend.Add(new{Role=archived,Active=active,Frames=frames,ReadAccepted=false,Direct=pure});
+}
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Full=full,Deltas=deltas,Steps=steps,Faults=faults,DenseSend=denseSend,LoginBody=JsonSerializer.SerializeToUtf8Bytes(new{account=row.AccountId,password=secret,mac="aabbccddeec1"})}));
+Console.WriteLine("CSHARP_SWITCH_C1_DENSE_SEND_PASS cases=2 saved-reader-rejected=true actual-send-empty=true");
 Console.WriteLine($"CSHARP_SWITCH_C1_PASS full={full.Count} steps={steps.Count} faults=5 targets=38 clear-replay=true actual-dispatch=true");
 
 sealed class FaultStream:MemoryStream

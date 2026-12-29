@@ -753,6 +753,9 @@ fn profile() -> io::Result<VerifiedNativeNameProfile> {
 fn send(writer: &mut SharedWriter, class: u8, opcode: u16, body: &[u8]) -> io::Result<()> {
     writer.write_packet(MessageKey { class, opcode }, body, false)
 }
+fn send_c1(writer: &mut SharedWriter, class: u8, opcode: u16, body: &[u8]) -> io::Result<()> {
+    writer.write_c1_packet(MessageKey { class, opcode }, body, false)
+}
 pub fn login_body(peer: u32, config: &NativeGameConfig) -> Vec<u8> {
     let mut body = vec![1, 1, 1, 22, 1];
     body.extend(peer.to_le_bytes());
@@ -890,7 +893,7 @@ fn finish_town_appearance(
             },
             |packet| {
                 writer
-                    .write_packet(
+                    .write_c1_packet(
                         MessageKey {
                             class: packet.class,
                             opcode: packet.opcode,
@@ -1058,7 +1061,7 @@ fn publish_town_login_switch(
         .active(22, now);
     let active = crate::skill_switch_projection::active_switch(row, now, growth).map_err(db)?;
     for packet in crate::skill_switch_c1::inventory_packets(&active) {
-        writer.write_packet(
+        writer.write_c1_packet(
             MessageKey {
                 class: packet.class,
                 opcode: packet.opcode,
@@ -5854,7 +5857,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         switch_after,
                         &session.room_runtime.phase,
                         (now / 1000) as i64,
-                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                        |class, opcode, body| send_c1(&mut writer, class, opcode, body),
                     )?;
                 }
                 38 => {
@@ -8119,7 +8122,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &mut session.selected,
                         &mut session.owner_snapshot,
                         &mut session.roster,
-                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                        |class, opcode, body| send_c1(&mut writer, class, opcode, body),
                     )?;
                 }
                 483 => {
@@ -8167,7 +8170,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         switch_after,
                         &session.room_runtime.phase,
                         (now / 1000) as i64,
-                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                        |class, opcode, body| send_c1(&mut writer, class, opcode, body),
                     )?;
                 }
                 29 => {
@@ -8218,7 +8221,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         switch_after,
                         &session.room_runtime.phase,
                         (now / 1000) as i64,
-                        |class, opcode, body| send(&mut writer, class, opcode, body),
+                        |class, opcode, body| send_c1(&mut writer, class, opcode, body),
                     )?;
                 }
                 34 => {
