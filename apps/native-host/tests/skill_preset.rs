@@ -21,6 +21,39 @@ fn preset_seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
     seed(sql, account, &input);
 }
 
+fn preset_barrier(
+    stream: &mut TcpStream,
+    sequence: &mut u16,
+    selected: bool,
+    checkpoint: &str,
+) -> Vec<Vec<u8>> {
+    // C4 ACK can precede later SQL/appearance output. A quiet interval does
+    // not prove completion; the real C637 reply follows the prior command.
+    request(stream, sequence, 637, &[]);
+    let mut frames = Vec::new();
+    for _ in 0..1000 {
+        let packet = frame(stream).expect("bounded native C637 frame");
+        if packet[0] == 1 && opcode(&packet) == 637 {
+            assert_eq!(
+                &packet[16..],
+                if selected {
+                    &[0, 1, 0][..]
+                } else {
+                    &[1, 0][..]
+                },
+                "original C637 completion ACK checkpoint={checkpoint}"
+            );
+            println!(
+                "FIXTURE_CHECKPOINT skill_preset_{checkpoint} index={}",
+                frames.len()
+            );
+            return frames;
+        }
+        frames.push(packet);
+    }
+    panic!("bounded native C637 completion missing checkpoint={checkpoint}");
+}
+
 #[test]
 #[ignore = "new CSharp dev multi-skill presets, isolated MySQL and native TCP; Actions only"]
 fn actual_csharp_skill_presets_sql_and_native_tcp() {
@@ -225,20 +258,25 @@ fn actual_csharp_skill_presets_sql_and_native_tcp() {
     );
     request(&mut stream, &mut sequence, 8, &[]);
     assert!(
-        drain_to_idle(&mut stream)
+        preset_barrier(&mut stream, &mut sequence, false, "roster")
             .iter()
             .any(|frame| frame[0] == 0 && opcode(frame) == 2)
     );
     request(&mut stream, &mut sequence, 4, &[0, 0]);
     assert!(
-        drain_to_idle(&mut stream)
+        preset_barrier(&mut stream, &mut sequence, true, "selection")
             .iter()
             .any(|frame| frame[0] == 1 && opcode(frame) == 4 && frame[16] == 1)
     );
-    for expected in [initial, &initial["Repeated"]] {
+    for (attempt, expected) in [initial, &initial["Repeated"]].into_iter().enumerate() {
         let revision = store.world_revision().unwrap();
         request(&mut stream, &mut sequence, 29, &decode(&initial["Body"]));
-        let frames = drain_to_idle(&mut stream);
+        let frames = preset_barrier(
+            &mut stream,
+            &mut sequence,
+            true,
+            if attempt == 0 { "training" } else { "repeat" },
+        );
         assert_eq!(frames.len(), 2);
         for (actual, original) in frames.iter().zip(expected["Frames"].as_array().unwrap()) {
             let original = decode(original);
@@ -267,7 +305,7 @@ fn actual_csharp_skill_presets_sql_and_native_tcp() {
         .find(|case| case["Name"] == "single-cap-still-rejected")
         .unwrap();
     request(&mut stream, &mut sequence, 29, &decode(&single["Body"]));
-    let rejected = drain_to_idle(&mut stream);
+    let rejected = preset_barrier(&mut stream, &mut sequence, true, "single_rejected");
     assert_eq!(rejected.len(), 2);
     assert_eq!(&rejected[0][16..], &[0, 217, 0]);
     assert_eq!(
@@ -278,7 +316,7 @@ fn actual_csharp_skill_presets_sql_and_native_tcp() {
     assert_eq!(store.characters(&account.id).unwrap()[0], saved);
     sql.query_drop("CREATE TRIGGER skill_preset_tcp_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic native preset rejected'").unwrap();
     request(&mut stream, &mut sequence, 29, &decode(&initial["Body"]));
-    let rejected = drain_to_idle(&mut stream);
+    let rejected = preset_barrier(&mut stream, &mut sequence, true, "save_rejected");
     sql.query_drop("DROP TRIGGER skill_preset_tcp_fault")
         .unwrap();
     assert_eq!(rejected.len(), 2);
