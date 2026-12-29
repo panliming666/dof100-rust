@@ -1,0 +1,90 @@
+name: Native gold contract purchase c1 source parity
+on:
+  push:
+    branches: ['feat/prd-resume-gold-contract-20261229', 'feat/prd-resume-gold-contract-host-20261229', 'feat/prd-gold-candidate-20261229']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-gold-contract-oracle/**'
+      - '.github/workflows/rust-native-gold-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-gold-contract-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  gold-contract-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build native gold contract gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/gold_contract_purchase.rs apps/native-host/tests/gold_contract_purchase.rs apps/native-host/tests/gold_contract_tcp.rs apps/native-host/tests/support/observed_arad.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test gold_contract_purchase --test gold_contract_tcp --locked --offline -- -D warnings
+          git diff --check
+      - name: Original CSharp buyer and Rust independent wallet-deadline SQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_GOLD_CONTRACT_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export RUST_GOLD_CONTRACT_ACCOUNT="contract_$(openssl rand -hex 4)"
+          export RUST_GOLD_CONTRACT_LOGIN_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_GOLD_CONTRACT_MAC="$(openssl rand -hex 6)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$RUST_GOLD_CONTRACT_SQL_USER" "$RUST_GOLD_CONTRACT_ACCOUNT" "$RUST_GOLD_CONTRACT_LOGIN_PASSWORD"; do echo "::add-mask::$secret"; done
+          redact() { sed -u -e "s/$MYSQL_ROOT_PASSWORD/[redacted]/g" -e "s/$password/[redacted]/g" -e "s/$RUST_GOLD_CONTRACT_SQL_USER/[redacted]/g" -e "s/$RUST_GOLD_CONTRACT_ACCOUNT/[redacted]/g" -e "s/$RUST_GOLD_CONTRACT_LOGIN_PASSWORD/[redacted]/g"; }
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-gold-contract-XXXXXX")"
+          label="native-gold-contract-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$fixture_dir"' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_gold_source_$suffix"
+          rust_db="dnf100_gold_rust_$suffix"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_GOLD_CONTRACT_SQL_USER" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_GOLD_CONTRACT_SQL_USER"; done; } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_GOLD_CONTRACT_SQL_USER;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_GOLD_CONTRACT_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CSHARP_GOLD_CONTRACT_SOURCE_JSON="$fixture_dir/source.json"
+          dotnet run --project tools/csharp-gold-contract-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_GOLD_CONTRACT_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo 'Original gold contract oracle failed (private fixture log withheld)'; grep -E '^GOLD_CONTRACT_(TCP_)?CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          grep -q '^CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4$' "$fixture_dir/source.log"
+          echo 'CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4'
+          grep -q '^CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19$' "$fixture_dir/source.log"
+          echo 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19'
+          grep -q '^CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3$' "$fixture_dir/source.log"
+          echo 'CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3'
+          grep -q '^CSHARP_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9$' "$fixture_dir/source.log"
+          echo 'CSHARP_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9'
+          for target in actual_csharp_gold_contract_native_front_parser_boundaries actual_csharp_gold_contract_catalog_plan_and_packets actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix; do
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gold_contract_purchase "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo 'Rust gold contract parity failed (private fixture log withheld)'; grep -E '^GOLD_CONTRACT_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
+            grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
+            grep -E '^RUST_GOLD_CONTRACT_(SQL_|PARSER_|PREFIX_)?SOURCE_PASS ' "$fixture_dir/$target.log"
+          done
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test gold_contract_tcp actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo 'Rust gold contract TCP failed (private fixture log withheld)'; grep -E '^GOLD_CONTRACT_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
+          grep -E '^RUST_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9 success=6 rejected=3 late=1 frames=[0-9]+$' "$fixture_dir/tcp.log"
