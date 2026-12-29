@@ -31,6 +31,7 @@ try
 catch (Exception error)
 {
     Console.Error.WriteLine("FIXTURE_CHECKPOINT aurora_failed");
+    Console.Error.WriteLine("Source stage: " + NativeAuroraSourceOracle.Stage);
     Console.Error.WriteLine("Source exception type: " + error.GetType().Name);
     Environment.ExitCode = 1;
 }

@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 internal static class NativeAuroraSourceOracle
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    internal static string Stage { get; private set; } = "preflight";
     internal static async Task<object> Read(string directory)
     {
         string connection = Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION") ?? "";
@@ -60,10 +61,14 @@ internal static class NativeAuroraSourceOracle
         var families = new List<object>(); int total = 0, commits = 0;
         for (int job = 0; job < 16; job++)
         {
+            Stage = "create-family-" + job;
             string owner = "aurora_owner_" + job;
             if (!store.CreateAccount(owner, "economy-test-only")) throw new InvalidDataException("Source aurora account");
-            var role = store.CreateCharacter(owner, "Aura" + job, 0, job, 0) ?? throw new InvalidDataException("Source aurora character");
-            _ = store.CreateCharacter(owner, "Peer" + job, 0, job, 0) ?? throw new InvalidDataException("Source aurora peer");
+            var role = store.CreateCharacter(owner, "Aura" + job, job: job, slot: 0) ?? throw new InvalidDataException("Source aurora character");
+            var peer = store.CreateCharacter(owner, "Peer" + job, job: job, slot: 1) ?? throw new InvalidDataException("Source aurora peer");
+            if (role.Job != job || peer.Job != job || role.Slot != 0 || peer.Slot != 1)
+                throw new InvalidDataException("Source actual job and roster positions");
+            Stage = "seed-family-" + job;
             var state = JsonNode.Parse(role.StateJson)!.AsObject();
             state["tutorial_finished"] = true; state["accepted_quests"] = new JsonArray(); state["completed_quests"] = new JsonArray();
             state["avatar_inventory"] = new JsonArray(Enumerable.Range(0, 4).Select(index => (JsonNode)new JsonArray(index, 401590160L + index, 3, 123 + index, 1, index)).ToArray());
@@ -78,17 +83,20 @@ internal static class NativeAuroraSourceOracle
             var warmGame = new GameServer(config, store, log, new AuthPending());
             using (var warmWire = new MemoryStream())
             {
+                Stage = "warm-c4-" + job;
                 var warm = Session(warmWire); var frames = await Dispatch(warmGame, warm, warmWire, 4, [0, 0]);
                 if (!frames.Any(frame => frame[0] == 1 && BitConverter.ToUInt16(frame, 1) == 4 && frame[16] == 1)) throw new InvalidDataException("Warm source C4");
                 await Dispatch(warmGame, warm, warmWire, 7, []);
             }
             var initial = Snapshot(); long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var game = new GameServer(config, store, log, new AuthPending()); using var wire = new MemoryStream(); var actor = Session(wire);
+            Stage = "actual-c4-" + job;
             var entry = await Dispatch(game, actor, wire, 4, [0, 0]);
             if (!entry.Any(frame => frame[0] == 1 && BitConverter.ToUInt16(frame, 1) == 4 && frame[16] == 1)) throw new InvalidDataException("Source C4");
             var selected = Snapshot(); var steps = new List<object>();
             async Task Step(string name, byte[] body, bool saved = false, bool fault = false)
             {
+                Stage = "command-" + job + "-" + name;
                 long revision = Revision(); var before = Snapshot(); string physical = Physical();
                 if (fault) Sql("CREATE TRIGGER aurora_move_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated aurora failure'");
                 byte[][] frames;
