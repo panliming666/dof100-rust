@@ -1,0 +1,131 @@
+name: Native C272 title bead source inputs
+on:
+  push:
+    branches: ['feat/prd-title-craft-20261229', 'feat/prd-title-candidate-20261229']
+    paths:
+      - 'tools/csharp-title-bead-oracle/**'
+      - 'apps/native-host/src/craft.rs'
+      - 'apps/native-host/src/title_bead.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_title_bead.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/tests/title_craft.rs'
+      - 'apps/native-host/tests/title_bead.rs'
+      - 'apps/native-host/resources/native-entry/title-bead*'
+      - '.github/workflows/rust-native-title-bead.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: title-bead-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_COMMIT: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+  RUST_COMMIT: ${{ github.sha }}
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Export only original title table and projection inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          mkdir -p artifacts/title-bead
+          dotnet run --project tools/csharp-title-bead-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --metadata artifacts/title-bead/title-bead-catalog.json
+          sha256sum artifacts/title-bead/title-bead-catalog.json > artifacts/title-bead/catalog.sha256
+      - name: Verify original title craft projection and legacy compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test title_craft --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test title_craft --locked --offline
+          export CSHARP_TITLE_BEAD_METADATA_JSON="$GITHUB_WORKSPACE/artifacts/title-bead/title-bead-catalog.json"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test title_craft --locked --offline \
+            actual_csharp_title_craft_core_projections -- --ignored --exact --nocapture
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test title_bead --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test title_bead --locked --offline
+      - name: Initialize temporary synthetic fixture secret
+        shell: bash
+        run: bash tools/ci/init-synthetic-fixture.sh
+      - name: Compare original title request with native storage and TCP
+        shell: bash
+        run: |
+          set +e
+          umask 077
+          private_fixture_log="$(mktemp "$RUNNER_TEMP/synthetic-fixture.XXXXXXXX")" || exit 1
+          (
+          set -euo pipefail
+          private_dir="$(mktemp -d "$RUNNER_TEMP/title-bead.XXXXXXXX")"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="title-bead-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+            rm -rf -- "$private_dir"
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          rust_db="dnf100_title_bead_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"; done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_TITLE_BEAD_JSON="$private_dir/source.json"
+          export RUST_TITLE_BEAD_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          dotnet run --project tools/csharp-title-bead-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --source "$CSHARP_TITLE_BEAD_JSON"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test title_bead \
+            actual_csharp_title_bead_sql_and_publication -- --ignored --exact --nocapture --test-threads=1
+          ) >"$private_fixture_log" 2>&1
+          fixture_result=$?
+          python3 tools/ci/report-synthetic-fixture.py "$private_fixture_log" "$fixture_result"
+          report_result=$?
+          rm -f -- "$private_fixture_log"
+          if [[ "$report_result" != 0 ]]; then exit "$report_result"; fi
+          exit "$fixture_result"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: title-bead-inputs-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            artifacts/title-bead/title-bead-catalog.json
+            artifacts/title-bead/catalog.sha256
+          retention-days: 7
