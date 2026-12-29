@@ -43,7 +43,7 @@ jobs:
           fail() { echo "JAR_CONTRACT_CI_FAIL category=$1"; exit 1; }
           {
             rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/game_jar_contract.rs apps/native-host/src/jar_contract.rs apps/native-host/src/jar_contract/service.rs apps/native-host/tests/jar_contract.rs apps/native-host/tests/jar_contract_transaction.rs
+            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/game_jar_contract.rs apps/native-host/src/jar_contract.rs apps/native-host/src/jar_contract/service.rs apps/native-host/src/source_state_json.rs apps/native-host/src/unique_avatar.rs apps/native-host/tests/jar_contract.rs apps/native-host/tests/jar_contract_transaction.rs
             cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
             cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test jar_contract --test jar_contract_transaction --locked --offline -- -D warnings
             git diff --check
@@ -71,6 +71,8 @@ jobs:
           for marker in 'CSHARP_FD72_JAR_CONTRACT_SOURCE_PASS families=4 cases=64 commits=24' 'CSHARP_FD72_JAR_CONTRACT_NETWORK_PASS families=4 cases=32 commits=16'; do grep -qx "$marker" "$private/source.log"; echo "$marker"; done
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jar_contract --locked --offline -- --nocapture > "$private/pure.log" 2>&1 || fail native-pure
           grep -q '^test result: ok. 4 passed; 0 failed;' "$private/pure.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline unique_avatar::tests::source_string_encoder_keeps_numeric_exponents_and_json_values -- --exact > "$private/encoder.log" 2>&1 || fail native-shared-encoder
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private/encoder.log"
           for kind in sql tcp; do
             if [[ "$kind" == sql ]]; then exact=actual_fd72_jar_contract_atomic_store_and_lazy_prefixes; marker='NATIVE_FD72_JAR_CONTRACT_SQL_PASS families=4 cases=64 commits=24'; else exact=actual_fd72_jar_contract_positive_pool_and_repeated_use_through_tcp; marker='NATIVE_FD72_JAR_CONTRACT_TCP_PASS families=4 cases=32 commits=16'; fi
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jar_contract_transaction --locked --offline "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$private/$kind.log" 2>&1 || fail "native-$kind"

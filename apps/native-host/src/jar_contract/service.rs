@@ -68,8 +68,9 @@ pub fn execute(
         };
         // CommitPremiumGift directly stages the row and deadlines. It never
         // invokes CommitCharacterState or prunes missing switch references.
-        let physical =
+        let mut physical =
             crate::selection_switch::source_selected_physical(&snapshot, &planned.character)?;
+        physical.state_json = crate::source_state_json::state(&physical.state()?)?;
         store
             .save_native_world_stage(&snapshot, &physical, &planned.globals, true)
             .map(Some)

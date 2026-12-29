@@ -273,6 +273,8 @@ try {
     VerifyServer
     $pure=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','jar_contract','--locked','--offline','--','--nocapture') 'native-pure'
     RequirePass $pure.Output '^test result: ok\. 4 passed; 0 failed;'
+    $encoder=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--lib','--locked','--offline','unique_avatar::tests::source_string_encoder_keeps_numeric_exponents_and_json_values','--','--exact') 'native-shared-encoder'
+    RequirePass $encoder.Output '^test result: ok\. 1 passed; 0 failed;'
     $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','jar_contract_transaction','--locked','--offline','actual_fd72_jar_contract_atomic_store_and_lazy_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
     RequirePass $sql.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $sql.Output '^NATIVE_FD72_JAR_CONTRACT_SQL_PASS families=4 cases=64 commits=24\r?$'
