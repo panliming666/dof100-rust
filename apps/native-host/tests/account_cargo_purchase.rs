@@ -8,7 +8,7 @@ use dof100_native_host::{
     town_entry::EntryPacket,
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::{Arc, Barrier};
 
 fn fixture() -> Value {
@@ -350,4 +350,62 @@ fn actual_csharp_account_cargo_purchase_atomic_wallet_capacity_and_retries() {
     checkpoint(&store, owner, &case["After"]);
     assert_eq!(commands, 72);
     println!("RUST_ACCOUNT_CARGO_PURCHASE_SQL_SOURCE_PASS commands=72 concurrent_winners=1");
+}
+
+#[test]
+#[ignore = "real c1 HTTP/C4/C64 sibling cache adoption and subsequent C4 source witness, Actions only"]
+fn actual_csharp_account_cargo_purchase_preserves_sibling_cache() {
+    let source = fixture();
+    let witnesses = source["RosterWitnesses"].as_array().unwrap();
+    assert_eq!(witnesses.len(), 2);
+    let reference = source["Cases"].as_array().unwrap().iter().find(|case| case["Name"] == "stage-00").unwrap();
+    let reference_ack = reference["Frames"].as_array().unwrap().iter().map(bytes).find(|frame| frame[0] == 1 && frame[1..3] == 64u16.to_le_bytes()).unwrap();
+    for (variant, case) in witnesses.iter().enumerate() {
+        assert_eq!(case["Variant"], variant);
+        assert_eq!(case["CachedBefore"], case["CachedAfter"], "exact raw/header sibling cache");
+        assert_eq!(case["CachedFixedBefore"], case["CachedFixedAfter"], "hidden sibling credential");
+        let row = |key: &str| serde_json::from_value::<CharacterRecord>(case[key].clone()).unwrap();
+        let cached = row("CachedAfter");
+        let before = row("PhysicalBefore");
+        let after = row("PhysicalAfter");
+        let fresh = row("FreshBeforeSelect");
+        let selected = row("SelectedAfter");
+        assert_eq!(cached.id, before.id);
+        assert_eq!(cached.level, 60);
+        assert_eq!(before.level, 61);
+        assert_eq!(after.level, 61);
+        assert_eq!(selected.id, before.id);
+        assert_eq!(selected.level, 61);
+        assert_eq!(cached.state().unwrap()["cera"], 50000);
+        assert_eq!(before.state().unwrap()["cera"], 50000);
+        assert_eq!(after.state().unwrap()["cera"], 48000);
+        assert_eq!(selected.state().unwrap()["cera"], 48000);
+        let mut changed = before.state().unwrap();
+        changed["cera"] = json!(48000);
+        assert_eq!(changed, after.state().unwrap(), "mirror changes only the durable sibling wallet");
+        let mut metadata = before.clone();
+        metadata.state_json = after.state_json.clone();
+        assert_eq!(metadata, after, "durable sibling header survives wallet mirror");
+        let held = |row: &CharacterRecord, item: i64| row.state().unwrap()["inventory"].as_array().unwrap().iter().filter(|entry| entry[1].as_i64() == Some(item)).map(|entry| entry[2].as_i64().unwrap()).sum::<i64>();
+        assert_eq!(held(&cached, 6002), 0);
+        assert_eq!(held(&fresh, 6002), 7);
+        assert_eq!(held(&selected, 6002), 7);
+        assert_eq!(held(&fresh, 3033), if variant == 0 { 23 } else { 24 });
+        if variant == 1 {
+            assert_ne!(case["CachedFixedAfter"], case["FreshFixedBeforeSelect"]);
+        }
+        assert_eq!(case["SelectedFixedAfter"], case["FreshFixedBeforeSelect"]);
+        let owner = case["Owner"].as_str().unwrap();
+        assert_eq!(case["AfterPurchase"]["Globals"]["AccountCera"][owner], 48000);
+        assert_eq!(case["AfterPurchase"]["Globals"]["AccountCargoCapacity"][owner], 16);
+        assert_eq!(case["AfterExternal"]["Revision"].as_i64().unwrap(), case["BeforeExternal"]["Revision"].as_i64().unwrap() + 1);
+        assert_eq!(case["AfterPurchase"]["Revision"].as_i64().unwrap(), case["BeforePurchase"]["Revision"].as_i64().unwrap() + 1);
+        let frames: Vec<_> = case["Frames"].as_array().unwrap().iter().map(bytes).collect();
+        let ack = frames.iter().find(|frame| frame[0] == 1 && frame[1..3] == 64u16.to_le_bytes()).unwrap();
+        assert_eq!(&ack[16..], &reference_ack[16..], "complete original C64 service ACK");
+        assert!(frames.iter().any(|frame| frame[0] == 0 && frame[1..3] == 53u16.to_le_bytes()));
+        assert!(frames.iter().any(|frame| frame[0] == 0 && frame[1..3] == 13u16.to_le_bytes()));
+        assert!(!case["SelectFrames"].as_array().unwrap().is_empty());
+    }
+    println!("RUST_ACCOUNT_CARGO_ROSTER_SOURCE_PASS cases=2");
 }

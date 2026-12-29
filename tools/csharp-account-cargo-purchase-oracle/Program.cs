@@ -140,5 +140,9 @@ JsonNode foreignAccount;
 using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",foreignOwner);foreignAccount=JsonNode.Parse((string)q.ExecuteScalar()!)!;}
 var offers=CharStore.AccountCargoSales.Select((product,index)=>new{Product=product,Before=index==0?8:24+index*8,After=index==0?16:32+index*8,Offer=CashShopCatalog.Offers[product]}).ToArray();
 var network=await NativeAccountCargoPurchaseNetwork.Read(config,store,log,connection,owner,Required("RUST_PERSONAL_CARGO_LOGIN_PASSWORD"));
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyAccountCargoAsync",Account=account,ForeignAccount=foreignAccount,Offers=offers,Cases=cases,Network=network}));
+var rosterWitnesses=await NativeAccountCargoRosterWitness.Read(config,store,log,connection,owner,Required("RUST_PERSONAL_CARGO_LOGIN_PASSWORD"));
+var adventureSchema=NativeC1AdventureAccountSchema.Read(store,owner);
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyAccountCargoAsync",Account=account,ForeignAccount=foreignAccount,Offers=offers,Cases=cases,Network=network,RosterWitnesses=rosterWitnesses,AdventureSchema=adventureSchema}));
+Console.WriteLine("CSHARP_ACCOUNT_CARGO_ROSTER_SOURCE_PASS cases=2");
+Console.WriteLine("CSHARP_C1_ADVENTURE_SCHEMA_SOURCE_PASS cases=3");
 Console.WriteLine("CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_PASS cases=36 offers=27");
