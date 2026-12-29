@@ -137,6 +137,8 @@ try {
         RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
         $tcpMarker='NATIVE_BAG_PROTECTION_TCP_PASS auth=1 original-unequip=2 commands=15 frames=23 c7-c4-locks=4'
         RequirePass $tcp.Output ('^'+[regex]::Escape($tcpMarker)+'\r?$');Write-Host $tcpMarker
+        $consumerMarker='NATIVE_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 frames=7 replay=2'
+        RequirePass $tcp.Output ('^'+[regex]::Escape($consumerMarker)+'\r?$');Write-Host $consumerMarker
         $script:Summary['LoginProofSha256']=$LoginProofSha256
     }
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
