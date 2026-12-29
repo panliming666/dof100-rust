@@ -276,8 +276,8 @@ try {
     }
     VerifyServer
     if($Legacy -and -not $SourceOnly){
-        $legacy=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_legacy','--locked','--offline','actual_fd72_classic_jar_existing_batch_level100_grave_and_c4_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-legacy'
-        RequirePass $legacy.Output '^NATIVE_FD72_CLASSIC_JAR_LEGACY_PASS grave=1 c4=1 full-frames=true\r?$'
+        $legacyResult=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_legacy','--locked','--offline','actual_fd72_classic_jar_existing_batch_level100_grave_and_c4_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-legacy'
+        RequirePass $legacyResult.Output '^NATIVE_FD72_CLASSIC_JAR_LEGACY_PASS grave=1 c4=1 full-frames=true\r?$'
     }
     if(-not $SourceOnly -and $Publication){
         $faults=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_publication','--locked','--offline','actual_fd72_classic_jar_source_io_committed_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-publication'
