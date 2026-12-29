@@ -1,0 +1,117 @@
+name: Native ordinary legacy career display source focused
+
+on:
+  push:
+    branches: ['feat/prd-ordinary-legacy-career-display']
+    paths:
+      - 'apps/native-host/tests/ordinary_career_display_source.rs'
+      - '.github/workflows/rust-native-ordinary-legacy-career-display.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-legacy-career-display-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  ordinary-legacy-career-display:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Actual original ordinary career and direct read response
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="source-ordinary-career-display-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          work="$(mktemp -d "$RUNNER_TEMP/ordinary-career-display.XXXXXXXX")"
+          mkdir -m 700 "$work/private"
+          cid=''
+          phase=database-pull
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          finish() {
+            local status=$?
+            trap - EXIT
+            if ! cleanup >/dev/null 2>&1; then
+              status=1
+              phase=database-cleanup
+            fi
+            rm -rf "$work"
+            if [[ "$status" == 0 ]]; then
+              printf 'phase=%s pass=1 fail=0\n' "$phase"
+            else
+              printf 'phase=%s pass=0 fail=1\n' "$phase"
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+          docker pull "$image" > "$work/docker.log" 2>&1
+          phase=database-start
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$work/docker-start.log")"
+          phase=database-ready
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          phase=database-initialize
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_career777_source_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$source_db" "$source_db"
+          } | sql > "$work/sql.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_CAREER777_JSON="$work/private/source.json"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          phase=rust-toolchain
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$work/rust-tools.log" 2>&1
+          phase=csharp-build
+          dotnet build tools/csharp-career777-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$work/csharp-build.log" 2>&1
+          phase=csharp-source
+          dotnet run --no-build --project tools/csharp-career777-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- "$CSHARP_CAREER777_JSON" > "$work/source.log" 2>&1
+          phase=source-marker
+          grep -qxF 'CSHARP_CAREER777_PASS cases=12 ordinary-warm=true fresh-relogin=true' "$work/source.log"
+          test -s "$CSHARP_CAREER777_JSON"
+          echo 'CSHARP_CAREER777_PASS cases=12 ordinary-warm=true fresh-relogin=true'
+          phase=native-direct-read
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test ordinary_career_display_source original_ordinary_legacy_entry_career_display_response -- --ignored --exact --nocapture --test-threads=1 > "$work/native.log" 2>&1
+          phase=native-marker
+          grep -qxF 'NATIVE_ORDINARY_LEGACY_CAREER_DISPLAY_SOURCE_PASS free=1 paid=1 actual-reselect=1 nonzero=true read-only=true' "$work/native.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"
+          echo 'NATIVE_ORDINARY_LEGACY_CAREER_DISPLAY_SOURCE_PASS free=1 paid=1 actual-reselect=1 nonzero=true read-only=true'
+          phase=complete
