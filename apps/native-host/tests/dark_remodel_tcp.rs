@@ -106,8 +106,10 @@ fn run_remodel_tcp(data: Value) {
     eprintln!("DARK_REMODEL_TCP_SETUP selection");
     client(&mut stream, 4, &[0, 0]);
     barrier(&mut stream, true, true);
+    eprintln!("DARK_REMODEL_TCP_SETUP selected");
     check_physical(&mut sql, &data["AfterEntry"]);
     client(&mut stream, 44, &decode(&data["C44Probe"]["Body"]));
+    eprintln!("DARK_REMODEL_TCP_SETUP c44-negative");
     for expected in data["C44Probe"]["Frames"].as_array().unwrap() {
         compare(&frame(&mut stream), expected);
     }
