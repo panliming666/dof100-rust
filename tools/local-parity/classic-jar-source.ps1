@@ -276,7 +276,7 @@ try {
         RequirePass $tcp.Output '^NATIVE_FD72_CLASSIC_JAR_TCP_PASS paid=4 queued-reject=1 repeat-reject=1 c4-recoveries=2 real-system-rng=true\r?$'
     }
     $script:Summary.Status='passed'; $exitCode=0
-    if($SourceOnly){Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'}else{Write-Host 'CLASSIC_LOCAL_SQL_PASS source=18 sql=18 commits=5 recovery=2 no-tcp-claim'}
+    if($SourceOnly){Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'}else{Write-Host 'CLASSIC_LOCAL_PASS source=18 sql=18 commits=5 recovery=2 tcp-paid=4 tcp-recovery=2 real-system-rng=true'}
 } catch {
     $category=if ($_.Exception.Message -match '^CLASSIC_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

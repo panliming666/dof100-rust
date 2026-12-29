@@ -25,3 +25,17 @@ GameServer.DanjinExchange.cs55 CanUseDanjin：CurrentPlayer、Town、相同Accou
 第二块原完整Dispatch Source17与receipt恢复/提醒已实际PASS，包含首文档失败、角色保存失败、末展平失败、raw旧Selected和下一game恢复。私有fixture local-env/private-classic-runs/20261229170513196-43f01064/source.json SHA256 009ab7bd11134c812d74db07d6c7940ac88bb58cbf48dbb216a858f0cf861073，producer dc4ea5787；两schema/user清理true。原SQL AFTER UPDATE trace证明：正常world+1/doc+2；stale与角色保存失败world0/doc+2；首doc失败world0/doc0；末doc失败world+1/doc+1且缓存已展开；重启只doc+1，当前owner真实RegisterOnline后原提醒1包/重复0包且零写。此前a8aa那份提醒未重新RegisterOnline为0包，已在dc4显式修复并保留真实CurrentPlayer前置，不当成功提醒证据。
 
 Native17独立原FestivalExchange只读成本计划与read/debit完整CharacterRecord/StateJson精确通过，9份费用合格；该原成本计划额外调用已断言不改SQL。原Loot Weight/Flag现完整保存在Draw结构，避免同一个已提交批次丢失原记录字段。三项目标（成本17、入包2544+分发192、普通权重边界）本地全部PASS，strict Clippy --lib --test classic_jar通过；真实Native Pending/receipt/flatten SQL服务及C1956宿主仍在开发。
+
+## 已完成的三阶段服务和真实宿主竖切（4fb28e52b）
+
+以上“下一交付”是早期组件的历史边界；本节记录随后实际通过的生产服务。已合并正式dev8c1及safe Socket.Available桥接，三阶段service、C1956、C4 SharedLoad、角色名单首次读取、ready后的只读提醒均已接入。角色名单在C4之前调用原EnsureAuctionState，因此该首次读取也必须先恢复Pending；旧ordinary3 helper的非空Pending拒绝保留，实际宿主这两处调用完整classic loader。
+
+原Source18（5份成功付费）fixture：D:/dnf/rust-parity-audit/local-env/private-classic-runs/20261229180350890-4c37ced1/source.json，SHA256 611c15b0afde28c7567aa6a1105c1b8511b1673caf1c510c00a9ba22ecc4081a，producer493482b188bede7dc4182a0df819c91e707c86dd。新增原角色与末doc同时失败的unpaid Pending：新game只清提案，不分发信、不改角色/world，重复load零写。
+
+Native实际门禁：actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery（tests/classic_jar_transaction.rs），18例、5成功提交、付款/未付款两种重开恢复和3种重复零写。每个Pending/Receipt/Flatten回调强比原SQL完整image/原文档revision及payload；同一revision运行态展开/持久Pending区别保留。所有原Selected原串、异角色/异owner、全有序帧正文断言均保留。
+
+真实TCP exact：actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp（tests/classic_jar_tcp.rs）。生产系统随机，单socket两份相同原始C1956帧一次write：首份扣1、后份按实际FIONREAD剩余字节拒绝；收到回复后相同body再扣1；十连两次各扣10；余额不足重复零写。逐笔核目录权重合法性、实际记录176字节结果、25→24→23→13→3守恒、满包每份两封原奖励信/实际MailIds及world+1/doc+2、所有无关资料不变。付款/未付款Pending分别启动新服务器，经585/8/C4真实角色名单载入并恢复，再C1715首提醒/重复静默和SQL零写。随机结果验证合法结果/守恒，不宣称两端随机位序列相等。
+
+本地最终执行记录：D:/dnf/rust-parity-audit/local-env/private-classic-runs/20261229181645873-89a0a17e/summary.json，RepoCommit4fb28e52b2e867a460829afac721e4f08aec88eb，Status=passed，ResourcesCleaned=true。原fixture经严格SHA和producer复用，无重复抽样覆盖原证据；fmt/strictClippy、SQL18、真实TCP全部exit0。runner默认Plan，-Execute执行完整Source/SQL/TCP；复用需同时提供SourceFixture/SourceFixtureSha256/SourceFixtureProducer三项。
+
+剩余范围：真实Source各发送点IOException及Native前缀专项尚在开发；当前源码已处理N99 SendToSession捕获后设置reminder的特殊分支，尚不以静态实现冒充故障验收。更高等级带既有LastClassic的旧mailbox支持门及通用畸形Pending反序列化边界仍需独立源见证；本轮真实TCP是原fixture低等级普通城镇，不外推所有高等级/特殊副本准入。
