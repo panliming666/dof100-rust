@@ -69,15 +69,15 @@ fn actual_fd72_unique_avatar_source_publication_faults() {
     let mut restores = 0;
     for case in cases {
         seed(&mut sql, &case["Before"]);
-        let mut selected = row(&case["SelectedBefore"]);
+        let selected = row(&case["SelectedBefore"]);
         let snapshot = store.account_snapshot(&selected.account_id).unwrap();
         let positive = snapshot.globals["AccountFixedMaterials"][&selected.account_id]["Counts"]
             .as_array()
             .is_some_and(|v| v.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)));
         if positive {
-            // Cross-language formatting only for the original method's
-            // independently witnessed fresh logical input. Never adapt stale
-            // Selected, and compare every original input field first.
+            // Keep the original source raw input. The verified positive
+            // forward-view helper owns physical/CAS representation; this
+            // test never replaces Selected or fabricates its hidden token.
             assert_eq!(case["SelectedMatchesCurrent"], true);
             let physical = snapshot
                 .characters
@@ -88,7 +88,6 @@ fn actual_fd72_unique_avatar_source_publication_faults() {
                 dof100_native_host::selection_switch::source_selected_runtime(&snapshot, physical)
                     .unwrap();
             assert_eq!(native.state().unwrap(), selected.state().unwrap());
-            selected.state_json = native.state_json;
         }
         let context = Context {
             current_owner: true,

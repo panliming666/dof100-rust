@@ -314,6 +314,7 @@ try {
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }
     if ($script:LogRoot) { [IO.File]::WriteAllText((Join-Path $script:LogRoot 'runner-error.log'),(Redact $_.Exception.ToString()),[Text.UTF8Encoding]::new($false)) }
     Write-Host "UNIQUE_AVATAR_LOCAL_FAIL category=$category stage=$script:Stage"
+    Write-Host "UNIQUE_AVATAR_LOCAL_ERROR type=$($_.Exception.GetType().Name) line=$($_.InvocationInfo.ScriptLineNumber)"
 } finally {
     if ($sourceLock) { $sourceLock.Dispose() }
     $cleanup=$true
