@@ -38,6 +38,8 @@ mod classic_jar_delivery;
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
 mod forest_title_delivery;
+#[path = "game_golden_capsule.rs"]
+mod golden_capsule_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -10805,6 +10807,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 44 => {
+                    if golden_capsule_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                    )? {
+                        continue;
+                    }
                     if jar_contract_delivery::apply(
                         &mut writer,
                         &mut session,
