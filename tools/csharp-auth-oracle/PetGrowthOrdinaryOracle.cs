@@ -175,6 +175,83 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
+    // Detached task-shape observation only: no accepted task, current
+    // player, progress, fee, reward, session or database is constructed.
+    // Evolve returns a new JSON string, never a completion authorization.
+    internal static void TaskEvolutionBoundaryPure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original detached task evolution boundary mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Source);
+        var floor=typeof(PetProgress).GetMethod("Floor",BindingFlags.Static|BindingFlags.NonPublic)!;
+        uint ReadFloor(int level)=>(uint)floor.Invoke(null,[level])!;
+        const uint serial=101;
+        (uint Quest,uint Item,uint Next,byte Level)[] edges=[
+            (2102,63001,63002,32),(2104,63029,63030,36),(2108,63020,63021,35),
+            (2111,63033,63034,35),(2112,63037,63038,30)
+        ];
+        int positive=0,rejected=0,writerRejected=0;
+        void Observe(uint quest,PetItem input,uint bound,PetItem? expected)
+        {
+            var marker=new JsonObject{
+                ["detached_observation"]=1,
+                ["pet_quest_serial"]=new JsonObject{[quest.ToString()]=bound}
+            };
+            // The original physical-format writer itself rejects a zero
+            // serial; never manufacture an invalid persisted JSON shape to
+            // reach Evolve. Other cases must actually reach the pure reducer.
+            if(input.Serial==0){
+                Need(expected==null);
+                bool denied=false;
+                try{_=PetInventory.Write(marker.ToJsonString(),[input]);}
+                catch(InvalidDataException){denied=true;}
+                Need(denied&&!marker.ContainsKey("pet_inventory"));
+                writerRejected++;
+                return;
+            }
+            string prior=PetInventory.Write(marker.ToJsonString(),[input]);
+            var row=new CharRow(0,"",0,"",1,0,prior);
+            string? result=PetProgress.Evolve(row,prior,quest);
+            Need(row.StateJson==prior&&PetInventory.Read(row).SequenceEqual(new[]{input}));
+            if(expected==null){
+                Need(result==null);
+                rejected++;
+                return;
+            }
+            Need(result!=null);
+            Need(PetInventory.Read(row with{StateJson=result!}).SequenceEqual(new[]{expected}));
+            var rest=JsonNode.Parse(result!)!.AsObject();
+            rest.Remove("pet_inventory");
+            Need(JsonNode.DeepEquals(rest,marker));
+            positive++;
+        }
+        foreach(var (quest,item,next,level) in edges)
+        {
+            var form=PetProgress.Definition(item);
+            var target=PetProgress.Definition(next);
+            Need(form is {Egg:false,Quest:true}&&form.Output==next&&
+                target is {Egg:false,Max:>0}&&target.Start<=level&&
+                PetProgress.Steps[quest].Level==level&&
+                PetProgress.Steps[quest].Kind==form.Kind&&
+                PetProgress.Steps[quest].Next==target.Kind);
+            // Invented mathematical boundary values, never earned EXP.
+            var input=new PetItem(1000,item,serial,Level:level,Exp:ReadFloor(level),Satiety:73)
+                {ExpHundredths=17};
+            Observe(quest,input,serial,input with{Item=next});
+            Observe(quest,input with{Level=(byte)(level-1),Exp=ReadFloor(level-1)},serial,null);
+            Observe(quest,input,serial+1,null);
+            Observe(quest,input with{Serial=0},0,null);
+            Observe(quest,input with{Slot=0},serial,null);
+            Observe(quest,input with{Item=uint.MaxValue},serial,null);
+        }
+        var noEvolution=new PetItem(1000,63033,serial,Level:35,Exp:ReadFloor(35));
+        Observe(2109,noEvolution,serial,null);
+        Observe(2110,noEvolution,serial,null);
+        Need(positive==5&&rejected==22&&writerRejected==5);
+        Console.WriteLine("CSHARP_ORDINARY_PET_TASK_EVOLUTION_BOUNDARY_PASS forms=5 positive=5 rejected=22 writer_rejected=5 no_evolve=2 detached=1 read_only=1");
+    }
     internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null,bool evolutionBatchNative=false)
     {
         string phase="metadata";
