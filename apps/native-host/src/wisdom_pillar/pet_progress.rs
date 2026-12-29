@@ -288,9 +288,14 @@ pub fn publish_growth(
         let pets = crate::pet_inventory::read_pets(row)?;
         publish(packet(105, crate::pet_inventory::pet_details_body(&pets)?))?;
         publish(packet(13, crate::pet_inventory::pet_bag_body(&pets)?))?;
-        let (worn, weapon) = crate::worn_inventory::ordinary_worn13_and_weapon14(row, now)?;
-        publish(packet(13, worn))?;
-        publish(packet(14, weapon))?;
+        publish(packet(
+            13,
+            crate::worn_inventory::ordinary_worn13(row, now)?,
+        ))?;
+        publish(packet(
+            14,
+            crate::worn_inventory::ordinary_weapon14(row, now)?,
+        ))?;
         let profile = crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now)?;
         let context = crate::ordinary3_exit_session::actor(
             snapshot,

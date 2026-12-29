@@ -348,7 +348,11 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
             cases += 1;
         }
     }
-    let expected = if source["PetFlow"] == true {
+    let expected = if source["PetFlow"] == true && source["PublicationKind"] == "settlement-io" {
+        15
+    } else if source["PetFlow"] == true && source["PublicationKind"] == "settlement-faults" {
+        6
+    } else if source["PetFlow"] == true {
         12
     } else if source["WisdomFlow"]["Families"].as_array().unwrap().len() == 7 {
         7
