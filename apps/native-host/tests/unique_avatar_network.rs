@@ -62,7 +62,8 @@ fn actual_fd72_unique_avatar_guaranteed_tcp_chain() {
     assert_eq!(families.len(), 4);
     let mut total = 0;
     let mut exact = 0;
-    for family in families {
+    for (family_index, family) in families.iter().enumerate() {
+        eprintln!("FIXTURE_CHECKPOINT unique_tcp index={}", family_index * 100);
         seed(&mut sql, &family["Initial"]);
         let steps = family["Steps"].as_array().unwrap();
         assert_eq!(steps.len(), 10);
@@ -97,7 +98,11 @@ fn actual_fd72_unique_avatar_guaranteed_tcp_chain() {
             &family["Selected"],
             "unique initial C4 persistence",
         );
-        for step in steps {
+        for (step_index, step) in steps.iter().enumerate() {
+            eprintln!(
+                "FIXTURE_CHECKPOINT unique_tcp index={}",
+                family_index * 100 + step_index + 1
+            );
             let name = step["Name"].as_str().unwrap();
             let opcode = step["Opcode"].as_u64().unwrap() as u16;
             clock

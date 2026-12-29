@@ -127,13 +127,15 @@ where
     ack.extend(result.value.to_le_bytes());
     send(packet(1, 1787, ack))?;
     send(packet(0, 1929, result.gauge.to_le_bytes().to_vec()))?;
-    let logical =
-        crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;
     send(packet(
         0,
         13,
-        crate::inventory::main_bag_body(&saved.snapshot, &logical, now)?,
+        // This builder projects the physical fixed pool itself. Passing the
+        // logical Selected would supply canonical shared rows twice.
+        crate::inventory::main_bag_body(&saved.snapshot, &saved.character, now)?,
     ))?;
+    let logical =
+        crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;
     send(packet(
         0,
         13,
