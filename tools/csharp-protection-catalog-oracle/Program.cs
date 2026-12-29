@@ -1,9 +1,17 @@
 using System.Collections;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using FreshRoot;
 try {
     const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+    if(args.Length==3&&args[0]=="--compact"){
+        using var file=File.OpenRead(args[1]);var saved=JsonSerializer.Deserialize<CompactCatalog>(file)!;
+        if(saved.SourceCommit!=pin||saved.Schema!=1)throw new InvalidDataException("Fixed original observation");
+        file.Position=0;var hash=Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
+        File.WriteAllBytes(args[2],JsonSerializer.SerializeToUtf8Bytes(new{saved.SourceCommit,saved.Schema,SourceSha256=hash,saved.Directories,saved.Entries}));
+        Console.WriteLine($"CSHARP_PROTECTION_COMPACT_PASS items={saved.Entries.Length} original-source-preserved=true");return;
+    }
     bool batch=args.Length==2&&args[1]=="--batch";
     if((args.Length!=1&&!batch)||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed original catalog metadata");
     long[] GiftKeys(string field){var lazy=typeof(GiftCatalog).GetField(field,BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;var dictionary=(IDictionary)lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;return dictionary.Keys.Cast<object>().Select(Convert.ToInt64).Order().ToArray();}
@@ -29,3 +37,5 @@ try {
     Console.WriteLine($"{(batch?"CSHARP_PROTECTION_CATALOG_BATCH_PASS":"CSHARP_PROTECTION_CATALOG_PASS")} directories={directories.Count} items={ids.Length} allowed-source=true no-mysql=true");
     foreach(var entry in directories)Console.WriteLine($"CSHARP_PROTECTION_CATALOG_DIRECTORY name={entry.Key} items={entry.Value.Length}");
 }catch(Exception ex){Console.Error.WriteLine("CSHARP_PROTECTION_CATALOG_FAIL type="+ex.GetBaseException().GetType().Name);Environment.ExitCode=1;}
+sealed record CompactCatalog(string SourceCommit,int Schema,SortedDictionary<string,long[]> Directories,CompactEntry[] Entries);
+sealed record CompactEntry(long Item,int Start,int End,string[] Directories);
