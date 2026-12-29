@@ -1,0 +1,39 @@
+# C1787 神器装扮三模式：目录与原组件
+
+Rust 起点 `0ce345905ab950b26084f4206e94fe62891b7095`，独立树 `resume-unique-avatar-20261229`。本块为 PRD F-144 外观合成的新增 c1 子行为组件，不代表 C1787 生产请求、消费、SQL或TCP已经交付。
+
+## 来源与 fd72 继承
+
+最初固定 Source 为 `c1a8d2be81b08db83ca07f8595bc9188253f1f09`。开发期间源 dev 推进至 `fd72e69992bcdf9cf46257469944832420df8a28`，新树为 `csharp-fd72-20261229`。已实际核对 git diff：UniqueAvatar.cs、UniqueAvatarRules.cs、AvatarOptionRules.cs、AvatarCraftCatalog及其生成表、AvatarServices及其生成表、CharStore.Bag.cs、CharStore.Adventure.cs 均无变化。CharStore.CategoryRange 的新增 MythLight 特例不涉及玄晶或这41种失败奖励；实际入口后续以 fd72 运行并另记证据。
+
+下列目录和原随机奖励抽样明确来自 c1，而不是声称 fd72 已实测。新 CloneVisual/AvatarShowcase/SelectBurst.RepairMythLight 留在独立队列，本块不实现或放开它们。
+
+通过原函数/原数据取得512个产品组合、336个不同产品ID、3270个有效稀有输入、17523条高级材料范围（71726件且原GiftSlot检查不符为0）、256个第二季原白名单ID、42条腰带职业掩码、40个徽章、41种失败奖励的堆叠和分栏、各扩展阶段真实玄晶位置。输出未读取PVF、未实例化账号或数据库、未替换原随机源。
+
+- 原导出文件 SHA256：`4b81773e08b55169571cec20ddadb164bd6825280cb19f6cb60fb833b0b53ad4`，producer `5e2fe0116d2e35e2c2300bc6082e51e0beff183e`。
+- 生产只读目录移除随机观测样本及外层producer，附原始出处；派生字节 SHA256：`866408d60f9e96d4c030cce94234f71955f6ffdc4857fb47378d3c8bc60574fa`。保留其他全部字段并由 Native fresh文件exact比较。
+- 原 Reward 实际调用2048次，仅证明观察值处于原合法奖池；不宣称与Rust隐藏RNG序列相同。精确权重来自未改动的原 Reward 分支，Native在全部10000个amount roll及40徽章上验证其边界。
+
+## 本块组件及不能提前外推的规则
+
+`unique_avatar::Request::parse` 保留13个不解释的前导字节，读取8个signed int；严格45B、所有4槽位先验-1..479、mode1材料必须-1、mode1/2两输入不得同槽。mode2在原范围校验之后将target替换为first，不能因它随后忽略target而放过坏target。材料数量分别为1/0/12。
+
+`Catalog` 提供原产品/选项、季、稀有输入、高级输入分栏、玄晶位置与失败奖励。高级两材料不要求与目标或彼此同部位，原已有ability也不再次验证。季判断只是原白名单谓词，不能替代实际库存资格。玄晶本来在材料栏121..176，源PalaceSource同时接受旧快捷3..8与消耗栏65..(96+扩展)；组件只提供位置谓词，锁、唯一实例、库存数量、周期等仍须原入口逐项检查。
+
+`transition` 保留gauge0..4与roll0..9999前置，普通两模式在gauge4使用10%、其余5%；失败的满能量重置0。mode2保证成功但保留原gauge，包括4，仍保留原roll范围检查。失败奖励mode0为玄晶碎片5/6/7/8/9/10，权重5000/2500/1500/200/300/500；mode1为原40徽章之一及数量3/4/5/6，权重4000/3000/2000/1000。mode0不读取无用的徽章索引，mode2不会进入失败奖池。
+
+后续实际计划须按 UniqueAvatar.cs 原顺序检查：永久且Count1、可用稀有/高级实例、封锁/染色身份、全局非空avatar_emblems/avatar_sockets拒绝、目标季及职业产品与真实选项、玄晶清理、账号gauge、随机分支和失败奖励真实背包容量。CommitTeamAndCharacter 实际仍调用 CommitCharacterState，因此保留原switch prune、固定池投影与CAS以及账号/角色同次保存，不能误走裸SaveRosterRow。模式0/1成功保留并更新目标染色身份；模式2移除两稀有及其染色。旧未知字段按原各writer行为保留。
+
+## 已执行范围
+
+独立 `local-env/target-unique-avatar`、Rust1.88、离线锁定依赖、并行2、debug0；严格Clippy通过。请求/150000个gauge-roll组合纯测试2、目录/全部奖励边界纯测试2通过；实际导出文件 Native exact1通过，逐字段比较完整目录并核2048原观察值。
+
+```text
+cargo test --manifest-path apps/native-host/Cargo.toml --lib unique_avatar::tests --locked --offline -- --nocapture
+cargo test --manifest-path apps/native-host/Cargo.toml --test unique_avatar --locked --offline -- --nocapture
+cargo test --manifest-path apps/native-host/Cargo.toml --test unique_avatar --locked --offline actual_csharp_unique_avatar_catalog_and_reward_envelope -- --ignored --exact --nocapture
+```
+
+最后一个目标使用 `CSHARP_UNIQUE_AVATAR_METADATA_JSON` 指向上述原始导出文件。它核对原始SHA/producer，不以当前新模块head冒充旧metadata生产提交。
+
+生产路由、真实 fd72 Store 转换、world/role触发器、失败奖励容量/锁/周期、包与时间及失败发布、三模式真实TCP尚未执行。正在同一独立任务继续实现，不把组件证据推进为整功能通过。

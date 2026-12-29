@@ -246,6 +246,7 @@ pub(crate) mod town_effect;
 pub mod town_entry;
 pub mod town_exit;
 pub mod town_login_ready;
+pub mod unique_avatar;
 pub mod town_movement;
 mod town_presence;
 pub mod town_rest;
