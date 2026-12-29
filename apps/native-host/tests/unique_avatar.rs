@@ -131,7 +131,7 @@ fn actual_fd72_unique_avatar_detached_plan_matches_store() {
     }
     assert_eq!(commits, 98);
     assert_eq!(failures, 32);
-    println!("NATIVE_FD72_UNIQUE_AVATAR_PLAN_PASS cases=121 commits=98 failures=32");
+    println!("\nNATIVE_FD72_UNIQUE_AVATAR_PLAN_PASS cases=121 commits=98 failures=32");
 }
 
 mod upgrade {
