@@ -11,6 +11,9 @@ param(
     [string]$CargoTargetDir,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
     [string]$CSharpReferenceAssembly,
+    [string]$SourceFixture,
+    [string]$SourceFixtureSha256,
+    [string]$SourceFixtureProducer,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -208,9 +211,21 @@ try {
     if (-not $hasUser) { Fail 'admin-defaults-user' }
     $script:AdminArguments=@("--defaults-file=$(FullPath $AdminDefaultsFile)",'--no-login-paths','--protocol=TCP','--host=127.0.0.1','--port=33360','--connect-timeout=5','--batch','--raw','--skip-column-names','--default-character-set=utf8mb4','--binary-mode','--local-infile=0','--skip-reconnect')
     VerifyServer
-    if(-not $CSharpReferenceAssembly -or -not (Test-Path -LiteralPath $CSharpReferenceAssembly -PathType Leaf)){Fail 'original-source-assembly-required'}
-    $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
-    if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
+    $reuse=-not [string]::IsNullOrEmpty($SourceFixture)
+    if($reuse){
+        if($SourceFixtureSha256 -notmatch '^[a-f0-9]{64}$' -or $SourceFixtureProducer -notmatch '^[a-f0-9]{40}$' -or -not (Test-Path -LiteralPath $SourceFixture -PathType Leaf)){Fail 'source-fixture-input'}
+        if((Get-FileHash -LiteralPath $SourceFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $SourceFixtureSha256){Fail 'source-fixture-integrity'}
+        $fixture=Get-Content -LiteralPath $SourceFixture -Raw|ConvertFrom-Json -AsHashtable
+        if($fixture.Schema -ne 1 -or $fixture.SourceCommit -cne $SourcePin -or $fixture.RustCommit -cne $SourceFixtureProducer -or $fixture.Contract.Cases -ne 64 -or $fixture.Contract.Commits -ne 24 -or $fixture.Contract.NetworkCases -ne 32 -or $fixture.Contract.NetworkCommits -ne 16){Fail 'source-fixture-authority'}
+        $script:Environment.RUST_COMMIT=$SourceFixtureProducer
+        $script:Summary.SourceFixtureSha256=$SourceFixtureSha256
+        $script:Summary.SourceFixtureProducer=$SourceFixtureProducer
+    }else{
+        if($SourceFixtureSha256 -or $SourceFixtureProducer){Fail 'source-fixture-input'}
+        if(-not $CSharpReferenceAssembly -or -not (Test-Path -LiteralPath $CSharpReferenceAssembly -PathType Leaf)){Fail 'original-source-assembly-required'}
+        $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
+        if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
+    }
     $formats=@('apps/native-host/src/jar_contract.rs','apps/native-host/src/jar_contract/service.rs','apps/native-host/src/game_jar_contract.rs','apps/native-host/tests/jar_contract.rs','apps/native-host/tests/jar_contract_transaction.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
     $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','jar_contract','--test','jar_contract_transaction','--locked','--offline','--','-D','warnings') 'owned-clippy'
@@ -233,6 +248,10 @@ try {
     $script:Environment.CSHARP_JAR_SOURCE_JSON=Join-Path $script:LogRoot 'source.json'
     $project=Join-Path $script:RepoRoot 'tools/csharp-jar-request-oracle/Oracle.csproj'
     $properties=@("-p:CSharpReferenceAssembly=$CSharpReferenceAssembly",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
+    if($reuse){
+        [IO.File]::Copy((FullPath $SourceFixture),$script:Environment.CSHARP_JAR_SOURCE_JSON,$false)
+        Write-Host 'JAR_LOCAL_SOURCE_REUSED source=64 network=32 integrity=sha256 producer=verified'
+    }else{
     $script:Stage='freshroot-c1-lock'
     $lockWait=[Diagnostics.Stopwatch]::StartNew()
     while($null -eq $sourceLock) {
@@ -250,6 +269,7 @@ try {
         RequirePass $source.Output '^CSHARP_FD72_JAR_CONTRACT_SOURCE_PASS families=4 cases=64 commits=24\r?$'
         RequirePass $source.Output '^CSHARP_FD72_JAR_CONTRACT_NETWORK_PASS families=4 cases=32 commits=16\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
+    }
     VerifyServer
     $pure=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','jar_contract','--locked','--offline','--','--nocapture') 'native-pure'
     RequirePass $pure.Output '^test result: ok\. 4 passed; 0 failed;'
