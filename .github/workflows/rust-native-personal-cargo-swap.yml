@@ -81,8 +81,8 @@ jobs:
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_PERSONAL_CARGO_SWAP_SOURCE_JSON="$fixture_dir/source.json"
           dotnet run --project tools/csharp-personal-cargo-swap-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_PERSONAL_CARGO_SWAP_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=26$' "$fixture_dir/source.log"
-          echo 'CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=26'
+          grep -q '^CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27$' "$fixture_dir/source.log"
+          echo 'CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27'
           for target in actual_csharp_personal_cargo_swap_plan_and_metadata actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_swap "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo "Rust swap parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"

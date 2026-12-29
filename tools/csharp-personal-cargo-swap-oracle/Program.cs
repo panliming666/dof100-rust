@@ -36,6 +36,7 @@ using var stream=new MemoryStream();
 var session=new GameSession{Authed=true,Account=owner,Roster=store.ListCharacters(owner),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
 var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
+var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
 var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
 var unregister=typeof(GameServer).GetMethod("UnregisterOnline",Private)!;
 async Task<byte[][]> Call(ushort op,byte[] body){
@@ -53,7 +54,7 @@ await Call(4,[0,0]);
 if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("Original C4 owner required");
 var prototype=JsonNode.Parse(session.Selected!.StateJson)!.AsObject();
 var cases=new List<object>();
-for(int variant=0;variant<26;variant++){
+for(int variant=0;variant<27;variant++){
     var state=(JsonObject)prototype.DeepClone();
     foreach(string key in new[]{"unsealed","durability","equipment_craft","change_ability","adventure_item_expiry","inventory_locks","equipment_lock","sort_lock","skill_switch_cn"})state.Remove(key);
     state["personal_cargo_expansion_stage"]=0;
@@ -65,7 +66,7 @@ for(int variant=0;variant<26;variant++){
     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     state["adventure_item_expiry"]=new JsonObject{["131072"]=new JsonArray(10401,now+36000),["131075"]=new JsonArray(6002,now+72000),["65"]=new JsonArray(6002,now+36000)};
     byte[] body=Move(0,3);bool fault=false,reselect=false;string phase="Town";
-    string name=variant switch{0=>"swap-instances",1=>"zero-count",2=>"empty-target",3=>"reverse-empty",4=>"reverse-max-sentinel",5=>"wrong-source",6=>"wrong-target",7=>"partial-count",8=>"same-slot",9=>"outside-capacity",10=>"source-locked",11=>"target-false-lock",12=>"all-lock-map",13=>"duplicate-slot",14=>"zero-stack",15=>"invalid-unrelated-slot",16=>"expired-filter",17=>"stale-empty-attributes",18=>"full-cargo",19=>"world-save-failure",20=>"role-save-failure",21=>"not-town",22=>"stale-selected",23=>"reselect",24=>"expanded-last-slot",_=>"positive-fixed-pool"};
+    string name=variant switch{0=>"swap-instances",1=>"zero-count",2=>"empty-target",3=>"reverse-empty",4=>"reverse-max-sentinel",5=>"wrong-source",6=>"wrong-target",7=>"partial-count",8=>"same-slot",9=>"outside-capacity",10=>"source-locked",11=>"target-false-lock",12=>"all-lock-map",13=>"duplicate-slot",14=>"zero-stack",15=>"invalid-unrelated-slot",16=>"expired-filter",17=>"stale-empty-attributes",18=>"full-cargo",19=>"world-save-failure",20=>"role-save-failure",21=>"not-town",22=>"stale-selected",23=>"reselect",24=>"expanded-last-slot",25=>"positive-fixed-pool",_=>"stale-fixed-version"};
     if(variant==1)body=Move(0,3,count:0);
     if(variant==2)body=Move(0,1,right:0);
     if(variant==3)body=Move(1,3,left:0,count:0);
@@ -99,9 +100,21 @@ for(int variant=0;variant<26;variant++){
     session.Selected=setup;session.Roster=store.ListCharacters(owner);session.Phase="Town";
     if(reselect){await Call(7,[]);await Call(4,[0,0]);}
     if(variant==22){var stale=session.Selected;var changed=JsonNode.Parse(stale.StateJson)!.AsObject();changed["gold"]=(changed["gold"]?.GetValue<long>()??0)+1;commit.Invoke(store,[stale,changed.ToJsonString()]);session.Selected=stale;}
+    if(variant==26){
+        var stale=session.Selected!;var plus=JsonNode.Parse(stale.StateJson)!.AsObject();plus["inventory"]!.AsArray().Add(new JsonArray(363,3033,1));
+        var added=(CharRow?)commit.Invoke(store,[stale,plus.ToJsonString()])??throw new InvalidOperationException("Original fixed-version increment setup rejected");
+        var minus=JsonNode.Parse(added.StateJson)!.AsObject();var inventory=minus["inventory"]!.AsArray();
+        for(int i=inventory.Count-1;i>=0;i--)if(inventory[i]![0]!.GetValue<int>()==363)inventory.RemoveAt(i);
+        if(commit.Invoke(store,[added,minus.ToJsonString()])==null)throw new InvalidOperationException("Original fixed-version restore setup rejected");
+        session.Selected=stale;
+        if(store.FindCharacter(role.Id)!.StateJson!=stale.StateJson||Equals(fixedProperty.GetValue(stale),fixedProperty.GetValue(store.FindCharacter(role.Id))))
+            throw new InvalidOperationException("Original same-state stale fixed-version witness required");
+    }
     session.Phase=phase;
     var before=Checkpoint();var selected=JsonSerializer.SerializeToElement(session.Selected);
     bool rawMatchesCurrent=store.FindCharacter(role.Id)!.StateJson==session.Selected!.StateJson;
+    var selectedFixedRevision=fixedProperty.GetValue(session.Selected);
+    var currentFixedRevision=fixedProperty.GetValue(store.FindCharacter(role.Id));
     if(fault)Exec("CREATE TRIGGER cargo_swap_fault BEFORE UPDATE ON "+(variant==19?"cn100_world":"cn100_characters")+" FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='cargo swap rollback fixture'");
     byte[][] frames;
     try{frames=await Call(19,body);}finally{if(fault)Exec("DROP TRIGGER cargo_swap_fault");}
@@ -116,11 +129,11 @@ for(int variant=0;variant<26;variant++){
        !expectedSuccess&&!JsonNode.DeepEquals(beforeView["Role"],afterView["Role"]))
         throw new InvalidOperationException("Original swap persistence changed "+name);
     var repeatedBefore=Checkpoint();var repeatFrames=await Call(19,body);var repeatedAfter=Checkpoint();
-    cases.Add(new{Name=name,Variant=variant,Now=now,Body=body,Phase=phase,Fault=fault,FaultTable=variant==20?"cn100_characters":"cn100_world",SetupCommitted=setupCommitted,RawMatchesCurrent=rawMatchesCurrent,Before=before,After=after,Selected=selected,SelectedAfter=selectedAfter,Frames=frames,RepeatedBefore=repeatedBefore,RepeatedAfter=repeatedAfter,RepeatFrames=repeatFrames});
+    cases.Add(new{Name=name,Variant=variant,Now=now,Body=body,Phase=phase,Fault=fault,FaultTable=variant==20?"cn100_characters":"cn100_world",SetupCommitted=setupCommitted,RawMatchesCurrent=rawMatchesCurrent,SelectedFixedRevision=selectedFixedRevision,CurrentFixedRevision=currentFixedRevision,Before=before,After=after,Selected=selected,SelectedAfter=selectedAfter,Frames=frames,RepeatedBefore=repeatedBefore,RepeatedAfter=repeatedAfter,RepeatFrames=repeatFrames});
     Console.WriteLine("PERSONAL_CARGO_SWAP_CASE "+name);
 }
 unregister.Invoke(game,[session]);
 JsonNode account;
 using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",owner);account=JsonNode.Parse((string)q.ExecuteScalar()!)!;}
 File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Account=account,Cases=cases}));
-Console.WriteLine("CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=26");
+Console.WriteLine("CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27");

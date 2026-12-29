@@ -205,6 +205,7 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
 pub fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
+    requested: Option<&crate::selection_session::RequestedRoster>,
     phase: &str,
     current_owner: bool,
     request: SwapRequest,
@@ -227,6 +228,10 @@ pub fn execute(
         Err(error) => return Err(error),
     };
     if !crate::ordinary3_card_session::selected_matches_current(&snapshot, selected)? {
+        return Ok(reject());
+    }
+    let fixed_revision = crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?;
+    if !requested.is_some_and(|old| old.row.id == selected.id && old.row.account_id == selected.account_id && old.fixed_revision == fixed_revision) {
         return Ok(reject());
     }
     let Some(candidate) = plan(selected, request, now)? else {
