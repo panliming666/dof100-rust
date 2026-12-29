@@ -5,7 +5,7 @@ on:
     branches: ['feat/prd-ordinary-pet-evolution-controlled-prior']
     paths:
       - 'tools/csharp-auth-oracle/**'
-      - '.github/workflows/rust-native-ordinary-pet-evolution-controlled-prior.yml'
+      - '.github/workflows/csharp-source-ordinary-pet-evolution-controlled-prior.yml'
 
 permissions:
   contents: read
