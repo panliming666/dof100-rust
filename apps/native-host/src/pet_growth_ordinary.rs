@@ -571,6 +571,104 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The two exact forms observed by the fixed-source detached boundary
+    // oracle. This test-local enum cannot be used to grant or select a pet.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum BoundaryForm {
+        Automatic63036,
+        Quest63037,
+    }
+
+    // Numerical observation only: no owner, serial value, pet instance,
+    // session, inventory or persistent state. The production normal-growth
+    // catalog and its acceptance guards are not connected to this function.
+    fn observe_original_automatic_boundary(
+        form: BoundaryForm,
+        old: Growth,
+        same_serial_observed: bool,
+        satiety: u8,
+        fatigue: i32,
+    ) -> Result<(BoundaryForm, Growth), StoreError> {
+        // Only the already measured zero-rate, zero-carry, single-unit
+        // boundary domain. No inference about special forms or other rates.
+        if !(0..=1).contains(&fatigue)
+            || old.remainder != 0
+            || (form == BoundaryForm::Automatic63036 && old.level >= 10)
+        {
+            return Err(invalid());
+        }
+        let _ = observed_growth_candidate(old, satiety, 0, 0)?;
+        if !same_serial_observed || fatigue == 0 || satiety == 0 {
+            return Ok((form, old));
+        }
+        let after = observed_growth_candidate(old, satiety, fatigue, 0)?;
+        // The original fixed automatic target has Start=1 and Max=50;
+        // hence ChangeForm adds no extra level or floor at this boundary.
+        let observed_form = if form == BoundaryForm::Automatic63036 && after.level >= 10 {
+            BoundaryForm::Quest63037
+        } else {
+            form
+        };
+        Ok((observed_form, after))
+    }
+
+    #[test]
+    fn original_detached_evolution_boundary_math_only() {
+        use BoundaryForm::{Automatic63036, Quest63037};
+        let before = Growth {
+            level: 9,
+            exp: 69,
+            remainder: 0,
+        };
+        let edge = Growth { exp: 70, ..before };
+        let crossed = Growth {
+            level: 10,
+            exp: 71,
+            ..before
+        };
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, before, true, 100, 1).unwrap(),
+            (Automatic63036, edge)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, true, 100, 1).unwrap(),
+            (Quest63037, crossed)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, false, 100, 1).unwrap(),
+            (Automatic63036, edge)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, true, 100, 0).unwrap(),
+            (Automatic63036, edge)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, true, 0, 1).unwrap(),
+            (Automatic63036, edge)
+        );
+        let quest_edge = Growth {
+            level: 29,
+            exp: 784,
+            remainder: 0,
+        };
+        assert_eq!(
+            observe_original_automatic_boundary(Quest63037, quest_edge, true, 100, 1).unwrap(),
+            (
+                Quest63037,
+                Growth {
+                    level: 30,
+                    exp: 785,
+                    ..quest_edge
+                },
+            )
+        );
+        // These remain unobserved input shapes, not widened production rules.
+        assert!(
+            observe_original_automatic_boundary(Automatic63036, crossed, true, 100, 1).is_err()
+        );
+        assert!(observe_original_automatic_boundary(Automatic63036, edge, true, 100, 2).is_err());
+    }
+
     #[test]
     fn source_cumulative_thresholds_and_no_artifact_earned_fraction() {
         let start = Growth {
