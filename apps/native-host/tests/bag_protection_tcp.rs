@@ -84,6 +84,37 @@ fn barrier(stream: &mut TcpStream, selected: bool, discard: bool) -> Vec<Vec<u8>
 }
 fn compare(actual: &[u8], original: &Value) {
     let expected = decode(original);
+    if expected[0] == 0 && expected[1..3] == 1u16.to_le_bytes() {
+        assert_eq!(&actual[..7], &expected[..7]);
+        assert_eq!(&actual[13..16], &expected[13..16]);
+        let decode_body = |raw: &[u8]| {
+            raw[16..]
+                .iter()
+                .map(|v| v.rotate_right(2) ^ 0xb5)
+                .collect::<Vec<_>>()
+        };
+        let mut a = decode_body(actual);
+        let b = decode_body(&expected);
+        assert_eq!(a.len(), 28);
+        assert_eq!(b.len(), 28);
+        let seconds = |body: &[u8]| {
+            assert!(body[13..17].iter().all(|v| v & 0x80 != 0));
+            assert!(body[17] < 0x80);
+            body[13..18]
+                .iter()
+                .enumerate()
+                .fold(0u32, |value, (index, v)| {
+                    value | u32::from(v & 0x7f) << (7 * index)
+                })
+        };
+        assert!(
+            seconds(&a).abs_diff(seconds(&b)) <= 3,
+            "original live channel timestamp"
+        );
+        a[13..18].copy_from_slice(&b[13..18]);
+        assert_eq!(a, b, "all channel fields, with bounded live timestamp");
+        return;
+    }
     if expected[15] == 1 {
         assert_eq!(&actual[..3], &expected[..3]);
         assert_eq!(&actual[7..16], &expected[7..16]);
