@@ -1,0 +1,35 @@
+name: Native candidate formatting only
+on:
+  push:
+    branches: ['feat/prd-format-20261229', 'feat/prd-amplify-format-20261229']
+    paths: ['apps/native-host/**', '.github/workflows/rust-native-format-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  format-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Collect exact candidate formatting patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/candidate-format
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD > artifacts/candidate-format/rust-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml
+          git diff --binary -- apps/native-host > artifacts/candidate-format/format.patch
+          git diff --stat -- apps/native-host
+          git diff --exit-code -- apps/native-host
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: candidate-format-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/candidate-format/
+          retention-days: 7

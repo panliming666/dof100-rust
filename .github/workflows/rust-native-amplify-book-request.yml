@@ -2,7 +2,7 @@ name: Native C205 new request and book parity
 
 on:
   push:
-    branches: ['feat/prd-amplify-book-request-20261229']
+    branches: ['feat/prd-amplify-book-request-20261229', 'feat/prd-amplify-integration-20261229']
     paths:
       - 'tools/csharp-amplify-book-request-oracle/**'
       - 'apps/native-host/src/amplify*'
