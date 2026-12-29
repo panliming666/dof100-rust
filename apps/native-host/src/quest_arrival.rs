@@ -166,6 +166,78 @@ pub(crate) fn request(body: &[u8]) -> bool {
     target(body).is_some() || npc_target(body).is_some()
 }
 
+/// The original ordinary material objective request is a progress read,
+/// not an NPC arrival, quest acceptance, or completion.
+pub(crate) fn collection_progress_target(body: &[u8]) -> Option<u32> {
+    if !matches!(body.len(), 6 | 7) || body[..2] != [33, 0] {
+        return None;
+    }
+    let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
+    matches!(id, 3229 | 3233).then_some(id)
+}
+
+fn progress_ack(quest: u32, remaining: u32) -> [u8; 7] {
+    let mut ack = [0; 7];
+    ack[0] = 1;
+    ack[1..3].copy_from_slice(&(quest as u16).to_le_bytes());
+    ack[3..7].copy_from_slice(&remaining.to_le_bytes());
+    ack
+}
+
+pub(crate) fn collection_progress_rejected() -> Vec<u8> {
+    vec![0, 7, 0]
+}
+
+pub(crate) fn collection_progress_response(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    quest: u32,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    if !matches!(quest, 3229 | 3233)
+        || !current_owner
+        || runtime.phase != "Town"
+        || snapshot.account.id != selected.account_id
+        || !runtime.accepted_quests.contains(&quest)
+    {
+        return Ok(collection_progress_rejected());
+    }
+    let Some(row) = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+    else {
+        return Ok(collection_progress_rejected());
+    };
+    if crate::selection_switch::source_selected_physical(snapshot, selected)? != *row {
+        return Ok(collection_progress_rejected());
+    }
+    let state = row.state()?;
+    if !accepted_ids(&state)?.contains(&quest) || ids(&state, "completed_quests")?.contains(&quest)
+    {
+        return Ok(collection_progress_rejected());
+    }
+    let catalog = NativeQuestCatalog::pinned()?;
+    let completed = catalog.effective_completed(row)?.into_iter().collect();
+    if !catalog.requirements_state(quest, &completed)
+        || !catalog.acceptance_character_eligible(row, quest)?
+        || !catalog.effective_accepted(row, false)?.contains(&quest)
+    {
+        return Ok(collection_progress_rejected());
+    }
+    let logical = crate::inventory::runtime_row(snapshot, row, now)?;
+    let remaining = NativeQuestProgressView::new(
+        &logical,
+        catalog,
+        NativeQuestProgressCatalog::pinned()?,
+        now,
+    )?
+    .remaining(quest)?;
+    Ok(progress_ack(quest, remaining).to_vec())
+}
+
 /// Match the source first-contact restriction before recording a durable
 /// dialogue flag. Same already-ready meeting is a read, not another save.
 /// None denotes rejection. Some(None) denotes a successful read-only retry.
@@ -415,24 +487,21 @@ pub(crate) fn ack(
         .map(|t| t.id)
         .or_else(|| npc_target(body))
         .expect("scoped ordinary quest dialogue or arrival");
-    let mut ack = [0; 7];
-    ack[0] = 1;
-    ack[1..3].copy_from_slice(&(quest as u16).to_le_bytes());
+    let mut remaining = 0;
     // Preserve the existing direct arrival and plain meeting acknowledgments.
     // Material meetings report the source remaining count from authoritative
     // inventory (locked/expired instances do not count). They do not consume.
     if matches!(quest, 3173 | 3193 | 3269 | 3345) {
         let logical = crate::inventory::runtime_row(snapshot, row, now)?;
-        let remaining = NativeQuestProgressView::new(
+        remaining = NativeQuestProgressView::new(
             &logical,
             NativeQuestCatalog::pinned()?,
             NativeQuestProgressCatalog::pinned()?,
             now,
         )?
         .remaining(quest)?;
-        ack[3..7].copy_from_slice(&remaining.to_le_bytes());
     }
-    Ok(ack)
+    Ok(progress_ack(quest, remaining))
 }
 
 pub(crate) fn active(
@@ -480,6 +549,130 @@ mod npc_tests {
         body.extend((id as u16).to_le_bytes());
         body.extend([0, final_flag]);
         body
+    }
+
+    #[test]
+    fn ordinary_collection_query_read_only_response_and_owner_scope() {
+        use crate::store::AccountRecord;
+        use sha2::{Digest, Sha256};
+
+        let mut digest = Sha256::new();
+        let mut cases = 0;
+        let mut rejects = 0;
+        for (level, quest, previous, item, required) in [
+            (30, 3229, 3228, 10164820, 25),
+            (31, 3233, 3232, 10164861, 30),
+        ] {
+            let body = meeting(quest, 0);
+            assert_eq!(collection_progress_target(&body), Some(quest));
+            assert!(!request(&body));
+            assert_eq!(collection_progress_target(&body[..5]), None);
+            assert_eq!(collection_progress_target(&meeting(quest, 1)), Some(quest));
+            let runtime = RoomRuntime {
+                phase: "Town".into(),
+                accepted_quests: vec![quest],
+                ..RoomRuntime::default()
+            };
+            let mut row = character(quest);
+            row.level = level;
+            row.job = 9;
+            for (first, second, locked, expected) in [
+                (required - 1, 1, false, 0),
+                (required - 1, 1, true, 1),
+                (required, 1, true, 0),
+            ] {
+                row.state_json = json!({
+                    "level": level, "grow_type": 0,
+                    "accepted_quests": [quest], "completed_quests": [previous],
+                    "inventory": [[177, item, first], [178, item, second]],
+                    "inventory_locks": if locked { json!({"178": true}) } else { json!({}) }
+                })
+                .to_string();
+                let snapshot = NativeAccountSnapshot {
+                    revision: 1,
+                    globals: json!({}),
+                    account: AccountRecord {
+                        id: row.account_id.clone(),
+                        created: 1,
+                        password_hash: None,
+                        other: BTreeMap::new(),
+                    },
+                    characters: vec![row.clone()],
+                };
+                let response = |selected: &CharacterRecord, view: &RoomRuntime, owner| {
+                    collection_progress_response(
+                        &snapshot,
+                        selected,
+                        view,
+                        owner,
+                        quest,
+                        1_800_000_000,
+                    )
+                    .unwrap()
+                };
+                let actual = response(&row, &runtime, true);
+                assert_eq!(actual.as_slice(), &progress_ack(quest, expected));
+                digest.update(actual);
+                assert_eq!(
+                    response(&row, &runtime, false),
+                    collection_progress_rejected()
+                );
+                let mut not_town = runtime.clone();
+                not_town.phase = "Dungeon".into();
+                assert_eq!(
+                    response(&row, &not_town, true),
+                    collection_progress_rejected()
+                );
+                let mut stale = row.clone();
+                stale.name = "stale".into();
+                assert_eq!(
+                    response(&stale, &runtime, true),
+                    collection_progress_rejected()
+                );
+                assert_eq!(snapshot.characters, vec![row.clone()]);
+                assert_eq!(snapshot.revision, 1);
+                assert_eq!(snapshot.globals, json!({}));
+                cases += 1;
+            }
+            // Actual original missing-accepted rejection, not a quest accept.
+            let mut missing = runtime.clone();
+            missing.accepted_quests.clear();
+            let snapshot = NativeAccountSnapshot {
+                revision: 1,
+                globals: json!({}),
+                account: AccountRecord {
+                    id: row.account_id.clone(),
+                    created: 1,
+                    password_hash: None,
+                    other: BTreeMap::new(),
+                },
+                characters: vec![row.clone()],
+            };
+            let mut not_accepted = row.clone();
+            let mut state = not_accepted.state().unwrap();
+            state["accepted_quests"] = json!([]);
+            not_accepted.state_json = state.to_string();
+            let mut absent_snapshot = snapshot.clone();
+            absent_snapshot.characters = vec![not_accepted.clone()];
+            let reject = collection_progress_response(
+                &absent_snapshot,
+                &not_accepted,
+                &missing,
+                true,
+                quest,
+                1_800_000_000,
+            )
+            .unwrap();
+            assert_eq!(reject, collection_progress_rejected());
+            digest.update(reject);
+            assert_eq!(absent_snapshot.characters, vec![not_accepted]);
+            rejects += 1;
+        }
+        assert_eq!((cases, rejects), (6, 2));
+        println!(
+            "NATIVE_ORDINARY_COLLECTION_TRIGGER_PROGRESS_PASS cases={cases} rejects={rejects} sha256={:x} read-only=true no-db=true no-drop=true",
+            digest.finalize(),
+        );
     }
 
     #[test]
