@@ -194,6 +194,7 @@ function DiscoverSuite([string]$Name) {
     }
     if ($tests.Count -eq 0 -or $formats.Count -eq 0 -or $sourceMarkers.Count -eq 0) { Fail 'unrecognized-ci-contract' }
     $known = @{
+        actual_fd72_selected_equipment_actor_source = '^RUST_SELECTED_EQUIPMENT_FD72_PASS cases=3\r?$'
         actual_fd72_myth_light_repair_native_tcp = '^RUST_MYTH_LIGHT_REPAIR_FD72_TCP_PASS selections=2 frames=[0-9]+\r?$'
         actual_fd72_myth_light_repair_source_sql = '^RUST_MYTH_LIGHT_REPAIR_FD72_SQL_PASS cases=18 attempted=12 saved=10 concurrent_winners=1\r?$'
         actual_fd72_myth_light_material_classification = '^RUST_MYTH_LIGHT_FD72_METADATA_PASS items=1\r?$'
@@ -234,7 +235,7 @@ function DiscoverSuite([string]$Name) {
         if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) { Fail 'missing-suite-test' }
         if (-not [regex]::IsMatch([System.IO.File]::ReadAllText($testFile), ('\bfn\s+' + [regex]::Escape($test.Exact) + '\s*\('))) { Fail 'missing-ci-exact-function' }
     }
-    $required = if($Name -eq 'myth-light-repair-fd72') { @('actual_fd72_myth_light_repair_source_sql','actual_fd72_myth_light_repair_native_tcp') } elseif($Name -eq 'gold-contract') {
+    $required = if($Name -eq 'myth-light-repair-fd72') { @('actual_fd72_selected_equipment_actor_source','actual_fd72_myth_light_repair_source_sql','actual_fd72_myth_light_repair_native_tcp') } elseif($Name -eq 'gold-contract') {
         @('actual_csharp_gold_contract_native_front_parser_boundaries', 'actual_csharp_gold_contract_catalog_plan_and_packets', 'actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase', 'actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix', 'actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp')
     } elseif($Name -eq 'bag-cash-expansion') {
         @('actual_csharp_bag_cash_expansion_catalog_and_legacy_stage_plan','actual_csharp_bag_cash_expansion_sql_cera_mirror_faults_and_concurrency','actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp')
@@ -258,7 +259,7 @@ function DiscoverSuite([string]$Name) {
         if (@($tests | Where-Object Exact -CEQ $exact).Count -ne 1) { Fail 'incomplete-suite-contract' }
     }
     if ($tests.Count -ne $required.Count) { Fail 'unexpected-suite-contract' }
-    $requiredSource = if($Name -eq 'myth-light-repair-fd72') { @('CSHARP_MYTH_LIGHT_REPAIR_FD72_PASS cases=18','CSHARP_MYTH_LIGHT_REPAIR_FD72_TCP_SOURCE_PASS selections=2') } elseif($Name -eq 'gold-contract') {
+    $requiredSource = if($Name -eq 'myth-light-repair-fd72') { @('CSHARP_SELECTED_EQUIPMENT_FD72_PASS cases=3','CSHARP_MYTH_LIGHT_REPAIR_FD72_PASS cases=18','CSHARP_MYTH_LIGHT_REPAIR_FD72_TCP_SOURCE_PASS selections=2') } elseif($Name -eq 'gold-contract') {
         @('CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4', 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19', 'CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3', 'CSHARP_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9')
     } elseif($Name -eq 'bag-cash-expansion') {
         @('CSHARP_BAG_CASH_SOURCE_PASS commands=33 offers=3','CSHARP_BAG_CASH_TCP_SOURCE_PASS commands=10')
