@@ -43,7 +43,7 @@ try {
     foreach($key in $envs.Keys) {$saved[$key]=[Environment]::GetEnvironmentVariable($key);[Environment]::SetEnvironmentVariable($key,$envs[$key])}
     if ((& $DotnetExe --version) -notmatch '^10\.') {throw 'Pinned .NET10 required'}
     $project = Join-Path $repo 'tools/csharp-stored-name-oracle/Oracle.csproj'
-    $properties = @('-p:CSharpReferenceAssembly='+$OriginalAssembly,'-p:NuGetAudit=false','-p:UseArtifactsOutput=true','-p:ArtifactsPath='+(Join-Path $logRoot 'artifacts'))
+    $properties = @(("-p:CSharpReferenceAssembly=$OriginalAssembly"),'-p:NuGetAudit=false','-p:UseArtifactsOutput=true',('-p:ArtifactsPath='+(Join-Path $logRoot 'artifacts')))
     & $DotnetExe restore $project --configfile $config @properties *> (Join-Path $logRoot 'restore.log')
     if ($LASTEXITCODE) {throw 'Original oracle restore'}
     & $DotnetExe run --project $project --no-restore @properties -- $PrototypeFixture $env:CSHARP_STORED_NAME_JSON *> (Join-Path $logRoot 'source.log')
