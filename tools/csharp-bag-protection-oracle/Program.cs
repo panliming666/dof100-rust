@@ -1,0 +1,58 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using FreshRoot;
+using MySqlConnector;
+
+try
+{
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+if(args.Length!=1)throw new ArgumentException("Private output required");
+string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
+string secret=Environment.GetEnvironmentVariable("CN100_SYNTHETIC_LOGIN_SECRET")??"";
+var options=new MySqlConnectionStringBuilder(connection);
+if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||!Regex.IsMatch(options.Database,"^dnf100_bag_protection_source_[0-9]+$")||!Regex.IsMatch(secret,"^[a-f0-9]{32}$"))throw new InvalidDataException("Dedicated fd72 source boundary");
+string directory=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(directory);
+var config=new AppConfig();CharStore.InitializeMySql(config);var log=new FileLog(Path.Combine(directory,"bag-protection-source-log"));
+var store=new CharStore(config,log,Path.Combine(directory,"bag-protection-world"));
+if(store.Counts()!=(0,0)||!store.CreateAccount("bag_protection",secret))throw new InvalidDataException("Original fresh account");
+var created=store.CreateCharacter("bag_protection","BagProtect",0,0,0)??throw new InvalidDataException("Original character");
+using var sql=new MySqlConnection(connection);sql.Open();
+string Physical(){string[] Read(string query){using var command=new MySqlCommand(query,sql);using var reader=command.ExecuteReader();var output=new List<string>();while(reader.Read())output.Add(reader.GetString(0));return output.ToArray();}return JsonSerializer.Serialize(new{Accounts=Read("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id"),Characters=Read("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id"),World=Read("SELECT CONCAT(revision,':',globals_json) FROM cn100_world"),Documents=Read("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key")});}
+long Revision(){using var command=new MySqlCommand("SELECT revision FROM cn100_world",sql);return Convert.ToInt64(command.ExecuteScalar());}
+async Task<byte[][]> Frames(MemoryStream output){using var input=new MemoryStream(output.ToArray());var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();}
+string entryInput=Physical();var game=new GameServer(config,store,log,new AuthPending());using var stream=new FaultStream();
+var s=new GameSession{Authed=true,Account=created.AccountId,Roster=store.ListCharacters(created.AccountId),Phase="CharacterList",Stream=stream,NativeOptionsAccount=created.AccountId,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};
+var dispatch=typeof(GameServer).GetMethod("DispatchAsync",hidden)!;
+var daily=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",hidden)!;
+var tickets=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",hidden)!;
+async Task Call(ushort opcode,byte[] body){await(Task)daily.Invoke(game,[stream,s])!;await(Task)tickets.Invoke(game,[stream,s,opcode])!;await(Task)dispatch.Invoke(game,[stream,s,"bag-protection",opcode,body])!;}
+await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
+var setup=new List<object>();
+foreach(var source in new[]{12,13}){
+    var worn=CharStore.GetEquipment(s.Selected!).Single(value=>value.EquipSlot==source);
+    ushort target=(ushort)(source-3);byte[] move=new byte[28];move[0]=1;BitConverter.GetBytes((ushort)source).CopyTo(move,1);BitConverter.GetBytes((uint)worn.ItemId).CopyTo(move,3);BitConverter.GetBytes(1u).CopyTo(move,7);BitConverter.GetBytes(target).CopyTo(move,12);
+    stream.Reset(-1);await Call(19,move);setup.Add(new{Opcode=19,Body=move});
+    if(!CharStore.GetInventory(s.Selected!).Any(value=>value.Slot==target&&value.ItemId==worn.ItemId))throw new InvalidDataException("Actual existing creation armor must reach bag through C19");
+}
+var cases=new List<object>();
+foreach(var step in new(ushort Op,ushort Slot,bool Write)[]{(267,9,true),(267,9,false),(705,9,true),(267,10,true),(705,10,true),(268,9,true),(706,9,true),(268,9,false),(267,11,false),(705,11,false),(706,361,false)}){
+    string before=Physical();var selected=s.Selected;long revision=Revision();byte[] body=[0,(byte)step.Slot,(byte)(step.Slot>>8)];
+    stream.Reset(-1);await Call(step.Op,body);var frames=await Frames(stream);long delta=Revision()-revision;
+    bool success=step.Slot is 9 or 10;
+    if(delta!=(step.Write?1:0)||frames.Length!=(success&&step.Op is 267 or 268?2:1)||frames[0][16]!=(success?1:0))throw new InvalidDataException("Source protection storage/ACK");
+    cases.Add(new{Opcode=step.Op,Slot=step.Slot,Body=body,Before=before,After=Physical(),SelectedBefore=selected,Selected=s.Selected,Frames=frames,Write=step.Write,Success=success,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
+}
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,Setup=setup,Cases=cases}));
+Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=11 writes=6 original-c4=true original-c19=true");
+}
+catch{Console.Error.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_FAIL unhandled=true");Environment.ExitCode=1;}
+
+sealed class FaultStream:MemoryStream{
+    int fail=-1,position;
+    public void Reset(int at){fail=at;position=0;SetLength(0);Position=0;}
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> value,CancellationToken token=default){if(position++==fail)throw new IOException("Synthetic protection send failure");return base.WriteAsync(value,token);}
+}
