@@ -191,7 +191,11 @@ fn actual_fd72_golden_capsule_two_connections_share_skills_and_cached_actor() {
         "GameServer.HandleAsync actual loopback TCP"
     );
     assert_eq!(source["Connections"].as_array().unwrap().len(), 2);
-    let dungeon = source["RecipientDungeon"].as_bool().unwrap();
+    // The first immutable schema-1 Town fixture predates this optional flag.
+    // A present non-boolean flag is still a malformed fixture.
+    let dungeon = source
+        .get("RecipientDungeon")
+        .is_some_and(|value| value.as_bool().unwrap());
     let commands = if dungeon { 12 } else { 9 };
     assert_eq!(source["Steps"].as_array().unwrap().len(), commands);
     let owner = std::env::var("RUST_GOLDEN_CAPSULE_ACCOUNT").unwrap() + "_peers";
