@@ -4,9 +4,11 @@ using System.Text.Json;
 using FreshRoot;
 try {
     const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
-    if(args.Length!=1||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed original catalog metadata");
+    bool batch=args.Length==2&&args[1]=="--batch";
+    if((args.Length!=1&&!batch)||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed original catalog metadata");
     long[] GiftKeys(string field){var lazy=typeof(GiftCatalog).GetField(field,BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;var dictionary=(IDictionary)lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;return dictionary.Keys.Cast<object>().Select(Convert.ToInt64).Order().ToArray();}
     var directories=new SortedDictionary<string,long[]>{["PremiumContracts.Rules"]=PremiumContracts.Rules.Keys.Order().ToArray(),["FatiguePotions.Available"]=FatiguePotions.Available.Keys.Order().ToArray(),["EnchantCards.Items"]=EnchantCards.Items.Keys.Order().ToArray(),["GiftCatalog.Definitions"]=GiftKeys("Definitions"),["GiftCatalog.Kinds"]=GiftKeys("Kinds")};
+    if(batch){directories.Remove("GiftCatalog.Definitions");directories.Remove("GiftCatalog.Kinds");}
     var ids=directories.Values.SelectMany(x=>x).Where(x=>x>0).Distinct().Order().ToArray();
     var entries=new List<object>();
     foreach(long item in ids){
@@ -23,6 +25,6 @@ try {
         entries.Add(new{Item=item,Start=range.Start,End=range.End,Directories=directories.Where(d=>Array.BinarySearch(d.Value,item)>=0).Select(d=>d.Key).ToArray(),Checks=checks});
     }
     File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Schema=1,Directories=directories,Entries=entries}));
-    Console.WriteLine($"CSHARP_PROTECTION_CATALOG_PASS directories={directories.Count} items={ids.Length} allowed-source=true no-mysql=true");
+    Console.WriteLine($"{(batch?"CSHARP_PROTECTION_CATALOG_BATCH_PASS":"CSHARP_PROTECTION_CATALOG_PASS")} directories={directories.Count} items={ids.Length} allowed-source=true no-mysql=true");
     foreach(var entry in directories)Console.WriteLine($"CSHARP_PROTECTION_CATALOG_DIRECTORY name={entry.Key} items={entry.Value.Length}");
 }catch(Exception ex){Console.Error.WriteLine("CSHARP_PROTECTION_CATALOG_FAIL type="+ex.GetBaseException().GetType().Name);Environment.ExitCode=1;}
