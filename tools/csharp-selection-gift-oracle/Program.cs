@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+if(args.Length==2&&args[0]=="--host"){SelectionCases.Run(args[1]+".plan.json");if(Environment.ExitCode==0)await SelectionHost.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--cases"){SelectionCases.Run(args[1]);return;}
 try{
     if(args.Length!=2||args[0]!="--metadata"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!="fd72e69992bcdf9cf46257469944832420df8a28")throw new InvalidDataException("Explicit original selection metadata required");

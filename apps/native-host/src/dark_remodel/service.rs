@@ -22,7 +22,7 @@ pub struct Outcome {
     before: Vec<(i32, i64, i64)>,
     after: Option<CharacterRecord>,
 }
-fn rejected(opcode: u16) -> Outcome {
+pub(crate) fn rejected(opcode: u16) -> Outcome {
     Outcome {
         prepared: None,
         opcode,
@@ -92,6 +92,19 @@ pub fn execute(
     let Some(candidate) = received_candidate(selected, &plan, context.now)? else {
         return Ok(Some(rejected(context.opcode)));
     };
+    Ok(Some(commit_received(store, selected, plan, candidate, before, context)?))
+}
+
+/// Shared ordinary CommitGift raw/hidden authority and single-save boundary.
+/// Eligibility and the original plan/receipt are validated by the family first.
+pub(crate) fn commit_received(
+    store: &NativeMysqlStore,
+    selected: &CharacterRecord,
+    plan: GiftPlan,
+    candidate: CharacterRecord,
+    before: Vec<(i32,i64,i64)>,
+    context: &Context<'_>,
+) -> Result<Outcome, StoreError> {
     let saved = (|| {
         let snapshot = store.account_snapshot(&selected.account_id)?;
         if crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
@@ -123,7 +136,7 @@ pub fn execute(
                 &prepared.snapshot,
                 &prepared.character,
             )?;
-            Ok(Some(Outcome {
+            Ok(Outcome {
                 prepared: Some(prepared),
                 opcode: context.opcode,
                 plan: Some(plan),
@@ -132,7 +145,7 @@ pub fn execute(
             }))
         }
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
-            Ok(Some(rejected(context.opcode)))
+            Ok(rejected(context.opcode))
         }
         Err(error) => Err(error),
     }

@@ -1,11 +1,20 @@
 //! The three original ordinary parent selections that grant child STKs.
 //! Other selection families retain their separate source owners and rules.
+pub use crate::dark_remodel::{Outcome, publish};
+use crate::store::NativeMysqlStore;
 use crate::{
     dark_remodel::{GiftPlan, Reward},
     store::{CharacterRecord, StoreError},
 };
 use serde::Deserialize;
 use std::{collections::BTreeSet, sync::OnceLock};
+
+pub struct Context {
+    pub opcode: u16,
+    pub current_owner: bool,
+    pub now: i64,
+    pub fixed_revision: Option<i64>,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -82,6 +91,89 @@ fn options() -> Result<&'static [OptionRule], StoreError> {
 }
 pub fn parent(item: i64) -> bool {
     matches!(item, 10304847 | 10304848 | 10155152)
+}
+fn child(item: i64) -> bool {
+    matches!(item, 10304375 | 10304376 | 10155197 | 10155198)
+}
+pub fn recognizes(row: &CharacterRecord, body: &[u8]) -> Result<bool, StoreError> {
+    if body.len() < 2 {
+        return Ok(false);
+    }
+    let slot = i64::from(u16::from_le_bytes(body[..2].try_into().unwrap()));
+    let state = row.state()?;
+    let held = state
+        .get("inventory")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.as_array()
+                    .is_some_and(|item| item.len() >= 3 && item[0].as_i64() == Some(slot))
+            })
+        })
+        .and_then(|item| item[1].as_i64());
+    if held.is_some_and(parent) {
+        return Ok(true);
+    }
+    // A spent parent may be replaced by its nested child at the same slot.
+    // Claim its original rejected request, while other held families keep their
+    // own dispatch owner even if the body happens to mention one of our items.
+    Ok(body.len() == 14
+        && child(i64::from(u32::from_le_bytes(
+            body[8..12].try_into().unwrap(),
+        )))
+        && held.is_none_or(child))
+}
+
+/// The ordinary OpenGift branch has no blanket Town/cooldown restriction.
+/// Its three parent IDs have no additional activity or premium owner.
+pub fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: &Context,
+) -> Result<Option<Outcome>, StoreError> {
+    if !matches!(context.opcode, 160 | 510) {
+        return Ok(None);
+    }
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    if !recognizes(selected, body)? {
+        return Ok(None);
+    }
+    if !context.current_owner {
+        return Ok(Some(crate::dark_remodel::rejected(context.opcode)));
+    }
+    let planned = plan(selected, body, context.opcode, context.now);
+    let plan = match planned {
+        Ok(Some(plan)) => plan,
+        Ok(None) | Err(StoreError::InvalidRecord) => {
+            return Ok(Some(crate::dark_remodel::rejected(context.opcode)));
+        }
+        Err(error) => return Err(error),
+    };
+    let before = crate::tutorial_flags::inventory(&selected.state()?, context.now);
+    let Some(candidate) = received_candidate(selected, &plan, context.now)? else {
+        return Ok(Some(crate::dark_remodel::rejected(context.opcode)));
+    };
+    crate::dark_remodel::commit_received(
+        store,
+        selected,
+        plan,
+        candidate,
+        before,
+        &crate::dark_remodel::Context {
+            opcode: context.opcode,
+            current_owner: context.current_owner,
+            // Shared commit helper only consumes now/opcode/fixed_revision.
+            phase: "",
+            now: context.now,
+            tick: 0,
+            ready_at: None,
+            fixed_revision: context.fixed_revision,
+        },
+    )
+    .map(Some)
 }
 fn position(state: &serde_json::Value, slot: i32) -> bool {
     (3..=8).contains(&slot) || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&slot)
