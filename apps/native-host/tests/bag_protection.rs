@@ -135,10 +135,52 @@ fn check_physical(sql: &mut Conn, expected: &Value) {
         .split_once(':')
         .unwrap();
     assert_eq!(rev, original_rev);
-    assert_eq!(
-        serde_json::from_str::<Value>(raw).unwrap(),
-        serde_json::from_str::<Value>(original).unwrap()
-    );
+    let observed: Value = serde_json::from_str(raw).unwrap();
+    let original: Value = serde_json::from_str(original).unwrap();
+    if observed != original {
+        for key in observed
+            .as_object()
+            .unwrap()
+            .keys()
+            .chain(original.as_object().unwrap().keys())
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            if observed.get(key) != original.get(key) {
+                eprintln!("BAG_PROTECTION_WORLD_DIFF field={key}");
+                if let (Some(a), Some(b)) = (
+                    observed.get(key).and_then(Value::as_object),
+                    original.get(key).and_then(Value::as_object),
+                ) {
+                    for (actor, record) in a {
+                        if let (Some(a), Some(b)) =
+                            (record.as_object(), b.get(actor).and_then(Value::as_object))
+                        {
+                            for field in a
+                                .keys()
+                                .chain(b.keys())
+                                .collect::<std::collections::BTreeSet<_>>()
+                            {
+                                if a.get(field) != b.get(field) {
+                                    let equivalent =
+                                        a.get(field)
+                                            .and_then(Value::as_str)
+                                            .and_then(|v| serde_json::from_str::<Value>(v).ok())
+                                            .zip(b.get(field).and_then(Value::as_str).and_then(
+                                                |v| serde_json::from_str::<Value>(v).ok(),
+                                            ))
+                                            .is_some_and(|(a, b)| a == b);
+                                    eprintln!(
+                                        "BAG_PROTECTION_WORLD_DETAIL field={key}.{field} json-value-equivalent={equivalent}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(observed, original);
 }
 
 #[test]
