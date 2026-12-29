@@ -23,3 +23,14 @@
 公开输出限固定摘要、编译错误号和受限源码位置。原始日志、source.json、NuGet缓存与所有权清单保存在 `ToolRoot/private-gold-contract-runs/本轮目录`，DACL仅当前Windows用户和SYSTEM；私有摘要记录具体Rust提交、workflow摘要与清理结果。脚本不变更服务启动配置，不连接其它实例，也不输出密码、账号、UUID或原始状态。
 
 本脚本交付时仅执行PowerShell语法分析、默认Plan及显式Plan；Source、SQL和TCP实际运行交由主控统一安排。
+
+## 普通背包扩容专项
+
+同一runner增加 `-Suite bag-cash-expansion`，原默认Gold五项合同保持。背包合同强制原Source33、原Core完整SQL33/79帧/并发胜者1、真实HTTP/C4/C64网络10（4成功6拒绝）三项exact和两个Source通过标记。它使用独立 `dnf100_bagcash_source_数字`、`dnf100_bagcash_rust_数字`，独立 `targets/bag-cash-expansion-parity`、`bag-cash-expansion-parity.lock` 和 `private-bag-cash-expansion-runs`，仍共用FreshRoot源锁及四包离线策略。实例UUID和本轮已成功CREATE的清单校验规则相同。
+
+```powershell
+./tools/local-parity/gold-contract.ps1 -Suite bag-cash-expansion -RepoRoot D:/dnf/背包宿主候选树
+# 主控安排后，按相同连接/私有defaults参数再加 -Execute。
+```
+
+此扩展已做语法分析及两family Plan对照，未运行数据库或FreshRoot。名称为Gold的旧脚本位置保留，以免既有命令改变路径。
