@@ -167,6 +167,153 @@ if(args.Length==1&&args[0]=="--sort-only"){
   }
 }
 
+// Fixed original material/charm mixture. All recorded durability belongs to
+// exact known existing charm instances. Distinguish original safe compaction
+// from legitimate metadata-preserving fallback; no store or live action.
+if(args.Length==1&&args[0]=="--known-material-charm-sort-only"){
+  try{
+    Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
+    long[] charms=[400360007,400360011,400360012,400360018,400360019,400360020,400360021,400360022,400360023,400360024,400360025,400360026,400360027];
+    long[] materials=[3027,3028,3030,3142,3151,3156,2680313,3227];
+    long Cap(long item)=>item==2680313?1000L:int.MaxValue;
+    var compact=typeof(CharStore).GetMethod("CoalescePlainSortRows",Private)!;
+    var safe=typeof(CharStore).GetMethod("SafeCompactedSortMapping",Private)!;
+    T Read<T>(string name,long item)=>(T)typeof(CharStore).GetMethod(name,Private)!.Invoke(null,[item])!;
+    phase="material-charm-metadata";
+    foreach(long item in charms){
+      Need(GiftCatalog.IsNativeCharm(item)&&RepairCatalog.MaxDurability((int)item)==100&&
+          CharStore.CategoryRange(item)==(9,64)&&CharStore.SeparateCopies(item)&&CharStore.VoucherDays(item)==0&&
+          AccountCargoPolicy.Binding(item)=="[trade]"&&!AccountCargoPolicy.Allows(item,false)&&
+          !Read<bool>("PlainSortMaterial",item));
+    }
+    foreach(long item in materials){
+      Need(CharStore.CategoryRange(item)==(item==3227?(233,288):(121,176))&&
+          !CharStore.SeparateCopies(item)&&CharStore.VoucherDays(item)==0&&
+          Read<long>("StackCapacity",item)==Cap(item)&&Read<bool>("PlainSortMaterial",item)&&
+          AccountCargoPolicy.Binding(item)=="[free]");
+    }
+    int groups=0,initialRows=0,finalRows=0,acceptedCount=0,fallbackCount=0,repeats=0,explicitRows=0,implicitRows=0;
+    var seen=new HashSet<long>();
+    void Check(string label,(int Slot,long ItemId,long Count)[] initial,int lockSlot,Dictionary<int,int> initialWear,
+        (int Slot,long ItemId,long Count)[] expectedAttempt,bool accept,
+        (int Slot,long ItemId,long Count)[] expectedRaw,Dictionary<int,int> expectedWear){
+      phase="material-charm-"+label;
+      var raw=JsonNode.Parse(CharStore.NewState(0))!.AsObject();
+      raw["inventory"]=new JsonArray(new JsonArray(65,1107,1));
+      raw["personal_cargo_items"]=new JsonArray(initial.Select(r=>(JsonNode)new JsonArray(r.Slot,r.ItemId,r.Count)).ToArray());
+      raw["inventory_locks"]=new JsonObject{[(131072+lockSlot).ToString()]=true};
+      if(initialWear.Count>0){
+        raw["durability"]=new JsonObject();
+        foreach(var pair in initialWear)raw["durability"]![(131072+pair.Key).ToString()]=pair.Value;
+      }
+      var original=new CharRow(1,"",0,"",1,0,raw.ToJsonString());
+      string prior=original.StateJson;
+      raw=JsonNode.Parse(prior)!.AsObject();
+      int capacity=CharStore.GetCargoCapacity(original);
+      Need(capacity==8&&initial.Length==8&&
+          Enumerable.Range(0,capacity).Where(slot=>Locked(raw,131072+slot)).SequenceEqual(new[]{lockSlot})&&
+          CharStore.GetPersonalCargo(original).OrderBy(r=>r.Slot).SequenceEqual(initial.OrderBy(r=>r.Slot)));
+      foreach(var pair in initialWear)
+        Need(initial.Any(r=>r.Slot==pair.Key&&charms.Contains(r.ItemId)&&r.Count==1)&&pair.Value is 0 or 37 or 65);
+      foreach(var r in initial)seen.Add(r.ItemId);
+      var ordered=CharStore.GetPersonalCargo(original).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+      Dictionary<int,int> Map(JsonObject state,List<(int Slot,long ItemId,long Count)> rows){
+        var available=new Queue<int>(Enumerable.Range(0,capacity).Where(slot=>!Locked(state,131072+slot)));
+        return rows.ToDictionary(r=>131072+r.Slot,r=>Locked(state,131072+r.Slot)?131072+r.Slot:131072+available.Dequeue());
+      }
+      var originalMap=Map(raw,ordered);
+      object?[] argsForCompact=[original,raw,ordered,true,0,capacity-1,false];
+      var attempt=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,argsForCompact)!;
+      Need(argsForCompact[6] is true&&attempt.SequenceEqual(expectedAttempt));
+      var compactMap=Map(raw,attempt);
+      bool valid=(bool)safe.Invoke(null,[raw,ordered,attempt,originalMap,compactMap,131072])!;
+      Need(valid==accept);
+      if(!valid){
+        // Original real 0/37 durability on these retained charms makes the
+        // compacted destination differ from stable original mapping.
+        Need(label=="fallback"&&initialWear[0]==0&&initialWear[2]==37&&
+            compactMap[131072]!=originalMap[131072]&&compactMap[131074]!=originalMap[131074]);
+        fallbackCount++;
+      }else acceptedCount++;
+      var chosen=valid?attempt:ordered;
+      var map=valid?compactMap:originalMap;
+      Need(map[131072+lockSlot]==131072+lockSlot&&
+          chosen.Where(r=>charms.Contains(r.ItemId)).SequenceEqual(ordered.Where(r=>charms.Contains(r.ItemId))));
+      var mapped=chosen.Select(r=>(map[131072+r.Slot]-131072,r.ItemId,r.Count)).ToArray();
+      Need(mapped.SequenceEqual(expectedRaw)&&
+          initial.GroupBy(r=>r.ItemId).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(x=>x.Key)
+            .SequenceEqual(mapped.GroupBy(r=>r.ItemId).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(x=>x.Key)));
+      var candidate=JsonNode.Parse(prior)!.AsObject();
+      candidate["personal_cargo_items"]=new JsonArray(mapped.Select(r=>(JsonNode)new JsonArray(r.Item1,r.ItemId,r.Count)).ToArray());
+      Need((bool)attributes.Invoke(null,[original,candidate,map])!);
+      var after=original with{StateJson=candidate.ToJsonString()};
+      var actual=CharStore.GetPersonalCargo(after).OrderBy(r=>r.Slot).ToArray();
+      Need(actual.SequenceEqual(expectedRaw.OrderBy(r=>r.Slot))&&
+          CharStore.GetInventory(after).SequenceEqual(CharStore.GetInventory(original))&&
+          CharStore.GetCargoCapacity(after)==capacity&&Locked(candidate,131072+lockSlot));
+      var wear=CharStore.GetDurability(after);
+      Need(wear.OrderBy(x=>x.Key).SequenceEqual(expectedWear.Select(x=>new KeyValuePair<int,int>(131072+x.Key,x.Value)).OrderBy(x=>x.Key)));
+      if(expectedWear.Count>0){
+        var wearRaw=new JsonObject();
+        foreach(var pair in expectedWear)wearRaw[(131072+pair.Key).ToString()]=pair.Value;
+        Need(JsonNode.DeepEquals(candidate["durability"],wearRaw));
+      }else Need(JsonNode.DeepEquals(raw["durability"],candidate["durability"]));
+      var body=Packets.PersonalCargo13(after);
+      Need(body.Length==5+actual.Length*153+1&&body[0]==2&&BitConverter.ToUInt16(body,1)==8&&
+          BitConverter.ToUInt16(body,3)==actual.Length&&body[^1]==0);
+      for(int i=0;i<actual.Length;i++){
+        var r=actual[i];bool charm=charms.Contains(r.ItemId);
+        int amount=charm?expectedWear.GetValueOrDefault(r.Slot,100):0;
+        Need(CharStore.GetDurabilityFor(after,(int)r.ItemId,131072+r.Slot)==amount);
+        if(charm){
+          Need(r.Count==1);
+          if(expectedWear.ContainsKey(r.Slot))explicitRows++;else implicitRows++;
+        }else Need(!expectedWear.ContainsKey(r.Slot));
+        int at=5+i*153;
+        Need(BitConverter.ToUInt16(body,at)==r.Slot&&BitConverter.ToUInt32(body,at+2)==r.ItemId&&
+            BitConverter.ToUInt32(body,at+6)==r.Count&&BitConverter.ToUInt16(body,at+11)==amount);
+      }
+      OtherFields(original,after);
+      Need(original.StateJson==prior&&raw.ToJsonString()==prior);
+      phase="material-charm-repeat-"+label;
+      var repeatRoot=JsonNode.Parse(after.StateJson)!.AsObject();
+      var repeatOrdered=CharStore.GetPersonalCargo(after).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+      var repeatOriginalMap=Map(repeatRoot,repeatOrdered);
+      object?[] repeatArgs=[after,repeatRoot,repeatOrdered,true,0,capacity-1,false];
+      var repeatAttempt=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,repeatArgs)!;
+      bool repeatMerged=repeatArgs[6] is true;
+      Need(repeatMerged==(label=="fallback"));
+      if(repeatMerged){
+        Need(label=="fallback");
+        var repeatCompactMap=Map(repeatRoot,repeatAttempt);
+        Need(!(bool)safe.Invoke(null,[repeatRoot,repeatOrdered,repeatAttempt,repeatOriginalMap,repeatCompactMap,131072])!);
+        repeatMerged=false;
+      }
+      Need(!repeatMerged&&repeatOriginalMap.All(x=>x.Key==x.Value));
+      groups++;initialRows+=initial.Length;finalRows+=actual.Length;repeats++;
+    }
+    Check("implicit",[(0,charms[2],1),(1,charms[0],1),(2,charms[1],1),(3,3027,2),(4,3027,3),(5,3028,4),(6,3030,1),(7,charms[3],1)],7,[],
+      [(3,3027,5),(5,3028,4),(6,3030,1),(1,charms[0],1),(2,charms[1],1),(0,charms[2],1),(7,charms[3],1)],true,
+      [(0,3027,5),(1,3028,4),(2,3030,1),(3,charms[0],1),(4,charms[1],1),(5,charms[2],1),(7,charms[3],1)],[]);
+    Check("fallback",[(0,charms[6],1),(1,charms[4],1),(2,charms[5],1),(3,charms[7],1),(4,3142,1),(5,3151,2),(6,3151,3),(7,3156,4)],3,new(){[0]=0,[2]=37,[3]=65},
+      [(4,3142,1),(5,3151,5),(7,3156,4),(1,charms[4],1),(2,charms[5],1),(0,charms[6],1),(3,charms[7],1)],false,
+      [(0,3142,1),(1,3151,2),(2,3151,3),(4,3156,4),(5,charms[4],1),(6,charms[5],1),(7,charms[6],1),(3,charms[7],1)],new(){[7]=0,[6]=37,[3]=65});
+    Check("finite",[(0,3227,4),(1,2680313,995),(2,2680313,10),(3,charms[10],1),(4,charms[8],1),(5,charms[9],1),(6,charms[11],1),(7,charms[12],1)],6,new(){[3]=0,[5]=37,[6]=65},
+      [(0,3227,4),(1,2680313,1000),(2,2680313,5),(4,charms[8],1),(5,charms[9],1),(3,charms[10],1),(6,charms[11],1),(7,charms[12],1)],true,
+      [(0,3227,4),(1,2680313,1000),(2,2680313,5),(3,charms[8],1),(4,charms[9],1),(5,charms[10],1),(6,charms[11],1),(7,charms[12],1)],new(){[5]=0,[4]=37,[6]=65});
+    Check("int-cap",[(0,3027,1),(1,3030,2),(2,3151,int.MaxValue-1L),(3,3151,3),(4,charms[12],1),(5,charms[0],1),(6,charms[12],1),(7,charms[1],1)],7,new(){[5]=0,[6]=37,[7]=65},
+      [(0,3027,1),(1,3030,2),(2,3151,int.MaxValue),(3,3151,2),(5,charms[0],1),(7,charms[1],1),(4,charms[12],1),(6,charms[12],1)],true,
+      [(0,3027,1),(1,3030,2),(2,3151,int.MaxValue),(3,3151,2),(4,charms[0],1),(7,charms[1],1),(5,charms[12],1),(6,charms[12],1)],new(){[4]=0,[6]=37,[7]=65});
+    Need(seen.SetEquals(charms.Concat(materials))&&groups==4&&initialRows==32&&finalRows==31&&
+        acceptedCount==3&&fallbackCount==1&&repeats==4&&explicitRows==9&&implicitRows==8);
+    Console.WriteLine("CSHARP_ORDINARY_DURABLE_CHARM_MATERIAL_SORT_MATRIX_PASS charms=13 materials=8 groups=4 rows=32 final=31 compaction=3 fallback=1 locked=4 explicit=9 implicit=8 repeat=4 finite-cap=1000 int-cap=2147483647 commits=0");
+    return 0;
+  }catch{
+    Console.WriteLine("CSHARP_ORDINARY_DURABLE_CHARM_MATERIAL_SORT_MATRIX_FAIL phase="+phase);
+    return 1;
+  }
+}
+
 // Detached mixed observation of the already individually observed charm and
 // ordinary clean personal-cargo rows. Only the original static sorting
 // components are used; the real store/owner checks and writer are not called.
