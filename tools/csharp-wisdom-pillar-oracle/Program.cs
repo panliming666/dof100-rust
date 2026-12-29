@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--guild-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(GuildClearMetadata.Read()));Console.WriteLine("CSHARP_FD72_WISDOM_GUILD_METADATA_PASS levels=100 no-mysql=true");return;}
 if(args.Length==2&&args[0]=="--pet-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){PetProgressMetadata.Read(args[1],true);return;}
 if(args.Length==2&&args[0]=="--pet-progress"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){PetProgressMetadata.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--settlement-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(SettlementMetadata.Read()));Console.WriteLine("CSHARP_FD72_WISDOM_SETTLEMENT_METADATA_PASS no-result-card=true clear-exp-zero=true no-mysql=true");return;}
