@@ -95,8 +95,11 @@ jobs:
             local selector=(--test "$target")
             if [[ "$kind" == lib ]]; then selector=(--lib); fi
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${selector[@]}" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/$target.log" 2>&1 || { echo "CLONE_VISUAL_CI_FAIL category=native-$kind"; grep -E '^CLONE_VISUAL_(TCP_)?CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
-            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/$target.log"
-            grep -Ex "$marker" "$fixture_dir/$target.log"
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/$target.log" || { echo "CLONE_VISUAL_CI_FAIL category=result-$kind"; exit 1; }
+            # libtest prints the test-name prefix on the same line when run
+            # with --test-threads=1. Match and emit the complete static marker
+            # at the end of that line while retaining the exact pass count.
+            grep -oE "$marker$" "$fixture_dir/$target.log" || { echo "CLONE_VISUAL_CI_FAIL category=marker-$kind"; exit 1; }
           }
           native test clone_visual actual_fd72_clone_visual_component_matches_source 'NATIVE_CLONE_VISUAL_FD72_COMPONENT_PASS getters=188 exchanges=418 scenes=12 direct=128 chain=128 mysql=false tcp=false'
           native lib dyed-summary clone_visual::tests::actual_fd72_clone_visual_dyed_summary_matches_source 'NATIVE_CLONE_VISUAL_FD72_DYED_SUMMARY_PASS scenes=12 expanded=2 mysql=false tcp=false'
