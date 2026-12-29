@@ -21,6 +21,7 @@ pub mod auth;
 pub mod auth_http;
 pub(crate) mod avatar_c99;
 pub mod avatar_c99_catalog;
+pub mod avatar_cash_expansion;
 pub(crate) mod avatar_clone_one;
 pub mod avatar_disjoint_grade_one_catalog;
 #[cfg(test)]
