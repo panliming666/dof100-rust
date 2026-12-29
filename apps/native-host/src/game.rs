@@ -4545,6 +4545,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, packet.key.opcode, &body)?;
                 continue;
             }
+            // Source handles these character-only preferences before its
+            // automatic card and ordinary command routes. They are silent on
+            // success/invalid input and cannot save roster-account settings.
+            if matches!(packet.key.opcode, 498 | 1417) {
+                if current_town_owner(&session, services)? {
+                    save_native_settings(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                    )?;
+                }
+                continue;
+            }
+            if packet.key.opcode == 1438
+                && packet.body.len() <= 32
+                && current_town_owner(&session, services)?
+            {
+                save_story_level(&mut session, services)?;
+                continue;
+            }
+            if packet.key.opcode == 778 {
+                sort_skill_hotkeys(&mut writer, &mut session, services, &packet.body, now)?;
+                continue;
+            }
             // Source clears the trading window before C4/C36/C37. This is
             // connection-local authority, never reconstructed from client IDs.
             if matches!(packet.key.opcode, 4 | 36 | 37) {
@@ -11522,9 +11548,104 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .and(presence)
 }
 
+/// C1438 records the selected level only when the real display policy permits.
+fn save_story_level(session: &mut Session, services: &Services) -> io::Result<()> {
+    let document = services
+        .store
+        .native_document("client-view-settings")
+        .map_err(db)?;
+    if crate::client_view_settings::hide_story(document.as_ref()).map_err(db)? {
+        return Ok(());
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let owner = row.account_id.as_str();
+    let level = u32::from(row.level).to_le_bytes();
+    let Some(edit) = crate::character_options::SettingsEdit::parse(1438, &level)
+        .map_err(|_| db(StoreError::InvalidRecord))?
+    else {
+        return Ok(());
+    };
+    // Unlike SaveNativeOptionsAsync, this source pre-dispatch does not catch
+    // a storage failure and turn it into activity feedback messages.
+    let Some(saved) = services
+        .store
+        .save_native_options(owner, Some(row.id), &edit)
+        .map_err(db)?
+    else {
+        return Ok(());
+    };
+    if let Some(snapshot) = &mut session.owner_snapshot
+        && snapshot.account.id == owner
+        && snapshot.revision == saved.before_revision
+        && snapshot.globals == saved.before
+    {
+        snapshot.globals = saved.globals;
+        snapshot.revision = saved.revision;
+    }
+    Ok(())
+}
+
 /// Native settings are account-local preferences. Only the authenticated
 /// current owner may modify a selected character's settings, and the roster
 /// may save account-only options after its account profile has been sent.
+fn sort_skill_hotkeys(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let result = crate::skill_sort::execute_scoped(
+        &services.store,
+        crate::skill_edit::SkillEditScope {
+            row: session.selected.as_ref(),
+            account: session.account.as_deref(),
+            phase: &session.room_runtime.phase,
+            opcode: 778,
+            body,
+            now: (now / 1000) as i64,
+            selected_snapshot: session.owner_snapshot.as_ref(),
+        },
+        current_town_owner(session, services)?,
+    )
+    .map_err(db)?;
+    if let Some(saved) = result.edit.saved.as_ref() {
+        session.roster_authority.insert(
+            saved.character.id,
+            crate::selection_session::RequestedRoster::from_physical(
+                &saved.snapshot,
+                &saved.character,
+            )
+            .map_err(db)?,
+        );
+    }
+    if result.edit.ack == [1]
+        && let Some(row) = result
+            .edit
+            .saved
+            .as_ref()
+            .map(|saved| &saved.character)
+            .or(session.selected.as_ref())
+    {
+        session.room_runtime.accepted_quests =
+            crate::quests::accepted_ids(&row.state().map_err(db)?).map_err(db)?;
+    }
+    // ApplyTicketRow updates this actor, preserving cached sibling entries.
+    result.publish(
+        crate::skill_training::TrainingPublication {
+            store: &services.store,
+            selected: &mut session.selected,
+            owner_snapshot: &mut session.owner_snapshot,
+            roster: &mut session.roster,
+            account: session.account.as_deref(),
+            now: (now / 1000) as i64,
+        },
+        |class, opcode, body| send(writer, class, opcode, body),
+    )
+}
+
 fn save_native_settings(
     writer: &mut SharedWriter,
     session: &mut Session,
