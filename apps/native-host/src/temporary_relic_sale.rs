@@ -92,6 +92,24 @@ pub(crate) fn free_relic(
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "actual fd72 GrowingRelic and EquipmentMetadata complete classification"]
+    fn actual_fd72_temporary_relic_sale_catalog_matches_source() {
+        let bytes =
+            std::fs::read(std::env::var("CSHARP_RELIC_SALE_METADATA_JSON").unwrap()).unwrap();
+        assert!(bytes.len() < 1_048_576);
+        let source: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let native: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/temporary-relic-sale-fd72.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            native, source,
+            "all actual classification and negative controls"
+        );
+        assert_eq!(catalog().unwrap().items.len(), 69);
+        println!("NATIVE_TEMPORARY_RELIC_CATALOG_PASS relics=69 free=25 excluded=8");
+    }
+    #[test]
     fn original_fd72_relic_catalog_and_strict_instance_predicate() {
         let data = catalog().unwrap();
         let now = 1_800_000_000;

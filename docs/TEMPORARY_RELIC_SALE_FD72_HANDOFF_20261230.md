@@ -42,3 +42,13 @@
 Native同7例真实SQL与完整前缀全部通过，逐次强比全部角色/metadata、世界/版本、账户/文档，保存后的任何发送错误不回滚或重新执行保存；准备拒绝始终零资产变化。另从一份真实已准入输入同时发起两次存储调用，严格只有一胜者/一次提交；败者按实际读取时点为保存冲突ACK或新鲜缺物反馈，不据此声明允许两个在线会话越过CurrentPlayer。
 
 精确入口：`--lib temporary_relic_sale::publication_tests::actual_fd72_temporary_relic_sale_publication_prefixes_and_concurrency -- --ignored --exact --nocapture`。标记 `NATIVE_TEMPORARY_RELIC_SALE_FD72_PUBLICATION_PASS cases=7 saves=4 frames=9 concurrent_winners=1`。此阶段仍不是完整网络验收；后续TCP独立继续。
+
+## 完整宿主 TCP 冻结
+
+原fd72 Source15条完整DispatchAsync与Native真实TCP全部通过：9次C22（4成功、5拒绝），其它为完整C4/C7，共523帧，所有检查点的全部物理行/metadata、世界字段与版本、账户和文档均对照。HTTP→585→8→真实C637完成屏障→C4保留，不省略选角、后置或重选帧；使用已交付的三项可信Arad随机原语，未复制Source整个账户后态。
+
+包含：混合圣物零价+普通堆叠品收入、已卖重复、外部金币变化使Selected原串过期后仍正确新鲜读取出售、固定材料池同值但隐藏版本过期后仍按C22原规则成功、非圣物零价及错误craft混合整单拒绝、两种解析失败、所有其它旧锁重放、完整两角色重选与普通出售保持所有旧Roster缓存。这里不把C19/C64的CAS令牌限制添加到C22。
+
+网络fixture SHA256 `53b6525ffe240e60a7bf942eac891b1cf2aeed79c2f6499ec88a3ad125d975f2`。精确入口 `--test temporary_relic_sale_tcp actual_fd72_temporary_relic_sale_full_login_fresh_reads_and_reselect_tcp -- --ignored --exact --nocapture`；标记 `NATIVE_TEMPORARY_RELIC_SALE_FD72_TCP_PASS commands=15 sales=9 success=4 frames=523`。
+
+定向CI `.github/workflows/rust-native-temporary-relic-sale-fd72.yml`，精确触发分支 `feat/prd-relic-sale-candidate-20261230`；实际Source元数据69/键27/C22原51/发送故障7/网络15各自独立模式，旧68/c1 pin与原断言保留。验证范围为原factory本人库存与普通C22，特殊时空石/商城币系统、全部NPC交易及客户端/PVF实机未由本专项推定通过。
