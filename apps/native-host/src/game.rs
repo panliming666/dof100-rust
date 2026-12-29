@@ -923,65 +923,51 @@ fn finish_town_appearance(
         .map_err(db);
     }
     poll_town_door(writer, session, services, now)?;
-    if !session.room_runtime.town_avatar_refresh_pending
-        || session.room_runtime.phase != "Town"
-        || !matches!(opcode, 143 | 1715 | 35 | 623)
-    {
+    if !crate::town_return_ready::begin(
+        &mut session.town_login_ready_since,
+        session.selected.is_some(),
+        &session.room_runtime.phase,
+        session.room_runtime.town_avatar_refresh_pending,
+        session.room_runtime.need_town_avatar_resend,
+        opcode,
+        body,
+    ) {
         return Ok(());
     }
-    let Some(row) = session.selected.as_ref() else {
-        return Ok(());
-    };
-    let exit_movement = session.room_runtime.need_town_avatar_resend
-        && (opcode == 35 && body.len() == 7 || opcode == 623 && body.len() == 13);
-    if !exit_movement && !matches!(opcode, 143 | 1715) {
-        return Ok(());
-    }
-    // The distinct return-ready branch also consumes an older login marker,
-    // including when its subsequent getter or socket publication fails.
-    session.town_login_ready_since = None;
-    let (prepared, runtime) = services
-        .store
-        .prepare_town_exit_command(
-            row,
-            &session.room_runtime,
-            opcode,
-            body,
-            (now / 1000) as i64,
-            (session.scene_guild, session.scene_circle),
-        )
-        .map_err(db)?;
-    session.room_runtime = runtime;
-    session.selected = Some(prepared.character);
-    session.owner_snapshot = Some(prepared.snapshot.clone());
-    let beast = if let Some((row, binding)) = session
-        .selected
-        .as_ref()
-        .zip(session.endpoint.binding().map_err(db)?)
-    {
-        session
-            .endpoint
-            .beast_appearance(&binding, row, (now / 1000) as i64)
-            .map_err(db)?
-    } else {
-        (0, u8::MAX)
-    };
-    for mut packet in prepared.packets {
-        if packet.class == 0 && packet.opcode == 2 && packet.body.len() > 137 && packet.body[0] == 0
-        {
-            packet.body[136] = beast.0;
-            packet.body[137] = beast.1;
-        }
-        observe_full_rest_profile(session, services, &packet)?;
-        writer.write_packet(
-            MessageKey {
-                class: packet.class,
-                opcode: packet.opcode,
-            },
-            &packet.body,
-            packet.compressed,
-        )?;
-    }
+    let row = session.selected.clone().expect("eligible return TownReady");
+    let current = (services.clock.unix_millis()? / 1000) as i64;
+    crate::town_return_ready::publish(
+        &row,
+        current,
+        |detail| initial_town_ready_actor(session, services, &row, detail),
+        || crate::town_return_ready::gauge(&services.store.world_globals()?, &row.account_id),
+        || {
+            let now = (services
+                .clock
+                .unix_millis()
+                .map_err(|_| StoreError::Unavailable)?
+                / 1000) as i64;
+            let globals = services.store.world_globals()?;
+            let growth =
+                crate::premium_state::PremiumView::read(&globals, &row.account_id)?.active(22, now);
+            crate::skill_switch_projection::active_switch(&row, now, growth)
+        },
+        |packet| {
+            writer
+                .write_c1_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )
+                .map_err(|_| StoreError::Unavailable)
+        },
+    )
+    .map_err(db)?;
+    session.room_runtime.town_avatar_refresh_pending = false;
+    session.room_runtime.need_town_avatar_resend = false;
     Ok(())
 }
 
@@ -3459,6 +3445,14 @@ fn run_ordinary_card_dispatch(
             clock,
             publish,
         )
+    } else if opcode == 1715 {
+        crate::ordinary3_card_dispatch::execute_without_appearance(
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
+        )
     } else {
         crate::ordinary3_card_dispatch::execute(
             &services.store,
@@ -3475,6 +3469,9 @@ fn run_ordinary_card_dispatch(
         return Err(db(result
             .failure
             .map_or(StoreError::Unavailable, |failure| failure.error)));
+    }
+    if opcode == 1715 {
+        finish_town_appearance(writer, session, services, opcode, body, now)?;
     }
     Ok(true)
 }
@@ -6416,6 +6413,49 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    if let Some(request) = crate::stack_cash_purchase::parse_request(&packet.body) {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let outcome = crate::stack_cash_purchase::execute(
+                            &services.store,
+                            logical.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for packet in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        if let Some(error) = outcome.publication_failure {
+                            return Err(db(error));
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::coin_cash_purchase::parse_request(&packet.body) {
                         let logical = command_selected_view(&session).map_err(db)?;
                         let outcome = crate::coin_cash_purchase::execute(
@@ -6426,6 +6466,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .as_ref()
                                 .and_then(|row| session.roster_authority.get(&row.id)),
                             current_town_owner(&session, services)?,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for packet in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        if let Some(error) = outcome.publication_failure {
+                            return Err(db(error));
+                        }
+                        continue;
+                    }
+                    if let Some(request) = crate::avatar_cash_expansion::parse_request(&packet.body)
+                    {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let outcome = crate::avatar_cash_expansion::execute(
+                            &services.store,
+                            logical.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
+                            &session.room_runtime.phase,
                             request,
                             (now / 1000) as i64,
                         )

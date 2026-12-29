@@ -1,0 +1,31 @@
+name: Native c1 return-ready Linux compile supplement
+on:
+  push:
+    branches: ['feat/prd-gauge-candidate-20261229']
+    paths: ['apps/native-host/**', '.github/workflows/rust-native-return-ready.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  return-ready-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Supplement local Source33 and TCP2 proof with Linux checks
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/town_return_ready.rs apps/native-host/src/ordinary3_card_dispatch.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/tests/town_return_ready.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test town_return_ready --test ordinary3_card_dispatch_transaction --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib town_return_ready::tests --locked --offline
+          git diff --check

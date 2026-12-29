@@ -181,8 +181,50 @@ pub fn execute_observed<P, C, R>(
     state: CardDispatchState,
     context: &CardDispatchContext<'_>,
     random: &mut R,
+    clock: C,
+    publisher: P,
+) -> CardDispatchResult
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+    R: LootRandom,
+{
+    execute_mode(store, state, context, random, clock, publisher, false)
+}
+
+/// Production c1 socket completes its appearance hook lazily after the same
+/// core/rest/mail/Adventure wrapper. Historical component callers retain the
+/// original 68 appearance producer through execute/execute_observed.
+pub fn execute_without_appearance<P, C>(
+    store: &NativeMysqlStore,
+    state: CardDispatchState,
+    context: &CardDispatchContext<'_>,
+    clock: C,
+    publisher: P,
+) -> CardDispatchResult
+where
+    P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
+    C: FnMut() -> CardDispatchClock,
+{
+    execute_mode(
+        store,
+        state,
+        context,
+        &mut TrustedLootRandom,
+        clock,
+        publisher,
+        true,
+    )
+}
+
+fn execute_mode<P, C, R>(
+    store: &NativeMysqlStore,
+    state: CardDispatchState,
+    context: &CardDispatchContext<'_>,
+    random: &mut R,
     mut clock: C,
     mut publisher: P,
+    defer_appearance: bool,
 ) -> CardDispatchResult
 where
     P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
@@ -202,6 +244,7 @@ where
         random,
         &mut clock,
         &mut publisher,
+        defer_appearance,
     ) {
         result.close_transport = true;
         result.failure = Some(e);
@@ -215,6 +258,7 @@ fn dispatch<P, C, R>(
     random: &mut R,
     clock: &mut C,
     publisher: &mut P,
+    defer_appearance: bool,
 ) -> Result<(), CardDispatchFault>
 where
     P: FnMut(CardDispatchPublication) -> Result<(), StoreError>,
@@ -400,7 +444,11 @@ where
         || ctx.arad_refresh_at > 0 && now >= ctx.arad_refresh_at
         || result.state.ordinary.adventure.day < service_day;
     if !needs_common {
-        return appearance(result, context, clock, publisher);
+        return if defer_appearance {
+            Ok(())
+        } else {
+            appearance(result, context, clock, publisher)
+        };
     }
     let mut common = OrdinarySessionResult {
         state: result.state.ordinary.clone(),
@@ -425,7 +473,11 @@ where
     );
     adopt_common(result, common)?;
     completed.map_err(|e| fault(CardDispatchStage::Common(e.stage), e.error))?;
-    appearance(result, context, clock, publisher)
+    if defer_appearance {
+        Ok(())
+    } else {
+        appearance(result, context, clock, publisher)
+    }
 }
 /// Independently admitted ordinary story clear/return. This entry never
 /// invokes the legacy base-card guard, paid-card, auto timer or mail path.
