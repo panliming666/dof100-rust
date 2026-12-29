@@ -42,3 +42,12 @@ Source 精确标记：
 两个测试已由Rust1.88离线严格Clippy检查。完整 `skill-edit-cas.ps1` 默认Plan，显式Execute
 运行Source12和两个Rust exact、使用独立三个随机schema，仍保留全部既有安全清理约定。
 原始源见证和业务回归结果分别记录，不将编译通过记为业务通过。
+
+2026-12-29 本地实际结果：生产候选 `72bd2ddc` 格式/严格Clippy通过；使用上述已通过
+Source12的私有夹具（SHA256 `bb85df9cf2612b6319ff9a162a9d695855267fcf820d4c4cc764790c3faadf6d`），
+完整runner通过两个原exact：SQL12/5次提交/4次拒绝/2次ACK故障，TCP10/3次提交/4次拒绝。
+runner退出0，资源按成功创建清单清理完成。未声称整个技能操作卡或整个C4完成。
+
+显式复用旧源时同时指定 `-SourceFixture <private-path> -SourceFixtureSha256 <64-hex>`；
+runner验证完整文件SHA256、大小、源pin和12/5/4/2合同，SQL/TCP的断言照常执行。
+此模式跳过FreshRoot重复构建，默认模式仍执行原完整Source。夹具不进入公开产物。
