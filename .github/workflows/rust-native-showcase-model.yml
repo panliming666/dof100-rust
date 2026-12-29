@@ -1,7 +1,7 @@
 name: Native fd72 detached avatar showcase model
 on:
   push:
-    branches: ['feat/prd-showcase-model-fd72-20261229']
+    branches: ['feat/prd-showcase-model-fd72-20261229', 'feat/prd-showcase-observation-fd72-20261229']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
           trap 'rm -rf -- "$fixture"' EXIT
           export CSHARP_SHOWCASE_MODEL_JSON="$fixture/source.json"
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/avatar_showcase.rs apps/native-host/src/lib.rs apps/native-host/tests/avatar_showcase_model.rs
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/avatar_showcase.rs apps/native-host/src/skill_switch_projection.rs apps/native-host/src/lib.rs apps/native-host/tests/avatar_showcase_model.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test avatar_showcase_model --locked --offline -- -D warnings
           dotnet run --project tools/csharp-avatar-showcase-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_SHOWCASE_MODEL_JSON" > "$fixture/source.log" 2>&1
@@ -51,4 +51,9 @@ jobs:
           grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/native.log"
           grep -qx 'NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true' "$fixture/native.log"
           echo 'NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true'
+          grep -qx 'CSHARP_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true' "$fixture/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test avatar_showcase_model --locked --offline actual_csharp_fd72_showcase_owned_observation_reader -- --ignored --exact --nocapture > "$fixture/observations.log" 2>&1
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/observations.log"
+          grep -qx 'NATIVE_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true' "$fixture/observations.log"
+          echo 'NATIVE_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true'
           git diff --check

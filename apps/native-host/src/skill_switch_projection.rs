@@ -434,7 +434,7 @@ fn stored(row: &CharacterRecord, state: &Value) -> Option<SwitchLoadout> {
         parts,
     })
 }
-fn equipment(state: &Value, now: i64) -> Vec<(i32, i64)> {
+pub(crate) fn equipment(state: &Value, now: i64) -> Vec<(i32, i64)> {
     state
         .get("equipment")
         .and_then(Value::as_array)

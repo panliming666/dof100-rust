@@ -26,7 +26,7 @@ foreach($name in @('Fail','FullPath','RandomHex','Redact','PrivateDirectory','Sa
 }
 try{
     if($Plan -or -not $Execute){
-        Write-Host "LOCAL_SHOWCASE_MODEL_PLAN source=$pin cases=35 no-asset-operations=true no-mysql=true"
+        Write-Host "LOCAL_SHOWCASE_MODEL_PLAN source=$pin cases=35 observations=96 no-asset-operations=true no-mysql=true"
         Write-Host 'LOCAL_SHOWCASE_MODEL_PLAN no-processes-started no-credentials-read'
         exit 0
     }
@@ -84,17 +84,22 @@ try{
     $output=Join-Path $script:LogRoot 'source.json'
     $actual=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$output)) 'source'
     RequirePass $actual.Output '^CSHARP_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true\r?$'
+    RequirePass $actual.Output '^CSHARP_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true\r?$'
     $sourceLock.Dispose();$sourceLock=$null
     $metadata=[IO.File]::ReadAllText($output)|ConvertFrom-Json
     if($metadata.SourceCommit -cne $pin -or $metadata.Cases.Count -ne 35){Fail 'source-metadata-contract'}
     $script:Summary['OutputSha256']=(Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
     $script:Environment.CSHARP_SHOWCASE_MODEL_JSON=$output
-    $null=InvokePrivate $script:Rustfmt @('--edition','2024','--config','skip_children=true','--check','apps/native-host/src/avatar_showcase.rs','apps/native-host/src/lib.rs','apps/native-host/tests/avatar_showcase_model.rs') 'format'
+    $null=InvokePrivate $script:Rustfmt @('--edition','2024','--config','skip_children=true','--check','apps/native-host/src/avatar_showcase.rs','apps/native-host/src/skill_switch_projection.rs','apps/native-host/src/lib.rs','apps/native-host/tests/avatar_showcase_model.rs') 'format'
     $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--locked','--offline','--lib','--test','avatar_showcase_model','--','-D','warnings') 'clippy'
     $native=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','avatar_showcase_model','--locked','--offline','actual_csharp_fd72_showcase_read_project_and_metadata_plan','--','--ignored','--exact','--nocapture') 'native'
     RequirePass $native.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $native.Output '^NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true\r?$'
     Write-Host 'NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true'
+    $observation=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','avatar_showcase_model','--locked','--offline','actual_csharp_fd72_showcase_owned_observation_reader','--','--ignored','--exact','--nocapture') 'native-observation'
+    RequirePass $observation.Output '^test result: ok\. 1 passed; 0 failed;'
+    RequirePass $observation.Output '^NATIVE_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true\r?$'
+    Write-Host 'NATIVE_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true'
     foreach($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))){
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if($clean.Output.Trim()){Fail 'checkout-changed'}

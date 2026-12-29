@@ -52,5 +52,66 @@ var planned=AvatarShowcaseModel.Plan(state,next,observed)!;
 Add("saved-no-op",planned,next,observed);
 Add("saved-stale-project",planned,next,[worn]);
 Add("observed-worn-order",state,defaults,[worn with{Slot=7,Part=7},worn with{Slot=0,Part=0},bag]);
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=producer,Scope="detached-model-only",Cases=cases}));
+var observations=new List<object>();
+void Observe(string name,CharRow input,string who=owner,int character=1,long at=now) => observations.Add(new {
+    Name=name,Row=input,Owner=who,Character=character,Now=at,Expected=CharStore.OrdinaryShowcaseReferences(input,who,character,at)
+});
+CharRow Set(string key,JsonNode? value) {
+    var edit=JsonNode.Parse(state)!.AsObject();edit[key]=value;return row with{StateJson=edit.ToJsonString()};
+}
+CharRow Remove(params string[] keys) {
+    var edit=JsonNode.Parse(state)!.AsObject();foreach(var key in keys)edit.Remove(key);return row with{StateJson=edit.ToJsonString()};
+}
+JsonNode Bag(long slot=2,long item=39032,long period=3,long started=123,long count=1) =>
+    JsonSerializer.SerializeToNode(new long[][]{[slot,item,period,started,count,AvatarOptionRules.Default(item)]})!;
+JsonNode Worn(long slot=1,long item=42603,long period=3) =>
+    JsonSerializer.SerializeToNode(new long[][]{[slot,item,period,456,AvatarOptionRules.Default(item)]})!;
+Observe("original",row);
+Observe("wrong-owner",row,"another-owner");
+Observe("wrong-character",row,character:2);
+Observe("zero-character",row,character:0);
+Observe("negative-time",row,at:-1);
+Observe("missing-bag",Remove("avatar_inventory"));
+Observe("null-bag",Set("avatar_inventory",null));
+Observe("short-bag",Set("avatar_inventory",JsonNode.Parse("[[2,39032,3,123,1]]")));
+Observe("string-bag",Set("avatar_inventory",JsonValue.Create("invalid")));
+Observe("duplicate-bag",Set("avatar_inventory",JsonNode.Parse("[[2,39032,3,123,1,0],[2,39032,3,123,1,0]]")));
+Observe("stacked-avatar",Set("avatar_inventory",Bag(count:2)));
+Observe("expired-avatar",Set("avatar_inventory",Bag(period:1,started:1)));
+Observe("negative-start",Set("avatar_inventory",Bag(started:-1)));
+Observe("deadline-overflow",Set("avatar_inventory",Bag(period:1,started:long.MaxValue)));
+Observe("permanent-max-start",Set("avatar_inventory",Bag(started:long.MaxValue)));
+Observe("legacy-last",Set("avatar_inventory",Bag(slot:201)));
+Observe("outside-legacy",Set("avatar_inventory",Bag(slot:202)));
+var expanded=Set("avatar_inventory",Bag(slot:479));
+var expandedState=JsonNode.Parse(expanded.StateJson)!.AsObject();expandedState["avatar_expansion_stage"]=45;
+Observe("expanded-last",expanded with{StateJson=expandedState.ToJsonString()});
+expandedState["avatar_inventory"]=Bag(slot:480);
+Observe("expanded-outside",expanded with{StateJson=expandedState.ToJsonString()});
+expandedState["avatar_inventory"]=Bag(slot:120);expandedState["avatar_expansion_stage"]=-1;
+Observe("invalid-expansion",expanded with{StateJson=expandedState.ToJsonString()});
+Observe("null-worn",Set("worn_avatars",null));
+Observe("duplicate-worn",Set("worn_avatars",JsonNode.Parse("[[1,42603,3,456,0],[1,42603,3,456,0]]")));
+Observe("wrong-part",Set("worn_avatars",Worn(slot:7)));
+Observe("empty-equipment",Set("equipment",new JsonArray()));
+Observe("duplicate-equipment",Set("equipment",JsonNode.Parse("[[1,42603],[1,42603]]")));
+Observe("weak-equipment",Set("equipment",JsonNode.Parse("[[1,\"ignored\",42603]]")));
+Observe("expired-worn",Set("equipment_craft",JsonNode.Parse("{\"65537\":{\"Item\":42603,\"GrowthUntil\":1}}")));
+long equipmentDeadline=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400;
+Observe("active-worn",Set("equipment_craft",JsonSerializer.SerializeToNode(new Dictionary<string,object>{{"65537",new{Item=42603,GrowthUntil=equipmentDeadline}}})));
+Observe("wrong-craft-item",Set("equipment_craft",JsonNode.Parse("{\"65537\":{\"Item\":1,\"GrowthUntil\":1}}")));
+Observe("invalid-json",row with{StateJson=""});
+Observe("nonobject-json",row with{StateJson="[]"});
+Observe("missing-avatars",Remove("avatar_inventory","worn_avatars"));
+Observe("extra-bag-cell",Set("avatar_inventory",JsonNode.Parse("[[2,39032,3,123,1,0,\"extra\"]]")));
+Observe("int64-overflow",Set("avatar_inventory",JsonNode.Parse("[[2,39032,3,9223372036854775808,1,0]]")));
+Observe("fractional-cell",Set("avatar_inventory",JsonNode.Parse("[[2,39032,3,123.5,1,0]]")));
+Observe("zero-count",Set("avatar_inventory",Bag(count:0)));
+Observe("zero-template",Set("avatar_inventory",JsonNode.Parse("[[2,0,3,123,1,0]]")));
+Observe("zero-worn-period",Set("worn_avatars",Worn(period:0)));
+for(int job=0;job<16;job++)Observe("job-"+job,row with{Job=job});
+foreach(long panda in MayRewardsCN.PandaJobs.Keys)Observe("panda-"+panda,Set("avatar_inventory",Bag(item:panda)));
+if(observations.Count!=96)throw new InvalidOperationException("Fixed observation contract");
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=producer,Scope="detached-model-only",Cases=cases,Observations=observations}));
 Console.WriteLine($"CSHARP_FD72_SHOWCASE_MODEL_PASS cases={cases.Count} no-mysql=true no-asset-operations=true");
+Console.WriteLine("CSHARP_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true");
