@@ -7,7 +7,7 @@ use dof100_native_host::{
     game::{NativeGameConfig, NativeGameServer},
     skill_edit::SkillEditScope,
     skill_sort,
-    skill_training::TrainingPublication,
+    skill_training::{self, TrainingPublication},
     store::{AccountRecord, CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
 };
 use dof100_wire::{MessageKey, encode_native_server_packet};
@@ -351,6 +351,70 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
                 "repeat raw durable state"
             );
         }
+        if !case["Followup"].is_null() {
+            let followup = &case["Followup"];
+            assert_eq!(followup["Opcode"], 483);
+            assert_eq!(
+                store.world_revision().unwrap(),
+                followup["BeforeRevision"].as_i64().unwrap()
+            );
+            let result = skill_training::execute_reset(
+                &store,
+                selected.as_ref(),
+                Some(&account.id),
+                "Town",
+                &decode(&followup["Body"]),
+                case["Now"].as_i64().unwrap(),
+            )
+            .unwrap();
+            assert!(result.saved.is_some(), "source reset retains its own save");
+            let mut frames = Vec::new();
+            result
+                .publish_reset(
+                    &store,
+                    &mut selected,
+                    &mut snapshot,
+                    &mut roster,
+                    case["Now"].as_i64().unwrap(),
+                    |class, opcode, body| {
+                        let original = decode(&followup["Frames"][frames.len()]);
+                        let sequence = u16::from_le_bytes(original[11..13].try_into().unwrap());
+                        frames.push(
+                            encode_native_server_packet(
+                                MessageKey { class, opcode },
+                                sequence,
+                                body,
+                                false,
+                            )
+                            .unwrap(),
+                        );
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            source_frames(&frames, &followup["Frames"], "sort-repeat-reset chain");
+            assert_eq!(
+                store.world_revision().unwrap(),
+                followup["AfterRevision"].as_i64().unwrap()
+            );
+            assert_eq!(store.world_globals().unwrap(), followup["AfterGlobals"]);
+            same(
+                store.characters(&account.id).unwrap().remove(0),
+                row(&followup["PhysicalAfter"]),
+                "sort-repeat-reset physical row",
+            );
+            same(
+                selected.clone().unwrap(),
+                row(&followup["SelectedAfter"]),
+                "sort-repeat-reset selected row",
+            );
+            let expected_roster: Vec<CharacterRecord> =
+                serde_json::from_value(followup["RosterAfter"].clone()).unwrap();
+            assert_eq!(roster.len(), expected_roster.len());
+            for (actual, expected) in roster.iter().zip(expected_roster) {
+                same(actual.clone(), expected, "sort-repeat-reset roster");
+            }
+        }
     }
     assert!(saves >= 8 && zero_writes >= 15);
     println!("FIXTURE_CHECKPOINT skill_sort_tcp index=0");
@@ -445,6 +509,53 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     assert_eq!((frames[1][0], opcode(&frames[1])), (0, 19));
     assert_eq!(store.world_revision().unwrap(), revision);
     assert_eq!(store.characters(&account.id).unwrap()[0], saved);
+    println!("FIXTURE_CHECKPOINT skill_sort_tcp index=1");
+    // C483 uses the same socket's cached roster authority. It must accept the
+    // successful C778 row after both the raw no-op and rejected save above.
+    let followup = &initial["Followup"];
+    assert_eq!(followup["Opcode"], 483);
+    let revision = store.world_revision().unwrap();
+    request(&mut stream, &mut sequence, 483, &decode(&followup["Body"]));
+    let frames = drain(&mut stream, &mut sequence, true);
+    let expected = followup["Frames"].as_array().unwrap();
+    assert_eq!(frames.len(), expected.len());
+    assert_eq!(frames.len(), 2);
+    assert_eq!((frames[0][0], opcode(&frames[0])), (0, 19));
+    assert_eq!((frames[1][0], opcode(&frames[1])), (1, 483));
+    for (actual, expected) in frames.iter().zip(expected) {
+        let expected = decode(expected);
+        let sequence = u16::from_le_bytes(actual[11..13].try_into().unwrap());
+        let expected = encode_native_server_packet(
+            MessageKey {
+                class: expected[0],
+                opcode: opcode(&expected),
+            },
+            sequence,
+            &expected[16..],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            actual, &expected,
+            "original reset frame on the same TCP session"
+        );
+    }
+    let reset_writes = followup["AfterRevision"].as_i64().unwrap()
+        - followup["BeforeRevision"].as_i64().unwrap();
+    assert_eq!(
+        store.world_revision().unwrap(),
+        revision + reset_writes,
+        "C483 retains the source independent save after sorting"
+    );
+    let reset = store.characters(&account.id).unwrap().remove(0);
+    let expected_reset = row(&followup["PhysicalAfter"]);
+    for field in ["skills", "sp_spent"] {
+        assert_eq!(
+            reset.state().unwrap()[field],
+            expected_reset.state().unwrap()[field],
+            "source reset field {field} after the actual TCP chain"
+        );
+    }
     request(&mut stream, &mut sequence, 7, &[]);
     assert!(
         drain(&mut stream, &mut sequence, false)
@@ -457,14 +568,19 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
         .iter()
         .find(|frame| frame[0] == 0 && opcode(frame) == 19)
         .unwrap();
-    assert_eq!(&panel[16..], &decode(&initial["Frames"][1])[16..]);
+    assert_eq!(&panel[16..], &decode(&followup["Frames"][0])[16..]);
     assert_eq!(
         store.characters(&account.id).unwrap()[0].state().unwrap()["skills"],
-        saved.state().unwrap()["skills"]
+        reset.state().unwrap()["skills"]
+    );
+    assert_eq!(
+        reset.state().unwrap()["skills"],
+        saved.state().unwrap()["skills"],
+        "reset preserves the source sorted hotkey slots"
     );
     drop(stream);
     game.stop();
     println!(
-        "NATIVE_SKILL_SORT_SOURCE_PASS cases=31 saves={saves} raw-zero-writes={zero_writes} opcode=778 tcp=success,repeat,reject,sql-failure,c7-reselect source=c1a8d2"
+        "NATIVE_SKILL_SORT_SOURCE_PASS cases=31 saves={saves} raw-zero-writes={zero_writes} opcode=778 tcp=success,repeat,reject,sql-failure,reset483,c7-reselect source=c1a8d2"
     );
 }
