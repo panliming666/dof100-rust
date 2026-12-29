@@ -135,7 +135,7 @@ fn replies(
     else {
         return Ok(None);
     };
-    if rows.next().is_some() || held[1].as_u64() != Some(u64::from(TOOL)) {
+    if rows.next().is_some() || held[1].as_u64() != Some(u64::from(tool)) {
         return Ok(None);
     }
     let Some(count) = held[2]
