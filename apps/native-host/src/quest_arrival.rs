@@ -576,6 +576,11 @@ mod npc_tests {
             let mut row = character(quest);
             row.level = level;
             row.job = 9;
+            // The actual ordinary account record always starts with the
+            // canonical empty shared-material pool. No shares are held.
+            let globals = json!({"AccountFixedMaterials": {
+                (row.account_id.clone()): {"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+            }});
             for (first, second, locked, expected) in [
                 (required - 1, 1, false, 0),
                 (required - 1, 1, true, 1),
@@ -590,7 +595,7 @@ mod npc_tests {
                 .to_string();
                 let snapshot = NativeAccountSnapshot {
                     revision: 1,
-                    globals: json!({}),
+                    globals: globals.clone(),
                     account: AccountRecord {
                         id: row.account_id.clone(),
                         created: 1,
@@ -631,7 +636,7 @@ mod npc_tests {
                 );
                 assert_eq!(snapshot.characters, vec![row.clone()]);
                 assert_eq!(snapshot.revision, 1);
-                assert_eq!(snapshot.globals, json!({}));
+                assert_eq!(snapshot.globals, globals);
                 cases += 1;
             }
             // Actual original missing-accepted rejection, not a quest accept.
@@ -639,7 +644,7 @@ mod npc_tests {
             missing.accepted_quests.clear();
             let snapshot = NativeAccountSnapshot {
                 revision: 1,
-                globals: json!({}),
+                globals: globals.clone(),
                 account: AccountRecord {
                     id: row.account_id.clone(),
                     created: 1,
