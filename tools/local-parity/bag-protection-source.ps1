@@ -35,13 +35,13 @@ foreach ($helperName in $helperNames) {
 }
 $prefix = 'bag_protection'
 $oracle = 'bag-protection'
-$sourceMarker = 'CSHARP_BAG_PROTECTION_SOURCE_PASS cases=11 writes=6 original-c4=true original-c19=true'
+$sourceMarker = 'CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true'
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-bag-protection-oracle/Program.cs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
-        Write-Host "LOCAL_BAG_PROTECTION_PLAN source=$SourcePin cases=11 writes=6 rejected=3 ack-failures=0 source-only=true"
+        Write-Host "LOCAL_BAG_PROTECTION_PLAN source=$SourcePin cases=15 writes=10 rejected=3 replay=4 replay-faults=4 source-only=true"
         Write-Host 'LOCAL_BAG_PROTECTION_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
         exit 0
     }

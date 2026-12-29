@@ -41,7 +41,7 @@ foreach(var source in new[]{12,13}){
     if(!CharStore.GetInventory(s.Selected!).Any(value=>value.Slot==target&&value.ItemId==worn.ItemId))throw new InvalidDataException("Actual existing creation armor must reach bag through C19");
 }
 var cases=new List<object>();
-foreach(var step in new(ushort Op,ushort Slot,bool Write)[]{(267,9,true),(267,9,false),(705,9,true),(267,10,true),(705,10,true),(268,9,true),(706,9,true),(268,9,false),(267,11,false),(705,11,false),(706,361,false)}){
+foreach(var step in new(ushort Op,ushort Slot,bool Write)[]{(267,9,true),(267,9,false),(705,9,true),(267,10,true),(705,10,true),(268,9,true),(706,9,true),(268,9,false),(267,11,false),(705,11,false),(706,361,false),(268,10,true),(267,9,true),(267,10,true),(705,9,true)}){
     checkpoint=$"protection-{cases.Count}";
     string before=Physical();var selected=s.Selected;long revision=Revision();byte[] body=[0,(byte)step.Slot,(byte)(step.Slot>>8)];
     stream.Reset(-1);await Call(step.Op,body);var frames=await Frames(stream);long delta=Revision()-revision;
@@ -49,8 +49,22 @@ foreach(var step in new(ushort Op,ushort Slot,bool Write)[]{(267,9,true),(267,9,
     if(delta!=(step.Write?1:0)||frames.Length!=(success&&step.Op is 267 or 268?2:1)||frames[0][16]!=(success?1:0))throw new InvalidDataException("Source protection storage/ACK");
     cases.Add(new{Opcode=step.Op,Slot=step.Slot,Body=body,Before=before,After=Physical(),SelectedBefore=selected,Selected=s.Selected,Frames=frames,Write=step.Write,Success=success,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,Setup=setup,Cases=cases}));
-Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=11 writes=6 original-c4=true original-c19=true");
+checkpoint="replay";
+var replay=typeof(GameServer).GetMethod("ReplayBagProtectionAsync",hidden)!;
+long beforeReplay=Revision();stream.Reset(-1);await(Task)replay.Invoke(game,[stream,s])!;
+var restored=await Frames(stream);
+if(restored.Length!=4||Revision()!=beforeReplay)throw new InvalidDataException("Source replay is ordered and zero-write");
+var replayInputs=new List<object>();
+for(int failAt=0;failAt<4;failAt++){
+    using var output=new FaultStream();var copy=new GameSession{Authed=s.Authed,Account=s.Account,Selected=s.Selected,Roster=s.Roster,Phase=s.Phase,Stream=output,GamePort=s.GamePort,Perks=s.Perks};
+    output.Reset(failAt);string? error=null;
+    try{await(Task)replay.Invoke(game,[output,copy])!;}catch(IOException){error="IOException";}
+    var prefix=await Frames(output);
+    if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeReplay)throw new InvalidDataException("Source replay send-failure prefix");
+    replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
+}
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs}}));
+Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true");
 }
 catch(Exception failure){Console.Error.WriteLine($"CSHARP_BAG_PROTECTION_SOURCE_FAIL checkpoint={checkpoint} type={failure.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
 
