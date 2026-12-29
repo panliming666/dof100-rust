@@ -282,14 +282,36 @@ fn tool_material_sort_safe(
     prior: &Mapping,
     mapping: &Mapping,
 ) -> bool {
+    exact_material_mix_safe(
+        state,
+        ordered,
+        compact,
+        prior,
+        mapping,
+        ordinary_cargo_tool_sort,
+        i64::from(i32::MAX),
+    )
+}
+
+// Shared physical conservation checks for the two isolated known-material
+// mixtures. Each caller has a separate exact companion class and count cap.
+fn exact_material_mix_safe(
+    state: &Value,
+    ordered: &[ItemStack],
+    compact: &[ItemStack],
+    prior: &Mapping,
+    mapping: &Mapping,
+    companion: impl Fn(i64) -> bool,
+    companion_cap: i64,
+) -> bool {
     if !tool_sort_metadata_safe(state)
         || ordered
             .iter()
-            .any(|r| !ordinary_tool_material_sort(r.1) && !ordinary_cargo_tool_sort(r.1))
+            .any(|r| !ordinary_tool_material_sort(r.1) && !companion(r.1))
         || !exact_ordinary_stack_sort_safe(state, ordered, prior, |_| true)
         || ordered.iter().chain(compact.iter()).any(|r| {
-            if ordinary_cargo_tool_sort(r.1) {
-                r.2 <= 0 || r.2 > i64::from(i32::MAX)
+            if companion(r.1) {
+                r.2 <= 0 || r.2 > companion_cap
             } else {
                 tool_material_capacity(r.1).is_none_or(|cap| r.2 <= 0 || r.2 > cap)
             }
@@ -313,16 +335,16 @@ fn tool_material_sort_safe(
         }
     }
     // Only the exact confirmed materials may coalesce, independently at
-    // each source limit. Tools and locked material rows remain exact.
+    // each source limit. Companion and locked material rows remain exact.
     if ordered.iter().any(|old| {
-        (ordinary_cargo_tool_sort(old.1) || crate::tutorial_flags::locked(state, 131072 + old.0))
+        (companion(old.1) || crate::tutorial_flags::locked(state, 131072 + old.0))
             && !compact.contains(old)
     }) {
         return false;
     }
     if compact
         .iter()
-        .any(|row| ordinary_cargo_tool_sort(row.1) && !ordered.contains(row))
+        .any(|row| companion(row.1) && !ordered.contains(row))
     {
         return false;
     }
@@ -335,6 +357,52 @@ fn tool_material_sort_safe(
     TOOL_MATERIAL_SORT_IDS
         .iter()
         .all(|&item| total(ordered, item) == total(compact, item))
+}
+
+fn material_mix_title(item: i64) -> bool {
+    item == 400330062 && crate::main_bag_moves::bare_title(item)
+}
+
+// Independent source-proven bare individual title + known ordinary
+// materials; do not admit tools, recovery, or durable/opaque instances.
+// The original title's stricter clean-position guard applies to every
+// old and new material/title source and target key, including dropped rows.
+fn title_material_sort_safe(
+    state: &Value,
+    ordered: &[ItemStack],
+    compact: &[ItemStack],
+    prior: &Mapping,
+    mapping: &Mapping,
+) -> bool {
+    if !exact_material_mix_safe(
+        state,
+        ordered,
+        compact,
+        prior,
+        mapping,
+        material_mix_title,
+        1,
+    ) {
+        return false;
+    }
+    let mut neutral = state.clone();
+    let Some(root) = neutral.as_object_mut() else {
+        return false;
+    };
+    for name in ["inventory_locks", "equipment_lock", "sort_lock"] {
+        root.shift_remove(name);
+    }
+    let mut keys = Vec::new();
+    for &(from, to) in prior.iter().chain(mapping.iter()) {
+        if from != to
+            && (crate::tutorial_flags::locked(state, from)
+                || crate::tutorial_flags::locked(state, to))
+        {
+            return false;
+        }
+        keys.extend([from, to]);
+    }
+    crate::main_bag_moves::bare_title_positions_clean(&neutral, &keys)
 }
 
 // The ordinary bare title is independent of the worn/other instance
@@ -827,6 +895,8 @@ pub fn plan(
     }
     let tool_sort = ordered.iter().any(|r| ordinary_cargo_tool_sort(r.1));
     let mixed_tool_material = tool_sort && ordered.iter().any(|r| ordinary_tool_material_sort(r.1));
+    let mixed_title_material = ordered.iter().any(|r| material_mix_title(r.1))
+        && ordered.iter().any(|r| ordinary_tool_material_sort(r.1));
     let charm_sort = ordered
         .iter()
         .any(|r| crate::main_bag_moves::durable_charm(r.1));
@@ -834,11 +904,18 @@ pub fn plan(
         && ordered
             .iter()
             .any(|r| !crate::main_bag_moves::durable_charm(r.1));
-    if (tool_sort || charm_sort)
-        && ((mixed_charm
-            && ordered.iter().any(|r| {
-                !crate::main_bag_moves::durable_charm(r.1) && !ordinary_cargo_tool_mixed_sort(r.1)
-            }))
+    if (tool_sort || charm_sort || mixed_title_material)
+        && ((mixed_title_material
+            && (tool_sort
+                || charm_sort
+                || ordered
+                    .iter()
+                    .any(|r| !material_mix_title(r.1) && !ordinary_tool_material_sort(r.1))))
+            || (mixed_charm
+                && ordered.iter().any(|r| {
+                    !crate::main_bag_moves::durable_charm(r.1)
+                        && !ordinary_cargo_tool_mixed_sort(r.1)
+                }))
             || (!mixed_charm
                 && tool_sort
                 && ordered.iter().any(|r| {
@@ -863,7 +940,7 @@ pub fn plan(
     ordered.sort_by_key(|r| (r.1, r.0));
     let prior = match map_rows(&state, &ordered, capacity) {
         Ok(value) => value,
-        Err(_) if tool_sort || charm_sort => return Ok(Plan::Unsupported),
+        Err(_) if tool_sort || charm_sort || mixed_title_material => return Ok(Plan::Unsupported),
         Err(error) => return Err(error),
     };
     let (mut compact, mut merged) = compact_plain(&state, &ordered);
@@ -877,7 +954,11 @@ pub fn plan(
         compact = ordered.clone();
         mapping = prior.clone();
     }
-    if mixed_tool_material {
+    if mixed_title_material {
+        if !title_material_sort_safe(&state, &ordered, &compact, &prior, &mapping) {
+            return Ok(Plan::Unsupported);
+        }
+    } else if mixed_tool_material {
         if !tool_material_sort_safe(&state, &ordered, &compact, &prior, &mapping) {
             return Ok(Plan::Unsupported);
         }
@@ -908,7 +989,7 @@ pub fn plan(
     let mut next = state.clone();
     next["personal_cargo_items"] = json!(mapped);
     if move_attributes(&state, &mut next, &mapping).is_err() {
-        return Ok(if tool_sort || charm_sort {
+        return Ok(if tool_sort || charm_sort || mixed_title_material {
             Plan::Unsupported
         } else {
             Plan::Rejected
@@ -954,7 +1035,9 @@ pub fn plan(
         }
     }
     let candidate = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
-    if (charm_sort || mixed_tool_material) && personal_cargo_body(&candidate, now).is_err() {
+    if (charm_sort || mixed_tool_material || mixed_title_material)
+        && personal_cargo_body(&candidate, now).is_err()
+    {
         return Ok(Plan::Rejected);
     }
     Ok(Plan::Save(candidate))
@@ -1654,6 +1737,200 @@ mod ordinary_gear_sort_tests {
             foreign.account_id = "different-owner".to_owned();
             assert!(!matches!(
                 plan(&snapshot, &foreign, 0, now),
+                Ok(Plan::Save(_) | Plan::NoChange)
+            ));
+            assert_eq!(snapshot.characters, original.characters);
+            assert_eq!(snapshot.globals, original.globals);
+            assert_eq!(snapshot.revision, original.revision);
+        }
+    }
+
+    #[test]
+    fn known_title_material_sort_source_all_eight() {
+        use crate::store::AccountRecord;
+        use std::collections::BTreeMap;
+        let now = 1_800_000_000;
+        let owner = "title-material-matrix-fixture".to_owned();
+        let title = 400330062;
+        for (lock, initial, expected) in [
+            (
+                6,
+                json!([
+                    [7, title, 1],
+                    [6, title, 1],
+                    [5, 3028, 2],
+                    [0, 3028, 3],
+                    [4, 3030, 4],
+                    [3, 3142, 1],
+                    [1, 3151, i64::from(i32::MAX) - 1],
+                    [2, 3151, 3]
+                ]),
+                json!([
+                    [0, 3028, 5],
+                    [1, 3030, 4],
+                    [2, 3142, 1],
+                    [3, 3151, i32::MAX],
+                    [4, 3151, 2],
+                    [6, title, 1],
+                    [5, title, 1]
+                ]),
+            ),
+            (
+                3,
+                json!([
+                    [7, title, 1],
+                    [6, title, 1],
+                    [5, 3156, 1],
+                    [4, 2680313, 10],
+                    [0, 2680313, 995],
+                    [2, 3227, 4],
+                    [1, 3227, 6],
+                    [3, 3027, 6]
+                ]),
+                json!([
+                    [3, 3027, 6],
+                    [0, 3156, 1],
+                    [1, 3227, 10],
+                    [2, 2680313, 1000],
+                    [4, 2680313, 5],
+                    [5, title, 1],
+                    [6, title, 1]
+                ]),
+            ),
+        ] {
+            let state = json!({
+                "inventory":[[65,1107,1]],
+                "personal_cargo_expansion_stage":0,
+                "personal_cargo_items":initial,
+                "inventory_locks":{((131072+lock).to_string()):true},
+                "gold":7,"cera":0
+            });
+            let snapshot = NativeAccountSnapshot {
+                revision: 1,
+                globals: json!({"AccountFixedMaterials":{(owner.clone()):{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
+                account: AccountRecord {
+                    id: owner.clone(),
+                    created: 0,
+                    password_hash: None,
+                    other: BTreeMap::new(),
+                },
+                characters: vec![CharacterRecord {
+                    id: 1,
+                    account_id: owner.clone(),
+                    slot: 0,
+                    favorite_slot: 0,
+                    name: "fixture".into(),
+                    level: 1,
+                    job: 0,
+                    state_json: state.to_string(),
+                    other: BTreeMap::new(),
+                }],
+            };
+            let original = snapshot.clone();
+            let Plan::Save(sorted) = plan(&snapshot, &snapshot.characters[0], 0, now).unwrap()
+            else {
+                panic!("expected original A/B title-material sorting")
+            };
+            let result = sorted.state().unwrap();
+            assert_eq!(result["personal_cargo_items"], expected);
+            let mut rest = result.clone();
+            rest["personal_cargo_items"] = state["personal_cargo_items"].clone();
+            assert_eq!(rest, state);
+            let original_rows = rows(&state, now).unwrap();
+            let final_rows = rows(&result, now).unwrap();
+            assert_eq!(
+                final_rows
+                    .iter()
+                    .filter(|r| r.1 == title && r.2 == 1)
+                    .count(),
+                2
+            );
+            for item in TOOL_MATERIAL_SORT_IDS.into_iter().chain([title]) {
+                let total = |values: &[ItemStack]| {
+                    values
+                        .iter()
+                        .filter(|r| r.1 == item)
+                        .map(|r| r.2)
+                        .sum::<i64>()
+                };
+                assert_eq!(total(&original_rows), total(&final_rows));
+            }
+            assert_eq!(cargo_capacity(&result), 8);
+            assert!(personal_cargo_body(&sorted, now).is_ok());
+            let mut saved = snapshot.clone();
+            saved.characters[0] = sorted;
+            assert!(matches!(
+                plan(&saved, &saved.characters[0], 0, now),
+                Ok(Plan::NoChange)
+            ));
+            for (field, value) in [
+                ("durability", json!({"131076":0})),
+                ("unsealed", json!({"131078":{"count":1}})),
+                (
+                    "equipment_craft",
+                    json!({"131079":{"Item":title,"Upgrade":1}}),
+                ),
+                ("change_ability", json!({" +131076\0":[title,1]})),
+                ("skill_switch_cn", json!({})),
+                ("unknown_slot_metadata", json!({"131073":1})),
+                (
+                    "personal_cargo_items",
+                    json!([[7, title, 2], [6, title, 1], [4, 3027, 2]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[7, title, 1], [6, title, 1], [4, 3019, 2]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[7, title, 1], [6, title, 1], [4, 2680313, 1001]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[7, title, 1], [6, title, 1], [4, 3227, 2147483648i64]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[7, title, 1], [6, title, 1], [4, 3227, 1], [3, 68, 1]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[7, title, 1], [6, title, 1], [4, 3227, 1], [3, 1107, 1]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([
+                        [7, title, 1],
+                        [6, title, 1],
+                        [4, 3227, 1],
+                        [3, 400360007, 1]
+                    ]),
+                ),
+            ] {
+                let mut bad = snapshot.clone();
+                let mut raw = state.clone();
+                raw[field] = value;
+                bad.characters[0].state_json = raw.to_string();
+                let unchanged = bad.clone();
+                assert!(!matches!(
+                    plan(&bad, &bad.characters[0], 0, now),
+                    Ok(Plan::Save(_) | Plan::NoChange)
+                ));
+                assert_eq!(bad.characters, unchanged.characters);
+                assert_eq!(bad.globals, unchanged.globals);
+                assert_eq!(bad.revision, unchanged.revision);
+            }
+            let mut foreign = snapshot.characters[0].clone();
+            foreign.account_id = "different-owner".to_owned();
+            assert!(!matches!(
+                plan(&snapshot, &foreign, 0, now),
+                Ok(Plan::Save(_) | Plan::NoChange)
+            ));
+            let mut blocked = snapshot.clone();
+            blocked.globals["AccountFixedMaterialBlocks"] =
+                json!({(owner.clone()):"existing-conflict"});
+            assert!(!matches!(
+                plan(&blocked, &blocked.characters[0], 0, now),
                 Ok(Plan::Save(_) | Plan::NoChange)
             ));
             assert_eq!(snapshot.characters, original.characters);

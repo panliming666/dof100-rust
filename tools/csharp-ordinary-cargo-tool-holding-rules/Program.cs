@@ -233,6 +233,111 @@ if(args.Length==1&&args[0]=="--known-material-tool-matrix-only"){
   }
 }
 
+// Additional exact, previously observed ordinary material and individual title families;
+// detached source sort components only, with no persistent state.
+if(args.Length==1&&args[0]=="--known-material-title-matrix-only"){
+  try{
+    Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
+    const long title=400330062;
+    phase="known-material-title-matrix-metadata";
+    long Cap(long item)=>item==2680313?1000L:int.MaxValue;
+    long[] materials=[3027,3028,3030,3142,3151,3156,2680313,3227];
+    foreach(long item in materials){
+      Need(CharStore.CategoryRange(item)==(item==3227?(233,288):(121,176))&&
+          !CharStore.SeparateCopies(item)&&CharStore.VoucherDays(item)==0&&
+          Read<long>(typeof(CharStore),"StackCapacity",item)==Cap(item)&&
+          Read<bool>(typeof(CharStore),"PlainSortMaterial",item)&&
+          AccountCargoPolicy.Binding(item)=="[free]");
+    }
+    Need(CharStore.CategoryRange(title)==(9,64)&&CharStore.SeparateCopies(title)&&
+        CharStore.VoucherDays(title)==0&&EquipmentMetadata.WornSlot(title)==17&&
+        EquipmentMetadata.Rarity(title)==2&&EquipmentMetadata.Level(title)==1&&
+        RepairCatalog.MaxDurability((int)title)==0&&
+        !Read<bool>(typeof(CharStore),"PlainSortMaterial",title)&&AccountCargoPolicy.Binding(title)=="[trade]");
+    var compact=typeof(CharStore).GetMethod("CoalescePlainSortRows",Private)!;
+    var safe=typeof(CharStore).GetMethod("SafeCompactedSortMapping",Private)!;
+    var attributes=typeof(CharStore).GetMethod("MoveSortedAttributes",Private)!;
+    var locked=typeof(CharStore).GetMethod("LockedForCraft",Private)!;
+    bool Locked(JsonObject state,int slot)=>(bool)locked.Invoke(null,[state,131072+slot])!;
+    int groups=0,fallback=0,repeat=0,sourceRows=0;
+    var seen=new HashSet<long>();
+    foreach(string kind in new[]{"a","b","fallback"}){
+      phase="known-material-title-matrix-"+kind;
+      bool a=kind!="b";
+      int lockSlot=a?6:3;
+      (int Slot,long ItemId,long Count)[] initial=a?
+        [(7,title,1),(6,title,1),(5,3028,2),(0,3028,3),(4,3030,4),(3,3142,1),(1,3151,int.MaxValue-1L),(2,3151,3)]:
+        [(7,title,1),(6,title,1),(5,3156,1),(4,2680313,10),(0,2680313,995),(2,3227,4),(1,3227,6),(3,3027,6)];
+      var root=JsonNode.Parse(CharStore.NewState(0))!.AsObject();
+      root["inventory"]=new JsonArray(new JsonArray(65,1107,1));
+      root["personal_cargo_items"]=new JsonArray(initial.Select(r=>(JsonNode)new JsonArray(r.Slot,r.ItemId,r.Count)).ToArray());
+      root["inventory_locks"]=new JsonObject{[(131072+lockSlot).ToString()]=true};
+      if(kind=="fallback")root["durability"]=new JsonObject{["131076"]=0};
+      var row=new CharRow(1,"",0,"",1,0,root.ToJsonString());
+      string original=row.StateJson;
+      root=JsonNode.Parse(original)!.AsObject();
+      int capacity=CharStore.GetCargoCapacity(row);
+      Need(capacity==8&&Enumerable.Range(0,capacity).Where(slot=>Locked(root,slot)).SequenceEqual(new[]{lockSlot})&&
+          CharStore.GetPersonalCargo(row).OrderBy(r=>r.Slot).SequenceEqual(initial.OrderBy(r=>r.Slot)));
+      var ordered=CharStore.GetPersonalCargo(row).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+      Dictionary<int,int> Map(List<(int Slot,long ItemId,long Count)> rows){
+        var available=new Queue<int>(Enumerable.Range(0,capacity).Where(slot=>!Locked(root,slot)));
+        return rows.ToDictionary(r=>131072+r.Slot,r=>Locked(root,r.Slot)?131072+r.Slot:131072+available.Dequeue());
+      }
+      var oldMap=Map(ordered);
+      object?[] argsForCompact=[row,root,ordered,true,0,capacity-1,false];
+      var coalesced=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,argsForCompact)!;
+      Need(argsForCompact[6] is true);
+      (int Slot,long ItemId,long Count)[] compactExpected=a?
+        [(0,3028,5),(4,3030,4),(3,3142,1),(1,3151,int.MaxValue),(2,3151,2),(6,title,1),(7,title,1)]:
+        [(3,3027,6),(5,3156,1),(1,3227,10),(0,2680313,1000),(4,2680313,5),(6,title,1),(7,title,1)];
+      Need(coalesced.SequenceEqual(compactExpected)&&
+          coalesced.GroupBy(r=>r.ItemId).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(x=>x.Key)
+          .SequenceEqual(ordered.GroupBy(r=>r.ItemId).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(x=>x.Key)));
+      var newMap=Map(coalesced);
+      Need(newMap[131072+lockSlot]==131072+lockSlot);
+      bool accepted=(bool)safe.Invoke(null,[root,ordered,coalesced,oldMap,newMap,131072])!;
+      Need(accepted==(kind!="fallback"));
+      if(!accepted){
+        Need(kind=="fallback"&&oldMap[131076]==131074&&newMap[131076]==131073&&
+            root["durability"]!["131076"]!.GetValue<int>()==0&&root.ToJsonString()==original);
+        fallback++;
+      }else{
+        (int Slot,long ItemId,long Count)[] expected=a?
+          [(0,3028,5),(1,3030,4),(2,3142,1),(3,3151,int.MaxValue),(4,3151,2),(6,title,1),(5,title,1)]:
+          [(3,3027,6),(0,3156,1),(1,3227,10),(2,2680313,1000),(4,2680313,5),(5,title,1),(6,title,1)];
+        var candidate=JsonNode.Parse(original)!.AsObject();
+        var mapped=coalesced.Select(r=>(newMap[131072+r.Slot]-131072,r.ItemId,r.Count)).ToArray();
+        Need(mapped.SequenceEqual(expected)&&mapped.Count(r=>r.ItemId==title&&r.Count==1)==2);
+        candidate["personal_cargo_items"]=new JsonArray(mapped.Select(r=>(JsonNode)new JsonArray(r.Item1,r.ItemId,r.Count)).ToArray());
+        Need((bool)attributes.Invoke(null,[row,candidate,newMap])!);
+        var after=row with{StateJson=candidate.ToJsonString()};
+        Need(CharStore.GetPersonalCargo(after).OrderBy(r=>r.Slot).SequenceEqual(expected.OrderBy(r=>r.Slot))&&
+            CharStore.GetInventory(after).SequenceEqual(CharStore.GetInventory(row))&&
+            CharStore.GetCargoCapacity(after)==capacity&&Locked(candidate,lockSlot));
+        var beforeRest=JsonNode.Parse(original)!.AsObject();var afterRest=JsonNode.Parse(after.StateJson)!.AsObject();
+        beforeRest.Remove("personal_cargo_items");afterRest.Remove("personal_cargo_items");
+        Need(JsonNode.DeepEquals(beforeRest,afterRest));
+        var nextRoot=JsonNode.Parse(after.StateJson)!.AsObject();
+        var nextOrdered=CharStore.GetPersonalCargo(after).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+        object?[] nextArgs=[after,nextRoot,nextOrdered,true,0,capacity-1,false];
+        var next=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,nextArgs)!;
+        Need(nextArgs[6] is false&&next.SequenceEqual(nextOrdered)&&Map(next).All(x=>x.Key==x.Value));
+        foreach(var r in initial)seen.Add(r.ItemId);
+        groups++;repeat++;sourceRows+=initial.Length;
+      }
+      Need(row.StateJson==original&&root.ToJsonString()==original);
+    }
+    Need(groups==2&&fallback==1&&repeat==2&&sourceRows==16&&
+         seen.SetEquals(materials.Append(title)));
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_KNOWN_MATERIAL_TITLE_MATRIX_PASS materials=8 titles=4 groups=2 rows=16 compaction=2 finite-cap=1000 int-cap=2147483647 locked=2 repeat=2 fallback=1 writes=0");
+    return 0;
+  }catch{
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_KNOWN_MATERIAL_TITLE_MATRIX_FAIL phase="+phase);
+    return 1;
+  }
+}
+
 // Entire already observed ordinary personal-cargo set, using two detached
 // stage-zero layouts. This observes the original sort components only.
 if(args.Length==1&&args[0]=="--all-known-mixed-sort-only"){
