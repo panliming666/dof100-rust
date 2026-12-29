@@ -1,0 +1,7 @@
+{
+  "SourceCommit": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
+  "ProducerRustCommit": "a0e8b2fab6177733adc6cd840823bc32f5adeec5",
+  "MetadataSha256": "16826875b5f42c75c844cc1ff12a55379663b55850ff38dfe118089faf02a8f5",
+  "Execution": "Local isolated offline metadata under shared FreshRoot C1 lock; no database",
+  "Scope": "65 original fixed title beads, original event/slot/card/target qualification and 130 before/after Core153 projection inputs"
+}

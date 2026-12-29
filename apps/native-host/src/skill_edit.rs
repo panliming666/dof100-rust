@@ -101,7 +101,7 @@ fn legal_command(keys: &[u8]) -> bool {
             .all(|&key| key != 7 && key <= 12)
 }
 
-pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
+pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<i32, Vec<u8>>, StoreError> {
     // The original getter first checks the literal key before parsing;
     // an escaped-key old save is therefore not silently rewritten on a read.
     if !row.state_json.contains("\"skill_commands\"") {
@@ -111,14 +111,22 @@ pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<
         .get("skill_commands")
         .filter(|v| !v.is_null())
         .map(|v| {
-            serde_json::from_value::<BTreeMap<u32, String>>(v.clone())
+            serde_json::from_value::<BTreeMap<i32, Option<String>>>(v.clone())
                 .map_err(|_| StoreError::InvalidRecord)?
                 .into_iter()
                 .map(|(id, keys)| {
-                    STANDARD
-                        .decode(keys)
-                        .map(|keys| (id, keys))
-                        .map_err(|_| StoreError::InvalidRecord)
+                    let keys = keys
+                        .map(|encoded| {
+                            STANDARD
+                                .decode(encoded)
+                                .map_err(|_| StoreError::InvalidRecord)
+                        })
+                        .transpose()?
+                        .unwrap_or_default();
+                    // Submitted entries are always nonempty. A typed null
+                    // previous array cannot compare equal to any such entry;
+                    // retaining its key with [] preserves that comparison.
+                    Ok::<_, StoreError>((id, keys))
                 })
                 .collect()
         })
@@ -144,10 +152,20 @@ fn decode_display_commands(value: Option<&Value>) -> Result<BTreeMap<u32, Vec<u8
     let Some(value) = value.filter(|value| !value.is_null()) else {
         return Ok(BTreeMap::new());
     };
-    let stored = serde_json::from_value::<BTreeMap<i32, String>>(value.clone())
+    let stored = serde_json::from_value::<BTreeMap<i32, Option<String>>>(value.clone())
         .map_err(|_| StoreError::InvalidRecord)?;
     let mut visible = BTreeMap::new();
     for (id, encoded) in stored {
+        let Some(encoded) = encoded else {
+            // Dictionary<int,byte[]> accepts null. The original panel never
+            // indexes a non-positive detached key, so that reference is unread.
+            // A positive null retains the existing unsupported archive guard:
+            // source foreach(null) can fail for a displayed learned skill.
+            if id <= 0 {
+                continue;
+            }
+            return Err(StoreError::InvalidRecord);
+        };
         // The original typed dictionary parses every byte array, even when
         // the corresponding key cannot match any known learned skill.
         let keys = STANDARD
@@ -194,7 +212,10 @@ fn commands(row: &CharacterRecord, body: &[u8]) -> Result<SkillEditPlan, StoreEr
         {
             return Ok(failure(331));
         }
-        changed.insert(u32::from(id), keys.to_vec());
+        // The Source compares the complete signed legacy dictionary before
+        // replacing it. Detached negative/zero keys are not displayed, but
+        // they still make a submitted positive map (or clear) a real edit.
+        changed.insert(i32::from(id), keys.to_vec());
     }
     if !body.is_empty() {
         return Ok(failure(331));
@@ -262,12 +283,16 @@ impl SkillEditResult {
         self,
         selected: &mut Option<CharacterRecord>,
         owner_snapshot: &mut Option<NativeAccountSnapshot>,
-        roster: &mut Vec<CharacterRecord>,
+        roster: &mut [CharacterRecord],
         send: impl FnOnce(&[u8]) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         if let Some(saved) = self.saved {
+            // Source C28 and ApplyTicketRow replace only this cached entry.
+            // Other roles keep their own existing views until a roster reload.
+            if let Some(cached) = roster.iter_mut().find(|row| row.id == saved.character.id) {
+                *cached = saved.character.clone();
+            }
             *selected = Some(saved.character);
-            *roster = saved.snapshot.characters.clone();
             *owner_snapshot = Some(saved.snapshot);
         }
         send(&self.ack)
@@ -392,16 +417,13 @@ pub fn execute_scoped(
             .characters
             .iter()
             .find(|physical| {
-                if opcode == 778 {
-                    // Source CommitSkillPlan delegates to the exact StateJson
-                    // CAS; a header-only change does not reject C778. Retain
-                    // existing C28/C331 admission until independently audited.
-                    physical.id == expected_physical.id
-                        && physical.account_id == expected_physical.account_id
-                        && physical.state_json == expected_physical.state_json
-                } else {
-                    *physical == &expected_physical
-                }
+                // C28/778 CommitSkillPlan and C331 SaveSkillCommands share
+                // Source CommitCharacterState's exact StateJson CAS. A name
+                // metadata update alone leaves this cached Selected valid;
+                // successful persistence writes its original header back.
+                physical.id == expected_physical.id
+                    && physical.account_id == expected_physical.account_id
+                    && physical.state_json == expected_physical.state_json
             })
             .ok_or(StoreError::RevisionConflict)?;
         // Physical source rows must not carry transient account material
@@ -456,5 +478,18 @@ mod display_command_getter_tests {
         ] {
             assert!(decode_display_commands(Some(&raw)).is_err());
         }
+    }
+
+    #[test]
+    fn null_nonpositive_legacy_values_do_not_create_a_visible_command() {
+        let raw = json!({"-2147483648":null,"-7":null,"0":null,"5":"BA=="});
+        let unchanged = raw.clone();
+        assert_eq!(
+            decode_display_commands(Some(&raw)).unwrap(),
+            BTreeMap::from([(5, vec![4])])
+        );
+        assert_eq!(raw, unchanged);
+        assert!(decode_display_commands(Some(&json!({"5":null}))).is_err());
+        assert!(decode_display_commands(Some(&json!({"-7":null,"-8":"!"}))).is_err());
     }
 }

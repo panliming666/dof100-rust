@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::PreparedSessionCommand;
 
-fn selected_view(session: &Session) -> Result<Option<CharacterRecord>, StoreError> {
+pub(super) fn selected_view(session: &Session) -> Result<Option<CharacterRecord>, StoreError> {
     let Some(selected) = session.selected.as_ref() else {
         return Ok(None);
     };
@@ -19,7 +19,10 @@ fn selected_view(session: &Session) -> Result<Option<CharacterRecord>, StoreErro
     Ok(Some(logical))
 }
 
-fn adopt_saved(session: &mut Session, saved: &PreparedSessionCommand) -> Result<(), StoreError> {
+pub(super) fn adopt_saved(
+    session: &mut Session,
+    saved: &PreparedSessionCommand,
+) -> Result<(), StoreError> {
     let physical = &saved.character;
     session.selected = Some(physical.clone());
     session.owner_snapshot = Some(saved.snapshot.clone());
@@ -40,7 +43,7 @@ fn adopt_saved(session: &mut Session, saved: &PreparedSessionCommand) -> Result<
     Ok(())
 }
 
-fn detailed_actor(
+pub(super) fn detailed_actor(
     saved: &PreparedSessionCommand,
     now: i64,
     guild: (u32, u32),
