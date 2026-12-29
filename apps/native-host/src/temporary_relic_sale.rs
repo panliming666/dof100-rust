@@ -7,6 +7,9 @@ use std::sync::OnceLock;
 
 const SOURCE: &str = "fd72e69992bcdf9cf46257469944832420df8a28";
 #[cfg(test)]
+#[path = "temporary_relic_sale/publication_tests.rs"]
+mod publication_tests;
+#[cfg(test)]
 #[path = "temporary_relic_sale/store_tests.rs"]
 mod store_tests;
 

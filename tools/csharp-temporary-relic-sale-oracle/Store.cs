@@ -9,7 +9,7 @@ internal static class NativeTemporaryRelicSaleStore
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
-    internal static async Task Read(string output)
+    internal static async Task Read(string output,bool publicationOnly=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string Required(string name)=>Environment.GetEnvironmentVariable(name)??throw new InvalidDataException("Explicit temporary relic environment required");
@@ -79,6 +79,39 @@ internal static class NativeTemporaryRelicSaleStore
             if(saved)savedCount++;frameCount+=frames.Count;
             cases.Add(new{Name=name,SetupCommitted=true,Body=body,Now=now,Before=before,After=after,Selected=selected,SelectedAfter=JsonSerializer.SerializeToElement(session.Selected),RosterBefore=cache,RosterAfter=Cache(),Frames=frames,Saved=saved,Feedback=feedback,Fault=fault});
         }
+        if(publicationOnly)
+        {
+            var failures=new List<object>();int commits=0,prefixes=0;
+            foreach(bool success in new[]{true,false})for(int failAt=0;failAt<(success?4:3);failAt++)
+            {
+                if(!Seed(free[0],state=>{
+                    if(success){state["equipment_lock"]=new JsonObject{["+70"]=false};state["sort_lock"]=new JsonObject{[" 70 "]=null};}
+                    else state["equipment_lock"]=new JsonObject{["9"]=false};
+                }))throw new InvalidOperationException("Original publication setup rejected");
+                // Every trial gets genuine fresh HTTP/585/8/C4 admission;
+                // a failed transport flag is never manually reset for reuse.
+                typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
+                pending=new AuthPending();auth=new AuthHttpHost(store,log,pending);
+                login=((int,object))typeof(AuthHttpHost).GetMethod("Login",Private)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac}),null])!;
+                if(login.Item1!=200)throw new InvalidOperationException("Original publication relog rejected");
+                game=new GameServer(config,store,log,pending);session=new GameSession{Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+                await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await Call(8,[]);await Call(4,[0,0]);
+                if(session.Selected?.Id!=main.Id||session.Phase!="Town")throw new InvalidOperationException("Original publication current role required");
+                long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var before=JsonSerializer.SerializeToElement(Checkpoint());var selected=JsonSerializer.SerializeToElement(session.Selected);var cache=Cache();
+                using var failing=new FrameFaultStream(failAt);session.Stream=failing;string? error=null;
+                try{await(Task)core.Invoke(game,[failing,session,"relic-sale-publication",(ushort)22,Body((0,9,1)),null,null])!;}catch(Exception failure){error=(failure is TargetInvocationException invocation?invocation.InnerException:failure)!.GetType().Name;}
+                var after=JsonSerializer.SerializeToElement(Checkpoint());var frames=new List<byte[]>();using(var captured=new MemoryStream(failing.Bytes,false))while(captured.Position<captured.Length)frames.Add(await Wire.ReadServerFrameAsync(captured,CancellationToken.None));
+                long delta=after.GetProperty("Revision").GetInt64()-before.GetProperty("Revision").GetInt64();
+                if(error!="IOException"||!session.TransportFailed||delta!=(success?1:0)||frames.Count!=failAt)throw new InvalidOperationException("Original send failure boundary changed");
+                if(!success&&!JsonNode.DeepEquals(JsonNode.Parse(before.GetRawText()),JsonNode.Parse(after.GetRawText())))throw new InvalidOperationException("Original rejected send failure changed persistence");
+                if(!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(cache),JsonSerializer.SerializeToNode(Cache())))throw new InvalidOperationException("Original send failure changed cached roster");
+                if(success)commits++;prefixes+=frames.Count;
+                failures.Add(new{Name=(success?"saved-prefix-":"rejected-prefix-")+failAt,FailAt=failAt,Now=now,Body=Body((0,9,1)),Before=before,After=after,Selected=selected,SelectedAfter=JsonSerializer.SerializeToElement(session.Selected),RosterBefore=cache,RosterAfter=Cache(),Frames=frames,Saved=success,Error=error,TransportFailed=session.TransportFailed});
+            }
+            typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=Pin,Owner=owner,Publication=failures}));
+            Console.WriteLine($"CSHARP_TEMPORARY_RELIC_SALE_FD72_PUBLICATION_PASS cases={failures.Count} saves={commits} frames={prefixes}");return;
+        }
         for(int index=0;index<free.Length;index++){bool setup=Seed(free[index]);await Step("zero-relic-"+index,Body((0,9,1)),true,setupCommitted:setup);}
         long relic=free[0];
         async Task Case(string name,bool success,Action<JsonObject>? change=null,byte[]? body=null,bool feedback=true,string? fault=null){bool setup=Seed(relic,change);await Step(name,body??Body((0,9,1)),success,feedback,fault,setup);}
@@ -104,5 +137,19 @@ internal static class NativeTemporaryRelicSaleStore
         typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=Pin,Owner=owner,Cases=cases,Saved=savedCount,Frames=frameCount,SetupRejected=setupRejected}));
         Console.WriteLine($"CSHARP_TEMPORARY_RELIC_SALE_FD72_STORE_PASS commands={cases.Count} saved={savedCount} frames={frameCount} setupRejected={setupRejected}");
+    }
+
+    sealed class FrameFaultStream(int failAt):Stream
+    {
+        readonly MemoryStream bytes=new();int accepted;bool disposed;
+        internal byte[] Bytes=>bytes.ToArray();
+        void Accept(ReadOnlySpan<byte> packet){if(disposed)throw new ObjectDisposedException(nameof(FrameFaultStream));if(packet.Length<16||BitConverter.ToUInt32(packet[3..7])!=packet.Length)throw new InvalidDataException("Original complete frame write required");if(accepted==failAt)throw new IOException("Isolated original sale send boundary");bytes.Write(packet);accepted++;}
+        public override bool CanRead=>false;public override bool CanSeek=>false;public override bool CanWrite=>true;
+        public override long Length=>bytes.Length;public override long Position{get=>bytes.Position;set=>throw new NotSupportedException();}
+        public override void Flush(){}public override int Read(byte[] buffer,int offset,int count)=>throw new NotSupportedException();public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();public override void SetLength(long value)=>throw new NotSupportedException();
+        public override void Write(byte[] buffer,int offset,int count)=>Accept(buffer.AsSpan(offset,count));
+        public override Task WriteAsync(byte[] buffer,int offset,int count,CancellationToken cancellationToken){cancellationToken.ThrowIfCancellationRequested();Accept(buffer.AsSpan(offset,count));return Task.CompletedTask;}
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken cancellationToken=default){cancellationToken.ThrowIfCancellationRequested();Accept(buffer.Span);return ValueTask.CompletedTask;}
+        protected override void Dispose(bool disposing){disposed=true;}
     }
 }

@@ -17,7 +17,7 @@ fn same_row(actual: &CharacterRecord, source: &Value, label: &str) {
     actual.state_json = source.state_json.clone();
     assert_eq!(actual, source, "{label} all metadata");
 }
-fn install(sql: &mut Conn, source: &Value) {
+pub(super) fn install(sql: &mut Conn, source: &Value) {
     for table in ["cn100_characters", "cn100_accounts", "cn100_documents"] {
         sql.query_drop(format!("DELETE FROM {table}")).unwrap();
     }
@@ -40,7 +40,7 @@ fn install(sql: &mut Conn, source: &Value) {
         "revision"=>source["Revision"].as_i64().unwrap(),"globals"=>source["Globals"].to_string(),
     }).unwrap();
 }
-fn checkpoint(sql: &mut Conn, store: &NativeMysqlStore, owner: &str, source: &Value) {
+pub(super) fn checkpoint(sql: &mut Conn, store: &NativeMysqlStore, owner: &str, source: &Value) {
     let snapshot = store.account_snapshot(owner).unwrap();
     assert_eq!(snapshot.revision, source["Revision"].as_i64().unwrap());
     assert_eq!(
