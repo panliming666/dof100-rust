@@ -13,7 +13,8 @@
 
 - Windows PowerShell 7、Git、可用的 MSVC x64 链接环境。
 - `-ToolRoot` 默认 `D:/dnf/rust-parity-audit/local-env`，Rust 固定使用其 `rustup/toolchains/1.88.0-x86_64-pc-windows-msvc/bin`，核实 `rustc 1.88.0`。
-- .NET SDK 10。默认通过 `Get-Command dotnet.exe` 查找，或传 `-DotnetExe`。NuGet 恢复限定公开官方源，缓存放在 `ToolRoot/nuget`。
+- .NET SDK 10。默认通过 `Get-Command dotnet.exe` 查找，或传 `-DotnetExe`。
+- `-PublicNugetFeed`（别名 `-NugetFeed`）指定已有的公开离线 nupkg 目录；默认使用 `CSharpRepo/100CN/构建支持/离线包`。四包文件名、版本及 SHA512 复用 `tools/csharp-switch-c1-oracle/run-pure.ps1` 与既有工具链恢复约定：Npgsql 9.0.3、MySqlConnector 3.0.0、Logging.Abstractions 10.0.15、DependencyInjection.Abstractions 10.0.15。校验后只复制这四包到私有 feed；缺包或哈希不符直接失败。
 - `-MysqlBin` 指向主控准备的 MySQL ZIP 的 `bin` 目录。
 - MySQL 已由主控在 `127.0.0.1:33360` 启动，服务绑定 loopback，`local_infile=OFF`。runner 会核对端口、绑定、本地文件功能和服务器 UUID；清理前再次确认同一实例。
 - `-AdminDefaultsFile` 是已有的私有 mysql 客户端配置文件。仅接受 `[client]` 和 `user/password/host/port/protocol`，不接受数据库、初始化 SQL、外部引用等配置。文件可以省略 password 或使用空密码以连接主控刚初始化的隔离实例；测试用户始终使用新的 48 位随机十六进制密码。
@@ -46,7 +47,11 @@ pwsh -NoProfile -File tools/local-parity/inventory.ps1 `
   -AdminDefaultsFile D:/dnf/rust-parity-audit/local-env/PRIVATE_ADMIN.cnf
 ```
 
-`-CargoHome` 可复用主控准备的 Cargo 缓存；默认 `ToolRoot/cargo`。`-CargoTargetDir` 默认 `ToolRoot/targets/inventory-parity`，独立于其它 agent 的 target。`-Offline` 仅约束 Cargo fetch/clippy/test；.NET 按固定公开 NuGet 源恢复。整个 runner 持有 `ToolRoot/inventory-parity.lock`，禁止同一工具根的两个库存 runner 同时执行。
+`-CargoHome` 可复用主控准备的 Cargo 缓存；默认 `ToolRoot/cargo`。`-CargoTargetDir` 默认 `ToolRoot/targets/inventory-parity`，独立于其它 agent 的 target。Cargo fetch/clippy/test 始终 `--offline --locked`；兼容参数 `-Offline` 默认开启，显式关闭会失败。缺失缓存由主控准备，runner 不回退联网。
+
+.NET 使用私有 `NuGet.Config` 清空其它源与 fallback folders、清空插件/fallback 环境，并使用独立包缓存。显式 offline restore 后以 `--no-restore` build、`--no-build --no-restore` run，禁用 NuGet 审计网络请求。它不静默使用个人源或在线 NuGet。
+
+整个 runner 持有 `ToolRoot/inventory-parity.lock`，禁止同一工具根的两个库存 runner 同时执行。C# restore/build/run 另复用 `ToolRoot/locks/freshroot-c1-build.lock`，与其它 c1 本地专项互斥；锁被持有时明确失败，由主控调度后重试，不抢占或删除别人的锁。
 
 ## 完整门禁和隔离
 

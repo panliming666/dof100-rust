@@ -9,9 +9,10 @@ param(
     [string]$RepoRoot = (Join-Path $PSScriptRoot '../..'),
     [string]$CSharpRepo = 'D:/dnf/rust-parity-audit/csharp-dev-20261229',
     [string]$DotnetExe,
+    [Alias('NugetFeed')][string]$PublicNugetFeed,
     [string]$CargoHome,
     [string]$CargoTargetDir,
-    [switch]$Offline,
+    [switch]$Offline = $true,
     [switch]$Plan
 )
 Set-StrictMode -Version Latest
@@ -27,6 +28,9 @@ $script:Owned = [System.Collections.Generic.List[object]]::new()
 $script:ServerUuid = $null
 $script:AdminArguments = @()
 $script:MysqlExe = $null
+$script:NugetConfig = $null
+$script:OfflineFeed = $null
+$script:FreshRootLock = $null
 $lock = $null
 $exitCode = 1
 
@@ -109,6 +113,35 @@ function VerifyServer {
 }
 function RequirePass([string]$Text, [string]$Pattern) {
     if (-not [regex]::IsMatch($Text, $Pattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)) { SafeDetails $Text; Fail 'missing-pass-marker' }
+}
+function PrepareOfflineNuget([string]$Feed) {
+    $feedPath = FullPath $Feed
+    if ($feedPath -notmatch '^[A-Za-z]:[\\/]' -or -not (Test-Path -LiteralPath $feedPath -PathType Container)) { Fail 'offline-feed-directory' }
+    # Same four public SHA512 pins as csharp-switch-c1-oracle/run-pure.ps1
+    # and tools/local-toolchain-bootstrap; no user feed/cache fallback.
+    $packages = @(
+        @('npgsql.9.0.3.nupkg', 'nOuOWgxLAM+FR5cjROLgOaxY9P/FifQTYY8/yEc/CSd+Bppg1hAjVR959uZCjXRjAz2tM0uy6D8oFXdJqUxW+A=='),
+        @('mysqlconnector.3.0.0.nupkg', 'FGVX3nevLZo2gfTRVwKBmldhDam9OewwBP0Y8sXKHSquKcE7BDHfs8CRVkcWrW+rxAE8b1l/t3dYcm4cfIMYRg=='),
+        @('microsoft.extensions.logging.abstractions.10.0.15.nupkg', 'BxDcU6n0HWlprUFwWrpkNocsSmojQT9hb+mwDqKdk3CtwTuynGPM0zmRLoWXrE7Z/6QYK5TAVcGLPRp/qukYBg=='),
+        @('microsoft.extensions.dependencyinjection.abstractions.10.0.15.nupkg', '/BgAnpJqGZShUhmN819eO638XinCiSfAhd6msE/Wa3Hp18bj+9YpV7PQiZRXtUYlEWy+fuR8dKCGDxuTtmG1Tw==')
+    )
+    $isolated = Join-Path $script:LogRoot 'public-offline-feed'
+    PrivateDirectory $isolated
+    foreach ($package in $packages) {
+        $path = Join-Path $feedPath $package[0]
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail 'offline-package-missing' }
+        $hasher = [System.Security.Cryptography.SHA512]::Create()
+        $inputFile = [System.IO.File]::OpenRead($path)
+        try { $actual = [Convert]::ToBase64String($hasher.ComputeHash($inputFile)) }
+        finally { $inputFile.Dispose(); $hasher.Dispose() }
+        if ($actual -cne $package[1]) { Fail 'offline-package-integrity' }
+        [System.IO.File]::Copy($path, (Join-Path $isolated $package[0]), $false)
+    }
+    $escaped = [System.Security.SecurityElement]::Escape($isolated)
+    $script:OfflineFeed = $isolated
+    $script:NugetConfig = Join-Path $script:LogRoot 'NuGet.Config'
+    [System.IO.File]::WriteAllText($script:NugetConfig, "<configuration><packageSources><clear/><add key=`"public-offline`" value=`"$escaped`"/></packageSources><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>", [System.Text.UTF8Encoding]::new($false))
+    $script:Summary['OfflineNugetPackages'] = 4
 }
 function DiscoverSuite([string]$Name) {
     $file = Join-Path $script:RepoRoot ".github/workflows/rust-native-$Name.yml"
@@ -195,7 +228,15 @@ function RunSuite($Configuration, [int]$Index) {
     # No ownership table is inserted: initialize_empty intentionally requires
     # a completely empty Rust schema. Only confirmed CREATE results are owned.
     $artifacts = Join-Path $suiteDir 'dotnet-artifacts'
-    $source = InvokePrivate $script:Dotnet @('run', '--project', $project, "-p:CSharpSourceRoot=$script:SourceRoot", '-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$artifacts", '-p:RestoreSources=https://api.nuget.org/v3/index.json', '--', $fixture) "source-$Index" -ExtraEnvironment $environment
+    $sourceProperties = @("-p:CSharpSourceRoot=$script:SourceRoot", '-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$artifacts", '-p:NuGetAudit=false', "-p:RestoreSources=$script:OfflineFeed", '-p:RestoreAdditionalProjectSources=', '-p:RestoreFallbackFolders=')
+    $sourceLock = $null
+    try {
+        $script:Stage = 'freshroot-build-lock'
+        $sourceLock = [System.IO.File]::Open($script:FreshRootLock, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $null = InvokePrivate $script:Dotnet (@('restore', $project, '--configfile', $script:NugetConfig, '--packages', $script:Environment.NUGET_PACKAGES, '--disable-parallel') + $sourceProperties) "source-restore-$Index" -ExtraEnvironment $environment
+        $null = InvokePrivate $script:Dotnet (@('build', $project, '--no-restore', '--nologo') + $sourceProperties) "source-build-$Index" -ExtraEnvironment $environment
+        $source = InvokePrivate $script:Dotnet (@('run', '--project', $project, '--no-build', '--no-restore') + $sourceProperties + @('--', $fixture)) "source-$Index" -ExtraEnvironment $environment
+    } finally { if ($sourceLock) { $sourceLock.Dispose() } }
     foreach ($marker in $Configuration.SourceMarkers) { RequirePass $source.Output ('^' + [regex]::Escape($marker) + '\r?$'); Write-Host $marker }
     foreach ($test in $Configuration.Tests) {
         $arguments = @('test', '--manifest-path', 'apps/native-host/Cargo.toml', '--locked', '--offline')
@@ -211,6 +252,7 @@ function RunSuite($Configuration, [int]$Index) {
 
 try {
     if (-not $IsWindows) { Fail 'windows-required' }
+    if (-not $Offline) { Fail 'offline-required' }
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     $names = if ($Suite -eq 'all') { @('personal-cargo-swap', 'account-cargo-purchase') } else { @($Suite) }
@@ -219,6 +261,10 @@ try {
     PrivateDirectory (Join-Path $ToolRoot 'private-inventory-runs')
     $script:LogRoot = Join-Path $ToolRoot ('private-inventory-runs/' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + '-' + (RandomHex 4))
     PrivateDirectory $script:LogRoot
+    if (-not $PublicNugetFeed) { $PublicNugetFeed = Join-Path $CSharpRepo '100CN/构建支持/离线包' }
+    PrepareOfflineNuget $PublicNugetFeed
+    $null = [System.IO.Directory]::CreateDirectory((Join-Path $ToolRoot 'locks'))
+    $script:FreshRootLock = Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'
     $lock = [System.IO.File]::Open((Join-Path $ToolRoot 'inventory-parity.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
     $bin = Join-Path $ToolRoot "rustup/toolchains/$Toolchain/bin"
     $script:Cargo = Join-Path $bin 'cargo.exe'; $script:Rustfmt = Join-Path $bin 'rustfmt.exe'
@@ -235,7 +281,9 @@ try {
         PATH = ($bin + [System.IO.Path]::PathSeparator + $env:PATH); CARGO_TERM_COLOR = 'never'
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; DOTNET_NOLOGO = '1'; DOTNET_CLI_UI_LANGUAGE = 'en'
         DOTNET_ROOT = [System.IO.Path]::GetDirectoryName($script:Dotnet)
-        DOTNET_CLI_HOME = (Join-Path $ToolRoot 'dotnet-home'); NUGET_PACKAGES = (Join-Path $ToolRoot 'nuget')
+        DOTNET_CLI_HOME = (Join-Path $script:LogRoot 'dotnet-home'); NUGET_PACKAGES = (Join-Path $script:LogRoot 'nuget-packages')
+        NUGET_PLUGIN_PATHS = ''; NUGET_FALLBACK_PACKAGES = ''
+        NUGET_HTTP_CACHE_PATH = (Join-Path $script:LogRoot 'nuget-http'); NUGET_SCRATCH = (Join-Path $script:LogRoot 'nuget-scratch')
     }
     $sourceHead = InvokePrivate 'git.exe' @('-C', $CSharpRepo, 'rev-parse', 'HEAD') 'source-pin'
     if ($sourceHead.Output.Trim() -ne $SourcePin) { Fail 'source-pin' }
@@ -269,7 +317,7 @@ try {
     if (-not $hasUser) { Fail 'admin-defaults-user' }
     $script:AdminArguments = @("--defaults-file=$(FullPath $AdminDefaultsFile)", '--no-login-paths', '--protocol=TCP', '--host=127.0.0.1', '--port=33360', '--connect-timeout=5', '--batch', '--raw', '--skip-column-names', '--default-character-set=utf8mb4', '--binary-mode', '--local-infile=0', '--skip-reconnect')
     VerifyServer
-    $fetch = @('fetch', '--manifest-path', 'apps/native-host/Cargo.toml', '--locked'); if ($Offline) { $fetch += '--offline' }
+    $fetch = @('fetch', '--manifest-path', 'apps/native-host/Cargo.toml', '--locked', '--offline')
     $null = InvokePrivate $script:Cargo $fetch 'cargo-fetch'
     for ($index = 0; $index -lt $configurations.Count; $index++) { RunSuite $configurations[$index] $index }
     $script:Summary.Status = 'passed'; $exitCode = 0
