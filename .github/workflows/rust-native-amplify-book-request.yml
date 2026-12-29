@@ -1,0 +1,52 @@
+name: Native C205 new request source metadata
+
+on:
+  push:
+    branches: ['feat/prd-amplify-book-request-20261229']
+    paths:
+      - 'tools/csharp-amplify-book-request-oracle/**'
+      - '.github/workflows/rust-native-amplify-book-request.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: amplify-book-request-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_COMMIT: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Export original CP936 and request-shape inputs only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          mkdir -p artifacts/amplify-book-request
+          dotnet run --project tools/csharp-amplify-book-request-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --metadata artifacts/amplify-book-request/request-metadata.json
+          sha256sum artifacts/amplify-book-request/request-metadata.json > artifacts/amplify-book-request/metadata.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: amplify-book-request-inputs-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/amplify-book-request/
+          retention-days: 7
