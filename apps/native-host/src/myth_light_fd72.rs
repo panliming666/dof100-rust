@@ -90,36 +90,6 @@ pub fn authorized_physical(
     Ok(Some(physical))
 }
 
-/// Commit returns Updated at an unchanged token, retaining untouched fixed
-/// rows in WithInventory's original sequence rather than re-appending them.
-pub(crate) fn runtime_after_move(
-    snapshot: &NativeAccountSnapshot,
-    selected: &CharacterRecord,
-    physical: &CharacterRecord,
-    touched: &[i32],
-    now: i64,
-) -> Result<CharacterRecord, StoreError> {
-    let mut state = physical.state()?;
-    let next = crate::period_inventory::effective_inventory(&state, now);
-    let before = crate::period_inventory::effective_inventory(&selected.state()?, now);
-    if !before.iter().any(|row| (363..=374).contains(&row.0)) {
-        return crate::selection_switch::source_selected_runtime(snapshot, physical);
-    }
-    let mut bag = before
-        .into_iter()
-        .filter(|row| !touched.contains(&row.0))
-        .collect::<Vec<_>>();
-    bag.extend(next.into_iter().filter(|row| touched.contains(&row.0)));
-    state["inventory"] = serde_json::to_value(bag).map_err(|_| StoreError::InvalidRecord)?;
-    let mut check = state.clone();
-    crate::selection_story_hunt::physical(&mut check, snapshot, &selected.account_id)?;
-    if crate::source_state_json::state(&check)? != physical.state_json {
-        return Err(StoreError::InvalidRecord);
-    }
-    let mut runtime = physical.clone();
-    runtime.state_json = crate::source_state_json::state(&state)?;
-    Ok(runtime)
-}
 pub fn request(body: &[u8]) -> bool {
     let value = |from: usize| {
         body.get(from..from + 4)

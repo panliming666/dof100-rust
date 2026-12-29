@@ -799,7 +799,6 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     }
 }
 pub struct ConfirmedBoxOutcome {
-    pub logical: Option<CharacterRecord>,
     pub prepared: Option<PreparedSessionCommand>,
     pub packets: Vec<EntryPacket>,
     pub publication_failure: Option<StoreError>,
@@ -837,7 +836,6 @@ pub fn execute_confirmed_boxes(
         prepared: None,
         packets: vec![packet(1, 19, fail.clone())],
         publication_failure: None,
-        logical: None,
     };
     let Some(selected) = selected.filter(|_| {
         current_owner
@@ -929,21 +927,6 @@ pub fn execute_confirmed_boxes(
         Err(_) => return Ok(Some(reject())),
     };
     let mut ack = vec![1, request.source];
-    let logical = if authorized {
-        Some(crate::myth_light_fd72::runtime_after_move(
-            &saved.snapshot,
-            selected,
-            &saved.character,
-            &[if request.source == 0 {
-                i32::from(request.source_slot)
-            } else {
-                planned.target
-            }],
-            now,
-        )?)
-    } else {
-        None
-    };
     ack.extend(request.source_slot.to_le_bytes());
     ack.extend(request.count.to_le_bytes());
     ack.push(request.destination);
@@ -964,7 +947,6 @@ pub fn execute_confirmed_boxes(
     })()
     .err();
     Ok(Some(ConfirmedBoxOutcome {
-        logical,
         prepared: Some(saved),
         packets,
         publication_failure,
@@ -1033,7 +1015,6 @@ fn execute_with_authority(
         prepared: None,
         packets: vec![packet(1, 19, fail.clone())],
         publication_failure: None,
-        logical: None,
     };
     if phase != "Town"
         || selected.is_none()
@@ -1150,21 +1131,6 @@ fn execute_with_authority(
         Err(_) => return Ok(Some(reject())),
     };
     let mut ack = vec![1, request.source];
-    let logical = if source_authorized {
-        Some(crate::myth_light_fd72::runtime_after_move(
-            &saved.snapshot,
-            selected,
-            &saved.character,
-            &[if request.source == 0 {
-                i32::from(request.source_slot)
-            } else {
-                planned.target
-            }],
-            now,
-        )?)
-    } else {
-        None
-    };
     ack.extend(request.source_slot.to_le_bytes());
     ack.extend(request.count.to_le_bytes());
     ack.push(request.destination);
@@ -1201,7 +1167,6 @@ fn execute_with_authority(
         prepared: Some(saved),
         packets,
         publication_failure,
-        logical,
     }))
 }
 

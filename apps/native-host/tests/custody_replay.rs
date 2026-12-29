@@ -100,7 +100,7 @@ fn actual_fd72_custody_replay_sql_prefixes() {
                 "unchanged hidden/raw/nonfixed-order/unknown-field fences"
             );
         }
-        let (prepared, packets, failure, logical) =
+        let (prepared, packets, failure) =
             if dof100_native_host::account_cargo_moves::confirmed_box_request(&body) {
                 let out = dof100_native_host::account_cargo_moves::execute_confirmed_boxes(
                     &store,
@@ -113,20 +113,10 @@ fn actual_fd72_custody_replay_sql_prefixes() {
                 )
                 .unwrap()
                 .unwrap();
-                (
-                    out.prepared,
-                    out.packets,
-                    out.publication_failure,
-                    out.logical,
-                )
+                (out.prepared, out.packets, out.publication_failure)
             } else {
                 let out = execute(&store, &selected, &requested, &body, now);
-                (
-                    out.prepared,
-                    out.packets,
-                    out.publication_failure,
-                    out.logical,
-                )
+                (out.prepared, out.packets, out.publication_failure)
             };
         checkpoint(&mut sql, &case["After"]);
         let rows: Vec<String> = sql
@@ -140,12 +130,12 @@ fn actual_fd72_custody_replay_sql_prefixes() {
                 "all raw physical strings"
             );
         }
-        let current = logical.unwrap_or_else(|| {
+        let current = {
             prepared
                 .as_ref()
                 .map(|p| source_selected_runtime(&p.snapshot, &p.character).unwrap())
                 .unwrap_or(selected.clone())
-        });
+        };
         let expected_selected: CharacterRecord =
             serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
         assert_eq!(

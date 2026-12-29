@@ -953,7 +953,6 @@ fn execute_with_authority(
         prepared: None,
         packets: vec![packet(1, 19, fail.clone())],
         publication_failure: None,
-        logical: None,
     };
     let Some(selected) = selected else {
         return Ok(Some(reject()));
@@ -1049,17 +1048,6 @@ fn execute_with_authority(
                     Err(_) => return Ok(Some(reject())),
                 };
             let mut ack = vec![1, 0];
-            let logical = if source_authorized {
-                Some(crate::myth_light_fd72::runtime_after_move(
-                    &saved.snapshot,
-                    selected,
-                    &saved.character,
-                    &[i32::from(request.source), i32::from(request.target)],
-                    now,
-                )?)
-            } else {
-                None
-            };
             ack.extend(request.source.to_le_bytes());
             ack.extend(move_value.to_le_bytes());
             ack.push(0);
@@ -1095,7 +1083,6 @@ fn execute_with_authority(
                 prepared: Some(saved),
                 packets,
                 publication_failure,
-                logical,
             }))
         }
     }

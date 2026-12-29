@@ -7089,12 +7089,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot);
                         }
-                        if let Some(logical) = outcome.logical {
-                            if let Some(old) = session.roster_authority.get_mut(&logical.id) {
-                                old.row = logical.clone();
-                            }
-                            session.selected = Some(logical);
-                        }
                         for response in outcome.packets {
                             writer.write_packet(
                                 MessageKey {
@@ -7215,12 +7209,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .map_err(db)?;
                                 session.selected = Some(saved.character);
                                 session.owner_snapshot = Some(saved.snapshot);
-                            }
-                            if let Some(logical) = result.logical {
-                                if let Some(old) = session.roster_authority.get_mut(&logical.id) {
-                                    old.row = logical.clone();
-                                }
-                                session.selected = Some(logical);
                             }
                             for response in result.packets {
                                 writer.write_packet(
