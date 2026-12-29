@@ -131,7 +131,7 @@ try {
         $envs.RUST_SORT_REPLAY_MAC=$proof.Mac
         $tcp=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','sort_replay_tcp','--locked','--offline','actual_fd72_sort_lock_replay_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp' -ExtraEnvironment $envs
         RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
-        $tcpMarker='NATIVE_SORT_REPLAY_TCP_PASS cases=6 source-frames=true'
+        $tcpMarker='NATIVE_SORT_REPLAY_TCP_PASS cases=6 source-frames=true frames=22'
         RequirePass $tcp.Output ('^'+[regex]::Escape($tcpMarker)+'\r?$');Write-Host $tcpMarker
     }
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
