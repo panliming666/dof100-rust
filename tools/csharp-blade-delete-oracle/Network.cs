@@ -46,6 +46,7 @@ internal static class NativeBladeDeleteNetwork
         };
         var targets=new List<CharRow>();int variant=0;
         foreach(var input in inputs){
+            Console.WriteLine("BLADE_DELETE_SEED_CASE "+input.Name);
             var row=store.CreateCharacter(owner,"Blade"+variant.ToString("D2"),0,variant,0)??throw new InvalidOperationException("Unique deletion role required");
             var root=JsonNode.Parse((string)growth.Invoke(null,[row.StateJson,total.Invoke(null,[input.Physical])!,input.Physical])!)!.AsObject();
             root["tutorial_finished"]=true;root["unknown_delete_state"]=new JsonObject{["keep+"]=new JsonArray("保留<&",7,true)};
