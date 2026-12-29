@@ -1,0 +1,49 @@
+name: Native C272 title bead source inputs
+on:
+  push:
+    branches: ['feat/prd-title-craft-20261229']
+    paths:
+      - 'tools/csharp-title-bead-oracle/**'
+      - '.github/workflows/rust-native-title-bead.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: title-bead-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_COMMIT: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+  RUST_COMMIT: ${{ github.sha }}
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Export only original title table and projection inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          mkdir -p artifacts/title-bead
+          dotnet run --project tools/csharp-title-bead-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --metadata artifacts/title-bead/title-bead-catalog.json
+          sha256sum artifacts/title-bead/title-bead-catalog.json > artifacts/title-bead/catalog.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: title-bead-inputs-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/title-bead/
+          retention-days: 7
