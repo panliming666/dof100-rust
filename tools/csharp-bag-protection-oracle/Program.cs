@@ -68,17 +68,19 @@ if(restored.Length!=4||Revision()!=beforeReplay)throw new InvalidDataException("
 checkpoint="actual-c7-c4-restoration";string reentryBefore=Physical();
 await Call(7,[]);stream.Reset(-1);await Call(4,[0,0]);await Call(637,[]);
 var reentryFrames=await Frames(stream);var reentryAfter=Physical();
-var lockFrames=reentryFrames.Where(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==251||frame[0]==1&&BitConverter.ToUInt16(frame,1)==705).ToArray();
+int switchEnd=Array.FindLastIndex(reentryFrames,frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==1361);
+if(switchEnd<0)throw new InvalidDataException("Actual C4 switch boundary");
+var lockFrames=reentryFrames.Skip(switchEnd+1).Where(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==251||frame[0]==1&&BitConverter.ToUInt16(frame,1)==705).ToArray();
 Console.WriteLine($"BAG_PROTECTION_REENTRY_CHECK selected={s.Selected?.Id==created.Id} locks={lockFrames.Length}");
 if(s.Selected?.Id!=created.Id||lockFrames.Length!=4||lockFrames.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any())throw new InvalidDataException("Actual C7/C4 lock restoration");
 
-var replayInputs=new List<object>();
+var replayInputs=new List<object>();long beforeFaults=Revision();
 for(int failAt=0;failAt<4;failAt++){
     using var output=new FaultStream();var copy=new GameSession{Authed=s.Authed,Account=s.Account,Selected=s.Selected,Roster=s.Roster,Phase=s.Phase,Stream=output,GamePort=s.GamePort,Perks=s.Perks};
     output.Reset(failAt);string? error=null;
     try{await(Task)replay.Invoke(game,[output,copy])!;}catch(IOException){error="IOException";}
     var prefix=await Frames(output);
-    if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeReplay)throw new InvalidDataException("Source replay send-failure prefix");
+    if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeFaults)throw new InvalidDataException("Source replay send-failure prefix");
     replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
 }
 File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
