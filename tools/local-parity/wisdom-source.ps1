@@ -7,7 +7,7 @@ param(
     [string]$MysqlBin,[string]$AdminDefaultsFile,[string]$DotnetExe,
     [string]$PublicNugetFeed,[string]$CSharpReferenceAssembly,[string]$TargetDirectory,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
-    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication,[switch]$HostFlow,[switch]$FullDispatch
+    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication,[switch]$HostFlow,[switch]$FullDispatch,[switch]$SettlementPublication
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -181,9 +181,10 @@ try {
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES,'--disable-parallel')+$properties) 'source-restore'
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
     VerifyServer
-    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$(if($HostFlow){'--host-flow'}elseif($RoomPublication){'--room-io'}elseif($Publication){'--flow-io'}else{'--flow'}),(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
-    RequirePass $source.Output $(if($HostFlow){'^CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true\r?$'}elseif($RoomPublication){'^CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true\r?$'}elseif($Publication){'^CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true\r?$'}else{'^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'})
+    $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$(if($SettlementPublication){'--settlement-io'}elseif($HostFlow){'--host-flow'}elseif($RoomPublication){'--room-io'}elseif($Publication){'--flow-io'}else{'--flow'}),(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
+    RequirePass $source.Output $(if($SettlementPublication){'^CSHARP_FD72_WISDOM_SETTLEMENT_IO_PASS cases=7 actual-entry=true actual-prefix=true\r?$'}elseif($HostFlow){'^CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true\r?$'}elseif($RoomPublication){'^CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true\r?$'}elseif($Publication){'^CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true\r?$'}else{'^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'})
     if($sourceLock){$sourceLock.Dispose();$sourceLock=$null}
+    if($Native -and $SettlementPublication){Fail 'settlement-native-not-yet-registered'}
     if($Native){
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
@@ -208,7 +209,7 @@ try {
         }
     }
     $script:Summary.Status='passed';$script:Summary.SourceFixtureSha256=(Get-FileHash -LiteralPath (Join-Path $script:LogRoot 'source.json') -Algorithm SHA256).Hash.ToLowerInvariant();$exitCode=0
-    if($HostFlow){Write-Host $(if($Native){'WISDOM_BATTLE_LOCAL_PASS source=2 native-sql=2 host=false'}else{'WISDOM_HOST_SOURCE_PASS families=2 native=false'})}elseif($RoomPublication){Write-Host $(if($Native){'WISDOM_ROOM_LOCAL_IO_PASS source=9 native=9 host=false'}else{'WISDOM_SOURCE_ROOM_IO_PASS cases=9 native=false'})}elseif($Publication){Write-Host $(if($Native){'WISDOM_ENTRY_LOCAL_IO_PASS source=6 native=6 host=false'}else{'WISDOM_SOURCE_LOCAL_IO_PASS cases=6 native=false'})}elseif($Native){Write-Host 'WISDOM_ENTRY_LOCAL_PASS source=2 entry=2 sql=14 host=false'}else{Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'}
+    if($SettlementPublication){Write-Host 'WISDOM_SETTLEMENT_SOURCE_IO_PASS cases=7 native=false'}elseif($HostFlow){Write-Host $(if($Native){'WISDOM_BATTLE_LOCAL_PASS source=2 native-sql=2 host=false'}else{'WISDOM_HOST_SOURCE_PASS families=2 native=false'})}elseif($RoomPublication){Write-Host $(if($Native){'WISDOM_ROOM_LOCAL_IO_PASS source=9 native=9 host=false'}else{'WISDOM_SOURCE_ROOM_IO_PASS cases=9 native=false'})}elseif($Publication){Write-Host $(if($Native){'WISDOM_ENTRY_LOCAL_IO_PASS source=6 native=6 host=false'}else{'WISDOM_SOURCE_LOCAL_IO_PASS cases=6 native=false'})}elseif($Native){Write-Host 'WISDOM_ENTRY_LOCAL_PASS source=2 entry=2 sql=14 host=false'}else{Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'}
 } catch {
     $category=if($_.Exception.Message -match '^WISDOM_SOURCE_LOCAL_CATEGORY=([a-z0-9-]+)$'){$Matches[1]}else{'runner-exception'}
     $script:Summary.Status='failed';$script:Summary.Failure=[ordered]@{Category=$category;Stage=$script:Stage}
