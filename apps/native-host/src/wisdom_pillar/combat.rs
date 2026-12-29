@@ -1,6 +1,6 @@
 //! Wisdom C39's resource identity, source replay order and EXP calculations.
 //! Collection/activity drop dispatch remains a separate, ordered store stage.
-use super::{DUNGEON, GrantPlan, Guard, entry, grant, guard, invalid};
+use super::{DUNGEON, GrantPlan, Guard, grant, guard, invalid};
 use crate::{
     room_loading::RoomRuntime,
     store::{CharacterRecord, StoreError},
@@ -8,6 +8,39 @@ use crate::{
 };
 use dof100_domain::native_level_progression::{experience_for_level, level_for_experience};
 use serde_json::Value;
+use std::sync::OnceLock;
+
+/// Actual original BaseRoomMonsters and both original objective matchers,
+/// rather than N29's rainbow visual replacement of monster 109010632.
+pub fn metadata() -> Result<&'static Value, StoreError> {
+    static DATA: OnceLock<Result<Value, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let data: Value = serde_json::from_slice(include_bytes!(
+            "../../resources/native-entry/wisdom-combat-catalog.json"
+        ))
+        .map_err(|_| invalid())?;
+        if data["Schema"] != 1
+            || data["SourceCommit"] != "fd72e69992bcdf9cf46257469944832420df8a28"
+            || data["Dungeon"] != DUNGEON
+            || data["Actors"]
+                .as_array()
+                .is_none_or(|rows| rows.len() != 103)
+            || data["CollectionMatches"]
+                .as_array()
+                .is_none_or(|rows| !rows.is_empty())
+            || data["HuntMatches"]
+                .as_array()
+                .is_none_or(|rows| !rows.is_empty())
+            || data["StoryDropRoom"] != false
+            || !data["ModCoins"].is_null()
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Monster {
@@ -57,27 +90,20 @@ pub fn removal(
     {
         return Ok(Removal::Replay(empty_death(actor)));
     }
-    let room = entry::metadata()?["Maps"]
-        .as_array()
-        .ok_or_else(invalid)?
-        .iter()
-        .find(|m| m["Map"].as_u64() == Some(u64::from(runtime.map_id)))
-        .ok_or_else(invalid)?;
-    let Some(m) = room["Room"]["Monsters"]
-        .as_array()
-        .ok_or_else(invalid)?
-        .iter()
-        .find(|m| m[0].as_u64() == Some(u64::from(actor)))
-    else {
+    let actors = metadata()?["Actors"].as_array().ok_or_else(invalid)?;
+    let Some(m) = actors.iter().find(|m| {
+        m["Map"].as_u64() == Some(u64::from(runtime.map_id))
+            && m["Actor"].as_u64() == Some(u64::from(actor))
+    }) else {
         return Ok(Removal::Ignore);
     };
-    let integer = |index: usize| m[index].as_u64().ok_or_else(invalid);
+    let integer = |field: &str| m[field].as_u64().ok_or_else(invalid);
     Ok(Removal::Enemy(Monster {
         actor,
-        code: u32::try_from(integer(1)?).map_err(|_| invalid())?,
-        level: u8::try_from(integer(2)?).map_err(|_| invalid())?,
-        kind: u8::try_from(integer(3)?).map_err(|_| invalid())?,
-        special: u8::try_from(integer(4)?).map_err(|_| invalid())?,
+        code: u32::try_from(integer("Code")?).map_err(|_| invalid())?,
+        level: u8::try_from(integer("Level")?).map_err(|_| invalid())?,
+        kind: u8::try_from(integer("Kind")?).map_err(|_| invalid())?,
+        special: u8::try_from(integer("Special")?).map_err(|_| invalid())?,
     }))
 }
 pub fn empty_death(actor: u16) -> EntryPacket {

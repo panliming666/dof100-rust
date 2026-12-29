@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 
-pub mod entry;
+pub mod battle;
 pub mod combat;
+pub mod entry;
 pub mod loading;
 pub mod movement;
 pub mod rewards;

@@ -188,7 +188,10 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($RoomPublication){
+        if($HostFlow){
+            $battleResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_battle_sql','--locked','--offline','actual_fd72_wisdom_kill_sql_and_source_publication_stages','--','--ignored','--exact','--nocapture') 'native-battle-sql'
+            RequirePass $battleResult.Output '^NATIVE_FD72_WISDOM_BATTLE_SQL_PASS families=2 source-publication=true source-sql=true independent-xp-wear=true host=false\r?$'
+        }elseif($RoomPublication){
             $roomResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_rooms','--locked','--offline','actual_fd72_wisdom_room_original_send_failures','--','--ignored','--exact','--nocapture') 'native-room-io'
             RequirePass $roomResult.Output '^NATIVE_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-prefix=true volatile=true\r?$'
         }elseif($Publication){
@@ -202,7 +205,7 @@ try {
         }
     }
     $script:Summary.Status='passed';$script:Summary.SourceFixtureSha256=(Get-FileHash -LiteralPath (Join-Path $script:LogRoot 'source.json') -Algorithm SHA256).Hash.ToLowerInvariant();$exitCode=0
-    if($RoomPublication){Write-Host $(if($Native){'WISDOM_ROOM_LOCAL_IO_PASS source=9 native=9 host=false'}else{'WISDOM_SOURCE_ROOM_IO_PASS cases=9 native=false'})}elseif($Publication){Write-Host $(if($Native){'WISDOM_ENTRY_LOCAL_IO_PASS source=6 native=6 host=false'}else{'WISDOM_SOURCE_LOCAL_IO_PASS cases=6 native=false'})}elseif($Native){Write-Host 'WISDOM_ENTRY_LOCAL_PASS source=2 entry=2 sql=14 host=false'}else{Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'}
+    if($HostFlow){Write-Host $(if($Native){'WISDOM_BATTLE_LOCAL_PASS source=2 native-sql=2 host=false'}else{'WISDOM_HOST_SOURCE_PASS families=2 native=false'})}elseif($RoomPublication){Write-Host $(if($Native){'WISDOM_ROOM_LOCAL_IO_PASS source=9 native=9 host=false'}else{'WISDOM_SOURCE_ROOM_IO_PASS cases=9 native=false'})}elseif($Publication){Write-Host $(if($Native){'WISDOM_ENTRY_LOCAL_IO_PASS source=6 native=6 host=false'}else{'WISDOM_SOURCE_LOCAL_IO_PASS cases=6 native=false'})}elseif($Native){Write-Host 'WISDOM_ENTRY_LOCAL_PASS source=2 entry=2 sql=14 host=false'}else{Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'}
 } catch {
     $category=if($_.Exception.Message -match '^WISDOM_SOURCE_LOCAL_CATEGORY=([a-z0-9-]+)$'){$Matches[1]}else{'runner-exception'}
     $script:Summary.Status='failed';$script:Summary.Failure=[ordered]@{Category=$category;Stage=$script:Stage}

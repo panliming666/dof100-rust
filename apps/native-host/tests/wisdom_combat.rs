@@ -38,6 +38,7 @@ fn actual_fd72_wisdom_monster_and_pillar_core_stages() {
         source["SourceCommit"],
         "fd72e69992bcdf9cf46257469944832420df8a28"
     );
+    assert_eq!(combat::metadata().unwrap(), &source["CombatFacts"]);
     let mut cases = 0;
     let mut enemies = 0;
     let mut pillars = 0;
