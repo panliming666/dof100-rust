@@ -100,7 +100,7 @@ internal static class NativeDarkRemodelHost
     await Call(7,[]);await Boundary("unselected",Body(490017043));
     for(int failAt=0;failAt<3;failAt++){
      if(failAt>0){checkpoint="reconnect-"+failAt;var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original reconnect proof");session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
-     checkpoint="prepare-io-"+failAt;await Prepare();await Boundary("send-failure-"+failAt,Body(490017043),true,failAt);
+     checkpoint="prepare-io-"+failAt;await Prepare();await Boundary("send-failure-"+failAt,Body(490017043),true,failAt);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
     }
    }
    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,Edges=edges,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,C44Probe=c44Probe,Cases=cases,BoundaryCases=boundaries,AfterClose=Physical()}));
