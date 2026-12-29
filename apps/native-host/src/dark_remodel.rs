@@ -112,8 +112,8 @@ pub fn plan(row: &CharacterRecord, body: &[u8], now: i64) -> Result<Option<GiftP
     let Some(rule) = template(source)? else {
         return Ok(None);
     };
-    if row.level < rule.minimum
-        || row.level > rule.maximum
+    if i32::from(row.level) < rule.minimum
+        || i32::from(row.level) > rule.maximum
         || crate::terranium_sale::locked_for_craft(&state, i32::from(slot))
         || body[6] != rule.category
         || body[7] != rule.color
