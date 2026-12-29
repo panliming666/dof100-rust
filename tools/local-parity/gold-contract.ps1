@@ -347,6 +347,7 @@ function RunSuite($Configuration, [int]$Index) {
         RUST_MYTH_LIGHT_FD72_LOGIN_PASSWORD=$loginPassword; RUST_MYTH_LIGHT_FD72_MAC=$mac
         RUST_MYTH_LIGHT_FD72_DATABASE=$rustDb; RUST_AUTH_TEST_PASSWORD=$password
     }}elseif($name -eq 'clone-visual-fd72'){@{
+        SOURCE_COMMIT=$SourcePin
         CN100_MYSQL_CONNECTION = "Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
         RUST_CLONE_VISUAL_SQL_USER=$user;RUST_CLONE_VISUAL_ACCOUNT=$account;RUST_CLONE_VISUAL_LOGIN_PASSWORD=$loginPassword;RUST_CLONE_VISUAL_MAC=$mac;RUST_CLONE_VISUAL_TEST_DATABASE=$rustDb;RUST_AUTH_TEST_PASSWORD=$password
     }}elseif($name -eq 'account-cargo-box-fd72'){@{
