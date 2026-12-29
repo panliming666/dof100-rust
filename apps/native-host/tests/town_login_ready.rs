@@ -220,7 +220,7 @@ fn actual_csharp_first_town_ready_zero_sql_and_send_boundaries() {
     assert_eq!(failures, 10);
     assert!(selectors >= 3);
     println!(
-        "NATIVE_TOWN_LOGIN_READY_SOURCE_SQL_PASS cases=21 eligible=14 send-failures=10 zero-sql=true full-targets=38"
+        "\nNATIVE_TOWN_LOGIN_READY_SOURCE_SQL_PASS cases=21 eligible=14 send-failures=10 zero-sql=true full-targets=38"
     );
 }
 
@@ -421,6 +421,6 @@ fn actual_native_first_town_ready_tcp_and_repeat() {
     }
     assert_eq!(tested, 4);
     println!(
-        "NATIVE_TOWN_LOGIN_READY_TCP_PASS cases=4 marker-from-c4=true repeat=true unselected=true zero-sql=true full-targets=38"
+        "\nNATIVE_TOWN_LOGIN_READY_TCP_PASS cases=4 marker-from-c4=true repeat=true unselected=true zero-sql=true full-targets=38"
     );
 }

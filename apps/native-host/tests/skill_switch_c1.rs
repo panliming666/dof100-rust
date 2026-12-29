@@ -149,7 +149,7 @@ fn actual_csharp_c1_switch_full_and_change_sequences() {
         }
     }
     println!(
-        "NATIVE_SWITCH_C1_PROJECTION_PASS full=43 steps=17 snapshots=22 targets=38 clear-replay=true legacy-encoder-preserved=true"
+        "\nNATIVE_SWITCH_C1_PROJECTION_PASS full=43 steps=17 snapshots=22 targets=38 clear-replay=true legacy-encoder-preserved=true"
     );
 }
 
@@ -401,7 +401,7 @@ fn actual_csharp_c1_switch_commands_sql_and_send_prefixes() {
         check_physical(&mut sql, &fault["After"]);
     }
     println!(
-        "NATIVE_SWITCH_C1_SQL_PASS commands=7 writes=4 suffixes=7 send-failures=5 ack-before-replay=true unchanged=true rollback=true"
+        "\nNATIVE_SWITCH_C1_SQL_PASS commands=7 writes=4 suffixes=7 send-failures=5 ack-before-replay=true unchanged=true rollback=true"
     );
 }
 
@@ -627,6 +627,6 @@ fn actual_native_c1_switch_sequences_tcp() {
     drop(client);
     server.stop();
     println!(
-        "NATIVE_SWITCH_C1_TCP_PASS commands=17 c4=2 c1421=7 suffixes=7 targets=38 repeat=true rollback=true"
+        "\nNATIVE_SWITCH_C1_TCP_PASS commands=17 c4=2 c1421=7 suffixes=7 targets=38 repeat=true rollback=true"
     );
 }
