@@ -11352,9 +11352,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.account.as_deref() == Some(row.account_id.as_str())
                     });
                     // Retired owners already take the original generic Fail20 above.
-                    let events =
+                    let events = if packet.body.get(9..13).is_some_and(|bytes| {
+                        u32::from_le_bytes(bytes.try_into().expect("four-byte book id"))
+                            == 490025095
+                    }) {
+                        BTreeSet::new()
+                    } else {
                         crate::amplify::visible_book_events(services.activity_file.as_deref())
-                            .map_err(db)?;
+                            .map_err(db)?
+                    };
                     let phase = session.room_runtime.phase.clone();
                     let context = crate::amplify::Context {
                         current_owner: owner,
@@ -11378,7 +11384,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if let Some(prepared) = outcome.prepared.as_ref() {
                         session.selected = Some(prepared.character.clone());
                         session.owner_snapshot = Some(prepared.snapshot.clone());
-                        session.adopt_roster_snapshot(&prepared.snapshot);
+                        session.roster_authority.insert(
+                            prepared.character.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &prepared.snapshot,
+                                &prepared.character,
+                            )
+                            .map_err(db)?,
+                        );
+                        if let Some(row) = session
+                            .roster
+                            .iter_mut()
+                            .find(|row| row.id == prepared.character.id)
+                        {
+                            *row = prepared.character.clone();
+                        }
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&prepared.character.state().map_err(db)?)
+                                .map_err(db)?;
                     }
                     crate::amplify::publish(outcome, &context, |packet| {
                         writer

@@ -12,6 +12,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
 };
+#[path = "amplify_book_request.rs"]
+mod book_request;
+
+pub fn valid_book_request(body: &[u8]) -> bool {
+    book_request::valid(body)
+}
+
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -234,7 +241,7 @@ struct Request {
     choice: u8,
 }
 fn request(body: &[u8]) -> Option<Request> {
-    if body.len() != 14 || body[0] > 1 {
+    if !valid_book_request(body) {
         return None;
     }
     Some(Request {
@@ -251,6 +258,7 @@ struct Planned {
     remaining: i64,
     kind: u8,
     value: u16,
+    upgrade: i32,
 }
 fn plan(
     row: &CharacterRecord,
@@ -263,7 +271,13 @@ fn plan(
     };
     if i32::from(req.action) != rule[0]
         || !eligible(req.item, row.level)?
-        || !supply_available(row, req.book_id, context)
+        || !(if req.book_id == 490025095 {
+            // This source C205 book bypasses the event visibility predicate;
+            // it still requires the original ordinary, non-special channel.
+            context.ordinary_channel
+        } else {
+            supply_available(row, req.book_id, context)
+        })
         || req.target == req.book
         || req.target < 3
         || req.book < 3
@@ -316,6 +330,7 @@ fn plan(
     if old.item != req.item
         || old.growth_until != 0
         || old.upgrade < 0
+        || req.action == 2 && !(0..=4).contains(&old.r#type)
         || req.action == 0 && (old.r#type != 0 || !gold && old.upgrade != 0)
         || req.action == 1 && (!(1..=4).contains(&old.r#type) || old.upgrade > rule[3])
     {
@@ -334,7 +349,7 @@ fn plan(
         rule[1]
     };
     if !(1..=4).contains(&kind)
-        || kind == old.r#type
+        || req.action != 2 && kind == old.r#type
         || (1..=4).contains(&rule[1]) && req.choice != 0 && i32::from(req.choice) != kind
     {
         return Ok(None);
@@ -414,6 +429,7 @@ fn plan(
         remaining,
         kind: kind as u8,
         value: old.value as u16,
+        upgrade,
     }))
 }
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
@@ -593,6 +609,9 @@ pub fn execute_with_random(
     ack.extend((req.target as u16).to_le_bytes());
     ack.push(plan.kind);
     ack.extend(plan.value.to_le_bytes());
+    if req.action == 2 {
+        ack.push(u8::try_from(plan.upgrade).map_err(|_| invalid())?);
+    }
     Ok(Outcome {
         prepared: Some(prepared),
         before: Some(before),
