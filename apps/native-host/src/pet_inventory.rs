@@ -195,3 +195,203 @@ pub(crate) fn pet_worn_rows(
     }
     Ok(out)
 }
+
+// Fixed-source detached display observation only; no CharacterRecord,
+// persisted pet inventory, current role, item acquisition, or use.
+#[cfg(test)]
+mod core_display_tests {
+    use super::*;
+
+    #[test]
+    fn original_detached_pet_core_display_matrix() {
+        // Same seven original source-proven ordinary display arguments.
+        let shapes = [
+            (0, 63000, 101, 0),
+            (159, 63000, 102, 10006119),
+            (1000, 63000, 103, 10006119),
+            (162, 2747170, 701, 0),
+            (1028, 2747170, 702, 0),
+            (216, 24, 1, 0),
+            (271, 25, 7, 0),
+        ];
+        let make = |i: usize| {
+            let (slot, item, serial, enchant_card) = shapes[i];
+            PetItem {
+                slot,
+                item,
+                serial,
+                enchant_card,
+                name: String::new(),
+                level: 1,
+                exp: 0,
+                satiety: 100,
+                enchant_stage: 0,
+            }
+        };
+        let quantity = [101, 102, 103, 1, 1, 1, 7];
+        let (mut creatures, mut artifacts, mut food) = (0, 0, 0);
+        let mut hash = 14695981039346656037u64;
+        let mut digest = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+            }
+        };
+        for (i, &expected_quantity) in quantity.iter().enumerate() {
+            let p = make(i);
+            let row = core(&p, p.slot);
+            assert_eq!(row.len(), 153);
+            assert_eq!(
+                u16::from_le_bytes(row[..2].try_into().unwrap()),
+                p.slot as u16
+            );
+            assert_eq!(u32::from_le_bytes(row[2..6].try_into().unwrap()), p.item);
+            assert_eq!(
+                u32::from_le_bytes(row[6..10].try_into().unwrap()),
+                expected_quantity
+            );
+            let card = u32::from_le_bytes(row[14..18].try_into().unwrap());
+            let terminal = u32::from_le_bytes(row[22..26].try_into().unwrap());
+            if creature(p.slot) {
+                assert_eq!(
+                    (card, row[18], terminal),
+                    (p.enchant_card, p.enchant_stage, u32::MAX)
+                );
+                creatures += 1;
+            } else {
+                assert_eq!((card, row[18], terminal), (0, 0, 0));
+                if artifact(p.slot) {
+                    artifacts += 1;
+                } else {
+                    assert!((216..=271).contains(&p.slot));
+                    food += 1;
+                }
+            }
+            assert_eq!((p.slot, p.item, p.serial, p.enchant_card), shapes[i]);
+            digest(&row);
+        }
+        let detached_display: Vec<_> = [6, 2, 3, 0, 4, 5, 1].into_iter().map(make).collect();
+        let bag = pet_bag_body(&detached_display).unwrap();
+        assert_eq!(bag.len(), 3 + 5 * 153);
+        assert_eq!(&bag[..3], &[7, 5, 0]);
+        for (row, i) in bag[3..].chunks_exact(153).zip([6, 3, 0, 5, 1]) {
+            let p = make(i);
+            assert_eq!(row, core(&p, p.slot));
+        }
+        for (p, i) in detached_display.iter().zip([6, 2, 3, 0, 4, 5, 1]) {
+            assert_eq!((p.slot, p.item, p.serial, p.enchant_card), shapes[i]);
+        }
+        digest(&bag);
+        let empty = pet_bag_body(&[]).unwrap();
+        assert_eq!(empty, [7, 0, 0]);
+        digest(&empty);
+        assert_eq!((creatures, artifacts, food), (3, 2, 2));
+        assert_eq!(hash, 0xc4fcd1aaec53f35a);
+    }
+
+    #[test]
+    fn original_detached_ordinary_pet_worn_details_matrix() {
+        // Source-known ordinary display arguments only. No real pet, role,
+        // growth, equipment change, ownership or skin entitlement.
+        let make = |i| {
+            let (slot, item, serial, name, level, exp, satiety, enchant_card) = match i {
+                0 => (1000, 63000, 101, "小龙", 3, 33, 77, 10006119),
+                1 => (159, 63000, 102, "", 1, 0, 100, 0),
+                2 => (1027, 2747155, 701, "", 1, 0, 100, 0),
+                3 => (1028, 2747170, 702, "", 1, 0, 100, 0),
+                4 => (1029, 2747185, 703, "", 1, 0, 100, 0),
+                5 => (162, 2747170, 704, "", 1, 0, 100, 0),
+                6 => (216, 24, 7, "", 1, 0, 100, 0),
+                _ => unreachable!(),
+            };
+            PetItem {
+                slot,
+                item,
+                serial,
+                name: name.into(),
+                level,
+                exp,
+                satiety,
+                enchant_card,
+                enchant_stage: 0,
+            }
+        };
+        type DisplayCase<'a> = (&'a [usize], &'a [usize], &'a [usize]);
+        let cases: &[DisplayCase<'_>] = &[
+            (&[], &[], &[]),
+            (&[0], &[0], &[0]),
+            (&[6, 4, 1, 3, 0, 2, 5], &[1, 0], &[0, 2, 3, 4]),
+            (&[1], &[1], &[]),
+        ];
+        let mut hash = 14695981039346656037u64;
+        let mut digest = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+            }
+        };
+        let codec = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+        let (mut detail_rows, mut worn_rows, mut empty_main) = (0, 0, 0);
+        for &(order, detail, worn) in cases {
+            let args: Vec<PetItem> = order.iter().copied().map(make).collect();
+            let actual_detail = pet_details_body(&args).unwrap();
+            assert_eq!(usize::from(actual_detail[0]), detail.len());
+            let mut pos = 1;
+            for &i in detail {
+                let p = make(i);
+                assert_eq!(
+                    u32::from_le_bytes(actual_detail[pos..pos + 4].try_into().unwrap()),
+                    p.serial
+                );
+                assert_eq!(&actual_detail[pos + 4..pos + 6], &[p.satiety, 0]);
+                assert_eq!(
+                    u32::from_le_bytes(actual_detail[pos + 6..pos + 10].try_into().unwrap()),
+                    p.exp
+                );
+                assert_eq!(actual_detail[pos + 10], p.level);
+                let name = codec.encode_text(&p.name).unwrap();
+                assert_eq!(
+                    i32::from_le_bytes(actual_detail[pos + 11..pos + 15].try_into().unwrap()),
+                    i32::try_from(name.len()).unwrap()
+                );
+                pos += 15;
+                assert_eq!(&actual_detail[pos..pos + name.len()], name.as_slice());
+                pos += name.len();
+                assert_eq!(actual_detail[pos], 0);
+                pos += 1;
+            }
+            assert_eq!(pos, actual_detail.len());
+            detail_rows += detail.len();
+            digest(&actual_detail);
+
+            let actual_worn = pet_worn_rows(&args, false).unwrap();
+            let count = worn.len().max(1);
+            assert_eq!(actual_worn.len(), count);
+            if worn.is_empty() {
+                let mut empty = [0u8; 153];
+                empty[..2].copy_from_slice(&26u16.to_le_bytes());
+                empty[2..6].copy_from_slice(&u32::MAX.to_le_bytes());
+                assert_eq!(actual_worn[0], empty);
+                empty_main += 1;
+            } else {
+                for (index, &i) in worn.iter().enumerate() {
+                    let p = make(i);
+                    let target = if index == 0 { 26 } else { p.slot - 1000 };
+                    assert_eq!(actual_worn[index], core(&p, target));
+                }
+            }
+            // Original source Worn has the same ordinary list prefix; Rust
+            // returns only the pet subsection rows to the existing worn
+            // aggregate. Include that source prefix only in this digest.
+            digest(&[3]);
+            digest(&u16::try_from(count).unwrap().to_le_bytes());
+            for row in actual_worn {
+                digest(&row);
+            }
+            worn_rows += count;
+        }
+        assert_eq!(
+            (cases.len(), detail_rows, worn_rows, empty_main),
+            (4, 4, 7, 2)
+        );
+        assert_eq!(hash, 0x2ac66facdd86d4e5);
+    }
+}
