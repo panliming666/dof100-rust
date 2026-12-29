@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+string checkpoint="initialize";
 try
 {
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -30,9 +31,10 @@ var dispatch=typeof(GameServer).GetMethod("DispatchAsync",hidden)!;
 var daily=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",hidden)!;
 var tickets=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",hidden)!;
 async Task Call(ushort opcode,byte[] body){await(Task)daily.Invoke(game,[stream,s])!;await(Task)tickets.Invoke(game,[stream,s,opcode])!;await(Task)dispatch.Invoke(game,[stream,s,"bag-protection",opcode,body])!;}
-await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
+checkpoint="original-c4";await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
 var setup=new List<object>();
 foreach(var source in new[]{12,13}){
+    checkpoint=$"original-c19-{source}";
     var worn=CharStore.GetEquipment(s.Selected!).Single(value=>value.EquipSlot==source);
     ushort target=(ushort)(source-3);byte[] move=new byte[28];move[0]=1;BitConverter.GetBytes((ushort)source).CopyTo(move,1);BitConverter.GetBytes((uint)worn.ItemId).CopyTo(move,3);BitConverter.GetBytes(1u).CopyTo(move,7);BitConverter.GetBytes(target).CopyTo(move,12);
     stream.Reset(-1);await Call(19,move);setup.Add(new{Opcode=19,Body=move});
@@ -40,6 +42,7 @@ foreach(var source in new[]{12,13}){
 }
 var cases=new List<object>();
 foreach(var step in new(ushort Op,ushort Slot,bool Write)[]{(267,9,true),(267,9,false),(705,9,true),(267,10,true),(705,10,true),(268,9,true),(706,9,true),(268,9,false),(267,11,false),(705,11,false),(706,361,false)}){
+    checkpoint=$"protection-{cases.Count}";
     string before=Physical();var selected=s.Selected;long revision=Revision();byte[] body=[0,(byte)step.Slot,(byte)(step.Slot>>8)];
     stream.Reset(-1);await Call(step.Op,body);var frames=await Frames(stream);long delta=Revision()-revision;
     bool success=step.Slot is 9 or 10;
@@ -49,7 +52,7 @@ foreach(var step in new(ushort Op,ushort Slot,bool Write)[]{(267,9,true),(267,9,
 File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,Setup=setup,Cases=cases}));
 Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=11 writes=6 original-c4=true original-c19=true");
 }
-catch{Console.Error.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_FAIL unhandled=true");Environment.ExitCode=1;}
+catch(Exception failure){Console.Error.WriteLine($"CSHARP_BAG_PROTECTION_SOURCE_FAIL checkpoint={checkpoint} type={failure.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
 
 sealed class FaultStream:MemoryStream{
     int fail=-1,position;
