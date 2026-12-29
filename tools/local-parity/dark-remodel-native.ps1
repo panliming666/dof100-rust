@@ -141,16 +141,16 @@ try {
         $script:Secrets.Add($proof.LoginPassword);$script:Secrets.Add($proof.Mac)
         $envs.RUST_PROTECTION_AUTHORITY_LOGIN_PASSWORD=$proof.LoginPassword
         $envs.RUST_PROTECTION_AUTHORITY_MAC=$proof.Mac
-        $tcp=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','protection_collection_cases_tcp','--locked','--offline','actual_fd72_protection_collection_cases_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp' -ExtraEnvironment $envs
+        $tcp=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','dark_remodel_tcp','--locked','--offline','actual_fd72_dark_remodel_native_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp' -ExtraEnvironment $envs
         RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
-        $tcpMarker='NATIVE_PROTECTION_COLLECTION_CASES_TCP_PASS cases=17 source-frames=true directories=4'
+        $tcpMarker='NATIVE_FD72_DARK_REMODEL_TCP_PASS templates=35 cases=70 frames=210 c44-negative=1 reselections=69'
         RequirePass $tcp.Output ('^'+[regex]::Escape($tcpMarker)+'\r?$');Write-Host $tcpMarker
     }
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
     }
-    $script:Summary.Status='passed';$script:Summary['Tests']=@('directory-cases17','source-catalog-only','capacity-ownership-unchanged')
+    $script:Summary.Status='passed';$script:Summary['Tests']=@('remodel-c160-cases70','source-stock-and-craft','raw-hidden-ownership-unchanged')
     $resultCode=0;Write-Host "LOCAL_HOST_END suite=$Suite status=passed"
 } catch {
     $category=if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') {$Matches[1]} else {'runner-exception'}
