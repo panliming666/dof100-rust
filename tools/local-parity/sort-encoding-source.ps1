@@ -40,7 +40,7 @@ $oracle = 'sort-replay'
 $sourceMarker = 'CSHARP_SORT_ENCODING_PASS cases=1 saves=1 actual-http=true'
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
-    $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-sort-encoding-oracle/Program.cs'))
+    $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-sort-replay-oracle/Program.cs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
         Write-Host "LOCAL_SORT_ENCODING_PLAN source=$SourcePin cases=1 saves=1 source-only=true"
