@@ -11,7 +11,7 @@ using System.Text.Json.Nodes;
 internal static class NativeGoldenCapsulePeers
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-    internal static async Task Read(string output)
+    internal static async Task Read(string output,bool dungeonRecipient=false)
     {
         string Required(string name)=>Environment.GetEnvironmentVariable(name)??throw new InvalidDataException("Explicit peer environment required");
         bool Hex(string value,string prefix,int length)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+length&&value[prefix.Length..].All(char.IsAsciiHexDigitLower);
@@ -69,17 +69,23 @@ internal static class NativeGoldenCapsulePeers
                 if(entropy==null&&opcode==4){var world=JsonNode.Parse(after.GetRawText())!;var campaign=JsonNode.Parse(world["Globals"]!["AdventureAccounts"]![owner]!["AradState"]!.GetValue<string>())!["Campaign"]!;entropy=new JsonObject{["LimitRegion"]=campaign["LimitRegion"]!.DeepClone(),["DailyAttributes"]=campaign["DailyAttributes"]!.DeepClone(),["Formation"]=campaign["Formation"]!.DeepClone()};}
             }
             await Step("enter-origin",0,4,[0,0]);await Step("enter-recipient",1,4,[1,0]);
+            if(dungeonRecipient){
+                var entry=new byte[5];BitConverter.GetBytes(3u).CopyTo(entry,0);
+                await Step("recipient-enter-ordinary-three",1,16,entry);
+                await Step("recipient-load-real-room",1,37,[]);
+                if(!online.Values.Any(s=>s.Selected?.Id==rows[1].Id&&s.Phase=="Dungeon"&&s.DungeonId==3&&s.MapId!=0))throw new InvalidOperationException("Original recipient dungeon path required");
+            }
             void ExternalEquipment(){var row=store.FindCharacter(rows[1].Id)!;var root=JsonNode.Parse(row.StateJson)!.AsObject();root["equipment"]=new JsonArray();root["unknown_external_peer"]=true;if(commit.Invoke(store,[row,root.ToJsonString(),row.Level]) is not CharRow)throw new InvalidOperationException("Original external actor change failed");}
             await Step("capsule-shares-level-using-old-recipient",0,44,Body(),ExternalEquipment);
             await Step("repeat-origin-no-double-share",0,44,Body());
             await Step("recipient-deselect",1,7,[]);await Step("origin-deselect",0,7,[]);await Step("origin-next-role",0,4,[2,0]);
             await Step("retired-recipient-receives-nothing",0,44,Body());
             await Step("recipient-reselect",1,4,[1,0]);
-            if(steps.Count!=9)throw new InvalidOperationException("Original peer cycle changed");
-            var grant=(JsonElement)JsonSerializer.SerializeToElement(steps[2]);var otherFrames=grant.GetProperty("Frames")[1].EnumerateArray().Select(frame=>Convert.FromBase64String(frame.GetString()!)).ToArray();
+            if(steps.Count!=(dungeonRecipient?11:9))throw new InvalidOperationException("Original peer cycle changed");
+            var grant=JsonSerializer.SerializeToElement(steps[dungeonRecipient?4:2]);var otherFrames=grant.GetProperty("Frames")[1].EnumerateArray().Select(frame=>Convert.FromBase64String(frame.GetString()!)).ToArray();
             if(!otherFrames.Any(frame=>BitConverter.ToUInt16(frame,1)==1878)||!otherFrames.Any(frame=>BitConverter.ToUInt16(frame,1)==2&&frame[16]==1))throw new InvalidOperationException("Original peer skill and actor refresh absent");
         }finally{foreach(var client in clients)client.Dispose();cancel.Cancel();listener.Stop();await Task.WhenAll(handlers).WaitAsync(TimeSpan.FromSeconds(20));}
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Owner=owner,Initial=initial,Connections=connections,EntryEntropy=entropy,Steps=steps,AfterClose=Checkpoint(),SourceTransport="GameServer.HandleAsync actual loopback TCP"}));
-        Console.WriteLine("CSHARP_GOLDEN_CAPSULE_PEERS_PASS connections=2 commands=9 actualSocket=true staleActor=true retired=true");
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Owner=owner,Initial=initial,Connections=connections,EntryEntropy=entropy,Steps=steps,AfterClose=Checkpoint(),RecipientDungeon=dungeonRecipient,SourceTransport="GameServer.HandleAsync actual loopback TCP"}));
+        Console.WriteLine(dungeonRecipient?"CSHARP_GOLDEN_CAPSULE_DUNGEON_PEERS_PASS connections=2 commands=11 actualSocket=true staleActor=true retired=true":"CSHARP_GOLDEN_CAPSULE_PEERS_PASS connections=2 commands=9 actualSocket=true staleActor=true retired=true");
     }
 }
