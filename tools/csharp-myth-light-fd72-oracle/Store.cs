@@ -74,25 +74,25 @@ internal static class NativeMythLightFd72Source
         }
         const long item=490023249;
         foreach(int custody in new[]{12,2}){
-            string suffix=custody==12?"-account":"-personal";
-            await Setup(item);await Case("deposit"+suffix,item,true,1,true,custody:custody);await Case("repeat-deposit"+suffix,item,true,1,true,custody:custody);
-            await Case("withdraw"+suffix,item,false,1,true,0,122,custody:custody);await Case("repeat-withdraw"+suffix,item,false,1,true,0,122,custody:custody);await Case("empty-withdraw"+suffix,item,false,1,false,0,122,custody:custody);
-            await Case("auto-deposit"+suffix,item,true,1,true,121,ushort.MaxValue,custody:custody);await Case("auto-withdraw"+suffix,item,false,1,true,0,ushort.MaxValue,custody:custody);
+            string suffix=custody==12?"-account":"-personal";int cargoSlot=custody==12?0:1;
+            await Setup(item);await Case("deposit"+suffix,item,true,1,true,target:cargoSlot,custody:custody);await Case("repeat-deposit"+suffix,item,true,1,true,target:cargoSlot,custody:custody);
+            await Case("withdraw"+suffix,item,false,1,true,cargoSlot,122,custody:custody);await Case("repeat-withdraw"+suffix,item,false,1,true,cargoSlot,122,custody:custody);await Case("empty-withdraw"+suffix,item,false,1,false,cargoSlot,122,custody:custody);
+            await Case("auto-deposit"+suffix,item,true,1,true,121,ushort.MaxValue,custody:custody);await Case("auto-withdraw"+suffix,item,false,1,true,cargoSlot,ushort.MaxValue,custody:custody);
         }
         await Setup(item);await Case("main-split",item,true,1,true,121,122,custody:0);await Case("main-repeat",item,true,1,true,121,122,custody:0,second:(uint)item);
         await Case("main-drag-merge",item,true,0,true,121,122,custody:0,second:(uint)item);await Case("main-empty-reverse",0,true,0,true,121,122,custody:0,second:(uint)item);
         await Case("main-wrong-tab",item,true,1,false,121,65,custody:0);await Case("main-stale-codes",0,true,0,false,121,122,resync:true,custody:0);
         foreach(int custody in new[]{12,2,0}){
-            string suffix=custody==12?"-account":custody==2?"-personal":"-main";int target=custody==0?122:0;
+            string suffix=custody==12?"-account":custody==2?"-personal":"-main";int target=custody==0?122:custody==2?1:0;
             await Setup(item);await Case("role-save-failure"+suffix,item,true,1,false,121,target,fault:"cn100_characters",custody:custody);
             await Setup(item);await Case("world-save-failure"+suffix,item,true,1,false,121,target,fault:"cn100_world",custody:custody);
             await Setup(item);Save(store.FindCharacter(main.Id)!,state=>state["gold"]=CharStore.GetGold(store.FindCharacter(main.Id)!)+1);await Case("stale-raw"+suffix,item,true,1,false,121,target,custody:custody);
             await Setup(item);foreach(int delta in new[]{1,-1})Save(store.FindCharacter(sibling.Id)!,state=>{var fixedRow=state["inventory"]!.AsArray().Single(row=>row![0]!.GetValue<int>()==363)!;fixedRow[2]=fixedRow[2]!.GetValue<long>()+delta;});await Case("stale-hidden"+suffix,item,true,1,false,121,target,custody:custody);
             await Setup(item);var fresh=store.FindCharacter(main.Id)!;var advanced=(CharRow?)commit.Invoke(store,[fresh,fresh.StateJson,61])??throw new InvalidOperationException("Original header setup required");if(advanced.StateJson!=session!.Selected!.StateJson||advanced.Level!=61||session.Selected.Level!=60)throw new InvalidOperationException("Original raw-equal stale header required");await Case("old-header"+suffix,item,true,1,true,121,target,custody:custody);
             await Setup(item,edit:state=>state["inventory_locks"]=new JsonObject{["121"]=false});await Case("source-locked"+suffix,item,true,1,false,121,target,custody:custody);
-            await Setup(item,edit:state=>state["inventory_locks"]=new JsonObject{[(custody==0?122:131072).ToString()]=true});await Case("target-locked"+suffix,item,true,1,false,121,target,custody:custody);
+            await Setup(item,edit:state=>state["inventory_locks"]=new JsonObject{[(custody==0?122:custody==2?131073:131072).ToString()]=true});await Case("target-locked"+suffix,item,true,1,false,121,target,custody:custody);
         }
-        foreach(int custody in new[]{12,2}){await Setup(item);await Case(custody==12?"count-resync-account":"count-resync-personal",item,true,4,false,resync:true,custody:custody);}
+        foreach(int custody in new[]{12,2}){await Setup(item);await Case(custody==12?"count-resync-account":"count-resync-personal",item,true,4,false,resync:true,target:cargoSlot,custody:custody);}
         if(cases.Count!=43)throw new InvalidOperationException("All original MythLight custody cases required");Close();
         var network=await NativeMythLightFd72Network.Read(config,store,log,connection,owner,password,mac);
         File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,Metadata=metadata,Cases=cases,Network=network}));

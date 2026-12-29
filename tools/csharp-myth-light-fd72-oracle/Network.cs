@@ -82,8 +82,8 @@ internal static class NativeMythLightFd72Network
         const long item=490023249;
         await Check("main-split",item,true,1,true,121,124,custody:0);
         await Check("main-drag-merge",item,true,0,true,122,124,custody:0,second:(uint)item);
-        await Check("personal-deposit",item,true,1,true,121,0,custody:2);
-        await Check("personal-withdraw",item,false,1,true,0,125,custody:2);
+        await Check("personal-deposit",item,true,1,true,121,1,custody:2);
+        await Check("personal-withdraw",item,false,1,true,1,125,custody:2);
         await Check("deposit-first",item,true,1,true,external:"sibling");
         await Check("count-resync",item,true,99,false,resync:true);
         await Check("stale-hidden-version",item,true,1,false,external:"fixed");
