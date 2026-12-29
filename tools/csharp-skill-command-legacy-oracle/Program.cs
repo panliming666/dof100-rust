@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+try
+{
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 const string pin="c1a8d2be81b08db83ca07f8595bc9188253f1f09";
 const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -66,7 +68,13 @@ foreach(var spec in specs)
     async Task Call(ushort opcode,byte[] payload){stream.Reset(false);await(Task)dispatch.Invoke(game,[stream,s,"skill-command-setup",opcode,payload])!;}
     await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original legacy map C4 prerequisite");
     var setup=new List<object>();
-    if(spec.Mode=="Dungeon"){await Call(120,[]);setup.Add(new{Opcode=120,Body=Array.Empty<byte>()});if(s.Phase!="Dungeon")throw new InvalidDataException("Original C120 prerequisite");}
+    if(spec.Mode=="Dungeon"){
+        await Call(120,[]);setup.Add(new{Opcode=120,Body=Array.Empty<byte>()});
+        if(s.Phase!="DungeonSelect")throw new InvalidDataException("Original C120 tutorial selection prerequisite");
+        await Call(37,[]);setup.Add(new{Opcode=37,Body=Array.Empty<byte>()});
+        if(s.Phase!="Dungeon"||s.Selected==null||s.DungeonId!=TutorialCatalog.For(s.Selected).Dungeon)
+            throw new InvalidDataException("Original C37 loaded tutorial prerequisite");
+    }
     if(spec.Mode=="CharacterList"){await Call(7,[]);setup.Add(new{Opcode=7,Body=Array.Empty<byte>()});if(s.Selected!=null)throw new InvalidDataException("Original C7 prerequisite");}
     byte[] body=spec.Variant switch{
         1 or 2 or 6 or 10=>Command(skill,4),7=>[1,(byte)skill,(byte)(skill>>8),2,4],
@@ -94,6 +102,12 @@ foreach(var spec in specs)
 if(cases.Count!=20||writes!=9||declined!=5)throw new InvalidDataException("Legacy command source coverage");
 File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Cases=cases}));
 Console.WriteLine("CSHARP_SKILL_COMMAND_LEGACY_PASS cases=20 writes=9 rejected=5 send-failures=1 original-c4=true signed-keys=true");
+}
+catch
+{
+    Console.Error.WriteLine("CSHARP_SKILL_COMMAND_LEGACY_FAIL unhandled=true");
+    Environment.ExitCode=1;
+}
 
 sealed class FaultStream:MemoryStream
 {
