@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
-      - name: Actual original ordinary career and direct read response
+      - name: Actual original ordinary career source response
         shell: bash
         run: |
           set -euo pipefail
@@ -48,6 +48,7 @@ jobs:
           echo "::add-mask::$password"
           export MYSQL_ROOT_PASSWORD="$root_password"
           work="$(mktemp -d "$RUNNER_TEMP/ordinary-career-display.XXXXXXXX")"
+          printf 'CAREER_DISPLAY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
           mkdir -m 700 "$work/private"
           cid=''
           phase=database-pull
@@ -63,7 +64,9 @@ jobs:
               status=1
               phase=database-cleanup
             fi
-            rm -rf "$work"
+            if [[ "$status" != 0 ]]; then
+              rm -rf -- "$work"
+            fi
             if [[ "$status" == 0 ]]; then
               printf 'phase=%s pass=1 fail=0\n' "$phase"
             else
@@ -95,8 +98,6 @@ jobs:
           export CSHARP_CAREER777_JSON="$work/private/source.json"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
-          phase=rust-toolchain
-          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$work/rust-tools.log" 2>&1
           phase=csharp-build
           dotnet build tools/csharp-career777-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$work/csharp-build.log" 2>&1
@@ -108,6 +109,31 @@ jobs:
           grep -qxF 'CSHARP_CAREER777_PASS cases=12 ordinary-warm=true fresh-relogin=true' "$work/source.log"
           test -s "$CSHARP_CAREER777_JSON"
           echo 'CSHARP_CAREER777_PASS cases=12 ordinary-warm=true fresh-relogin=true'
+          phase=complete
+      - name: Actual existing native direct read comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${CAREER_DISPLAY_WORK:?private source work directory missing}"
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-career-display.* && -d "$work" && ! -L "$work" ]]
+          export CSHARP_CAREER777_JSON="$work/private/source.json"
+          test -s "$CSHARP_CAREER777_JSON"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          phase=rust-toolchain
+          finish_native() {
+            local status=$?
+            trap - EXIT
+            if [[ "$status" == 0 ]]; then
+              printf 'phase=%s pass=1 fail=0\n' "$phase"
+            else
+              printf 'phase=%s pass=0 fail=1\n' "$phase"
+            fi
+            exit "$status"
+          }
+          trap finish_native EXIT
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$work/rust-tools.log" 2>&1
           phase=native-direct-read
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test ordinary_career_display_source original_ordinary_legacy_entry_career_display_response -- --ignored --exact --nocapture --test-threads=1 > "$work/native.log" 2>&1
           phase=native-marker
@@ -115,3 +141,16 @@ jobs:
           grep -q '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"
           echo 'NATIVE_ORDINARY_LEGACY_CAREER_DISPLAY_SOURCE_PASS free=1 paid=1 actual-reselect=1 nonzero=true read-only=true'
           phase=complete
+      - name: Remove private isolated response fixture
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          work="${CAREER_DISPLAY_WORK:-}"
+          if [[ -n "$work" ]]; then
+            [[ "$work" == "$RUNNER_TEMP"/ordinary-career-display.* && ! -L "$work" ]]
+            if [[ -d "$work" ]]; then
+              rm -rf -- "$work"
+            fi
+          fi
