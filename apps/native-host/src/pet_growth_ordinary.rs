@@ -365,14 +365,19 @@ fn plan_change(
             return Err(invalid());
         }
         if p.slot == 1000 {
-            // Both independently proved original single-paid automatic edges.
+            // Five independently proved original single-paid automatic edges.
             // Other evolving forms and subsequent quest forms stay closed.
-            let automatic_edge =
-                matches!((p.item, p.level, p.exp), (63036, 9, 70) | (63000, 19, 314))
-                    && p.satiety > 0
-                    && verified_worn == 0
-                    && typed.len() == 1
-                    && !map.contains_key("ExpHundredths");
+            let automatic_edge = matches!(
+                (p.item, p.level, p.exp),
+                (63036, 9, 70)
+                    | (63000, 19, 314)
+                    | (63019, 19, 314)
+                    | (63032, 19, 314)
+                    | (63027, 21, 387)
+            ) && p.satiety > 0
+                && verified_worn == 0
+                && typed.len() == 1
+                && !map.contains_key("ExpHundredths");
             if p.serial != serial
                 || (!automatic_edge && !catalog()?.forms.iter().any(|v| v[0] == p.item))
                 || !crate::pet_moves::known_adult(p.item)?
@@ -396,6 +401,9 @@ fn plan_change(
     let automatic_target = match p.item {
         63036 => Some((63037, 10, 71)),
         63000 => Some((63001, 20, 315)),
+        63019 => Some((63020, 20, 315)),
+        63032 => Some((63033, 20, 315)),
+        63027 => Some((63029, 22, 388)),
         _ => None,
     };
     let automatic_evolution = automatic_target.is_some();
@@ -880,7 +888,10 @@ mod tests {
         assert!(plan_change(&row, 102, 0).is_err());
         assert!(plan_change(&row, 101, 1).is_err());
         for (key, value) in [
-            ("Item", json!(63019)),
+            ("Item", json!(63188)),
+            ("Item", json!(63020)),
+            ("Item", json!(63033)),
+            ("Item", json!(63029)),
             ("Level", json!(18)),
             ("Exp", json!(313)),
             ("Satiety", json!(0)),
@@ -901,6 +912,80 @@ mod tests {
         let mut rejected = row;
         rejected.state_json = extra.to_string();
         assert!(plan_change(&rejected, 101, 0).is_err());
+    }
+
+    #[test]
+    fn exact_three_additional_automatic_edges_preserve_owned_shape() {
+        // Detached test-only historical numerical shapes, never a real pet
+        // or a current player entitlement. Three source cases were observed
+        // independently before adding these exact ordinary edges.
+        for (item, level, exp, target) in [
+            (63019, 19, 314, 63020),
+            (63032, 19, 314, 63033),
+            (63027, 21, 387, 63029),
+        ] {
+            let before = json!({
+                "pet_inventory": [{
+                    "Slot": 1000, "Item": item, "Serial": 101, "Name": "",
+                    "Level": level, "Exp": exp, "Satiety": 100,
+                    "EnchantCard": 0, "EnchantStage": 0
+                }],
+                "pet_quest_serial": {},
+                "marker": 1
+            });
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "fixture".into(),
+                slot: 0,
+                name: "fixture".into(),
+                level: 17,
+                job: 0,
+                state_json: before.to_string(),
+                favorite_slot: 0,
+                other: Default::default(),
+            };
+            let change = plan_change(&row, 101, 0).unwrap().unwrap();
+            assert!(change.automatic_evolution);
+            assert_eq!(
+                change.new,
+                Growth {
+                    level: level + 1,
+                    exp: exp + 1,
+                    remainder: 0
+                }
+            );
+            let mut expected = before.clone();
+            expected["pet_inventory"][0]["Item"] = json!(target);
+            expected["pet_inventory"][0]["Level"] = json!(level + 1);
+            expected["pet_inventory"][0]["Exp"] = json!(exp + 1);
+            assert_eq!(change.row.state().unwrap(), expected);
+            assert_eq!(row.state().unwrap(), before);
+            assert!(plan_change(&change.row, 101, 0).is_err());
+            assert!(plan_change(&row, 102, 0).is_err());
+            assert!(plan_change(&row, 101, 1).is_err());
+            for (key, value) in [
+                ("Item", json!(63188)),
+                ("Level", json!(level - 1)),
+                ("Exp", json!(exp - 1)),
+                ("Satiety", json!(0)),
+                ("ExpHundredths", json!(1)),
+            ] {
+                let mut bad = before.clone();
+                bad["pet_inventory"][0][key] = value;
+                let mut rejected = row.clone();
+                rejected.state_json = bad.to_string();
+                assert!(plan_change(&rejected, 101, 0).is_err());
+            }
+            let mut bad = before.clone();
+            bad["pet_inventory"].as_array_mut().unwrap().push(json!({
+                "Slot": 0, "Item": 63008, "Serial": 102, "Name": "",
+                "Level": 1, "Exp": 0, "Satiety": 100,
+                "EnchantCard": 0, "EnchantStage": 0
+            }));
+            let mut rejected = row;
+            rejected.state_json = bad.to_string();
+            assert!(plan_change(&rejected, 101, 0).is_err());
+        }
     }
 
     #[test]
