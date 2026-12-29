@@ -28,7 +28,7 @@ internal static class NativeUniqueAvatarSourceOracle
         void Sql(string command) {using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
         long Revision()=>long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"));
         JsonElement World()=>JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1"));
-        JsonElement Physical(int id)=>JsonSerializer.Deserialize<JsonElement>(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE id={id}"));
+        JsonElement Physical(int id)=>JsonSerializer.Deserialize<JsonElement>(Scalar($"SELECT snapshot_json FROM cn100_characters WHERE character_id={id}"));
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         var data=typeof(CharStore).GetMethod("AdventureData",Private)!;
         var saveAccount=typeof(CharStore).GetMethod("SaveAdventureData",Private)!;
