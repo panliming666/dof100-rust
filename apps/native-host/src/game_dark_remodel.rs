@@ -9,7 +9,7 @@ pub(super) fn apply(
     opcode: u16,
     body: &[u8],
 ) -> io::Result<bool> {
-    if !matches!(opcode, 160 | 510) {
+    if !matches!(opcode, 44 | 160 | 510) {
         return Ok(false);
     }
     let selected = command_selected_view(session).map_err(db)?;
@@ -32,6 +32,23 @@ pub(super) fn apply(
     } else {
         None
     };
+    if opcode == 44 {
+        // Original UseStackableCore rejects this 14-byte choice submission
+        // before looking up the held item. Claim only our proven family;
+        // compact and ordinary C44 routes keep their own source paths.
+        if body.len() != 14
+            || source
+                .map(dark_remodel::template)
+                .transpose()
+                .map_err(db)?
+                .flatten()
+                .is_none()
+        {
+            return Ok(false);
+        }
+        send(writer, 1, 44, &crate::pet_rename::item_use_rejection(body))?;
+        return Ok(true);
+    }
     let key = source
         .and_then(|item| i32::try_from(item).ok())
         .and_then(i32::checked_neg);
