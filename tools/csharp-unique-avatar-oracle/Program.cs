@@ -16,14 +16,16 @@ if(args.Length==2 && args[0]=="--source")
     {
         var evidence=NativeUniqueAvatarSourceOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
         var network=await NativeUniqueAvatarNetworkOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+        var publication=await NativeUniqueAvatarPublicationOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
         File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=source,
-            RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Store=evidence,Network=network}));
+            RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Store=evidence,Network=network,Publication=publication}));
     }
     catch(Exception error)
     {
         Console.Error.WriteLine("FIXTURE_CHECKPOINT unique_failed");
         Console.Error.WriteLine("Source stage: "+NativeUniqueAvatarSourceOracle.Stage);
         Console.Error.WriteLine("Source network stage: "+NativeUniqueAvatarNetworkOracle.Stage);
+        Console.Error.WriteLine("Source publication stage: "+NativeUniqueAvatarPublicationOracle.Stage);
         Console.Error.WriteLine("Source exception type: "+(error is TargetInvocationException invocation?invocation.InnerException?.GetType().Name:error.GetType().Name));
         // Raw diagnostics stay inside the private runner directory.
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),error.ToString());

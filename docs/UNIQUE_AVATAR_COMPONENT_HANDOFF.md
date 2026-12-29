@@ -32,6 +32,14 @@ Source 成功写时间前后必须同一可信UTC秒，遇跨秒严格失败、�
 
 额外源目录512种产品组合与原选项全部通过现有Native模型穿戴unit（无新增放行）；严格Clippy通过。新增NetworkSource和TCP待真实执行，保留原121/490全部断言，当前尚无该40步骤成功声明。
 
+冻结03a440f3117cff59ef8742c0ee0cf09342c62b3e已实际全runner退出0：Source121+FullDispatch40、NativePlan121/SQL121/98保存/490发送中断、pure5+lib3、真实TCP4family40及28非C4/C7批次全帧。正3033池main13曾因误传逻辑角色二次投影导致EOF，03a改用物理角色后全部原断言通过。私有summary位于local-env/private-unique-runs/20261229152600863-9a012358，清理true；原Source文件SHA256为2743a3f8ae25c4cc8fba77616076dc56059483aec5346621ebf88103d57cb675。
+
+## 第五块：fd72保护恢复及源发送故障候选
+
+`SendItemMain13Async` 的实际fd72依赖还包括main13后、avatar13前的保护恢复。复用唯一 `bag_protection_replay::replay`（来自e3a324fa，等价本树70b799ffa），只注册只读组件；未注册267/268/705/706编辑入口。保留原family/key插入顺序、别名、值忽略、lazy错误和发送前缀。
+
+新增 `NativeUniqueAvatarPublicationOracle` 七个真实完整Dispatch案例：五个原发送边界IO，main getter异常保留ACK+能量前缀，一个旧锁含空值/别名/顺序及尾NUL键的完整恢复。旧记录通过原Commit及ApplyTicketRow在实际C4后引入，未新增活动或账号资格。独立pure ushort.TryParse输入也输出供共享reader核对；不猜尾NUL语义。新增 `actual_fd72_unique_avatar_source_publication_faults` 待实际执行，旧121/40/490断言保持。此段是候选说明，不代表七例已通过。
+
 ## 来源与 fd72 继承
 
 最初固定 Source 为 `c1a8d2be81b08db83ca07f8595bc9188253f1f09`。开发期间源 dev 推进至 `fd72e69992bcdf9cf46257469944832420df8a28`，新树为 `csharp-fd72-20261229`。已实际核对 git diff：UniqueAvatar.cs、UniqueAvatarRules.cs、AvatarOptionRules.cs、AvatarCraftCatalog及其生成表、AvatarServices及其生成表、CharStore.Bag.cs、CharStore.Adventure.cs 均无变化。CharStore.CategoryRange 的新增 MythLight 特例不涉及玄晶或这41种失败奖励；实际入口后续以 fd72 运行并另记证据。

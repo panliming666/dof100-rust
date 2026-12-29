@@ -228,9 +228,9 @@ try {
     if (-not $hasUser) { Fail 'admin-defaults-user' }
     $script:AdminArguments=@("--defaults-file=$(FullPath $AdminDefaultsFile)",'--no-login-paths','--protocol=TCP','--host=127.0.0.1','--port=33360','--connect-timeout=5','--batch','--raw','--skip-column-names','--default-character-set=utf8mb4','--binary-mode','--local-infile=0','--skip-reconnect')
     VerifyServer
-    $formats=@('apps/native-host/src/unique_avatar.rs','apps/native-host/src/unique_avatar/plan.rs','apps/native-host/tests/unique_avatar.rs','apps/native-host/tests/unique_avatar_transaction.rs','apps/native-host/src/unique_avatar/service.rs','apps/native-host/src/game_unique_avatar.rs','apps/native-host/tests/unique_avatar_network.rs')
+    $formats=@('apps/native-host/src/unique_avatar.rs','apps/native-host/src/unique_avatar/plan.rs','apps/native-host/tests/unique_avatar.rs','apps/native-host/tests/unique_avatar_transaction.rs','apps/native-host/src/unique_avatar/service.rs','apps/native-host/src/game_unique_avatar.rs','apps/native-host/tests/unique_avatar_network.rs','apps/native-host/tests/unique_avatar_publication.rs','apps/native-host/src/bag_protection_replay.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','unique_avatar','--test','unique_avatar_transaction','--test','unique_avatar_network','--test','bag_protection_replay','--locked','--offline','--','-D','warnings') 'owned-clippy'
+    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','unique_avatar','--test','unique_avatar_transaction','--test','unique_avatar_network','--test','unique_avatar_publication','--test','bag_protection_replay','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_unique_source_$suffix"; $script:RustDb="dnf100_unique_rust_$suffix"
     $script:AuditUser='cn100_unique_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -267,6 +267,7 @@ try {
         $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--source',$script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON)) 'source-requests'
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32\r?$'
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40\r?$'
+        RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     } else {Write-Host "UNIQUE_AVATAR_LOCAL_SOURCE_REUSE sha256=$SourceFixtureSha256 cases=121 network=40"}
     # Reuse the original already-built fd72 assembly; this project has no
@@ -295,8 +296,11 @@ try {
     $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar_network','--locked','--offline','actual_fd72_unique_avatar_guaranteed_tcp_chain','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
     RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $tcp.Output '^NATIVE_FD72_UNIQUE_AVATAR_TCP_PASS families=4 steps=40 exact-command-batches=28\r?$'
+    $publication=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar_publication','--locked','--offline','actual_fd72_unique_avatar_source_publication_faults','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-source-publication'
+    RequirePass $publication.Output '^test result: ok\. 1 passed; 0 failed;'
+    RequirePass $publication.Output '^NATIVE_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1\r?$'
     $script:Summary.Status='passed'; $exitCode=0
-    Write-Host 'UNIQUE_AVATAR_LOCAL_DEDICATED_PASS source-store-cases=121 commits=98 failures=32 native-plan=true native-sql=true guaranteed-tcp=40'
+    Write-Host 'UNIQUE_AVATAR_LOCAL_DEDICATED_PASS source-store-cases=121 commits=98 failures=32 native-plan=true native-sql=true guaranteed-tcp=40 source-publication=7'
 } catch {
     $category=if ($_.Exception.Message -match '^UNIQUE_AVATAR_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

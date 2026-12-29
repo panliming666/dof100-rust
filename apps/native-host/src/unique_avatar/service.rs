@@ -136,6 +136,10 @@ where
     ))?;
     let logical =
         crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;
+    // fd72 SendItemMain13Async restores old protections after main13 and
+    // before returning to the caller's avatar snapshot. Use the sole reader;
+    // no lock edit opcode is admitted by this C1787 dependency.
+    crate::bag_protection_replay::replay(&logical.state_json, &mut send)?;
     send(packet(
         0,
         13,
