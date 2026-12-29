@@ -8410,6 +8410,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    if wisdom_delivery::room_command(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     // An active third story must not fall through to the
                     // base exit with its unpaid/unknown reservation. The
                     // real settled C42 is handled by the dedicated dispatch

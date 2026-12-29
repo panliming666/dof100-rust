@@ -18,7 +18,7 @@ internal static class WisdomFlow
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){Frame(bytes.Span);return ValueTask.CompletedTask;}
         public override Task WriteAsync(byte[] bytes,int offset,int count,CancellationToken token){Frame(bytes.AsSpan(offset,count));return Task.CompletedTask;}
     }
-    internal static async Task Read(string output,bool publication=false)
+    internal static async Task Read(string output,bool publication=false,bool roomPublication=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
@@ -36,16 +36,19 @@ internal static class WisdomFlow
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Instance,null,[typeof(CharRow),typeof(string)],null)!;
         var save=typeof(CharStore).GetMethod("SaveRosterRow",Instance)!;
         var file=typeof(CharStore).GetField("_file",Instance)!;
-        JsonElement Runtime(GameSession s)=>JsonSerializer.SerializeToElement(new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,PendingRoom=s.PendingRoom is {} pending?new uint[]{pending.X,pending.Y,pending.Map}:null,LoadedRooms=s.LoadedRooms.Select(p=>new uint[]{p.Key.X,p.Key.Y,p.Value}).ToArray(),DungeonEnteredAtTicks=s.DungeonEnteredAt.UtcTicks,s.WisdomBossMap,s.WisdomPillarInitialized,s.WisdomLootGranted,WisdomRewardPlan=s.WisdomRewardPlan is {} p?new{p.NativeType,p.PillarType,Rewards=p.Rewards.Select(r=>new[]{r.Item,r.Count}).ToArray()}:null,WisdomLootPlan=s.WisdomLootPlan?.Select(r=>new[]{r.Item,r.Count}).ToArray(),s.Kills,s.RoomKills,s.KilledByMap,s.GroundDrops,s.SettlementStarted,s.SettlementPublished,s.PlayerDead,s.BackpackInitSent,RoomLoad=s.RoomLoad!=null,s.EntryPetSerial,s.PetFatiguePaid,s.MaterialRunPaid});
+        JsonElement Runtime(GameSession s)=>JsonSerializer.SerializeToElement(new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,PendingRoom=s.PendingRoom is {} pending?new uint[]{pending.X,pending.Y,pending.Map}:null,LoadedRooms=s.LoadedRooms.Select(p=>new uint[]{p.Key.X,p.Key.Y,p.Value}).ToArray(),DungeonEnteredAtTicks=s.DungeonEnteredAt.UtcTicks,s.WisdomBossMap,s.WisdomPillarInitialized,s.WisdomLootGranted,WisdomRewardPlan=s.WisdomRewardPlan is {} p?new{p.NativeType,p.PillarType,Rewards=p.Rewards.Select(r=>new[]{r.Item,r.Count}).ToArray()}:null,WisdomLootPlan=s.WisdomLootPlan?.Select(r=>new[]{r.Item,r.Count}).ToArray(),s.Kills,s.RoomKills,s.KilledByMap,s.GroundDrops,s.SettlementStarted,s.SettlementPublished,s.PlayerDead,s.BackpackInitSent,RoomLoad=s.RoomLoad!=null,s.EntryPetSerial,s.PetFatiguePaid,s.MaterialRunPaid,s.PcRoomBuff,s.PrivilegeBuffEntry});
         var families=new List<object>();
-        var scenarios=publication ? new[]{(Difficulty:(byte)0,Stop:0),(Difficulty:(byte)0,Stop:1),(Difficulty:(byte)0,Stop:2),(Difficulty:(byte)0,Stop:39),(Difficulty:(byte)0,Stop:40),(Difficulty:(byte)0,Stop:41)}:new[]{(Difficulty:(byte)0,Stop:-1),(Difficulty:(byte)1,Stop:-1)};
+        var scenarios=roomPublication
+            ? new[]{("first-load",0),("first-load",1),("first-load",2),("first-load",3),("first-load",10),("boss-room",0),("boss-room",1),("boss-room",2),("boss-room",3)}.Select(p=>(Difficulty:(byte)0,Stop:p.Item2,Target:p.Item1)).ToArray()
+            : publication ? new[]{0,1,2,39,40,41}.Select(stop=>(Difficulty:(byte)0,Stop:stop,Target:"entry")).ToArray()
+            : new[]{(Difficulty:(byte)0,Stop:-1,Target:"none"),(Difficulty:(byte)1,Stop:-1,Target:"none")};
         foreach(var scenario in scenarios)
         {
             byte difficulty=scenario.Difficulty;
             Stage="wisdom-family-"+difficulty;
-            string owner="wisdom_owner_"+difficulty+(publication?"_f"+scenario.Stop:"");
+            string owner="wisdom_owner_"+difficulty+(roomPublication?"_"+scenario.Target.Replace('-','_')+"_f"+scenario.Stop:publication?"_f"+scenario.Stop:"");
             if(!store.CreateAccount(owner,"wisdom-fixture-only"))throw new InvalidDataException("Wisdom fixture owner");
-            var created=store.CreateCharacter(owner,"WisdomOwner"+(publication?scenario.Stop:difficulty),0,0,0)!;
+            var created=store.CreateCharacter(owner,"WisdomOwner"+(roomPublication?families.Count:publication?scenario.Stop:difficulty),0,0,0)!;
             // Existing normal character with the actual gate and door quests completed.
             // Admission is still dispatched through the original complete C16 checks/payment.
             var state=JsonNode.Parse(created.StateJson)!.AsObject();
@@ -63,10 +66,10 @@ internal static class WisdomFlow
                 Stage=name;
                 var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeRow=actor.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 wire.SetLength(0);wire.Position=0;
-                if(publication&&name=="entry"){wire.Armed=true;wire.Stop=scenario.Stop;wire.Written=0;}
+                if((publication||roomPublication)&&name==scenario.Target){wire.Armed=true;wire.Stop=scenario.Stop;wire.Written=0;}
                 var a=new object?[dispatch.GetParameters().Length];a[0]=wire;a[1]=actor;a[2]="wisdom-source-flow";a[3]=op;a[4]=body;
                 string? error=null;
-                try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!publication||name!="entry")throw;}
+                try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!(publication||roomPublication)||name!=scenario.Target)throw;}
                 using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));
                 steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),Frames=frames});
                 return frames.ToArray();
@@ -87,12 +90,15 @@ internal static class WisdomFlow
             }
             if(actor.DungeonId!=100000151||actor.MapId!=100000221||actor.Phase!="DungeonSelect"||actor.WisdomRewardPlan==null||actor.WisdomPillarInitialized)throw new InvalidDataException("Original paid Wisdom entry");
             if(CharStore.GetInventory(actor.Selected!).Where(r=>r.ItemId==10312874).Sum(r=>r.Count)!=stones-18||CharStore.GetFatigue(actor.Selected!)!=Math.Max(0,fatigue-8))throw new InvalidDataException("Original Wisdom debit");
+            bool RoomFailure(){var observed=JsonSerializer.SerializeToElement(steps[^1]);if(observed.GetProperty("Error").GetString()!="IOException"||observed.GetProperty("Frames").GetArrayLength()!=scenario.Stop)throw new InvalidDataException("Original Wisdom room publication prefix");families.Add(new{Difficulty=difficulty,Stop=scenario.Stop,Target=scenario.Target,Owner=owner,Created=created,Seed=staged,Commands=steps});return true;}
             await Step("first-load",37,[]);
+            if(roomPublication&&scenario.Target=="first-load"&&RoomFailure())continue;
             uint[] Enemies(uint map){var lazy=typeof(Packets).GetField("ExtendedQuestRooms",Static)!.GetValue(null)!;var rooms=(System.Collections.IDictionary)lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;return JsonSerializer.SerializeToElement(rooms[map]).GetProperty("Enemies").EnumerateArray().Select(v=>v.GetUInt32()).ToArray();}
             byte[] Death(uint id){var body=new byte[38];BitConverter.TryWriteBytes(body,id);return body;}
             await Step("old-map-pillar",39,Death(Packets.WisdomRewardActor(actor.WisdomBossMap)));
             foreach(uint enemy in Enemies(actor.MapId))await Step("first-enemy-"+enemy,39,Death(enemy));
             await Step("boss-room",45,[1,0]);
+            if(roomPublication&&scenario.Target=="boss-room"&&RoomFailure())continue;
             if(actor.MapId!=actor.WisdomBossMap||!actor.WisdomPillarInitialized)throw new InvalidDataException("Original Wisdom pillar initialized by C45");
             await Step("boss-load",37,[]);
             uint pillar=Packets.WisdomRewardActor(actor.MapId);await Step("pillar-before-clear",39,Death(pillar));
@@ -110,6 +116,6 @@ internal static class WisdomFlow
             families.Add(new{Difficulty=difficulty,Owner=owner,Created=created,Seed=staged,Commands=steps});
         }
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),WisdomFlow=new{Families=families}}));
-        Console.WriteLine(publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
+        Console.WriteLine(roomPublication?"CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true":publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
     }
 }

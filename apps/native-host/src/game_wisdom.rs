@@ -179,3 +179,87 @@ pub(super) fn enter(
     }
     Ok(true)
 }
+
+pub(super) fn room_command(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    if session.room_runtime.dungeon_id != wisdom_pillar::DUNGEON || !matches!(opcode, 37 | 45) {
+        return Ok(false);
+    }
+    let current = current_town_owner(session, services)?;
+    let selected = command_selected_view(session).map_err(db)?;
+    let now = (now_ms / 1000) as i64;
+    let mut runtime = session.room_runtime.clone();
+    let premium =
+        if opcode == 37 && current && matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+        {
+            selected
+                .as_ref()
+                .zip(session.owner_snapshot.as_ref())
+                .map(|(row, snapshot)| {
+                    crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)
+                })
+                .transpose()
+                .map_err(db)?
+        } else {
+            None
+        };
+    let mut io_error = None;
+    let mut publish = |state: &crate::room_loading::RoomRuntime,
+                       packet: crate::town_entry::EntryPacket| {
+        session.room_runtime = state.clone();
+        observe_full_rest_profile(session, services, &packet)
+            .and_then(|()| {
+                writer.write_c1_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )
+            })
+            .map_err(|error| {
+                io_error = Some(error);
+                StoreError::Unavailable
+            })
+    };
+    let result = if opcode == 45 {
+        wisdom_pillar::movement::execute(
+            &mut runtime,
+            selected.as_ref(),
+            current,
+            body,
+            now,
+            true,
+            &mut publish,
+        )
+    } else {
+        wisdom_pillar::loading::execute(
+            &mut runtime,
+            selected.as_ref(),
+            &crate::room_loading::RoomLoadingContext {
+                current_owner: current,
+                now,
+                has_room: true,
+                room_type: Some(128),
+                skill_contract: premium.as_ref().is_some_and(|p| p.skill_contract(now)),
+                privilege_enabled: false,
+                privilege_until: 0,
+            },
+            premium.as_ref().is_some_and(|p| p.active(22, now)),
+            &mut publish,
+        )
+    };
+    session.room_runtime = runtime;
+    if let Some(error) = io_error {
+        return Err(error);
+    }
+    result.map_err(db)?;
+    Ok(true)
+}

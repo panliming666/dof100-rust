@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 
 pub mod entry;
+pub mod loading;
+pub mod movement;
 pub mod rewards;
 pub mod session;
 
