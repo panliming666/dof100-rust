@@ -1,0 +1,145 @@
+name: Native C28 C331 header metadata CAS
+
+on:
+  push:
+    branches: ['feat/prd-skill-edit-cas-20261229', 'feat/prd-cas-candidate-20261229']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-skill-edit-cas-oracle/**'
+      - 'crates/domain/**'
+      - 'crates/wire/**'
+      - '.github/workflows/rust-native-skill-edit-cas.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: skill-edit-cas-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  skill-edit-cas-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: c1a8d2be81b08db83ca07f8595bc9188253f1f09
+          path: .csharp-reference
+          persist-credentials: false
+      - name: Initialize temporary synthetic fixture secret
+        shell: bash
+        run: bash tools/ci/init-synthetic-fixture.sh
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check signed legacy command target
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/skill-edit-cas
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          printf '%s\n' "$RUST_COMMIT" > artifacts/skill-edit-cas/rust-commit.txt
+          printf '%s\n' "$SOURCE_COMMIT" > artifacts/skill-edit-cas/source-commit.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          git diff --exit-code
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test skill_edit_cas --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test skill_edit_cas --locked --offline
+      - name: Actual source skill-edit-cas and Rust SQL/TCP parity
+        shell: bash
+        run: |
+          set +e
+          umask 077
+          private_fixture_log="$(mktemp "$RUNNER_TEMP/synthetic-fixture.XXXXXXXX")" || exit 1
+          (
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-skill-edit-cas-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_skill_edit_cas_source_$suffix"
+          export RUST_SKILL_EDIT_CAS_DATABASE="dnf100_skill_edit_cas_rust_$suffix"
+          export RUST_SKILL_EDIT_CAS_TCP_DATABASE="dnf100_skill_edit_cas_tcp_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$RUST_SKILL_EDIT_CAS_DATABASE" "$RUST_SKILL_EDIT_CAS_TCP_DATABASE"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_SKILL_EDIT_CAS_JSON="$GITHUB_WORKSPACE/artifacts/skill-edit-cas/source.json"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          dotnet run --project tools/csharp-skill-edit-cas-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- "$CSHARP_SKILL_EDIT_CAS_JSON" 2>&1 | tee artifacts/skill-edit-cas/source.log
+          grep -Fx 'CSHARP_SKILL_EDIT_CAS_PASS cases=12 writes=5 rejected=4 send-failures=2 original-c4=true name-only=true raw-conflict=true' artifacts/skill-edit-cas/source.log
+          sha256sum "$CSHARP_SKILL_EDIT_CAS_JSON" > artifacts/skill-edit-cas/source.sha256
+          for exact in actual_csharp_skill_edit_metadata_cas_sql_and_ack_failure actual_native_skill_edit_metadata_cas_tcp; do
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test skill_edit_cas \
+              "$exact" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "artifacts/skill-edit-cas/$exact.log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "artifacts/skill-edit-cas/$exact.log"
+          done
+          grep -Fx 'NATIVE_SKILL_EDIT_CAS_SQL_PASS cases=12 writes=5 rejected=4 send-failures=2 name-only=true raw-conflict=true conserved=true' artifacts/skill-edit-cas/actual_csharp_skill_edit_metadata_cas_sql_and_ack_failure.log
+          grep -Fx 'NATIVE_SKILL_EDIT_CAS_TCP_PASS requests=10 writes=3 rejected=4 name-only=true raw-conflict=true rollback=true' artifacts/skill-edit-cas/actual_native_skill_edit_metadata_cas_tcp.log
+          ) >"$private_fixture_log" 2>&1
+          fixture_result=$?
+          python3 tools/ci/report-synthetic-fixture.py "$private_fixture_log" "$fixture_result"
+          report_result=$?
+          rm -f -- "$private_fixture_log"
+          if [[ "$report_result" != 0 ]]; then exit "$report_result"; fi
+          exit "$fixture_result"
+      - name: Collect runner-only formatting patch
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p safe-fixture-evidence
+          rustup component add rustfmt --toolchain 1.88.0
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --all
+          git diff --no-ext-diff -- '*.rs' > safe-fixture-evidence/format.patch
+      - name: Produce only safe fixture integrity summary and remove private data
+        if: always()
+        env:
+          FIXTURE_JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: python3 tools/ci/finalize-synthetic-fixture.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-skill-edit-cas-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            safe-fixture-evidence/summary.txt
+            safe-fixture-evidence/format.patch
+          retention-days: 7
