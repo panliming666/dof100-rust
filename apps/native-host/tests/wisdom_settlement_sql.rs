@@ -133,7 +133,10 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                     black_diamond: false,
                     skill_contract: false,
                     speech_standing: 0,
-                    guild_id: 0,
+                    guild_id:
+                        state.snapshot.globals["Guilds"]["People"][selected.id.to_string()]["Guild"]
+                            .as_u64()
+                            .unwrap_or(0) as u32,
                     guild_group: 0,
                 };
                 let expected = case["Published"].as_array().unwrap();
@@ -239,7 +242,12 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                 &body,
                 true,
                 &rules,
-                (0, 0),
+                (
+                    state.snapshot.globals["Guilds"]["People"][selected.id.to_string()]["Guild"]
+                        .as_u64()
+                        .unwrap_or(0) as u32,
+                    0,
+                ),
                 before["AradRefreshAt"].as_i64().unwrap(),
             );
             let mut random = Random {
@@ -359,7 +367,9 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
             cases += 1;
         }
     }
-    let expected = if source["PetFlow"] == true && source["PublicationKind"] == "settlement-io" {
+    let expected = if source["GuildFlow"] == true {
+        9
+    } else if source["PetFlow"] == true && source["PublicationKind"] == "settlement-io" {
         15
     } else if source["PetFlow"] == true && source["PublicationKind"] == "settlement-faults" {
         6

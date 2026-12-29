@@ -60,7 +60,7 @@ pub fn execute_factory46(
                 result.state.adventure.last_mastery_experience = total;
             }
             let stage = match publication.stage {
-                Stage::PieceSave | Stage::AdventureSave | Stage::QuestSave => {
+                Stage::PieceSave | Stage::AdventureSave | Stage::QuestSave | Stage::GuildSave => {
                     OrdinaryStage::SettlementExperienceSave
                 }
                 Stage::Published | Stage::Cards => OrdinaryStage::SettlementAdopted,
@@ -89,7 +89,7 @@ pub fn execute_factory46(
         }
         Ok(progress) => {
             read_current = progress.read_current;
-            if progress.caught_piece || progress.caught_quest {
+            if progress.caught_piece || progress.caught_quest || progress.caught_guild {
                 result.caught.push(OrdinaryServiceFault {
                     stage: OrdinaryStage::SettlementExperienceSave,
                     error: StoreError::Unavailable,

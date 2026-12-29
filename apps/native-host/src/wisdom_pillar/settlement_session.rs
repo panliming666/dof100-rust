@@ -20,6 +20,8 @@ pub enum Stage {
     Quest561,
     Pet,
     Cards,
+    GuildSave,
+    GuildFeedback,
     Result34,
     Experience37,
     Reward35,
@@ -37,6 +39,7 @@ pub struct Progress {
     pub saved: bool,
     pub caught_piece: bool,
     pub caught_quest: bool,
+    pub caught_guild: bool,
     pub mastery: Option<u64>,
 }
 pub struct Publication<'a> {
@@ -83,8 +86,8 @@ pub struct Context<'a> {
     pub body: &'a [u8],
     pub guild: (u32, u32),
 }
-/// Factory activity profile with the real same-entry pet ledger. Guild clear
-/// bookkeeping remains a separate pending stage from the profile publishers.
+/// Factory activity profile, including the original independent pet and guild
+/// stages. Each source save and each packet remains a separate boundary.
 pub fn execute_factory_core(
     store: &NativeMysqlStore,
     state: &mut State,
@@ -99,6 +102,7 @@ pub fn execute_factory_core(
         guild,
     } = *context;
     let mut progress = Progress::default();
+    let old_level = state.selected.level;
     if !settlement::can_settle(&state.runtime, current_owner)
         .map_err(|e| fault(Stage::PieceSave, e))?
     {
@@ -270,6 +274,51 @@ pub fn execute_factory_core(
         .rewards
         .insert(0, state.runtime.cards.card_equipment);
     emit(Stage::Cards, state, progress, None)?;
+    // GuildDo(Clear) stages the guild and unchanged character in a new
+    // SaveFile transaction. Its caught failure still reaches N34.
+    let at = clock();
+    let mut guild_plan = crate::guild::clear::wisdom(
+        &state.snapshot,
+        &state.selected,
+        || {
+            store
+                .account_snapshot_with_all_characters(&state.selected.account_id)
+                .map(|(_, roster)| roster)
+        },
+        &state.runtime,
+        old_level,
+        at.now,
+        at.ticks,
+    )
+    .map_err(|e| fault(Stage::GuildSave, e))?;
+    if let Some(globals) = guild_plan.globals {
+        let physical = state
+            .snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == state.selected.id)
+            .ok_or_else(|| fault(Stage::GuildSave, invalid()))?;
+        match store.save_native_world_no_cera_delta_stage(&state.snapshot, physical, &globals, true)
+        {
+            Ok(saved) => {
+                state.snapshot = saved.snapshot;
+                progress.saved = true;
+                emit(Stage::GuildSave, state, progress, None)?;
+            }
+            Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                progress.caught_guild = true;
+                guild_plan.message = crate::guild::clear::SAVE_FAILED.to_owned();
+            }
+            Err(e) => return Err(fault(Stage::GuildSave, e)),
+        }
+    }
+    if !guild_plan.message.is_empty() {
+        for packet in crate::guild::create::feedback(&guild_plan.message, false)
+            .map_err(|e| fault(Stage::GuildFeedback, e))?
+        {
+            emit(Stage::GuildFeedback, state, progress, Some(packet))?;
+        }
+    }
     let at = clock();
     let elapsed = if state.runtime.dungeon_entered_at_ticks == 0 {
         0
