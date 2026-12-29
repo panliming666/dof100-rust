@@ -61,7 +61,7 @@ pub fn normalized_account(input: Option<&Value>, now: i64) -> Result<Value, Stor
         "FeaturedChallenge":0,"EliteState":"","RevelationWeek":-1,"RevelationRewards":0,"SongWeek":"",
         "SongEarned":0,"RevelationEntries":-1,"HopeAlbumWeek":"","PalacePurchases":null,"TreeQuests":0,
         "SanctuaryQuests":0,"SanctuaryDay":-1,"SanctuaryEntries":0,"SanctuaryKills":0,"NeoQuests":0,
-        "Expedition":null,"Emotes":null,"FestivalRaidWins":null,"RecommendedWins":null,"JourneyDismantled":0,"EpicPieces":null
+        "Expedition":null,"Emotes":null,"FestivalRaidWins":null,"RecommendedWins":null,"JourneyDismantled":0,"EpicPieces":null,"UniqueGauge":0
     }"#).map_err(|_| invalid())?;
     if let Some(input) = input {
         overlay(&mut result, input)?;
