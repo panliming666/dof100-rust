@@ -36,6 +36,7 @@ pub mod bag_cash_expansion;
 pub mod bag_delete;
 pub mod bag_protection;
 pub mod bag_protection_replay;
+pub mod bag_sort_replay;
 mod branch_select;
 mod career_change;
 pub mod career_preview;
