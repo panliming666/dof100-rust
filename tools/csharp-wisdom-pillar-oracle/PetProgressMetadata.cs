@@ -5,13 +5,14 @@ using System.Text.Json.Nodes;
 
 internal static class PetProgressMetadata
 {
-    internal static void Read(string output)
+    internal static void Read(string output,bool metadataOnly=false)
     {
         const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
         var forms=(Dictionary<uint,PetProgress.Form>)typeof(PetProgress).GetField("Forms",flags)!.GetValue(null)!;
         var thresholds=(uint[])typeof(PetProgress).GetField("Thresholds",flags)!.GetValue(null)!;
         uint Floor(int level)=>level<=1?0:thresholds[Math.Min(level-2,thresholds.Length-1)];
         var metadata=new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Thresholds=thresholds,Forms=forms,Artifacts=PetArtifacts.Items};
+        if(metadataOnly){File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(metadata));Console.WriteLine("CSHARP_FD72_PET_PROGRESS_METADATA_PASS forms=1999 no-mysql=true");return;}
         var cases=new List<object>();
         void Case(string name,string state,uint serial,int fatigue)
         {

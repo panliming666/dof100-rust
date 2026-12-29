@@ -78,18 +78,26 @@ fn quests(state: &State, now: i64) -> Result<Vec<EntryPacket>, StoreError> {
     }
     Ok(packets)
 }
-/// Factory activity profile, solo member, no equipped pet or guild. Those
-/// additional clear owners require their own real stage before admission.
+pub struct Context<'a> {
+    pub current_owner: bool,
+    pub body: &'a [u8],
+    pub guild: (u32, u32),
+}
+/// Factory activity profile with the real same-entry pet ledger. Guild clear
+/// bookkeeping remains a separate pending stage from the profile publishers.
 pub fn execute_factory_core(
     store: &NativeMysqlStore,
     state: &mut State,
-    current_owner: bool,
-    body: &[u8],
-    guild: (u32, u32),
+    context: &Context<'_>,
     random: &mut impl LootRandom,
     mut clock: impl FnMut() -> SettlementClock,
     mut publish: impl FnMut(Publication<'_>) -> Result<(), StoreError>,
 ) -> Result<Progress, Fault> {
+    let Context {
+        current_owner,
+        body,
+        guild,
+    } = *context;
     let mut progress = Progress::default();
     if !settlement::can_settle(&state.runtime, current_owner)
         .map_err(|e| fault(Stage::PieceSave, e))?

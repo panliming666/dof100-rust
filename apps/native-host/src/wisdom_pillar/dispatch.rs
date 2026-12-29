@@ -44,9 +44,11 @@ pub fn execute_factory46(
     let progress = settlement_session::execute_factory_core(
         store,
         &mut core,
-        context.current_owner,
-        context.body,
-        context.guild,
+        &settlement_session::Context {
+            current_owner: context.current_owner,
+            body: context.body,
+            guild: context.guild,
+        },
         random,
         &mut clock,
         |publication| {
