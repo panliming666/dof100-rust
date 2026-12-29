@@ -235,8 +235,9 @@ mod tests {
             .unwrap();
             let next = consume(&before, &request, now).unwrap().unwrap();
             let next = commit_candidate(&before, &next, now).unwrap();
-            let actual =
+            let mut actual =
                 crate::selection_switch::source_selected_physical(&snapshot, &next).unwrap();
+            actual.state_json = crate::source_state_json::state(&actual.state().unwrap()).unwrap();
             let expected = case["After"]["Rows"]
                 .as_array()
                 .unwrap()
