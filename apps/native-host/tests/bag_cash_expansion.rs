@@ -39,11 +39,50 @@ fn snapshot(source: &Value, value: &Value) -> NativeAccountSnapshot {
     }
 }
 fn same_row(actual: &CharacterRecord, expected: &CharacterRecord) {
-    assert_eq!(
-        actual.state().unwrap(),
-        expected.state().unwrap(),
-        "complete physical role state"
-    );
+    let a = actual.state().unwrap();
+    let e = expected.state().unwrap();
+    if a != e {
+        for key in [
+            "inventory",
+            "equipment",
+            "gold",
+            "cera",
+            "inventory_expansion_stage",
+            "skill_switch_cn",
+        ] {
+            println!(
+                "BAG_CASH_ROW_FIELD {key} equal={}",
+                a.get(key) == e.get(key)
+            );
+        }
+        if let Some((a, e)) = a
+            .get("inventory")
+            .and_then(Value::as_array)
+            .zip(e.get("inventory").and_then(Value::as_array))
+        {
+            println!(
+                "BAG_CASH_ROW_INVENTORY actual={} source={}",
+                a.len(),
+                e.len()
+            );
+            for (index, (a, e)) in a
+                .iter()
+                .zip(e)
+                .enumerate()
+                .filter(|(_, (a, e))| a != e)
+                .take(5)
+            {
+                println!(
+                    "BAG_CASH_ROW_ITEM index={index} slot={} item={} quantity={} whole={}",
+                    a.get(0) == e.get(0),
+                    a.get(1) == e.get(1),
+                    a.get(2) == e.get(2),
+                    a == e
+                );
+            }
+        }
+    }
+    assert_eq!(a, e, "complete physical role state");
     let mut metadata = actual.clone();
     metadata.state_json = expected.state_json.clone();
     assert_eq!(&metadata, expected, "all role headers");
