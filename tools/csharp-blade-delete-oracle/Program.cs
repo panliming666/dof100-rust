@@ -2,8 +2,8 @@ using FreshRoot;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-if(args.Length==2&&args[0] is "--network" or "--conversion-failure"){
-    try{await NativeBladeDeleteNetwork.Read(Path.GetFullPath(args[1]),args[0]=="--conversion-failure");}
+if(args.Length==2&&args[0] is "--network" or "--conversion-failure" or "--delete-failure"){
+    try{await NativeBladeDeleteNetwork.Read(Path.GetFullPath(args[1]),args[0]=="--conversion-failure",args[0]=="--delete-failure");}
     catch(Exception error){Console.Error.WriteLine("CSHARP_BLADE_DELETE_FAILURE type="+error.GetType().Name);Console.Error.WriteLine(error);Environment.ExitCode=1;return;}
     args=[Path.GetFullPath(args[1])+".guard.json"];
 }
