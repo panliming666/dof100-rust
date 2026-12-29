@@ -7077,6 +7077,101 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if crate::myth_light_fd72::request(&packet.body) {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let owner = current_town_owner(&session, services)?;
+                        let selected = logical.as_ref().filter(|_| owner);
+                        let requested = session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id));
+                        let account = crate::account_cargo_moves::parse_request(&packet.body);
+                        let result = if let Some(request) = account {
+                            crate::account_cargo_moves::execute_requested(
+                                &services.store,
+                                selected,
+                                requested,
+                                &session.room_runtime.phase,
+                                request,
+                                (now / 1000) as i64,
+                            )
+                        } else if let Some(request) =
+                            crate::personal_cargo::parse_personal_request(&packet.body)
+                        {
+                            crate::personal_cargo::execute_requested(
+                                &services.store,
+                                selected,
+                                requested,
+                                &session.room_runtime.phase,
+                                request,
+                                (now / 1000) as i64,
+                            )
+                        } else if let Some(request) =
+                            crate::main_bag_moves::parse_request(&packet.body)
+                        {
+                            crate::main_bag_moves::execute_requested(
+                                &services.store,
+                                selected,
+                                requested,
+                                &session.room_runtime.phase,
+                                request,
+                                (now / 1000) as i64,
+                            )
+                        } else {
+                            Ok(None)
+                        }
+                        .map_err(db)?;
+                        if let Some(result) = result {
+                            let committed = account.is_some()
+                                && result.packets.first().is_some_and(|reply| {
+                                    reply.class == 1
+                                        && reply.opcode == 19
+                                        && reply.body.first() == Some(&1)
+                                });
+                            let mut shared = None;
+                            if let Some(saved) = result.prepared {
+                                if committed {
+                                    shared = Some(saved.snapshot.clone());
+                                }
+                                crate::gold_contract_purchase::adopt_current_cache(
+                                    &saved.snapshot,
+                                    &saved.character,
+                                    &mut session.roster,
+                                    &mut session.roster_authority,
+                                )
+                                .map_err(db)?;
+                                session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                                    &saved.character.state().map_err(db)?,
+                                )
+                                .map_err(db)?;
+                                session.selected = Some(saved.character);
+                                session.owner_snapshot = Some(saved.snapshot);
+                            }
+                            for response in result.packets {
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: response.class,
+                                        opcode: response.opcode,
+                                    },
+                                    &response.body,
+                                    response.compressed,
+                                )?;
+                                if response.class == 0
+                                    && response.opcode == 13
+                                    && response.body.first() == Some(&12)
+                                    && let Some(snapshot) = shared.take()
+                                {
+                                    account_cargo_delivery::publish(
+                                        &session,
+                                        services,
+                                        &snapshot,
+                                        (now / 1000) as i64,
+                                    )?;
+                                }
+                            }
+                            continue;
+                        }
+                    }
                     let account_request = crate::account_cargo_moves::parse_request(&packet.body);
                     let account_route = account_request.is_some();
                     let swap_request = crate::personal_cargo_swap::parse_request(&packet.body);

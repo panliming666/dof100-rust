@@ -1,0 +1,83 @@
+//! Source fd72 native MythLight classification. This single-template supplement
+//! leaves the historical 68 catalog and mail allow-list pinned and unchanged.
+use crate::store::{CharacterRecord, NativeAccountSnapshot, StoreError};
+use serde_json::Value;
+pub const ITEM: i64 = 490023249;
+pub fn metadata() -> Result<Value, StoreError> {
+    serde_json::from_str(include_str!(
+        "../resources/native-entry/myth-light-fd72.json"
+    ))
+    .map_err(|_| StoreError::InvalidRecord)
+}
+pub(crate) fn plain() -> Option<crate::plain_material_catalog::PlainMaterial> {
+    static ROW: std::sync::OnceLock<Option<crate::plain_material_catalog::PlainMaterial>> =
+        std::sync::OnceLock::new();
+    *ROW.get_or_init(|| {
+        let v = metadata().ok()?;
+        if v["SourceCommit"] != "fd72e69992bcdf9cf46257469944832420df8a28"
+            || v["Schema"] != 1
+            || v["FactoryBindings"] != 0
+            || v["Profile"] != "isolated-original-factory-no-mod-overrides"
+            || v["Item"] != ITEM
+            || v["Start"] != 121
+            || v["End"] != 176
+            || v["Capacity"] != i32::MAX
+            || v["Binding"] != "[account]"
+            || v["SealedAllowed"] != true
+            || v["UnsealedAllowed"] != true
+            || v["VoucherDays"] != 0
+            || v["Durability"] != 0
+            || [
+                "Separate",
+                "SharedStone",
+                "Raid",
+                "Daily",
+                "Special",
+                "Monday",
+                "Monthly",
+                "Adventure",
+                "Gift",
+            ]
+            .iter()
+            .any(|key| v[key] != false)
+        {
+            return None;
+        }
+        Some(crate::plain_material_catalog::PlainMaterial {
+            start: 121,
+            capacity: i64::from(i32::MAX),
+        })
+    })
+}
+/// Source character commits compare the selected raw view and hidden fixed
+/// pool token, retaining old role headers when the raw authority still matches.
+pub(crate) fn authorized_physical(
+    snapshot: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    requested: &crate::selection_session::RequestedRoster,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    if requested.row.id != selected.id
+        || requested.row.account_id != selected.account_id
+        || requested.fixed_revision
+            != crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?
+        || !crate::ordinary3_card_session::selected_matches_current(snapshot, selected)?
+    {
+        return Ok(None);
+    }
+    crate::selection_switch::source_selected_physical(snapshot, selected).map(Some)
+}
+pub fn request(body: &[u8]) -> bool {
+    let value = |from: usize| {
+        body.get(from..from + 4)
+            .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+            .map(u32::from_le_bytes)
+            .map(i64::from)
+    };
+    if crate::account_cargo_moves::parse_request(body).is_some()
+        || crate::personal_cargo::parse_personal_request(body).is_some()
+    {
+        return value(3) == Some(ITEM);
+    }
+    crate::main_bag_moves::parse_request(body).is_some()
+        && (value(3) == Some(ITEM) || value(14) == Some(ITEM))
+}

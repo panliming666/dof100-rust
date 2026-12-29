@@ -1,0 +1,8 @@
+using System.Reflection;using System.Text.Json;using FreshRoot;
+internal static class NativeMythLightFd72Metadata {internal const string Source="fd72e69992bcdf9cf46257469944832420df8a28";internal static object Read(){ string folder=Path.Combine(AppContext.BaseDirectory,"isolated-factory-client");Directory.CreateDirectory(folder);SoloLogin.ConfigureRemoteClientDirectory(folder);
+ if(ModCatalog.Data.Binding.Count!=0)throw new InvalidOperationException("Original factory profile required");
+ const long item=490023249;const BindingFlags flags=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+ bool Flag(string name)=>(bool)typeof(CharStore).GetMethod(name,flags,null,[typeof(long)],null)!.Invoke(null,[item])!;
+ long cap=Convert.ToInt64(typeof(CharStore).GetMethod("StackCapacity",flags)!.Invoke(null,[item]));
+ return new {Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Profile="isolated-original-factory-no-mod-overrides",FactoryBindings=0,Item=item,Start=CharStore.CategoryRange(item).Start,End=CharStore.CategoryRange(item).End,Capacity=cap,Binding=AccountCargoPolicy.Binding(item),SealedAllowed=AccountCargoPolicy.Allows(item,false),UnsealedAllowed=AccountCargoPolicy.Allows(item,true),Separate=CharStore.SeparateCopies(item),VoucherDays=CharStore.VoucherDays(item),Durability=RepairCatalog.MaxDurability((int)item),SharedStone=Flag("SharedStone"),Raid=Flag("RaidWeeklyItem"),Daily=Flag("DailyShopItem"),Special=Flag("SpecialWeekly"),Monday=Flag("MondayCashItem"),Monthly=Flag("MonthlyCashItem"),Adventure=AdventureRules.Product(item)!=null,Gift=GiftCatalog.Contains(item)};
+}}

@@ -943,6 +943,26 @@ pub fn execute_plain_move(
     request: PersonalRequest,
     now: i64,
 ) -> Result<Option<PersonalMoveResult>, StoreError> {
+    execute_with_authority(store, selected, phase, request, now, None)
+}
+pub fn execute_requested(
+    store: &crate::store::NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested: Option<&crate::selection_session::RequestedRoster>,
+    phase: &str,
+    request: PersonalRequest,
+    now: i64,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
+    execute_with_authority(store, selected, phase, request, now, Some(requested))
+}
+fn execute_with_authority(
+    store: &crate::store::NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    phase: &str,
+    request: PersonalRequest,
+    now: i64,
+    authority: Option<Option<&crate::selection_session::RequestedRoster>>,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
     use crate::town_entry::EntryPacket;
     let packet = |class, opcode, body| EntryPacket {
         class,
@@ -970,12 +990,21 @@ pub fn execute_plain_move(
     let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
         return Ok(Some(reject()));
     };
-    let plan = if row == selected {
+    let fresh_row = row;
+    let authorized_row = if let Some(Some(requested)) = authority {
+        crate::myth_light_fd72::authorized_physical(&snapshot, selected, requested)?
+    } else {
+        None
+    };
+    let source_authorized = authority.is_some() && authorized_row.is_some();
+    let row = authorized_row.as_ref().unwrap_or(row);
+    let plan = if source_authorized || authority.is_none() && row == selected {
         plan_plain_move(&snapshot, row, request, now)?
     } else {
         None
     };
     let Some(plan) = plan else {
+        let row = if authority.is_some() { fresh_row } else { row };
         let mut rejected = reject();
         // Source only resyncs a real, legal oversized deposit; never saves the
         // smaller hypothetical transfer and never broadens plain rejection.
@@ -1026,6 +1055,9 @@ pub fn execute_plain_move(
     let prepared =
         match store.save_native_world_stage(&snapshot, &plan.character, &snapshot.globals, true) {
             Ok(saved) => saved,
+            Err(StoreError::CommitOutcomeUnknown) if authority.is_some() => {
+                return Err(StoreError::CommitOutcomeUnknown);
+            }
             Err(_) => return Ok(Some(reject())),
         };
     let mut ack = vec![1, request.source];

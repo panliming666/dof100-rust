@@ -905,6 +905,43 @@ pub fn execute(
     request: BagRequest,
     now: i64,
 ) -> Result<Option<PersonalMoveResult>, StoreError> {
+    execute_with_authority(
+        store,
+        selected,
+        requested_fixed_revision,
+        phase,
+        request,
+        now,
+        None,
+    )
+}
+pub fn execute_requested(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested: Option<&crate::selection_session::RequestedRoster>,
+    phase: &str,
+    request: BagRequest,
+    now: i64,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
+    execute_with_authority(
+        store,
+        selected,
+        requested.and_then(|old| old.fixed_revision),
+        phase,
+        request,
+        now,
+        Some(requested),
+    )
+}
+fn execute_with_authority(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested_fixed_revision: Option<i64>,
+    phase: &str,
+    request: BagRequest,
+    now: i64,
+    authority: Option<Option<&crate::selection_session::RequestedRoster>>,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
     if !supported(code(request.first)) || !supported(code(request.second)) {
         return Ok(None);
     }
@@ -923,9 +960,21 @@ pub fn execute(
     let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
         return Ok(Some(reject()));
     };
+    let fresh_row = row;
+    let authorized_row = if let Some(Some(requested)) = authority {
+        crate::myth_light_fd72::authorized_physical(&snapshot, selected, requested)?
+    } else {
+        None
+    };
+    let source_authorized = authority.is_some() && authorized_row.is_some();
+    let row = authorized_row.as_ref().unwrap_or(row);
     let current_fixed_revision =
         crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?;
-    let planned = if row == selected && requested_fixed_revision == current_fixed_revision {
+    let planned = if source_authorized
+        || authority.is_none()
+            && row == selected
+            && requested_fixed_revision == current_fixed_revision
+    {
         plan(&snapshot, row, request, phase, now)?
     } else {
         // A stale old snapshot cannot save a new move. The source only
@@ -940,6 +989,7 @@ pub fn execute(
     match planned {
         Plan::Unsupported => Ok(None),
         Plan::Reject(resync) => {
+            let row = if authority.is_some() { fresh_row } else { row };
             let mut rejected = reject();
             if resync {
                 rejected.packets.push(packet(
@@ -979,11 +1029,15 @@ pub fn execute(
             } else {
                 None
             };
-            let Ok(saved) =
-                store.save_native_world_stage(&snapshot, &character, &snapshot.globals, true)
-            else {
-                return Ok(Some(reject()));
-            };
+            let saved =
+                match store.save_native_world_stage(&snapshot, &character, &snapshot.globals, true)
+                {
+                    Ok(saved) => saved,
+                    Err(StoreError::CommitOutcomeUnknown) if authority.is_some() => {
+                        return Err(StoreError::CommitOutcomeUnknown);
+                    }
+                    Err(_) => return Ok(Some(reject())),
+                };
             let mut ack = vec![1, 0];
             ack.extend(request.source.to_le_bytes());
             ack.extend(move_value.to_le_bytes());

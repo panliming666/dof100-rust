@@ -967,6 +967,43 @@ pub fn execute(
     req: AccountRequest,
     now: i64,
 ) -> Result<Option<PersonalMoveResult>, StoreError> {
+    execute_with_authority(
+        store,
+        selected,
+        requested_fixed_revision,
+        phase,
+        req,
+        now,
+        None,
+    )
+}
+pub fn execute_requested(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested: Option<&crate::selection_session::RequestedRoster>,
+    phase: &str,
+    req: AccountRequest,
+    now: i64,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
+    execute_with_authority(
+        store,
+        selected,
+        requested.and_then(|old| old.fixed_revision),
+        phase,
+        req,
+        now,
+        Some(requested),
+    )
+}
+fn execute_with_authority(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested_fixed_revision: Option<i64>,
+    phase: &str,
+    req: AccountRequest,
+    now: i64,
+    authority: Option<Option<&crate::selection_session::RequestedRoster>>,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
     let request = req.route;
     let mut fail = vec![0];
     fail.extend(2u16.to_le_bytes());
@@ -1007,14 +1044,27 @@ pub fn execute(
     let Some(row) = snapshot.characters.iter().find(|r| r.id == selected.id) else {
         return Ok(Some(reject()));
     };
+    let fresh_row = row;
+    let authorized_row = if let Some(Some(requested)) = authority {
+        crate::myth_light_fd72::authorized_physical(&snapshot, selected, requested)?
+    } else {
+        None
+    };
+    let source_authorized = authority.is_some() && authorized_row.is_some();
+    let row = authorized_row.as_ref().unwrap_or(row);
     let current_fixed_revision =
         crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?;
-    let planned = if row == selected && requested_fixed_revision == current_fixed_revision {
+    let planned = if source_authorized
+        || authority.is_none()
+            && row == selected
+            && requested_fixed_revision == current_fixed_revision
+    {
         plan(&snapshot, row, request, now)?
     } else {
         None
     };
     let Some(planned) = planned else {
+        let row = if authority.is_some() { fresh_row } else { row };
         let mut rejected = reject();
         if request.source == 0
             && request.destination == 12
@@ -1071,10 +1121,17 @@ pub fn execute(
             return Ok(Some(reject()));
         }
     }
-    let Ok(saved) =
-        store.save_native_world_stage(&snapshot, &planned.character, &planned.globals, true)
-    else {
-        return Ok(Some(reject()));
+    let saved = match store.save_native_world_stage(
+        &snapshot,
+        &planned.character,
+        &planned.globals,
+        true,
+    ) {
+        Ok(saved) => saved,
+        Err(StoreError::CommitOutcomeUnknown) if authority.is_some() => {
+            return Err(StoreError::CommitOutcomeUnknown);
+        }
+        Err(_) => return Ok(Some(reject())),
     };
     let mut ack = vec![1, request.source];
     ack.extend(request.source_slot.to_le_bytes());
