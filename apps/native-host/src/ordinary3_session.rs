@@ -435,7 +435,10 @@ pub(crate) fn decode_auction_journeys(document: &mut Value) -> Result<(), StoreE
     }
     Ok(())
 }
-pub(crate) fn restore_journey_kills(globals: &Value, document: &mut Value) -> Result<(), StoreError> {
+pub(crate) fn restore_journey_kills(
+    globals: &Value,
+    document: &mut Value,
+) -> Result<(), StoreError> {
     let Some(festivals) = document
         .get_mut("Festivals")
         .and_then(Value::as_object_mut)

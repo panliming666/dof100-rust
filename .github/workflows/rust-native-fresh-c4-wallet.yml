@@ -1,0 +1,75 @@
+name: Native fresh C4 original SaveFile wallet boundary
+on:
+  push:
+    branches: ['feat/prd-fresh-c4-wallet-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-fresh-c4-wallet-oracle/**', '.github/workflows/rust-native-fresh-c4-wallet.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fresh-c4-wallet-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  original-first-c4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Original fresh account C4 and native full frames/save audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$(mktemp -d "$RUNNER_TEMP/fresh-c4-wallet-XXXXXX")"; chmod 700 "$private"
+          label="fresh-c4-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; cid=''
+          cleanup() { if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$private"; }
+          trap cleanup EXIT
+          fail() { echo "FRESH_C4_WALLET_CI_FAIL category=$1"; exit 1; }
+          {
+            rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/store/selection.rs apps/native-host/src/selection_session.rs apps/native-host/tests/fresh_c4_wallet.rs
+            cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test fresh_c4_wallet --locked --offline -- -D warnings
+            git diff --check
+          } > "$private/build.log" 2>&1
+          echo 'FRESH_C4_WALLET_CI_BUILD_PASS rust=1.88.0'
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"; user="cn100_audit_$(openssl rand -hex 6)"
+          export CN100_SYNTHETIC_LOGIN_SECRET="$(openssl rand -hex 16)" CN100_BAG_PROTECTION_MAC="$(openssl rand -hex 6)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$user" "$CN100_SYNTHETIC_LOGIN_SECRET" "$CN100_BAG_PROTECTION_MAC"; do echo "::add-mask::$secret"; done
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0; for _ in $(seq 1 90); do if echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          test "$ready" = 1 || fail mysql-start
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          source_db="dnf100_fresh_c4_wallet_source_$suffix"; rust_db="dnf100_fresh_c4_wallet_rust_$suffix"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$user" "$password"; for database in "$source_db" "$rust_db"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$user"; done; } | sql > "$private/setup.log" 2>&1 || fail mysql-setup
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          dotnet run --project tools/csharp-fresh-c4-wallet-oracle/Oracle.csproj "-p:CSharpSourceRoot=$source_root" -- "$private/source.json" > "$private/source.log" 2>&1 || fail source
+          grep -qx 'CSHARP_FRESH_C4_WALLET_SOURCE_PASS frames=117 saves=3 auth=1 original-creation=true' "$private/source.log"
+          echo 'CSHARP_FRESH_C4_WALLET_SOURCE_PASS frames=117 saves=3 auth=1 original-creation=true'
+          export CSHARP_FRESH_C4_WALLET_JSON="$private/source.json" RUST_FRESH_C4_WALLET_DATABASE="$rust_db" RUST_FRESH_C4_WALLET_SQL_USER="$user" RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_FRESH_C4_WALLET_ACCOUNT=bag_protection RUST_FRESH_C4_WALLET_LOGIN_PASSWORD="$CN100_SYNTHETIC_LOGIN_SECRET" RUST_FRESH_C4_WALLET_MAC="$CN100_BAG_PROTECTION_MAC"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test fresh_c4_wallet --locked --offline actual_fd72_fresh_c4_missing_wallet -- --ignored --exact --nocapture --test-threads=1 > "$private/native.log" 2>&1 || fail native
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private/native.log"
+          grep -qx 'NATIVE_FRESH_C4_WALLET_PASS frames=117 saves=3 source-first-wallet=true no-op=1 denied=3 rollback=1' "$private/native.log"
+          echo 'NATIVE_FRESH_C4_WALLET_PASS frames=117 saves=3 source-first-wallet=true no-op=1 denied=3 rollback=1'

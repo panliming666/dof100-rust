@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_classic_jar.rs"]
+mod classic_jar_delivery;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
@@ -42,8 +44,6 @@ mod guild_application_delivery;
 mod guild_creation_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
-#[path = "game_classic_jar.rs"]
-mod classic_jar_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "ordinary_quality_window.rs"]
@@ -849,7 +849,7 @@ fn complete_entry_quest_sync(
                 )?;
             }
         }
-        classic_jar_delivery::remind(writer,session,services)?;
+        classic_jar_delivery::remind(writer, session, services)?;
     }
     Ok(())
 }
@@ -4846,7 +4846,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 break;
             };
             if session.classic_clock.character.is_some() {
-                session.classic_clock.begin_frame(packet.key.opcode, 13 + packet.body.len())?;
+                session
+                    .classic_clock
+                    .begin_frame(packet.key.opcode, 13 + packet.body.len())?;
             }
             stream.set_read_timeout(Some(Duration::from_millis(500)))?;
             let now = services.clock.unix_millis()?;
@@ -5026,6 +5028,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     plan,
                     current_owner,
                     now,
+                )?;
+                continue;
+            }
+            if matches!(packet.key.opcode, 267 | 268 | 705 | 706) {
+                let current_player = current_town_owner(&session, services)?;
+                let outcome = crate::bag_protection::execute(
+                    &services.store,
+                    crate::bag_protection::Scope {
+                        selected: session.selected.as_ref(),
+                        account: session.account.as_deref(),
+                        current_player,
+                        phase: &session.room_runtime.phase,
+                        opcode: packet.key.opcode,
+                        body: &packet.body,
+                        now: (now / 1000) as i64,
+                        cached: session.owner_snapshot.as_ref(),
+                    },
+                )
+                .map_err(db)?;
+                outcome.publish(
+                    crate::bag_protection::Publication {
+                        selected: &mut session.selected,
+                        cached: &mut session.owner_snapshot,
+                        roster: &mut session.roster,
+                        authority: &mut session.roster_authority,
+                        accepted: &mut session.room_runtime.accepted_quests,
+                    },
+                    |packet| send(&mut writer, packet.class, packet.opcode, &packet.body),
                 )?;
                 continue;
             }
@@ -6957,9 +6987,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             if outcome.committed_before.is_some() {
                                 hero_after = Some(saved.snapshot.clone());
                             }
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
-                            session.adopt_roster_snapshot(&saved.snapshot);
                         }
                         let beast = if let Some((row, binding)) = session
                             .selected
@@ -10665,7 +10704,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 1956 => {
-                    classic_jar_delivery::apply(&mut writer,&mut session,services,&stream,&packet.body)?;
+                    classic_jar_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &stream,
+                        &packet.body,
+                    )?;
                 }
                 44 => {
                     if jar_contract_delivery::apply(
