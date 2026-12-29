@@ -108,6 +108,73 @@ internal static class NativeAppearanceOracle
             cases==changed+rejected+erased,"counts");
         Console.WriteLine($"CSHARP_ORDINARY_AVATAR_DYE_COLOR_PURE_PASS templates=4 materials=72 jobs=16 old_colors=48 cases={cases} changed={changed} rejected={rejected} erased={erased} digest={hash:x16} excluded_panda=1");
     }
+    // Original detached tint metadata relocation only. The sentinel row
+    // is an unregistered pure argument required by ExchangeTints; no actual
+    // role, worn item, bag item, ownership, move or persistence exists.
+    internal static void OrdinaryAvatarTintExchangePure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original detached tint exchange mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
+        var exchange=typeof(CharStore).GetMethod("ExchangeTints",BindingFlags.Static|BindingFlags.NonPublic)!;
+        Need(GiftCatalog.AvatarSlot(39000)==0&&GiftCatalog.AvatarSlot(39032)==0&&
+             !ModCatalog.Data.Avatars.ContainsKey(39000)&&!ModCatalog.Data.Avatars.ContainsKey(39032));
+        int[][] orders=[[],[0],[1],[2],[0,1],[0,2],[1,0],[1,2],[2,0],[2,1],
+            [0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+        (int Incoming,int Outgoing,int Returned)[] shapes=[(1,2,1),(1,65536,1),(1,65536,3)];
+        CharStore.AvatarTint[] tints=[
+            new(39000,3,0,24),new(39032,3,0,16),new(39000,3,0,1)
+        ];
+        ulong hash=14695981039346656037UL;
+        void Word(ulong word){
+            for(int i=0;i<8;i++){hash=unchecked((hash^(byte)word)*1099511628211UL);word>>=8;}
+        }
+        int cases=0,unchanged=0;
+        foreach(var (incoming,outgoing,returned) in shapes)
+        {
+            int[] keys=[incoming,outgoing,7];
+            void Observe(int[] order,int missingMode)
+            {
+                // Detached valid tint metadata, not a physical item or an
+                // actual current player. Return position is a free logical
+                // index when it differs from incoming.
+                var root=new JsonObject{["detached_observation"]=1};
+                var data=new JsonObject();
+                var expected=new Dictionary<int,CharStore.AvatarTint>();
+                foreach(int index in order){
+                    data[keys[index].ToString()]=JsonSerializer.SerializeToNode(tints[index]);
+                    int dest=index switch{0=>outgoing,1=>returned,_=>keys[index]};
+                    Need(expected.TryAdd(dest,tints[index]));
+                }
+                if(missingMode==0)root["avatar_dyes"]=data;
+                else if(missingMode==1)root["avatar_dyes"]=null;
+                string before=root.ToJsonString();
+                var row=new CharRow(0,"",0,"",1,0,before);
+                string after=(string)exchange.Invoke(null,[before,row,incoming,outgoing,returned])!;
+                Need(row.StateJson==before);
+                var actual=CharStore.AvatarTints(row with{StateJson=after});
+                Need(actual.Count==expected.Count&&expected.All(p=>actual.TryGetValue(p.Key,out var found)&&found==p.Value));
+                var result=JsonNode.Parse(after)!.AsObject();
+                Word(!result.ContainsKey("avatar_dyes")?0UL:result["avatar_dyes"]==null?1UL:2UL);
+                foreach(var (key,tint) in actual){
+                    Word((ulong)key);Word((ulong)tint.Item);Word((ulong)tint.Period);
+                    Word((ulong)tint.Started);Word(tint.Color);
+                }
+                Word((ulong)actual.Count);
+                result.Remove("avatar_dyes");
+                Need(JsonNode.DeepEquals(result,new JsonObject{["detached_observation"]=1}));
+                if(order.Length==0){Need(after==before);unchanged++;}
+                cases++;
+            }
+            foreach(var order in orders)Observe(order,0);
+            Observe([],1);
+            Observe([],2);
+        }
+        Need(cases==54&&unchanged==9);
+        Console.WriteLine($"CSHARP_ORDINARY_AVATAR_TINT_EXCHANGE_PASS shapes=3 cases={cases} empty_unchanged={unchanged} detached=1 read_only=1 digest={hash:x16}");
+    }
     private static long[] Parts(CharRow row)=>Enumerable.Range(0,11).Select(part=>Rules.Keys.Where(id=>CharStore.AvatarWornSlot(id)==part&&AvatarOptionRules.CanWear(row,id,AvatarOptionRules.Default(id))).Order().First()).ToArray();
     internal static CharRow Row(CharRow prototype,int variant){
         var state=JsonNode.Parse(prototype.StateJson)!.AsObject();

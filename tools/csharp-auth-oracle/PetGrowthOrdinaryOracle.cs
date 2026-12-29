@@ -1,5 +1,6 @@
 #nullable enable
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -251,6 +252,180 @@ internal static class NativeOrdinaryPetGrowthOracle
         Observe(2110,noEvolution,serial,null);
         Need(positive==5&&rejected==22&&writerRejected==5);
         Console.WriteLine("CSHARP_ORDINARY_PET_TASK_EVOLUTION_BOUNDARY_PASS forms=5 positive=5 rejected=22 writer_rejected=5 no_evolve=2 detached=1 read_only=1");
+    }
+    // Original detached read-only display rows, not a real pet inventory.
+    // The PetItem values here are only synthetic numeric display arguments.
+    // No Write, Use, Equip, Enchant, session, account or store is invoked.
+    internal static void PetCoreDisplayPure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original detached pet core display mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Source);
+        Need(PetProgress.Definition(63000) is {Egg:false}&&
+            PetBeads.Rules.Value[10006118].Card==10006119&&
+            PetArtifacts.Items.TryGetValue(2747170,out var artifactRule)&&artifactRule.Group==PetArtifacts.Color.Blue&&
+            artifactRule.ExperienceRate==0);
+        PetItem[] args=[
+            new(0,63000,101),new(159,63000,102,EnchantCard:10006119),
+            new(1000,63000,103,EnchantCard:10006119),
+            new(162,2747170,701),new(1028,2747170,702),
+            new(216,24,1),new(271,25,7)
+        ];
+        uint[] quantity=[101,102,103,1,1,1,7];
+        int creature=0,artifact=0,food=0;
+        ulong hash=14695981039346656037UL;
+        void Digest(byte[] bytes){
+            foreach(byte value in bytes)hash=unchecked((hash^value)*1099511628211UL);
+        }
+        for(int i=0;i<args.Length;i++)
+        {
+            var input=args[i];var before=input with{};
+            byte[] row=PetInventory.Core(input);
+            Need(input==before&&row.Length==153&&BitConverter.ToUInt16(row,0)==input.Slot&&
+                BitConverter.ToUInt32(row,2)==input.Item&&BitConverter.ToUInt32(row,6)==quantity[i]);
+            if(PetInventory.IsCreatureSlot(input.Slot)){
+                Need(BitConverter.ToUInt32(row,14)==input.EnchantCard&&row[18]==input.EnchantStage&&
+                    BitConverter.ToUInt32(row,22)==uint.MaxValue);
+                creature++;
+            }else{
+                Need(BitConverter.ToUInt32(row,14)==0&&row[18]==0&&BitConverter.ToUInt32(row,22)==0);
+                if(PetInventory.IsArtifactSlot(input.Slot)||PetArtifacts.Worn(input.Slot))artifact++;
+                else if(PetInventory.IsFoodSlot(input.Slot))food++;
+                else Need(false);
+            }
+            Digest(row);
+        }
+        // Source display order follows supplied rows and excludes worn slots.
+        PetItem[] detachedDisplay=[args[6],args[2],args[3],args[0],args[4],args[5],args[1]];
+        var prior=detachedDisplay.ToArray();
+        var bag=PetInventory.Bag(detachedDisplay);
+        PetItem[] expected=[args[6],args[3],args[0],args[5],args[1]];
+        Need(detachedDisplay.SequenceEqual(prior)&&bag.Length==3+5*153&&bag[0]==7&&BitConverter.ToUInt16(bag,1)==5);
+        for(int i=0;i<expected.Length;i++)Need(bag.AsSpan(3+i*153,153).SequenceEqual(PetInventory.Core(expected[i])));
+        Digest(bag);
+        var empty=PetInventory.Bag(Array.Empty<PetItem>());
+        Need(empty.SequenceEqual(new byte[]{7,0,0}));
+        Digest(empty);
+        Need(creature==3&&artifact==2&&food==2);
+        Console.WriteLine($"CSHARP_ORDINARY_PET_CORE_DISPLAY_PASS core=7 creature={creature} artifact={artifact} food={food} bag=2 visible=5 detached=1 read_only=1 digest={hash:x16}");
+    }
+    // Original read-only PetSupplyReady, not actual feeding/rename. Only
+    // synthetic deadline metadata and a fixed mathematical clock are used.
+    internal static void PetSupplyDeadlineBoundaryPure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original detached pet supply deadline mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Source);
+        var ready=typeof(CharStore).GetMethod("PetSupplyReady",BindingFlags.Static|BindingFlags.NonPublic)!;
+        const long now=10000;
+        int cases=0,allowed=0,rejected=0;
+        void Observe(uint sku,string json,bool expected)
+        {
+            var state=JsonNode.Parse(json)!.AsObject();
+            string before=state.ToJsonString();
+            bool actual=(bool)ready.Invoke(null,[state,sku,now])!;
+            Need(actual==expected&&state.ToJsonString()==before);
+            cases++;
+            if(actual)allowed++;else rejected++;
+        }
+        foreach(uint sku in new uint[]{24,25})
+        {
+            uint other=sku==24?25u:24u;
+            string Deadline(uint key,string value)=>"{\"pet_supply_until\":{\""+key+"\":"+value+"}}";
+            Observe(sku,"{}",true);
+            Observe(sku,"{\"pet_supply_until\":null}",true);
+            Observe(sku,"{\"pet_supply_until\":{}}",true);
+            Observe(sku,"{\"pet_supply_until\":[]}",false);
+            Observe(sku,"{\"pet_supply_until\":\"invalid\"}",false);
+            Observe(sku,"{\"pet_supply_until\":1}",false);
+            Observe(sku,Deadline(sku,"null"),true);
+            Observe(sku,Deadline(other,"10001"),true);
+            Observe(sku,Deadline(other,"\"invalid\""),true);
+            (string Raw,bool Expected)[] boundaries=[
+                ("-9223372036854775808",true),("-1",true),("0",true),("9999",true),("10000",true),
+                ("10001",false),("9223372036854775807",false),
+                ("9223372036854775808",false),("-9223372036854775809",false),
+                ("10000.0",false),("\"10000\"",false),("true",false),("[]",false),("{}",false)
+            ];
+            foreach(var (raw,expected) in boundaries)Observe(sku,Deadline(sku,raw),expected);
+        }
+        Need(cases==46&&allowed==22&&rejected==24);
+        Console.WriteLine("CSHARP_ORDINARY_PET_SUPPLY_DEADLINE_PASS skus=2 cases=46 ready=22 rejected=24 detached=1 read_only=1");
+    }
+    // Ordinary companion display composition, detached from any real role,
+    // owned inventory, skin entitlement, growth, wear or persistence.
+    internal static void PetWornDetailsDisplayPure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original detached pet worn/details display mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Source);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var encoding=Encoding.GetEncoding(54936);
+        Need(PetProgress.Definition(63000) is {Egg:false}&&
+            PetArtifacts.Items[2747155].Group==PetArtifacts.Color.Red&&
+            PetArtifacts.Items[2747170].Group==PetArtifacts.Color.Blue&&
+            PetArtifacts.Items[2747185].Group==PetArtifacts.Color.Green);
+        var main=new PetItem(1000,63000,101,Name:"小龙",Level:3,Exp:33,Satiety:77,EnchantCard:10006119);
+        var bagPet=new PetItem(159,63000,102,Level:1,Exp:0,Satiety:100);
+        var red=new PetItem(1027,2747155,701);
+        var blue=new PetItem(1028,2747170,702);
+        var green=new PetItem(1029,2747185,703);
+        var bagArtifact=new PetItem(162,2747170,704);
+        var food=new PetItem(216,24,7);
+        (PetItem[] Input,PetItem[] Detail,PetItem[] Worn)[] cases=[
+            ([],[],[]),
+            ([main],[main],[main]),
+            ([food,green,bagPet,blue,main,red,bagArtifact],[bagPet,main],[main,red,blue,green]),
+            ([bagPet],[bagPet],[])
+        ];
+        ulong hash=14695981039346656037UL;
+        void Digest(byte[] bytes){foreach(byte value in bytes)hash=unchecked((hash^value)*1099511628211UL);}
+        int totalDetails=0,totalWorn=0,emptyMain=0;
+        foreach(var (input,detail,worn) in cases)
+        {
+            var prior=input.ToArray();
+            var detailBytes=PetInventory.Details(input);
+            using(var stream=new MemoryStream(detailBytes,writable:false))
+            using(var reader=new BinaryReader(stream)){
+                Need(reader.ReadByte()==detail.Length);
+                foreach(var p in detail){
+                    Need(reader.ReadUInt32()==p.Serial&&reader.ReadByte()==p.Satiety&&reader.ReadByte()==0&&
+                        reader.ReadUInt32()==p.Exp&&reader.ReadByte()==p.Level);
+                    byte[] name=encoding.GetBytes(p.Name);
+                    Need(reader.ReadInt32()==name.Length&&reader.ReadBytes(name.Length).SequenceEqual(name)&&reader.ReadByte()==0);
+                }
+                Need(stream.Position==stream.Length);
+            }
+            totalDetails+=detail.Length;
+            Digest(detailBytes);
+            // Only the already ordinary unextended companion presentation.
+            var wornBytes=PetInventory.Worn(input,false);
+            int rows=worn.Length==0?1:worn.Length;
+            Need(wornBytes.Length==3+rows*153&&wornBytes[0]==3&&BitConverter.ToUInt16(wornBytes,1)==rows);
+            if(worn.Length==0){
+                var empty=new byte[153];
+                BitConverter.GetBytes((ushort)26).CopyTo(empty,0);
+                BitConverter.GetBytes(uint.MaxValue).CopyTo(empty,2);
+                Need(wornBytes.AsSpan(3).SequenceEqual(empty));
+                emptyMain++;
+            }else{
+                for(int i=0;i<worn.Length;i++){
+                    var p=worn[i];int target=i==0?26:p.Slot-1000;
+                    Need(wornBytes.AsSpan(3+i*153,153).SequenceEqual(PetInventory.Core(p,target)));
+                }
+            }
+            Need(input.SequenceEqual(prior));
+            totalWorn+=rows;
+            Digest(wornBytes);
+        }
+        Need(totalDetails==4&&totalWorn==7&&emptyMain==2);
+        Console.WriteLine($"CSHARP_ORDINARY_PET_WORN_DETAILS_PASS cases=4 details={totalDetails} worn={totalWorn} empty_main={emptyMain} ordinary_skin=0 detached=1 read_only=1 digest={hash:x16}");
     }
     internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null,bool evolutionBatchNative=false,bool avatarFallback=false)
     {

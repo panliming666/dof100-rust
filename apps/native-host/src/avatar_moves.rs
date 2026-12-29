@@ -530,3 +530,109 @@ pub(crate) fn execute(
         worn: plan.worn_actor.is_some(),
     })
 }
+
+#[cfg(test)]
+mod tint_exchange_tests {
+    use super::*;
+    #[test]
+    fn original_detached_avatar_tint_exchange_order_matrix() {
+        // Detached tint metadata only. Same original source pure scenarios;
+        // no actual character, equipment, inventory, or move transaction.
+        let orders: &[&[usize]] = &[
+            &[],
+            &[0],
+            &[1],
+            &[2],
+            &[0, 1],
+            &[0, 2],
+            &[1, 0],
+            &[1, 2],
+            &[2, 0],
+            &[2, 1],
+            &[0, 1, 2],
+            &[0, 2, 1],
+            &[1, 0, 2],
+            &[1, 2, 0],
+            &[2, 0, 1],
+            &[2, 1, 0],
+        ];
+        let shapes = [(1, 2, 1), (1, 65536, 1), (1, 65536, 3)];
+        let tints = [
+            json!({"Item":39000,"Period":3,"Started":0,"Color":24}),
+            json!({"Item":39032,"Period":3,"Started":0,"Color":16}),
+            json!({"Item":39000,"Period":3,"Started":0,"Color":1}),
+        ];
+        let mut hash = 14695981039346656037u64;
+        let mut word = |value: u64| {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+            }
+        };
+        let (mut cases, mut unchanged) = (0, 0);
+        for (incoming, outgoing, returned) in shapes {
+            let keys = [incoming, outgoing, 7];
+            let mut observe = |order: &[usize], missing_mode: u8| {
+                let mut root = json!({"detached_observation":1});
+                let mut data = serde_json::Map::new();
+                let mut expected = std::collections::BTreeMap::new();
+                for &index in order {
+                    data.insert(keys[index].to_string(), tints[index].clone());
+                    let dest = match index {
+                        0 => outgoing,
+                        1 => returned,
+                        _ => keys[index],
+                    };
+                    assert!(
+                        expected
+                            .insert(dest.to_string(), tints[index].clone())
+                            .is_none()
+                    );
+                }
+                if missing_mode == 0 {
+                    root["avatar_dyes"] = Value::Object(data);
+                } else if missing_mode == 1 {
+                    root["avatar_dyes"] = Value::Null;
+                }
+                let before = root.clone();
+                exchange_tints(&mut root, incoming, outgoing, returned).unwrap();
+                let actual = root.get("avatar_dyes");
+                word(match actual {
+                    None => 0,
+                    Some(Value::Null) => 1,
+                    Some(Value::Object(_)) => 2,
+                    _ => panic!("unexpected detached tint shape"),
+                });
+                if let Some(map) = actual.and_then(Value::as_object) {
+                    assert_eq!(map.len(), expected.len());
+                    for (key, tint) in map {
+                        assert_eq!(expected.get(key), Some(tint));
+                        word(key.parse().unwrap());
+                        word(tint["Item"].as_u64().unwrap());
+                        word(tint["Period"].as_u64().unwrap());
+                        word(tint["Started"].as_u64().unwrap());
+                        word(tint["Color"].as_u64().unwrap());
+                    }
+                    word(u64::try_from(map.len()).unwrap());
+                } else {
+                    assert!(expected.is_empty());
+                    word(0);
+                }
+                if order.is_empty() {
+                    // Retain absence/null/empty distinctions exactly.
+                    assert_eq!(root, before);
+                    unchanged += 1;
+                }
+                root.as_object_mut().unwrap().shift_remove("avatar_dyes");
+                assert_eq!(root, json!({"detached_observation":1}));
+                cases += 1;
+            };
+            for order in orders {
+                observe(order, 0);
+            }
+            observe(&[], 1);
+            observe(&[], 2);
+        }
+        assert_eq!((cases, unchanged), (54, 9));
+        assert_eq!(hash, 0xf3193bccf4462859);
+    }
+}
