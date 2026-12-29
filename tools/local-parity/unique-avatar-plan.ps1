@@ -9,6 +9,8 @@ param(
     [string]$DotnetExe,
     [string]$PublicNugetFeed,
     [string]$CargoTargetDir,
+    [string]$SourceFixture,
+    [string]$SourceFixtureSha256,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
     [switch]$Execute,
     [switch]$Plan
@@ -140,6 +142,19 @@ function PrepareOfflineNuget([string]$Feed) {
 
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
+    if ([bool]$SourceFixture -ne [bool]$SourceFixtureSha256) { Fail 'paired-source-fixture-required' }
+    if ($SourceFixture) {
+        $SourceFixture=FullPath $SourceFixture
+        if ($SourceFixtureSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            (Get-Item -LiteralPath $SourceFixture).Length -gt 536870912 -or
+            (Get-FileHash -LiteralPath $SourceFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $SourceFixtureSha256) { Fail 'source-fixture-hash' }
+        $fixtureInput=[IO.File]::ReadAllText($SourceFixture)|ConvertFrom-Json
+        if ($fixtureInput.SourceCommit -cne $SourcePin -or $fixtureInput.RustCommit -cnotmatch '^[0-9a-f]{40}$' -or
+            $fixtureInput.Store.Cases.Count -ne 121 -or $fixtureInput.Network.Families.Count -ne 4 -or
+            $fixtureInput.Network.Steps -ne 40 -or @($fixtureInput.Store.Cases|Where-Object Saved).Count -ne 98) { Fail 'source-fixture-contract' }
+        $script:Summary['SourceFixtureSha256']=$SourceFixtureSha256
+        $script:Summary['SourceProducerCommit']=$fixtureInput.RustCommit
+    }
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     if ($Plan -or -not $Execute) {
         Write-Host "UNIQUE_AVATAR_LOCAL_PLAN source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360 source-store-cases=121 commits=98 failures=32"
@@ -167,7 +182,7 @@ try {
         RUSTUP_HOME=(Join-Path $ToolRoot 'rustup'); CARGO_HOME=(Join-Path $ToolRoot 'cargo'); CARGO_TARGET_DIR=(FullPath $CargoTargetDir)
         RUSTUP_TOOLCHAIN='1.88.0-x86_64-pc-windows-msvc'
         RUSTC=(Join-Path $bin 'rustc.exe'); RUSTDOC=(Join-Path $bin 'rustdoc.exe'); PATH=($bin+[IO.Path]::PathSeparator+$env:PATH)
-        CARGO_BUILD_JOBS='2'; CARGO_PROFILE_DEV_DEBUG='0'; CARGO_PROFILE_TEST_DEBUG='0'; CARGO_TERM_COLOR='never'
+        CARGO_INCREMENTAL='0'; CARGO_BUILD_JOBS='2'; CARGO_PROFILE_DEV_DEBUG='0'; CARGO_PROFILE_TEST_DEBUG='0'; CARGO_TERM_COLOR='never'
         DOTNET_CLI_TELEMETRY_OPTOUT='1'; DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1'; DOTNET_NOLOGO='1'; DOTNET_CLI_UI_LANGUAGE='en'
         DOTNET_ROOT=([IO.Path]::GetDirectoryName($script:Dotnet)); DOTNET_CLI_HOME=(Join-Path $script:LogRoot 'dotnet-home')
         NUGET_PACKAGES=(Join-Path $script:LogRoot 'nuget-packages'); NUGET_PLUGIN_PATHS=''; NUGET_FALLBACK_PACKAGES=''
@@ -185,6 +200,13 @@ try {
     $status = InvokePrivate git.exe @('status','--porcelain=v1','--untracked-files=normal') 'repo-status'
     if ($status.Output.Trim().Length -ne 0) { Fail 'repo-worktree-dirty' }
     $head = InvokePrivate git.exe @('rev-parse','HEAD') 'repo-head'; $script:Environment.RUST_COMMIT = $head.Output.Trim(); $script:Summary.RepoCommit = $head.Output.Trim()
+    if ($SourceFixture) {
+        # Preserve the immutable producer assertion; RepoCommit is the actual
+        # native integration head. Reuse requires identical complete oracle.
+        $null=InvokePrivate git.exe @('cat-file','-e',($fixtureInput.RustCommit+'^{commit}')) 'source-producer-exists'
+        $null=InvokePrivate git.exe @('diff','--exit-code',$fixtureInput.RustCommit,'HEAD','--','tools/csharp-unique-avatar-oracle') 'source-producer-identical'
+        $script:Environment.RUST_COMMIT=$fixtureInput.RustCommit
+    }
     $rustVersionResult = InvokePrivate (Join-Path $bin 'rustc.exe') @('--version') 'rust-version'
     if ($rustVersionResult.Output -notmatch '^rustc 1\.88\.0 ') { Fail 'rust-version' }
     $dotnetVersionResult = InvokePrivate $script:Dotnet @('--version') 'dotnet-version'
@@ -225,9 +247,10 @@ try {
     $script:Environment.CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$script:AuditUser;Password=$password;Database=$script:SourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
     $script:Environment.RUST_UNIQUE_AVATAR_SQL_USER=$script:AuditUser; $script:Environment.RUST_AUTH_TEST_PASSWORD=$password
     $script:Environment.RUST_UNIQUE_AVATAR_DATABASE=$script:RustDb; $script:Environment.CN100_SYNTHETIC_LOGIN_SECRET=$loginSecret
-    $script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON=Join-Path $script:LogRoot 'source.json'
+    $script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON=if ($SourceFixture) {$SourceFixture} else {Join-Path $script:LogRoot 'source.json'}
     $project=Join-Path $script:RepoRoot 'tools/csharp-unique-avatar-oracle/Oracle.csproj'
     $properties=@("-p:CSharpSourceRoot=$script:SourceRoot",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
+    if (-not $SourceFixture) {
     $script:Stage='freshroot-c1-lock'
     $lockWait=[Diagnostics.Stopwatch]::StartNew()
     while($null -eq $sourceLock) {
@@ -245,6 +268,7 @@ try {
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32\r?$'
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
+    } else {Write-Host "UNIQUE_AVATAR_LOCAL_SOURCE_REUSE sha256=$SourceFixtureSha256 cases=121 network=40"}
     VerifyServer
     $core=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar','--locked','--offline','--','--nocapture') 'native-core'
     RequirePass $core.Output '^test result: ok\. 5 passed; 0 failed;'
