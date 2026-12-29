@@ -10,7 +10,7 @@
 
 实际本地结果：原源 `CSHARP_STORED_NAME_PURE_PASS cases=19 source-roster=true actor-bound128=true write-admission12=true`；Rust `NATIVE_STORED_NAME_PURE_PASS source=19 scalar=17 invalid-utf16=2 roster=true actor-bound128=true write-admission12=true`。重用原 13 字节名字的正池 TCP 已通过 C8、C4 与两次卸装前置，后续 C267 的另一个宿主组合差距独立跟进；此记录不宣称整 C4 或完整保护卡已通过。
 
-`tools/local-parity/stored-name-pure.ps1` 默认仅 Plan。Execute 要求原程序集与既有原源 prototype 夹具的明确 SHA256，固定 .NET10/fd72，无 MySQL、新建角色或存档写入，也不重编 FreshRoot。只导出私有纯结果与摘要。精确 Rust 目标：
+`tools/local-parity/stored-name-pure.ps1` 默认仅 Plan。Execute 要求原程序集明确 SHA256；默认使用原 S100LogBytes 模板和纯序列化记录，亦支持带 SHA256 的既有原源 prototype 夹具，固定 .NET10/fd72，无 MySQL、新建角色或存档写入，也不重编 FreshRoot。只导出私有纯结果与摘要。精确 Rust 目标：
 
 ```text
 cargo test --manifest-path apps/native-host/Cargo.toml --test stored_name --locked --offline actual_fd72_stored_name_display_and_write_admission -- --ignored --exact --nocapture --test-threads=1
