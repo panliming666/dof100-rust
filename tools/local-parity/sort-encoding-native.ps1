@@ -45,6 +45,7 @@ $sourceMarker = 'NATIVE_SORT_ENCODING_SQL_PASS cases=1 saves=1 frames=6 raw=true
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'apps/native-host/tests/sort_encoding.rs'))
+    $program += [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'apps/native-host/tests/support/sort_encoding.rs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
         Write-Host "LOCAL_SORT_ENCODING_PLAN source=$SourcePin cases=1 saves=1 raw=true native-sql=true"
