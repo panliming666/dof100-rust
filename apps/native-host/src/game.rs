@@ -6084,9 +6084,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
-                    let result = if let Some(request) =
-                        crate::account_cargo_purchase::parse_request(&packet.body)
-                    {
+                    let purchase = crate::account_cargo_purchase::parse_request(&packet.body);
+                    let purchase_route = purchase.is_some();
+                    let result = if let Some(request) = purchase {
                         let selected_view = command_selected_view(&session).map_err(db)?;
                         Some(
                             crate::account_cargo_purchase::execute(
@@ -6113,9 +6113,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     };
                     if let Some(result) = result {
                         if let Some(saved) = result.prepared {
+                            if purchase_route {
+                                session.roster_authority.insert(
+                                    saved.character.id,
+                                    crate::selection_session::RequestedRoster::from_physical(
+                                        &saved.snapshot,
+                                        &saved.character,
+                                    )
+                                    .map_err(db)?,
+                                );
+                                if let Some(row) = session
+                                    .roster
+                                    .iter_mut()
+                                    .find(|row| row.id == saved.character.id)
+                                {
+                                    *row = saved.character.clone();
+                                }
+                                session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                                    &saved.character.state().map_err(db)?,
+                                )
+                                .map_err(db)?;
+                            } else {
+                                session.adopt_roster_snapshot(&saved.snapshot);
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
-                            session.adopt_roster_snapshot(&saved.snapshot);
                         }
                         for response in result.packets {
                             writer.write_packet(
