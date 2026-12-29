@@ -1043,3 +1043,55 @@ mod upgrade_observation_tests {
         assert_eq!(format!("{digest:016x}"), "51e301483dfdf8f2");
     }
 }
+
+#[cfg(test)]
+mod reroll_observation_tests {
+    use super::*;
+    use dof100_domain::native_rune_reroll_observation::{RerollShape, observe_reroll_shape};
+
+    #[test]
+    fn original_rune_reroll_shape_matrix() {
+        let (entries, _) = metadata().unwrap();
+        let by_id = entries
+            .iter()
+            .map(|row| (row[0], row))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(by_id.len(), 17_972);
+        let mut count = [0u32; 3];
+        let mut digest = 14_695_981_039_346_656_037u64;
+        for (id, row) in by_id {
+            let result = observe_reroll_shape(Some(row), &[5, 1, 3]);
+            let class = match result {
+                RerollShape::Unsupported => 0,
+                RerollShape::RetuneOnly => 1,
+                RerollShape::ReforgeAndRetune => 2,
+            };
+            assert_eq!(
+                class,
+                if matches!(row[2], 2 | 3) && row[1] != 0 {
+                    if row[1] == 1 { 2 } else { 1 }
+                } else {
+                    0
+                }
+            );
+            count[class as usize] += 1;
+            for invalid in [&[][..], &[2, 3, 2][..], &[1, 2, 0][..], &[1, 2, 3, 4][..]] {
+                assert_eq!(
+                    observe_reroll_shape(Some(row), invalid),
+                    RerollShape::Unsupported
+                );
+            }
+            for value in [id, class] {
+                for byte in value.to_le_bytes() {
+                    digest = (digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+                }
+            }
+        }
+        assert_eq!(count, [16_460, 882, 630]);
+        assert_eq!(format!("{digest:016x}"), "62ab962b8c64035c");
+        println!(
+            "RUST_RUNE_REROLL_SHAPE_PASS descriptors=17972 unsupported={} retune-only={} both={} digest={digest:016x} no-state=true no-db=true",
+            count[0], count[1], count[2]
+        );
+    }
+}
