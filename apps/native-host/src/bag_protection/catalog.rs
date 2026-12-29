@@ -13,27 +13,26 @@ struct Catalog {
     entries: Vec<[i64; 3]>,
 }
 static CATALOG: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+static GIFTS: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
 
-fn load() -> Result<Catalog, StoreError> {
-    let data: Catalog = serde_json::from_str(include_str!(
-        "../../resources/native-entry/protection-category-catalog.json"
-    ))
-    .map_err(|_| StoreError::InvalidRecord)?;
+fn load(
+    input: &str,
+    directories: BTreeMap<String, usize>,
+    count: usize,
+    gifts: bool,
+) -> Result<Catalog, StoreError> {
+    let data: Catalog = serde_json::from_str(input).map_err(|_| StoreError::InvalidRecord)?;
     if data.schema != 1
         || data.source_commit != "fd72e69992bcdf9cf46257469944832420df8a28"
         || data.source_sha256.len() != 64
         || !data.source_sha256.bytes().all(|b| b.is_ascii_hexdigit())
-        || data.directories
-            != BTreeMap::from([
-                ("EnchantCards.Items".into(), 1239),
-                ("FatiguePotions.Available".into(), 33),
-                ("PremiumContracts.Rules".into(), 55),
-            ])
-        || data.entries.len() != 1327
+        || data.directories != directories
+        || data.entries.len() != count
         || data.entries.iter().any(|row| {
             row[0] <= 0
                 || row[0] >= i64::from(u32::MAX)
                 || !matches!((row[1], row[2]), (65, 120) | (233, 288))
+                || gifts && (row[1], row[2]) != (65, 120)
         })
         || data.entries.windows(2).any(|rows| rows[0][0] >= rows[1][0])
     {
@@ -43,15 +42,48 @@ fn load() -> Result<Catalog, StoreError> {
 }
 pub(super) fn lookup(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
     let catalog = CATALOG
-        .get_or_init(load)
+        .get_or_init(|| {
+            load(
+                include_str!("../../resources/native-entry/protection-category-catalog.json"),
+                BTreeMap::from([
+                    ("EnchantCards.Items".into(), 1239),
+                    ("FatiguePotions.Available".into(), 33),
+                    ("PremiumContracts.Rules".into(), 55),
+                ]),
+                1327,
+                false,
+            )
+        })
         .as_ref()
         .map_err(|_| StoreError::InvalidRecord)?;
-    Ok(catalog
+    let base = catalog
         .entries
         .binary_search_by_key(&item, |row| row[0])
         .ok()
         .map(|index| {
             let row = catalog.entries[index];
+            (row[1] as i32, row[2] as i32)
+        });
+    if base.is_some() {
+        return Ok(base);
+    }
+    let gifts = GIFTS
+        .get_or_init(|| {
+            load(
+                include_str!("../../resources/native-entry/protection-gift-definitions.json"),
+                BTreeMap::from([("GiftCatalog.Definitions".into(), 23559)]),
+                23559,
+                true,
+            )
+        })
+        .as_ref()
+        .map_err(|_| StoreError::InvalidRecord)?;
+    Ok(gifts
+        .entries
+        .binary_search_by_key(&item, |row| row[0])
+        .ok()
+        .map(|index| {
+            let row = gifts.entries[index];
             (row[1] as i32, row[2] as i32)
         }))
 }
