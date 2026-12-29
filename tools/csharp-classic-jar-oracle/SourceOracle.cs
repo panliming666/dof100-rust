@@ -21,7 +21,7 @@ internal static class NativeClassicJarSourceOracle
             return base.WriteAsync(bytes,token);
         }
     }
-    internal static async Task<object> Read(string directory,bool publication=false)
+    internal static async Task<object> Read(string directory,bool publication=false,bool legacy=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";var options=new MySqlConnectionStringBuilder(connection);
@@ -95,6 +95,26 @@ internal static class NativeClassicJarSourceOracle
             cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=checkpoint,CacheBefore=cacheBefore,CacheAfter=cacheAfter,ClockBefore=clockBefore,ClockAfterCommand=ClockView(timer),Row=rowBefore,SelectedAfter=actor.Selected,FixedRevision=rowBefore.FixedMaterialRevision,Cost=cost,Fault=fault,Stale=stale,BeforeReply=beforeReply,Saved=saved,Trace=traces,Frames=frames,Error=error});
         }
         Action<JsonObject> full=s=>{var bag=s["inventory"]!.AsArray();for(int i=66;i<=96;i++)bag.Add(new JsonArray(i,8474,1));for(int i=3;i<=8;i++)bag.Add(new JsonArray(i,8474,1));for(int i=121;i<=152;i++)bag.Add(new JsonArray(i,8474,1));};
+        if(legacy)
+        {
+            await Step("legacy-original-classic",Body(),mutate:full);
+            var current=store.FindCharacter(created.Id)!;
+            var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;
+            var rows=(System.Collections.IList)file.GetType().GetProperty("Characters")!.GetValue(file)!;
+            int index=Enumerable.Range(0,rows.Count).First(i=>((CharRow)rows[i]!).Id==created.Id);
+            saveRow.Invoke(store,[index,current with{Level=100}]);apply.Invoke(null,[actor,store.FindCharacter(created.Id)!]);
+            var input=Snapshot();var inputRow=actor.Selected!;var cache=Cache();
+            var publish=typeof(GameServer).GetMethod("PublishGraveAsync",Private)!;
+            wire.SetLength(0);wire.Position=0;
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            await(Task)publish.Invoke(game,[wire,actor,true])!;
+            var graveFrames=await Frames();var graveAfter=Snapshot();var graveCache=Cache();
+            if(graveFrames.Length!=1||BitConverter.ToUInt16(graveFrames[0],1)!=2052||JsonSerializer.Serialize(input)!=JsonSerializer.Serialize(graveAfter))throw new InvalidDataException("Original high-level independent Grave read");
+            wire.SetLength(0);wire.Position=0;var selectFrames=await Dispatch(4,[0,0]);
+            if(!selectFrames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidDataException("Original high-level existing classic C4");
+            Console.WriteLine("CSHARP_FD72_CLASSIC_JAR_LEGACY_PASS grave=1 c4=1 prior-classic=true");
+            return new{Owner=owner,Settings=settings,Input=input,Row=inputRow,Cache=cache,Now=now,GraveFrames=graveFrames,GraveAfter=graveAfter,GraveCacheAfter=graveCache,SelectFrames=selectFrames,SelectAfter=Snapshot(),SelectCacheAfter=Cache()};
+        }
         if(publication)
         {
             var faults=new List<object>();
