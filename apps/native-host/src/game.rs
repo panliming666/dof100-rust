@@ -1074,6 +1074,26 @@ fn publish_town_login_switch(
             packet.compressed,
         )?;
     }
+    let mut send_failure = None;
+    let replay = crate::bag_protection_replay::replay::<StoreError>(&row.state_json, |packet| {
+        writer
+            .write_c1_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )
+            .map_err(|error| {
+                send_failure = Some(error);
+                StoreError::Unavailable
+            })
+    });
+    if let Some(error) = send_failure {
+        return Err(error);
+    }
+    replay.map_err(db)?;
     session.room_runtime.town_avatar_refresh_pending = false;
     session.town_login_ready_since = Some(services.clock.monotonic_millis()?);
     Ok(())

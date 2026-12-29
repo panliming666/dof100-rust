@@ -1596,7 +1596,6 @@ where
     )
     .map_err(|e| fault(SelectionServiceStage::AradPublish, e))?;
     for packet in packets {
-        let replay = packet.class == 0 && packet.opcode == 1361;
         if packet.class == 0 && packet.opcode == 473 {
             result.state.runtime.pc_room_buff = if context.legacy_room { 1249 } else { 0 };
         }
@@ -1607,29 +1606,6 @@ where
             false,
             publisher,
         )?;
-        if replay {
-            let raw = selected(result)?.state_json.clone();
-            let mut publication_error = None;
-            let read = crate::bag_protection_replay::replay::<StoreError>(&raw, |packet| {
-                match publish(
-                    result,
-                    SelectionServiceStage::TownSuffix,
-                    vec![packet],
-                    false,
-                    publisher,
-                ) {
-                    Ok(()) => Ok(()),
-                    Err(error) => {
-                        publication_error = Some(error);
-                        Err(StoreError::Unavailable)
-                    }
-                }
-            });
-            if let Some(error) = publication_error {
-                return Err(error);
-            }
-            read.map_err(|e| fault(SelectionServiceStage::TownSuffix, e))?;
-        }
     }
     guild_login(store, result, context, clock(), publisher)?;
     // Source PublishAbaddon reads the live server-wide auction cache before
