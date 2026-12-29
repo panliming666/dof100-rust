@@ -1,7 +1,7 @@
 name: Native personal cargo expansion source parity
 on:
   push:
-    branches: ['feat/prd-m2-personal-expansion', 'integration/prd-*-candidate-*']
+    branches: ['feat/prd-m2-personal-expansion', 'integration/prd-*-candidate-*', 'feat/prd-personal-cash-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-expansion-oracle/**'
