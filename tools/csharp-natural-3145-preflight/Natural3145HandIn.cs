@@ -72,7 +72,7 @@ internal static class Natural3145HandIn
         Func<Physical, CharRow?> role, Func<Physical, GameSession?> current,
         Func<string, ushort, byte[], bool, Task<byte[][]>> step,
         Func<ushort, uint, byte[]> questRequest, Func<byte, byte[]> townAreaRequest,
-        Action<string> phase)
+        Action<string> phase, bool handInOnly = false)
     {
         phase("handin-actual-predecessor");
         var beforePhysical = capture();
@@ -212,6 +212,8 @@ internal static class Natural3145HandIn
             !RawFlag(reselected, "wisdom_map_ready", Story) &&
             SameOrdinaryAssets(after, reselected) &&
             QuestCatalog.CanAccept(reselected, Next, game.Activities));
+
+        if (handInOnly) return new(1, 1, 1, 0, 0, 0, 0, 0, 0, false);
 
         Require((await step("next-real-npc-area", 36, townAreaRequest(0), false))
             .Any(frame => Notice(frame, 23)));
