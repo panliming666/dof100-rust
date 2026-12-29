@@ -2,7 +2,7 @@ name: Native C29 batch preset new dev parity
 
 on:
   push:
-    branches: ['feat/prd-resume-craft-20261229', 'integration/prd-resume-20261229']
+    branches: ['feat/prd-resume-skill-preset-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'
