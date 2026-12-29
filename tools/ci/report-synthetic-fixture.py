@@ -11,6 +11,7 @@ results = set()
 codes = set()
 locations = set()
 checkpoints = []
+source_failures = set()
 with path.open("r", encoding="utf-8", errors="replace") as log:
     for line in log:
         lines += 1
@@ -21,6 +22,7 @@ with path.open("r", encoding="utf-8", errors="replace") as log:
         codes.update(re.findall(r"\b(?:error\[(E[0-9]{4})\]|error (CS[0-9]{4})):?", line))
         locations.update(re.findall(r"\bpanicked at ([A-Za-z0-9_./-]+\.rs:[0-9]+:[0-9]+):", line))
         checkpoints.extend(re.findall(r"\bFIXTURE_CHECKPOINT [a-z0-9_]{1,40} index=[0-9]{1,6}\b", line))
+        source_failures.update(re.findall(r"\bSOURCE_EXCEPTION creature_hatch category=(?:argument_null|argument|not_supported|invalid_data|invalid_operation|json|mysql|null_reference|io|other)\b", line))
 for marker in sorted(markers)[:200]:
     print(marker)
 for result in sorted(results)[:100]:
@@ -31,4 +33,6 @@ for location in sorted(locations)[:20]:
     print("Rust assertion location", location)
 for checkpoint in checkpoints[-10:]:
     print(checkpoint)
+for failure in sorted(source_failures):
+    print(failure)
 print(f"Private fixture execution finished: status={status}, log_lines={lines}; no raw log published")

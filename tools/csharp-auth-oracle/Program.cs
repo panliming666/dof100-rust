@@ -5,7 +5,10 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==2&&args[0]=="--creature-hatch"){await NativeCreatureHatchOracle.Run(args[1]);return;}
+
 if(args.Length==2&&args[0]=="--skill-sort"){await NativeSkillSortOracle.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--skill-preset"){await NativeSkillPresetOracle.Run(args[1]);return;}
 
 if(args.Length==1&&args[0]=="--ordinary-ticket-storage-observation-pure"){NativeOrdinaryTicketStorageObservation.Pure();return;}
 if(args.Length==1&&args[0]=="--ordinary-gift-bulk-reject-pure"){NativeOrdinaryGiftChoiceObservation.BulkRejectPure();return;}

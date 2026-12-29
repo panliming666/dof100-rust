@@ -758,7 +758,19 @@ fn complete_entry_quest_sync(
             true,
         )?;
         send(writer, 0, 21, view.available_quest21())?;
-        send(writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
+        let mut story = crate::town_entry::EntryPacket {
+            class: 0,
+            opcode: 1370,
+            body: u32::from(row.level).to_le_bytes().to_vec(),
+            compressed: false,
+        };
+        crate::character_options::project_stored_story_packet(
+            &services.store,
+            Some(row),
+            &mut story,
+        )
+        .map_err(db)?;
+        send(writer, 0, 1370, &story.body)?;
         session.entry_quest_pending = false;
         // Restore all twelve source views, selected theme last.
         if let Some(view) = crate::collect_box::BoxView::read(row, &snapshot.globals).map_err(db)? {
@@ -881,6 +893,31 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             .map_err(|_| io::Error::other("online session lock"))?
             .get(&row.id)
             == Some(&session.peer))
+}
+
+/// These source services take the logical Selected view, while the native
+/// host keeps its exact physical SQL row. Use only the old session snapshot;
+/// projecting a fresh database view would erase a stale hidden-version fence.
+fn command_selected_view(session: &Session) -> Result<Option<CharacterRecord>, StoreError> {
+    session
+        .selected
+        .as_ref()
+        .map(|selected| {
+            if let Some(previous) = session.owner_snapshot.as_ref()
+                && previous.account.id == selected.account_id
+                && previous.characters.iter().any(|physical| {
+                    physical.id == selected.id
+                        && physical.account_id == selected.account_id
+                        && physical.state_json == selected.state_json
+                })
+            {
+                crate::selection_switch::source_selected_runtime(previous, selected)
+            } else {
+                // An already logical or genuinely stale raw row is preserved.
+                Ok(selected.clone())
+            }
+        })
+        .transpose()
 }
 
 // The narrow third story uses the current authenticated selected endpoint,
@@ -1555,6 +1592,9 @@ fn publish_town_movement(
     .map_err(db)?;
     adopt_town_resume(session, &execution.state);
     session.room_runtime.apply_movement(execution.runtime);
+    if let Some(error) = execution.storage_error {
+        return Err(db(error));
+    }
     if let Some(error) = execution.publish_error {
         return Err(error);
     }
@@ -1781,6 +1821,11 @@ fn aura_travel(
             adopt_repeat_town(session, &publication.state)?;
             *auction = publication.state.auction;
             for mut packet in publication.packets {
+                crate::character_options::project_stored_story_packet(
+                    &services.store,
+                    session.selected.as_ref(),
+                    &mut packet,
+                )?;
                 if packet.class == 0
                     && packet.opcode == 1605
                     && services.journey_schedule.current().weekly_enabled
@@ -2016,6 +2061,11 @@ fn try_staged_selection(
                     .insert(target, session.peer);
             }
             for mut packet in publication.packets {
+                crate::character_options::project_stored_story_packet(
+                    &services.store,
+                    session.selected.as_ref(),
+                    &mut packet,
+                )?;
                 if packet.class == 0
                     && packet.opcode == 1605
                     && services.journey_schedule.current().weekly_enabled
@@ -4523,6 +4573,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, packet.key.opcode, &denial)?;
                 continue;
             }
+            if packet.key.opcode == 65
+                && let Some(reply) = crate::native_payment::unavailable(&packet.body)
+            {
+                send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                continue;
+            }
             // A roster socket has released its selected character. The
             // source trade pre-dispatch still rejects these requests with
             // their own wire failures; it must never touch the new owner.
@@ -4558,6 +4614,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &packet.body,
                     )?;
                 }
+                continue;
+            }
+            if packet.key.opcode == 1418 {
+                let view = session.room_runtime.movement_view();
+                let current_owner = current_town_owner(&session, services)?;
+                let plan = crate::town_movement::room_exit::plan(
+                    session.selected.as_ref(),
+                    &packet.body,
+                    &crate::town_movement::TownMovementContext {
+                        current_owner,
+                        now: (now / 1000) as i64,
+                        tick: services.clock.monotonic_millis()?,
+                        runtime: &view,
+                    },
+                    town_resume_authority(services),
+                )
+                .map_err(db)?;
+                publish_town_movement(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    plan,
+                    current_owner,
+                    now,
+                )?;
                 continue;
             }
             if packet.key.opcode == 1438
@@ -4786,6 +4867,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+            if packet.key.opcode == 102 {
+                hatch_creature(&mut writer, &mut session, services, &packet.body, now)?;
+                continue;
+            }
             if let Some(reply) = crate::activity_routes::unhandled_activity(
                 packet.key.opcode,
                 &packet.body,
@@ -5999,13 +6084,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
-                    if let Some(result) = crate::personal_cargo_expansion::execute(
-                        &services.store,
-                        session.selected.as_ref(),
-                        &packet.body,
-                    )
-                    .map_err(db)?
+                    let result = if let Some(request) =
+                        crate::account_cargo_purchase::parse_request(&packet.body)
                     {
+                        let selected_view = command_selected_view(&session).map_err(db)?;
+                        Some(
+                            crate::account_cargo_purchase::execute(
+                                &services.store,
+                                selected_view.as_ref(),
+                                session
+                                    .selected
+                                    .as_ref()
+                                    .and_then(|row| session.roster_authority.get(&row.id)),
+                                &session.room_runtime.phase,
+                                current_town_owner(&session, services)?,
+                                request,
+                                (now / 1000) as i64,
+                            )
+                            .map_err(db)?,
+                        )
+                    } else {
+                        crate::personal_cargo_expansion::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &packet.body,
+                        )
+                        .map_err(db)?
+                    };
+                    if let Some(result) = result {
                         if let Some(saved) = result.prepared {
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
@@ -6958,6 +7064,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.completion_projection_character = None;
                     let mut town_burst = false;
                     for mut packet in prepared.packets {
+                        crate::character_options::project_stored_story_packet(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &mut packet,
+                        )
+                        .map_err(db)?;
                         if packet.class == 0
                             && packet.opcode == 1605
                             && services.journey_schedule.current().weekly_enabled
@@ -11639,6 +11751,55 @@ fn sort_skill_hotkeys(
             roster: &mut session.roster,
             account: session.account.as_deref(),
             now: (now / 1000) as i64,
+        },
+        |class, opcode, body| send(writer, class, opcode, body),
+    )
+}
+
+fn hatch_creature(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    // Read the old session's logical fixed-material view without replacing
+    // its hidden revision with a fresh database token.
+    let selected = command_selected_view(session).map_err(db)?;
+    let result = crate::creature_hatch::execute(
+        &services.store,
+        crate::creature_hatch::HatchScope {
+            selected: selected.as_ref(),
+            current_owner: current_town_owner(session, services)?,
+            phase: &session.room_runtime.phase,
+            now: (now / 1000) as i64,
+            fixed_revision: session
+                .selected
+                .as_ref()
+                .and_then(|row| session.roster_authority.get(&row.id))
+                .and_then(|view| view.fixed_revision),
+        },
+        body,
+    )
+    .map_err(db)?;
+    if let Some(saved) = result.saved.as_ref() {
+        // ApplyTicketRow changes this actor only. A sibling's old fixed-pool
+        // authority must survive both this save and a failed/repeated hatch.
+        session.roster_authority.insert(
+            saved.character.id,
+            crate::selection_session::RequestedRoster::from_physical(
+                &saved.snapshot,
+                &saved.character,
+            )
+            .map_err(db)?,
+        );
+    }
+    result.publish_native(
+        crate::creature_hatch::HatchPublication {
+            selected: &mut session.selected,
+            owner_snapshot: &mut session.owner_snapshot,
+            roster: &mut session.roster,
+            accepted: &mut session.room_runtime.accepted_quests,
         },
         |class, opcode, body| send(writer, class, opcode, body),
     )

@@ -280,6 +280,69 @@ impl NativeMysqlStore {
         })
     }
 
+    /// C64 BuyAccountCargo: capacity and the account wallet are one SaveFile.
+    /// Mirror the post-debit wallet to all of this owner's durable characters.
+    pub fn save_native_account_cargo_purchase_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        globals: &Value,
+        cera_cost: i64,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .iter()
+            .find(|row| row.id == next.id && row.account_id == expected.account.id)
+            .ok_or(StoreError::InvalidRecord)?;
+        if next.level < 60 || crate::legacy_fixed::blocked(&expected.globals, &next.account_id) {
+            return Err(StoreError::InvalidRecord);
+        }
+        let owner = &expected.account.id;
+        let old_capacity = expected.globals["AccountCargoCapacity"][owner]
+            .as_i64()
+            .ok_or(StoreError::InvalidRecord)?;
+        let capacity = globals["AccountCargoCapacity"][owner]
+            .as_i64()
+            .ok_or(StoreError::InvalidRecord)?;
+        if !crate::account_cargo_purchase::valid_change(old_capacity, capacity, cera_cost) {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut allowed = expected.globals.clone();
+        allowed["AccountCargoCapacity"][owner] = serde_json::json!(capacity);
+        if &allowed != globals {
+            return Err(StoreError::InvalidRecord);
+        }
+        let amount = i64::from(source_cera(before)?);
+        let left = amount
+            .checked_sub(cera_cost)
+            .filter(|n| *n >= 0)
+            .ok_or(StoreError::InvalidRecord)?;
+        if i64::from(source_cera(next)?) != left {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut globals = globals.clone();
+        let ledger = globals["AccountCera"]
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?;
+        if ledger.get(owner).and_then(Value::as_i64) != Some(amount) {
+            return Err(StoreError::RevisionConflict);
+        }
+        ledger.insert(owner.clone(), serde_json::json!(left));
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::MirrorDebitedOwner,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// Source ReceiveMail -> CommitAdventureRewards for the narrow Journey
     /// DanjinCoin letter. Role receipt and account-wide wallet share one
     /// SaveFile, while the mailbox header remains its later independent CAS.
