@@ -81,3 +81,34 @@ pub fn request(body: &[u8]) -> bool {
     crate::main_bag_moves::parse_request(body).is_some()
         && (value(3) == Some(ITEM) || value(14) == Some(ITEM))
 }
+
+/// Stale item-code replies are still routed by the old selected holding,
+/// without replacing that view with a freshly read database inventory.
+pub fn request_for(
+    body: &[u8],
+    selected: Option<&CharacterRecord>,
+    now: i64,
+) -> Result<bool, StoreError> {
+    if request(body) {
+        return Ok(true);
+    }
+    if crate::main_bag_moves::parse_request(body).is_none() {
+        return Ok(false);
+    }
+    let Some(selected) = selected else {
+        return Ok(false);
+    };
+    let first = i32::from(u16::from_le_bytes(
+        body[1..3]
+            .try_into()
+            .map_err(|_| StoreError::InvalidRecord)?,
+    ));
+    let second = i32::from(u16::from_le_bytes(
+        body[12..14]
+            .try_into()
+            .map_err(|_| StoreError::InvalidRecord)?,
+    ));
+    Ok(crate::tutorial_flags::inventory(&selected.state()?, now)
+        .iter()
+        .any(|row| row.1 == ITEM && (row.0 == first || row.0 == second)))
+}

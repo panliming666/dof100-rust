@@ -7077,7 +7077,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
-                    if crate::myth_light_fd72::request(&packet.body) {
+                    if crate::myth_light_fd72::request_for(
+                        &packet.body,
+                        session.selected.as_ref(),
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
                         let logical = command_selected_view(&session).map_err(db)?;
                         let owner = current_town_owner(&session, services)?;
                         let selected = logical.as_ref().filter(|_| owner);
