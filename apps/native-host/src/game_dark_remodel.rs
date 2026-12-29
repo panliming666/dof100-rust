@@ -12,10 +12,10 @@ pub(super) fn apply(
     if !matches!(opcode, 160 | 510) {
         return Ok(false);
     }
-    let Some(selected) = command_selected_view(session).map_err(db)? else {
-        return Ok(false);
-    };
-    let source = if body.len() >= 2 {
+    let selected = command_selected_view(session).map_err(db)?;
+    let source = if body.len() >= 2
+        && let Some(selected) = selected.as_ref()
+    {
         let slot = i64::from(u16::from_le_bytes(body[..2].try_into().unwrap()));
         selected
             .state()
@@ -43,13 +43,13 @@ pub(super) fn apply(
         now: (services.clock.unix_millis()? / 1000) as i64,
         tick: services.clock.monotonic_millis()?,
         ready_at: key.and_then(|key| session.room_runtime.potion_ready_at.get(&key).copied()),
-        fixed_revision: session
-            .roster_authority
-            .get(&selected.id)
+        fixed_revision: selected
+            .as_ref()
+            .and_then(|selected| session.roster_authority.get(&selected.id))
             .and_then(|row| row.fixed_revision),
     };
     let Some(outcome) =
-        dark_remodel::execute(&services.store, Some(&selected), body, &context).map_err(db)?
+        dark_remodel::execute(&services.store, selected.as_ref(), body, &context).map_err(db)?
     else {
         return Ok(false);
     };

@@ -31,6 +31,12 @@ fn rejected(opcode: u16) -> Outcome {
         after: None,
     }
 }
+fn selected_product(body: &[u8]) -> Result<bool, StoreError> {
+    Ok(body.len() == 14
+        && super::templates()?.iter().any(|rule| {
+            rule.item == i64::from(u32::from_le_bytes(body[8..12].try_into().unwrap()))
+        }))
+}
 pub fn recognizes(selected: &CharacterRecord, body: &[u8]) -> Result<bool, StoreError> {
     if body.len() < 2 {
         return Ok(false);
@@ -51,10 +57,7 @@ pub fn recognizes(selected: &CharacterRecord, body: &[u8]) -> Result<bool, Store
     }
     // A repeated already-spent choice has no source stack. Do not claim a
     // different currently held box merely because it lists the same product.
-    Ok(body.len() == 14
-        && super::templates()?.iter().any(|rule| {
-            rule.item == i64::from(u32::from_le_bytes(body[8..12].try_into().unwrap()))
-        }))
+    selected_product(body)
 }
 
 /// Original C160 choice submission. C510 rejects this selection-only family.
@@ -69,7 +72,7 @@ pub fn execute(
         return Ok(None);
     }
     let Some(selected) = selected else {
-        return Ok(None);
+        return Ok(selected_product(body)?.then(|| rejected(context.opcode)));
     };
     if !recognizes(selected, body)? {
         return Ok(None);
