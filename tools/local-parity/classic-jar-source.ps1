@@ -11,6 +11,7 @@ param(
     [string]$CargoTargetDir,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
     [string]$CSharpReferenceAssembly,
+    [switch]$SourceOnly,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -211,9 +212,9 @@ try {
     if(-not $CSharpReferenceAssembly -or -not (Test-Path -LiteralPath $CSharpReferenceAssembly -PathType Leaf)){Fail 'original-source-assembly-required'}
     $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
     if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
-    $formats=@('apps/native-host/src/classic_jar.rs','apps/native-host/tests/classic_jar.rs')
+    $formats=@('apps/native-host/src/classic_jar.rs','apps/native-host/src/classic_jar/journal.rs','apps/native-host/src/classic_jar/publication.rs','apps/native-host/src/classic_jar/session.rs','apps/native-host/src/classic_jar/transport.rs','apps/native-host/tests/classic_jar.rs','apps/native-host/tests/classic_jar_transaction.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','classic_jar','--locked','--offline','--','-D','warnings') 'owned-clippy'
+    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','classic_jar','--test','classic_jar_transaction','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_classic_source_$suffix"; $script:RustDb="dnf100_classic_rust_$suffix"
     $script:AuditUser='cn100_classic_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -250,8 +251,12 @@ try {
         RequirePass $source.Output '^CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=17 recovery=1 reminder=1\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     VerifyServer
+    if(-not $SourceOnly){
+        $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
+        RequirePass $sql.Output '^NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=17 commits=5 recovery=1 zero-repeat=2\r?$'
+    }
     $script:Summary.Status='passed'; $exitCode=0
-    Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=17 recovery=1 reminder=1 no-native-claim'
+    if($SourceOnly){Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=17 recovery=1 reminder=1 no-native-claim'}else{Write-Host 'CLASSIC_LOCAL_SQL_PASS source=17 sql=17 commits=5 recovery=1 no-tcp-claim'}
 } catch {
     $category=if ($_.Exception.Message -match '^CLASSIC_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

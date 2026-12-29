@@ -1,5 +1,9 @@
 //! Original classic-jar reward placement, separate from the event-615 shop.
 //! A rejected complete reward leaves the caller's edit intact for one mail.
+pub mod journal;
+pub mod publication;
+pub mod session;
+pub mod transport;
 use crate::{
     period_inventory,
     store::{CharacterRecord, StoreError},

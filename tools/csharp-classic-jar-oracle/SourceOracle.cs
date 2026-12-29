@@ -43,6 +43,7 @@ internal static class NativeClassicJarSourceOracle
         async Task<byte[][]> Frames(){using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();}
         async Task<byte[][]> Dispatch(ushort opcode,byte[] body){wire.SetLength(0);wire.Position=0;var args=new object?[dispatch.GetParameters().Length];args[0]=wire;args[1]=actor;args[2]="classic-source";args[3]=opcode;args[4]=body;await(Task)dispatch.Invoke(game,args)!;return await Frames();}
         JsonElement? Cache()=>auction.GetValue(game) is {} value?JsonSerializer.SerializeToElement(value):null;
+        object ClockView(object timer)=>new{Character=(int)timer.GetType().GetField("Character")!.GetValue(timer)!,QueuedBytes=(int)timer.GetType().GetField("ClassicQueuedBytes")!.GetValue(timer)!,BeforeReply=(bool)timer.GetType().GetField("ClassicBeforeReply")!.GetValue(timer)!,Reminder=(long)timer.GetType().GetField("ClassicReminder")!.GetValue(timer)!};
         void Seed(Action<JsonObject>? mutate=null){var row=store.FindCharacter(created.Id)!;var state=JsonNode.Parse(row.StateJson)!.AsObject();foreach(string key in new[]{"equipment_lock","sort_lock","inventory_locks","unsealed","durability","equipment_craft","change_ability","skill_switch_cn"})state.Remove(key);state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["inventory"]=new JsonArray(new JsonArray(65,DanjinClassic.Jar,25));mutate?.Invoke(state);var saved=commit.Invoke(store,[row,state.ToJsonString()]) as CharRow??throw new InvalidDataException("Classic original seed");if(actor.Selected!=null)apply.Invoke(null,[actor,saved]);}
         Seed();await Dispatch(4,[0,0]);await Dispatch(7,[]);
         await(Task)ensure.Invoke(game,[])!;
@@ -57,6 +58,7 @@ internal static class NativeClassicJarSourceOracle
             Stage="classic-case-"+cases.Count;if(reset)Seed(mutate);
             if(stale){var row=store.FindCharacter(created.Id)!;var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;var rows=(System.Collections.IList)file.GetType().GetProperty("Characters")!.GetValue(file)!;int index=Enumerable.Range(0,rows.Count).First(i=>((CharRow)rows[i]!).Id==row.Id);saveRow.Invoke(store,[index,row with{StateJson=JsonSerializer.Serialize(JsonSerializer.Deserialize<JsonElement>(row.StateJson),new JsonSerializerOptions{WriteIndented=true})}]);if(store.FindCharacter(row.Id)!.StateJson==actor.Selected!.StateJson)throw new InvalidDataException("Original stale raw witness");}
             var timer=clock.Invoke(game,[actor,created.Id])!;timer.GetType().GetField("ClassicBeforeReply")!.SetValue(timer,beforeReply);
+            var clockBefore=ClockView(timer);
             var before=Snapshot();var cacheBefore=Cache();var rowBefore=actor.Selected!;Sql("DELETE FROM classic_doc_trace");
             CharRow? cost=null;
             if(body.Length==20&&body[13]<=1&&BitConverter.ToUInt32(body,16)==DanjinClassic.Jar)
@@ -75,7 +77,7 @@ internal static class NativeClassicJarSourceOracle
             bool saved=result[16]==1;
             if(fault=="flatten"&&!saved||fault is "document" or "role"&&saved||stale&&saved||beforeReply&&saved)throw new InvalidDataException("Classic failure committed prefix");
             if(saved&&(result.Length!=192||cacheAfter==null))throw new InvalidDataException("Classic fixed native result body");
-            cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=checkpoint,CacheBefore=cacheBefore,CacheAfter=cacheAfter,Row=rowBefore,SelectedAfter=actor.Selected,FixedRevision=rowBefore.FixedMaterialRevision,Cost=cost,Fault=fault,Stale=stale,BeforeReply=beforeReply,Saved=saved,Trace=traces,Frames=frames,Error=error});
+            cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=checkpoint,CacheBefore=cacheBefore,CacheAfter=cacheAfter,ClockBefore=clockBefore,ClockAfterCommand=ClockView(timer),Row=rowBefore,SelectedAfter=actor.Selected,FixedRevision=rowBefore.FixedMaterialRevision,Cost=cost,Fault=fault,Stale=stale,BeforeReply=beforeReply,Saved=saved,Trace=traces,Frames=frames,Error=error});
         }
         Action<JsonObject> full=s=>{var bag=s["inventory"]!.AsArray();for(int i=66;i<=96;i++)bag.Add(new JsonArray(i,8474,1));for(int i=3;i<=8;i++)bag.Add(new JsonArray(i,8474,1));for(int i=121;i<=152;i++)bag.Add(new JsonArray(i,8474,1));};
         await Step("single",Body());await Step("repeat-single",Body(),reset:false);

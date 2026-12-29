@@ -2,6 +2,175 @@ use dof100_native_host::{classic_jar, store::CharacterRecord};
 use serde_json::Value;
 
 #[test]
+#[ignore = "actual original full-dispatch C1956 inventory, mail summary and committed native result"]
+fn actual_fd72_classic_jar_ordered_inventory_mail_and_committed_result_bodies() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use dof100_native_host::{
+        classic_jar::{Draw, Reward, publication},
+        store::StoreError,
+    };
+    let path = std::env::var("CSHARP_CLASSIC_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    let mut batches = 0;
+    for case in source["Classic"]["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["Saved"] == true)
+    {
+        let before = serde_json::from_value(case["Row"].clone()).unwrap();
+        let after = serde_json::from_value(case["SelectedAfter"].clone()).unwrap();
+        let frames = case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| STANDARD.decode(v.as_str().unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        let mut inventory = Vec::new();
+        publication::inventory(&before, &after, case["Now"].as_i64().unwrap(), |packet| {
+            inventory.push(packet.body);
+            Ok::<_, StoreError>(())
+        })
+        .unwrap();
+        let expected = frames
+            .iter()
+            .filter(|f| f[0] == 0 && u16::from_le_bytes([f[1], f[2]]) == 14)
+            .map(|f| f[16..].to_vec())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            inventory, expected,
+            "entire ordered original inventory {}",
+            case["Name"]
+        );
+        let added = &case["Trace"][0]["Payload"]["Pending"]["Added"];
+        let letters = added["Mails"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|mail| Reward {
+                item: mail["Items"][0]["ItemId"].as_i64().unwrap(),
+                count: mail["Items"][0]["Count"].as_i64().unwrap() as i32,
+            })
+            .collect::<Vec<_>>();
+        let receipt = publication::mail_receipt(&after, &letters)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.body)
+            .collect::<Vec<_>>();
+        let expected = frames
+            .iter()
+            .filter(|f| f[0] == 0 && u16::from_le_bytes([f[1], f[2]]) == 488)
+            .map(|f| f[16..].to_vec())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            receipt, expected,
+            "entire original grouped mail receipt {}",
+            case["Name"]
+        );
+        let draws: Vec<Draw> = serde_json::from_value(
+            added["Festivals"]["classic_owner"]["LastClassic"]["Draws"].clone(),
+        )
+        .unwrap();
+        let request =
+            classic_jar::read(&STANDARD.decode(case["Body"].as_str().unwrap()).unwrap()).unwrap();
+        let original = frames
+            .iter()
+            .find(|f| f[0] == 1 && u16::from_le_bytes([f[1], f[2]]) == 1956)
+            .unwrap();
+        assert_eq!(
+            classic_jar::reply(request.mode, &draws).unwrap(),
+            original[16..]
+        );
+        batches += 1;
+    }
+    assert_eq!(batches, 5);
+    println!("\nNATIVE_FD72_CLASSIC_JAR_PUBLICATION_PASS batches=5 full-bodies=true");
+}
+
+#[test]
+#[ignore = "actual original pending payloads, complete batch metadata and real recovery input"]
+fn actual_fd72_classic_jar_pending_batch_and_recovery_source_boundaries() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let path = std::env::var("CSHARP_CLASSIC_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    let mut planned = 0;
+    for case in source["Classic"]["Cases"].as_array().unwrap() {
+        let trace = case["Trace"].as_array().unwrap();
+        let Some(first) = trace.first() else { continue };
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let request = classic_jar::read(&body).unwrap();
+        let change = &first["Payload"]["Pending"];
+        let draws: Vec<classic_jar::Draw> = serde_json::from_value(
+            change["Added"]["Festivals"]["classic_owner"]["LastClassic"]["Draws"].clone(),
+        )
+        .unwrap();
+        let before = serde_json::from_value(case["Row"].clone()).unwrap();
+        let actual = classic_jar::journal::prepare(
+            &case["CacheBefore"],
+            &before,
+            request,
+            &draws,
+            change["Key"].as_str().unwrap(),
+            case["Now"].as_i64().unwrap(),
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            actual.pending, first["Payload"],
+            "entire original Pending {}",
+            case["Name"]
+        );
+        if case["Saved"] == true {
+            assert_eq!(
+                actual.flattened, case["CacheAfter"],
+                "entire already-published cache {}",
+                case["Name"]
+            );
+            assert_eq!(
+                actual.character,
+                serde_json::from_value::<CharacterRecord>(case["SelectedAfter"].clone()).unwrap(),
+                "complete source candidate {}",
+                case["Name"]
+            );
+        }
+        assert_eq!(
+            actual.batch,
+            change["Added"]["Festivals"]["classic_owner"]["LastClassic"]
+        );
+        planned += 1;
+    }
+    assert_eq!(planned, 7);
+    let recovery = &source["Classic"]["Recovery"];
+    let physical = recovery["Before"]["Documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["Key"] == "auction-mailbox")
+        .unwrap();
+    let latest = recovery["Before"]["Globals"]["LatestAuctionChange"]
+        .as_str()
+        .unwrap();
+    let (recovered, changed) = classic_jar::journal::recover(&physical["Payload"], latest).unwrap();
+    assert!(changed);
+    assert_eq!(recovered, recovery["CacheAfter"]);
+    let (repeated, changed) = classic_jar::journal::recover(&recovered, latest).unwrap();
+    assert!(!changed);
+    assert_eq!(repeated, recovered);
+    println!("\nNATIVE_FD72_CLASSIC_JAR_JOURNAL_PASS batches=7 paid-recovery=1 repeat=1");
+}
+
+#[test]
 #[ignore = "actual original fd72 FestivalExchange costs from isolated full-dispatch source"]
 fn actual_fd72_classic_jar_source_selected_stack_and_ten_spread_costs() {
     let path = std::env::var("CSHARP_CLASSIC_SOURCE_JSON").unwrap();

@@ -5,6 +5,16 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--names"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+{
+    var name=typeof(GameServer).GetMethod("FestivalName",BindingFlags.Static|BindingFlags.NonPublic)!;
+    var ids=FestivalRules.Goods.Concat(FestivalRules.Lucky.SelectMany(g=>g.Items)).Select(g=>g.Item).Distinct().ToArray();
+    var names=ids.Select(item=>new{Item=item,Name=(string)name.Invoke(null,[item])!}).ToArray();
+    int days=(int)typeof(GameServer).GetField("AuctionMailExpireDays",BindingFlags.Static|BindingFlags.NonPublic)!.GetRawConstantValue()!;
+    File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,
+        AssemblySha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(CharStore).Assembly.Location))).ToLowerInvariant(),MailExpireDays=days,Names=names}));
+    Console.WriteLine($"CSHARP_FD72_CLASSIC_JAR_NAMES_PASS rewards={names.Length} mail-days={days} no-mysql=true");return;
+}
 if(args.Length==2&&args[0]=="--source"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
 {
     try{
