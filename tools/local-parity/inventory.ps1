@@ -242,7 +242,7 @@ function RunSuite($Configuration, [int]$Index) {
     # No ownership table is inserted: initialize_empty intentionally requires
     # a completely empty Rust schema. Only confirmed CREATE results are owned.
     $artifacts = Join-Path $suiteDir 'dotnet-artifacts'
-    $sourceProperties = @("-p:CSharpSourceRoot=$script:SourceRoot", '-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$artifacts", '-p:NuGetAudit=false', "-p:RestoreSources=$script:OfflineFeed", '-p:RestoreAdditionalProjectSources=', '-p:RestoreFallbackFolders=')
+    $sourceProperties = @("-p:CSharpSourceRoot=$script:SourceRoot", '-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$artifacts", '-p:NuGetAudit=false', "-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)", '-p:RestoreAdditionalProjectSources=', '-p:RestoreFallbackFolders=')
     $sourceLock = $null
     try {
         $script:Stage = 'freshroot-build-lock'
@@ -313,9 +313,9 @@ try {
     $head = InvokePrivate 'git.exe' @('rev-parse', 'HEAD') 'repo-head'; $script:Summary.RepoCommit = $head.Output.Trim()
     $rust = InvokePrivate (Join-Path $bin 'rustc.exe') @('--version') 'rust-version'
     if ($rust.Output -notmatch '^rustc 1\.88\.0 ') { Fail 'rust-version' }
-    $dotnet = InvokePrivate $script:Dotnet @('--version') 'dotnet-version'
-    if ($dotnet.Output.Trim() -notmatch '^10\.[0-9]+\.[0-9]+$') { Fail 'dotnet-version' }
-    $script:Summary.Dotnet = $dotnet.Output.Trim()
+    $dotnetVersionResult = InvokePrivate $script:Dotnet @('--version') 'dotnet-version'
+    if ($dotnetVersionResult.Output.Trim() -notmatch '^10\.[0-9]+\.[0-9]+$') { Fail 'dotnet-version' }
+    $script:Summary.Dotnet = $dotnetVersionResult.Output.Trim()
     $defaults = [System.IO.File]::ReadAllLines((FullPath $AdminDefaultsFile)); $section = ''; $hasUser = $false
     foreach ($line in $defaults) {
         $value = $line.Trim(); if (-not $value -or $value.StartsWith('#') -or $value.StartsWith(';')) { continue }
