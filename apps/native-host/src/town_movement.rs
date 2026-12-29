@@ -11,6 +11,8 @@ use std::{collections::BTreeSet, sync::OnceLock};
 // A root re-export may use `pub use town_movement::resume as town_resume`.
 #[path = "town_resume.rs"]
 pub mod resume;
+#[path = "room_exit.rs"]
+pub mod room_exit;
 
 #[derive(Clone, Copy)]
 pub struct ResumeAuthority<'a> {
@@ -29,6 +31,9 @@ pub struct RememberTransition {
 pub struct ResumeMovementPlan {
     pub movement: TownMovementPlan,
     pub remember: Option<RememberTransition>,
+    /// C1418 acknowledges only after the original area's separate save.
+    /// Ordinary movement has no packets at this boundary.
+    pub after_remember_packets: Vec<EntryPacket>,
     /// Source state during the two area writes. In C36 Phase becomes Town
     /// after both writes; a direct exit clears InLoginRoom only after writing.
     pub scene_runtime: Option<TownMovementRuntime>,
@@ -39,6 +44,7 @@ pub struct ResumeExecution<E> {
     pub remember_outcome: Option<resume::RememberOutcome>,
     pub packets_written: usize,
     pub publish_error: Option<E>,
+    pub storage_error: Option<StoreError>,
 }
 /// Execute precisely one movement's Source SQL/publication boundaries. A
 /// failed area write retains its exact volatile/SQL prefix and never reaches
@@ -84,6 +90,7 @@ where
                 remember_outcome: outcome,
                 packets_written: written,
                 publish_error: Some(error),
+                storage_error: None,
             });
         }
     }
@@ -93,26 +100,57 @@ where
         .filter(|t| t.boundary == RememberBoundary::AfterScene)
     {
         state.runtime = transition.runtime.clone();
-        outcome = Some(resume::remember(
-            store,
-            authority.catalog,
-            &mut state,
-            authority.policy,
-            current_owner,
-            now,
-        )?);
+        let remembered = if plan.after_remember_packets.is_empty() {
+            resume::remember(
+                store,
+                authority.catalog,
+                &mut state,
+                authority.policy,
+                current_owner,
+                now,
+            )
+        } else {
+            room_exit::remember(store, authority, &mut state, current_owner, now)
+        };
+        match remembered {
+            Ok(remembered) => outcome = Some(remembered),
+            Err(error) => {
+                return Ok(ResumeExecution {
+                    state,
+                    runtime: plan.movement.runtime,
+                    remember_outcome: outcome,
+                    packets_written: plan.movement.packets.len(),
+                    publish_error: None,
+                    storage_error: Some(error),
+                });
+            }
+        }
     }
     let mut runtime = plan.movement.runtime;
     if plan.remember.is_some() {
         runtime.in_login_room = state.runtime.in_login_room;
     }
     state.runtime = resume_view(&runtime);
+    let written = plan.movement.packets.len();
+    for (index, packet) in plan.after_remember_packets.iter().enumerate() {
+        if let Err(error) = publish(packet, &runtime, &state) {
+            return Ok(ResumeExecution {
+                state,
+                runtime,
+                remember_outcome: outcome,
+                packets_written: written + index,
+                publish_error: Some(error),
+                storage_error: None,
+            });
+        }
+    }
     Ok(ResumeExecution {
         state,
         runtime,
         remember_outcome: outcome,
-        packets_written: plan.movement.packets.len(),
+        packets_written: written + plan.after_remember_packets.len(),
         publish_error: None,
+        storage_error: None,
     })
 }
 
@@ -164,6 +202,7 @@ fn resume_plan(
     ResumeMovementPlan {
         movement,
         remember,
+        after_remember_packets: Vec::new(),
         scene_runtime,
     }
 }
