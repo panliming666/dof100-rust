@@ -90,9 +90,6 @@ jobs:
           done
           grep -q '^CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6$' "$fixture_dir/source.log"
           echo 'CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6'
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_swap_tcp actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo "Rust TCP swap parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_TCP_CASE [a-z0-9-]+ }
-          grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
-          grep -E '^RUST_PERSONAL_CARGO_SWAP_TCP_SOURCE_PASS commands=6 frames=[0-9]+$' "$fixture_dir/tcp.log"
- "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_swap_tcp actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo "Rust TCP swap parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
           grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
           grep -E '^RUST_PERSONAL_CARGO_SWAP_TCP_SOURCE_PASS commands=6 frames=[0-9]+$' "$fixture_dir/tcp.log"
