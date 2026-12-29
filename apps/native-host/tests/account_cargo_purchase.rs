@@ -165,7 +165,8 @@ fn actual_csharp_account_cargo_purchase_atomic_wallet_capacity_and_retries() {
         let result = account_cargo_purchase::execute(&store, Some(&selected), Some(&requested), phase, true, request, now).unwrap();
         same_packets(&result.packets, &case["Frames"]);
         if let Some(saved) = result.prepared {
-            selected = saved.character;
+            same_row(&saved.character, &case["After"]["Role"], "physical host adoption");
+            selected = dof100_native_host::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character).unwrap();
         }
         same_row(&selected, &case["SelectedAfter"], "service returned Selected");
         checkpoint(&store, owner, &case["After"]);

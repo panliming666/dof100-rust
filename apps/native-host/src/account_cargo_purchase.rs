@@ -97,6 +97,8 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket { class, opcode, body, compressed: false }
 }
 
+/// Input is the previous logical Selected; prepared output stays physical for
+/// the existing C64 host adoption, with a separate temporary packet projection.
 pub fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
@@ -135,25 +137,25 @@ pub fn execute(
     let Some(plan) = plan(&snapshot, &physical, request, now)? else {
         return Ok(reject());
     };
-    let mut saved = match store.save_native_account_cargo_purchase_stage(&snapshot, &plan.character, &plan.globals, offer.price) {
+    let saved = match store.save_native_account_cargo_purchase_stage(&snapshot, &plan.character, &plan.globals, offer.price) {
         Ok(saved) => saved,
         Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
         Err(_) => return Ok(reject()),
     };
-    saved.character = crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;
+    let logical = crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;
     // c1 changed this service ACK to zero-based cart index/last-index (0,0).
     let mut ack = vec![1, 0];
     ack.extend(u32::MAX.to_le_bytes());
     ack.extend(request.product.to_le_bytes());
     ack.extend([0; 14]);
-    let amount = saved.character.state()?["cera"].as_i64().ok_or(StoreError::InvalidRecord)?;
+    let amount = logical.state()?["cera"].as_i64().ok_or(StoreError::InvalidRecord)?;
     let mut wallet = vec![1];
     wallet.extend((amount as u32).to_le_bytes());
     wallet.extend([0; 8]);
     let packets = vec![
         packet(1, 64, ack),
         packet(0, 53, wallet),
-        packet(0, 13, crate::account_cargo::account_cargo_body(&saved.snapshot, &saved.character, now)?),
+        packet(0, 13, crate::account_cargo::account_cargo_body(&saved.snapshot, &logical, now)?),
     ];
     Ok(ExpansionResult { prepared: Some(saved), packets })
 }
