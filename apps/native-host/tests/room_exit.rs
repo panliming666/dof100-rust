@@ -106,7 +106,7 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
     let mut writes = 0;
     let mut sends = 0;
     let mut storage_failures = 0;
-    for case in source["Cases"].as_array().unwrap() {
+    for (case_index, case) in source["Cases"].as_array().unwrap().iter().enumerate() {
         let snapshot = seed(&mut sql, case);
         let selected: Option<CharacterRecord> =
             serde_json::from_value(case["SelectedBefore"].clone()).unwrap();
@@ -179,6 +179,21 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
         sql.query_drop("DROP TRIGGER IF EXISTS room_exit_world_fault")
             .unwrap();
         let frames = case["Frames"].as_array().unwrap();
+        let storage_error = match execution.storage_error {
+            None => "none",
+            Some(StoreError::Unavailable) => "unavailable",
+            Some(StoreError::RevisionConflict) => "conflict",
+            Some(StoreError::CommitOutcomeUnknown) => "unknown-commit",
+            Some(_) => "other",
+        };
+        println!(
+            "ROOM_EXIT_CHECK case={case_index} frames={} source_sql_delta={} source_error={} injected_fault={} storage_error={storage_error}",
+            frames.len(),
+            case["After"]["Revision"].as_i64().unwrap()
+                - case["Before"]["Revision"].as_i64().unwrap(),
+            !case["Error"].is_null(),
+            case["SaveFault"] == true,
+        );
         assert_eq!(published.len(), frames.len(), "{}", case["Name"]);
         for ((class, opcode, body), frame) in published.iter().zip(frames) {
             let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();

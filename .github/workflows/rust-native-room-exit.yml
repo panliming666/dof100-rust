@@ -95,6 +95,7 @@ jobs:
           sha256sum "$CSHARP_ROOM_EXIT_JSON" > artifacts/room-exit/source.sha256
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test room_exit --locked actual_csharp_room_exit_save_and_publication_boundaries -- --ignored --exact --nocapture > artifacts/room-exit/rust-private.log 2>&1; then
             printf 'Rust room exit failed; raw fixtures are excluded from published artifacts.\n' | tee -a artifacts/room-exit/summary.txt
+            grep -E '^ROOM_EXIT_CHECK case=[0-9]+ frames=[0-9]+ source_sql_delta=-?[0-9]+ source_error=(true|false) injected_fault=(true|false) storage_error=(none|unavailable|conflict|unknown-commit|other)$' artifacts/room-exit/rust-private.log | head -n 17 | tee -a artifacts/room-exit/summary.txt || true
             grep -E '^error(\[E[0-9]+\])?:|^test result:|^thread .* panicked at' artifacts/room-exit/rust-private.log | head -n 20 || true
             exit 1
           fi
