@@ -72,3 +72,27 @@ tools/csharp-pure-preflight/run.sh social "$SOURCE_REPO"
 ```
 
 其他模块按 `tools/csharp-pure-preflight/README.md` 显式选择。实际 SQL/TCP 专项仍在合法隔离环境按对应变化单独运行；本地缓存或预验工具不计为新业务功能。
+
+## Scratch 重建时的最小复用步骤
+
+本轮在已授权环境中手动恢复了固定版本工具链，并验证了固定 C# 源的以下四个公开 sparse 路径（先检查已授权 checkout 的固定 HEAD，仍使用上文 `verify-source`；不自动修改 checkout）：
+
+- `100CN/02-开发源码/精灵的诗歌/src/FreshRoot`
+- `100CN/02-开发源码/RemoteTransport`
+- `100CN/02-开发源码/精灵的诗歌/服务端规则`
+- `100CN/构建支持/离线包`
+
+原公开离线包中六个已核 SHA512 的包包含上表四个 net10.0 依赖，以及两个 8.0.2 的 Extensions Abstractions 包；仅按具体项目所需使用，不复制用户的完整 NuGet/Cargo 配置或缓存。首次使用 .NET 时，按上文在自己的新目录创建 XDG config/cache/data/run，确认新 run 目录权限为 700；这解决了本轮实际 NuGet mutex 前置问题。
+
+同一可信工具链和工作区可共用一个本地 Cargo target；各改动合批后一次格式/严格检查，再只运行相应纯测试过滤器（例如下面的模块测试）。让各编译任务协调使用该目录，不删除其他进行中的构建输出。
+
+```sh
+export CARGO_TARGET_DIR="$TOOLS/target"
+cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml -- --check
+cargo +1.88.0 clippy --offline --locked --manifest-path apps/native-host/Cargo.toml --lib -- -D warnings
+cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --lib pet_growth_ordinary::tests
+```
+
+将测试过滤器替换为当前修改的确切模块。固定源纯 oracle 可按上文单独离线 restore；不要把不同项目的 MSBuild 中间输出强行放入同一个目录。
+
+公开工具链版本、官方校验元数据及离线包已核实，另行尝试的隔离自动引导在首次官方下载时遇到 DNS 失败（curl 6），并未完成安装、未合入。只有正常公开依赖源可访问的授权环境才执行下载；DNS/校验失败立即停止，不导入代理、私密配置或凭据，不放宽网络限制。已有本地工具如已核可信可继续局部验证；这些预验门槛不等同于实际 SQL/TCP 或全项目验收。
