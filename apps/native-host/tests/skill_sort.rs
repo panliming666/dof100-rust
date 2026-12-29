@@ -128,30 +128,25 @@ fn request(stream: &mut TcpStream, sequence: &mut u16, opcode: u16, body: &[u8])
         stream.write_all(part).unwrap();
     }
 }
-fn drain(stream: &mut TcpStream) -> Vec<Vec<u8>> {
-    let mut frames = vec![frame(stream).unwrap()];
-    stream
-        .set_read_timeout(Some(Duration::from_millis(1000)))
-        .unwrap();
-    loop {
-        match frame(stream) {
-            Ok(frame) => frames.push(frame),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                ) =>
-            {
-                break;
-            }
-            Err(error) => panic!("unexpected socket error {error}"),
+fn drain(stream: &mut TcpStream, sequence: &mut u16, selected: bool) -> Vec<Vec<u8>> {
+    // A temporary quiet interval is not a command completion boundary: C4
+    // can publish its ACK before later SQL and initial-appearance stages.
+    // The real read-only C637 response follows all prior socket publications.
+    request(stream, sequence, 637, &[]);
+    let mut frames = Vec::new();
+    for _ in 0..1000 {
+        let packet = frame(stream).unwrap();
+        if packet[0] == 1 && opcode(&packet) == 637 {
+            assert_eq!(
+                &packet[16..],
+                if selected { &[0, 1, 0][..] } else { &[1, 0][..] },
+                "original C637 barrier response for the current session phase"
+            );
+            return frames;
         }
-        assert!(frames.len() < 1000);
+        frames.push(packet);
     }
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
-    frames
+    panic!("missing bounded C637 command barrier");
 }
 fn opcode(frame: &[u8]) -> u16 {
     u16::from_le_bytes(frame[1..3].try_into().unwrap())
@@ -206,7 +201,8 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     .unwrap();
     let mut saves = 0;
     let mut zero_writes = 0;
-    for case in cases {
+    for (index, case) in cases.iter().enumerate() {
+        println!("FIXTURE_CHECKPOINT skill_sort_case index={index}");
         let label = case["Name"].as_str().unwrap();
         seed(&mut sql, &account, case);
         let before = row(&case["PhysicalBefore"]);
@@ -353,6 +349,7 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
         }
     }
     assert!(saves >= 8 && zero_writes >= 15);
+    println!("FIXTURE_CHECKPOINT skill_sort_tcp index=0");
     // Actual listener route, authenticated request, no-selection rejection,
     // successful edit, exact repeat, failed SQL, and C7/reselect persistence.
     let initial = &cases[0];
@@ -389,12 +386,12 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     );
     request(&mut stream, &mut sequence, 8, &[]);
     assert!(
-        drain(&mut stream)
+        drain(&mut stream, &mut sequence, false)
             .iter()
             .any(|frame| frame[0] == 0 && opcode(frame) == 2)
     );
     request(&mut stream, &mut sequence, 778, &decode(&initial["Body"]));
-    let frames = drain(&mut stream);
+    let frames = drain(&mut stream, &mut sequence, false);
     assert_eq!(frames.len(), 1);
     assert_eq!(
         (frames[0][0], opcode(&frames[0]), &frames[0][16..]),
@@ -402,14 +399,14 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     );
     request(&mut stream, &mut sequence, 4, &[0, 0]);
     assert!(
-        drain(&mut stream)
+        drain(&mut stream, &mut sequence, true)
             .iter()
             .any(|frame| frame[0] == 1 && opcode(frame) == 4 && frame[16] == 1)
     );
     for attempt in 0..2 {
         let revision = store.world_revision().unwrap();
         request(&mut stream, &mut sequence, 778, &decode(&initial["Body"]));
-        let frames = drain(&mut stream);
+        let frames = drain(&mut stream, &mut sequence, true);
         assert_eq!(frames.len(), 2);
         for (actual, expected) in frames.iter().zip(initial["Frames"].as_array().unwrap()) {
             let expected = decode(expected);
@@ -437,7 +434,7 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
         778,
         &body(&[(0, 5), (1, 46), (2, 169), (6, 190)]),
     );
-    let frames = drain(&mut stream);
+    let frames = drain(&mut stream, &mut sequence, true);
     sql.query_drop("DROP TRIGGER skill_sort_tcp_fault").unwrap();
     assert_eq!(frames.len(), 2);
     assert_eq!(&frames[0][16..], &[0, 20, 0]);
@@ -446,12 +443,12 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     assert_eq!(store.characters(&account.id).unwrap()[0], saved);
     request(&mut stream, &mut sequence, 7, &[]);
     assert!(
-        drain(&mut stream)
+        drain(&mut stream, &mut sequence, false)
             .iter()
             .any(|frame| frame[0] == 1 && opcode(frame) == 7)
     );
     request(&mut stream, &mut sequence, 4, &[0, 0]);
-    let reentry = drain(&mut stream);
+    let reentry = drain(&mut stream, &mut sequence, true);
     let panel = reentry
         .iter()
         .find(|frame| frame[0] == 0 && opcode(frame) == 19)

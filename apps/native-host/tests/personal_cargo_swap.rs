@@ -1,6 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     personal_cargo_swap,
+    selection_session::RequestedRoster,
     store::{CharacterRecord, NativeMysqlConfig, NativeMysqlStore},
     town_entry::EntryPacket,
 };
@@ -17,7 +18,7 @@ fn fixture() -> Value {
         fixture["SourceCommit"],
         "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
     );
-    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 26);
+    assert_eq!(fixture["Cases"].as_array().unwrap().len(), 27);
     fixture
 }
 
@@ -90,6 +91,7 @@ fn actual_csharp_personal_cargo_swap_plan_and_metadata() {
         } else if !case["Fault"].as_bool().unwrap()
             && case["Phase"] == "Town"
             && case["RawMatchesCurrent"].as_bool().unwrap()
+            && case["SelectedFixedRevision"] == case["CurrentFixedRevision"]
         {
             assert!(plan.is_none(), "source rejection {}", case["Name"]);
         }
@@ -102,7 +104,14 @@ fn actual_csharp_personal_cargo_swap_plan_and_metadata() {
     }
     assert_eq!(malformed_setups, ["all-lock-map"]);
     assert_eq!(saves, 11);
-    println!("RUST_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=26");
+    let stale = source["Cases"].as_array().unwrap().last().unwrap();
+    assert_eq!(stale["Name"], "stale-fixed-version");
+    assert!(stale["RawMatchesCurrent"].as_bool().unwrap());
+    assert_ne!(
+        stale["SelectedFixedRevision"],
+        stale["CurrentFixedRevision"]
+    );
+    println!("RUST_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27");
 }
 
 fn install(sql: &mut Conn, source: &Value, checkpoint: &Value) {
@@ -181,6 +190,18 @@ fn actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency() {
         let request = personal_cargo_swap::parse_request(&body).unwrap();
         let mut selected: CharacterRecord =
             serde_json::from_value(case["Selected"].clone()).unwrap();
+        let snapshot = store.account_snapshot(owner).unwrap();
+        let physical = snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == selected.id)
+            .unwrap();
+        let mut requested = RequestedRoster::from_physical(&snapshot, physical).unwrap();
+        assert_eq!(
+            requested.fixed_revision,
+            case["CurrentFixedRevision"].as_i64()
+        );
+        requested.fixed_revision = case["SelectedFixedRevision"].as_i64();
         if case["Name"] == "positive-fixed-pool" {
             // Adapt only the source-proven current positive temporary view;
             // stale and zero-pool strings remain exact original inputs.
@@ -208,6 +229,7 @@ fn actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency() {
         let result = personal_cargo_swap::execute(
             &store,
             Some(&selected),
+            Some(&requested),
             case["Phase"].as_str().unwrap(),
             true,
             request,
@@ -219,13 +241,15 @@ fn actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency() {
         }
         same_packets(&result.packets, &case["Frames"]);
         if let Some(prepared) = result.prepared {
-            selected = prepared.character;
+            same_row(&prepared.character, &case["After"]["Role"], "physical host adoption");
+            selected = dof100_native_host::selection_switch::source_selected_runtime(&prepared.snapshot, &prepared.character).unwrap();
         }
         same_row(&selected, &case["SelectedAfter"], "returned Selected");
         checkpoint(&store, owner, &case["After"]);
         let repeated = personal_cargo_swap::execute(
             &store,
             Some(&selected),
+            Some(&requested),
             case["Phase"].as_str().unwrap(),
             true,
             request,
@@ -239,18 +263,29 @@ fn actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency() {
     let case = &source["Cases"][0];
     install(&mut sql, &source, &case["Before"]);
     let selected: CharacterRecord = serde_json::from_value(case["Selected"].clone()).unwrap();
+    let snapshot = store.account_snapshot(owner).unwrap();
+    let requested = RequestedRoster::from_physical(&snapshot, &snapshot.characters[0]).unwrap();
     let request = personal_cargo_swap::parse_request(&bytes(&case["Body"])).unwrap();
     let barrier = Arc::new(Barrier::new(3));
     let mut threads = Vec::new();
     for _ in 0..2 {
         let store = store.clone();
         let selected = selected.clone();
+        let requested = requested.clone();
         let barrier = barrier.clone();
         let now = case["Now"].as_i64().unwrap();
         threads.push(std::thread::spawn(move || {
             barrier.wait();
-            personal_cargo_swap::execute(&store, Some(&selected), "Town", true, request, now)
-                .unwrap()
+            personal_cargo_swap::execute(
+                &store,
+                Some(&selected),
+                Some(&requested),
+                "Town",
+                true,
+                request,
+                now,
+            )
+            .unwrap()
         }));
     }
     barrier.wait();
@@ -271,6 +306,7 @@ fn actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency() {
         let rejected = personal_cargo_swap::execute(
             &store,
             selected,
+            Some(&requested),
             "Town",
             false,
             request,
@@ -282,6 +318,6 @@ fn actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency() {
         assert_eq!(rejected.packets[0].body[0], 0);
     }
     assert_eq!(store.world_revision().unwrap(), before);
-    assert_eq!(commands, 52);
-    println!("RUST_PERSONAL_CARGO_SWAP_SQL_SOURCE_PASS commands=52 concurrent_winners=1");
+    assert_eq!(commands, 54);
+    println!("RUST_PERSONAL_CARGO_SWAP_SQL_SOURCE_PASS commands=54 concurrent_winners=1");
 }

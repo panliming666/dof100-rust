@@ -883,6 +883,31 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             == Some(&session.peer))
 }
 
+/// These source services take the logical Selected view, while the native
+/// host keeps its exact physical SQL row. Use only the old session snapshot;
+/// projecting a fresh database view would erase a stale hidden-version fence.
+fn command_selected_view(session: &Session) -> Result<Option<CharacterRecord>, StoreError> {
+    session
+        .selected
+        .as_ref()
+        .map(|selected| {
+            if let Some(previous) = session.owner_snapshot.as_ref()
+                && previous.account.id == selected.account_id
+                && previous.characters.iter().any(|physical| {
+                    physical.id == selected.id
+                        && physical.account_id == selected.account_id
+                        && physical.state_json == selected.state_json
+                })
+            {
+                crate::selection_switch::source_selected_runtime(previous, selected)
+            } else {
+                // An already logical or genuinely stale raw row is preserved.
+                Ok(selected.clone())
+            }
+        })
+        .transpose()
+}
+
 // The narrow third story uses the current authenticated selected endpoint,
 // not only a cached row, before the original remember/entry transaction.
 fn story3147_current_town_owner(session: &Session, services: &Services) -> io::Result<bool> {
@@ -6386,10 +6411,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else if let Some(request) =
                         crate::personal_cargo_swap::parse_request(&packet.body)
                     {
+                        let selected_view = command_selected_view(&session).map_err(db)?;
                         Some(
                             crate::personal_cargo_swap::execute(
                                 &services.store,
-                                session.selected.as_ref(),
+                                selected_view.as_ref(),
+                                session
+                                    .selected
+                                    .as_ref()
+                                    .and_then(|row| session.roster_authority.get(&row.id)),
                                 &session.room_runtime.phase,
                                 current_town_owner(&session, services)?,
                                 request,
@@ -11653,6 +11683,16 @@ fn sort_skill_hotkeys(
         current_town_owner(session, services)?,
     )
     .map_err(db)?;
+    if let Some(saved) = result.edit.saved.as_ref() {
+        session.roster_authority.insert(
+            saved.character.id,
+            crate::selection_session::RequestedRoster::from_physical(
+                &saved.snapshot,
+                &saved.character,
+            )
+            .map_err(db)?,
+        );
+    }
     if result.edit.ack == [1]
         && let Some(row) = result
             .edit
