@@ -16,6 +16,7 @@ if(args.Length==1&&args[0]=="--ordinary-pet-worn-details-pure"){NativeOrdinaryPe
 if(args.Length==1&&args[0]=="--ordinary-pet-supply-deadline-pure"){NativeOrdinaryPetGrowthOracle.PetSupplyDeadlineBoundaryPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-pet-core-display-pure"){NativeOrdinaryPetGrowthOracle.PetCoreDisplayPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-avatar-tint-exchange-pure"){NativeAppearanceOracle.OrdinaryAvatarTintExchangePure();return;}
+if(args.Length==1&&args[0]=="--ordinary-bright-emblem-classification-pure"){NativeAppearanceOracle.OrdinaryBrightEmblemClassificationPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-avatar-price-period-pure"){NativeAppearanceOracle.OrdinaryAvatarPricePeriodPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-avatar-dye-color-pure"){NativeAppearanceOracle.OrdinaryAvatarDyeColorPure();return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-growth-pure"){NativeOrdinaryPetGrowthOracle.Pure(args[1]);return;}

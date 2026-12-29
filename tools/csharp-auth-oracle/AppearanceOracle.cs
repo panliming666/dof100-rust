@@ -8,6 +8,111 @@ internal static class NativeAppearanceOracle
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private static Dictionary<long,AvatarOptionRules.Rule> Rules=>((Lazy<Dictionary<long,AvatarOptionRules.Rule>>)typeof(AvatarOptionRules).GetField("Rules",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Value;
     internal static object Metadata()=>new{Schema=1,SourceCommit="68d38fbd5e2a26e6cbef6a500325a27299ddac1f",Repairs=Rules.Where(p=>p.Value.Options.Length>0&&!p.Value.Options.Contains(0)).ToDictionary(p=>p.Key,p=>p.Value.Options.Min())};
+    // Original catalogue mathematics only: no specimen, socket state, role,
+    // material, upgrade ticket, eligibility, transaction or result placement.
+    internal static void OrdinaryBrightEmblemClassificationPure()
+    {
+        static void Need(bool condition,string phase)
+        {
+            if(!condition)throw new InvalidOperationException("Original ordinary bright emblem observation: "+phase);
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f","source");
+        // Fixed original switch rows, restricted to the pre-existing ordinary
+        // 2.5m catalogue. Do not include any high-ID or activity alias.
+        (uint Output,long[] Inputs)[] groups=[
+            (490706338,[2500031,2500032,2500033]),
+            (490706339,[2500034,2500035,2500036]),
+            (490706340,[2500037,2500038,2500039]),
+            (490706341,[2500040,2500041,2500042]),
+            (490706342,[2500043]),
+            (490706343,[2510035,2510036,2510037]),
+            (490706344,[2510038,2510039,2510040]),
+            (490706345,[2510041,2510042,2510043]),
+            (490706346,[2510044,2510045,2510046]),
+            (490706347,[2510047,2510048,2510049]),
+            (490706348,[2520035,2520036,2520037]),
+            (490706349,[2520038,2520039,2520040]),
+            (490706350,[2520041,2520042,2520043]),
+            (490706351,[2520044,2520045,2520046]),
+            (490706352,[2520047,2520048,2520049]),
+            (490706353,[2530035,2530036,2530037]),
+            (490706354,[2530038,2530039,2530040]),
+            (490706355,[2530041,2530042,2530043]),
+            (490706356,[2530044,2530045,2530046]),
+            (490706357,[2530047,2530048,2530049]),
+            (490706361,[2550013]),
+            (490706362,[2550014,2550015,2550016]),
+            (490706363,[2550017]),
+            (490706364,[2550074,2550075,2550076]),
+            (490706365,[2550077,2550078,2550079]),
+            (490706366,[2550080,2550081,2550082]),
+            (490706367,[2550083,2550084,2550085]),
+            (490706368,[2550086,2550087,2550088]),
+            (490706369,[2550089,2550090,2550091]),
+            (490706370,[2550092,2550093,2550094]),
+            (490706371,[2550095,2550096,2550097]),
+            (490706372,[2550098,2550100]),
+            (490706373,[2550101,2550103]),
+            (490706374,[2550104,2550106]),
+            (490706375,[2550107,2550109]),
+            (490706376,[2550110,2550111,2550112]),
+            (490706377,[2550113,2550114,2550115])
+        ];
+        var source=MedalDaphne.Data.Value;
+        var expected=groups.SelectMany(g=>g.Inputs.Select(i=>(Input:i,g.Output)))
+            .ToDictionary(g=>g.Input,g=>g.Output);
+        var old=source.Emblems.Keys.Where(i=>i>=2500000&&i<2560000).OrderBy(i=>i).ToArray();
+        Need(old.Length==542&&expected.Count==101&&groups.Length==37&&expected.Keys.All(source.Emblems.ContainsKey),"catalogue");
+        string[] sockets=["[A socket]","[B socket]","[C socket]","[D socket]","[S socket]"];
+        Need(source.Sockets.Values.SelectMany(v=>v).Distinct().OrderBy(v=>v,StringComparer.Ordinal).SequenceEqual(sockets),"sockets");
+        ulong digest=14695981039346656037UL;
+        void Hash(uint value)
+        {
+            for(int shift=0;shift<32;shift+=8)digest=unchecked((digest^(byte)(value>>shift))*1099511628211UL);
+        }
+        int mapped=0,unmapped=0,colorMatches=0;
+        foreach(long input in old)
+        {
+            uint output=BrightEmblemCN.Upgrade(input);
+            Need(output==expected.GetValueOrDefault(input)&&FestivalSupplies.EventOf(input)==0,"input");
+            Hash((uint)input);Hash(output);
+            if(output==0){unmapped++;continue;}
+            mapped++;
+            Need(source.Emblems.TryGetValue(output,out var colors)&&FestivalSupplies.EventOf(output)==0,"output");
+            Need(source.Emblems[input].ToHashSet().SetEquals(colors!),"color-set");
+            foreach(string socket in sockets)
+            {
+                bool matches=colors!.Contains(socket)||colors.Contains("[M socket]");
+                Need(matches==source.Emblems[input].Contains(socket),"color-match");
+                if(matches)colorMatches++;
+                Hash(matches?1u:0u);
+            }
+        }
+        int unknown=0;
+        for(long item=2500000;item<2560000;item++)
+        {
+            if(source.Emblems.ContainsKey(item))continue;
+            Need(BrightEmblemCN.Upgrade(item)==0,"unknown-old");
+            unknown++;
+        }
+        Need(BrightEmblemCN.Upgrade(long.MinValue)==0&&BrightEmblemCN.Upgrade(-1)==0&&
+            BrightEmblemCN.Upgrade(0)==0&&BrightEmblemCN.Upgrade(long.MaxValue)==0,"unknown-boundary");
+        int pairs=0,equivalent=0;
+        foreach(long input in old)
+        foreach(long material in old)
+        {
+            uint target=BrightEmblemCN.Upgrade(input);
+            bool same=target!=0&&BrightEmblemCN.Upgrade(material)==target;
+            uint want=expected.GetValueOrDefault(input);
+            Need(same==(want!=0&&expected.GetValueOrDefault(material)==want),"equivalence");
+            pairs++;if(same)equivalent++;
+            Hash(same?1u:0u);
+        }
+        Need(mapped==101&&unmapped==441&&colorMatches==154&&unknown==59458&&
+            pairs==293764&&equivalent==289,"counts");
+        Console.WriteLine($"CSHARP_ORDINARY_BRIGHT_EMBLEM_CLASSIFICATION_PURE_PASS known={old.Length} mapped={mapped} unmapped={unmapped} groups={groups.Length} unknown={unknown} boundary=4 pair_cases={pairs} equivalent={equivalent} color_cases={mapped*sockets.Length} color_matches={colorMatches} detached=1 read_only=1 digest={digest:x16}");
+    }
+
     // Fixed ordinary catalog observation only. No role, selected account,
     // balance, shopping/cart transaction, placement or entitlement.
     internal static void OrdinaryAvatarPricePeriodPure()

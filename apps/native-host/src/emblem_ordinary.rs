@@ -549,4 +549,141 @@ mod tests {
         );
         assert_eq!(row, fixture());
     }
+
+    #[test]
+    fn original_detached_ordinary_bright_emblem_classification_matrix() {
+        // Fixed source BrightEmblemCN.Upgrade switch and EmblemColorsCN output
+        // colors, restricted to the original ordinary old catalogue. No host
+        // caller, ticket, equipment instance, placement, or eligibility.
+        let groups: &[(u32, u8, &[u32])] = &[
+            (490706338, 1, &[2500031, 2500032, 2500033]),
+            (490706339, 1, &[2500034, 2500035, 2500036]),
+            (490706340, 1, &[2500037, 2500038, 2500039]),
+            (490706341, 1, &[2500040, 2500041, 2500042]),
+            (490706342, 1, &[2500043]),
+            (490706343, 2, &[2510035, 2510036, 2510037]),
+            (490706344, 2, &[2510038, 2510039, 2510040]),
+            (490706345, 2, &[2510041, 2510042, 2510043]),
+            (490706346, 2, &[2510044, 2510045, 2510046]),
+            (490706347, 2, &[2510047, 2510048, 2510049]),
+            (490706348, 4, &[2520035, 2520036, 2520037]),
+            (490706349, 4, &[2520038, 2520039, 2520040]),
+            (490706350, 4, &[2520041, 2520042, 2520043]),
+            (490706351, 4, &[2520044, 2520045, 2520046]),
+            (490706352, 4, &[2520047, 2520048, 2520049]),
+            (490706353, 8, &[2530035, 2530036, 2530037]),
+            (490706354, 8, &[2530038, 2530039, 2530040]),
+            (490706355, 8, &[2530041, 2530042, 2530043]),
+            (490706356, 8, &[2530044, 2530045, 2530046]),
+            (490706357, 8, &[2530047, 2530048, 2530049]),
+            (490706361, 15, &[2550013]),
+            (490706362, 15, &[2550014, 2550015, 2550016]),
+            (490706363, 15, &[2550017]),
+            (490706364, 5, &[2550074, 2550075, 2550076]),
+            (490706365, 5, &[2550077, 2550078, 2550079]),
+            (490706366, 5, &[2550080, 2550081, 2550082]),
+            (490706367, 5, &[2550083, 2550084, 2550085]),
+            (490706368, 5, &[2550086, 2550087, 2550088]),
+            (490706369, 5, &[2550089, 2550090, 2550091]),
+            (490706370, 5, &[2550092, 2550093, 2550094]),
+            (490706371, 5, &[2550095, 2550096, 2550097]),
+            (490706372, 10, &[2550098, 2550100]),
+            (490706373, 10, &[2550101, 2550103]),
+            (490706374, 10, &[2550104, 2550106]),
+            (490706375, 10, &[2550107, 2550109]),
+            (490706376, 10, &[2550110, 2550111, 2550112]),
+            (490706377, 10, &[2550113, 2550114, 2550115]),
+        ];
+        let mut by_input = BTreeMap::new();
+        for &(output, mask, inputs) in groups {
+            for &input in inputs {
+                assert!(by_input.insert(input, (output, mask)).is_none());
+            }
+        }
+        let observe = |input: i64| {
+            u32::try_from(input)
+                .ok()
+                .and_then(|item| by_input.get(&item).copied())
+                .unwrap_or_default()
+        };
+        let (catalogue, _) = catalog().unwrap();
+        let old: Vec<u32> = catalogue
+            .emblems
+            .range(2500000..2560000)
+            .map(|(&item, _)| item)
+            .collect();
+        assert_eq!((old.len(), by_input.len(), groups.len()), (542, 101, 37));
+        assert!(
+            by_input
+                .keys()
+                .all(|item| catalogue.emblems.contains_key(item))
+        );
+        assert!(
+            groups
+                .iter()
+                .all(|(output, _, _)| !catalogue.emblems.contains_key(output))
+        );
+        let sockets = [
+            "[A socket]",
+            "[B socket]",
+            "[C socket]",
+            "[D socket]",
+            "[S socket]",
+        ];
+        let categories: BTreeSet<&str> = catalogue
+            .sockets
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(categories, BTreeSet::from(sockets));
+        let mut digest = 14695981039346656037u64;
+        let mut hash = |value: u32| {
+            for byte in value.to_le_bytes() {
+                digest = (digest ^ u64::from(byte)).wrapping_mul(1099511628211);
+            }
+        };
+        let (mut mapped, mut unmapped, mut color_matches) = (0, 0, 0);
+        for &input in &old {
+            let (output, mask) = observe(i64::from(input));
+            hash(input);
+            hash(output);
+            if output == 0 {
+                unmapped += 1;
+                continue;
+            }
+            mapped += 1;
+            for (bit, socket) in sockets.iter().enumerate() {
+                let matches = mask & (1 << bit) != 0;
+                assert_eq!(matches, allowed_color(socket, input).unwrap());
+                color_matches += usize::from(matches);
+                hash(u32::from(matches));
+            }
+        }
+        let mut unknown = 0;
+        for input in 2500000..2560000 {
+            if !catalogue.emblems.contains_key(&input) {
+                assert_eq!(observe(i64::from(input)), (0, 0));
+                unknown += 1;
+            }
+        }
+        for input in [i64::MIN, -1, 0, i64::MAX] {
+            assert_eq!(observe(input), (0, 0));
+        }
+        let (mut pairs, mut equivalent) = (0, 0);
+        for &input in &old {
+            for &material in &old {
+                let output = observe(i64::from(input)).0;
+                let same = output != 0 && observe(i64::from(material)).0 == output;
+                pairs += 1;
+                equivalent += usize::from(same);
+                hash(u32::from(same));
+            }
+        }
+        assert_eq!(
+            (mapped, unmapped, color_matches, unknown, pairs, equivalent),
+            (101, 441, 154, 59458, 293764, 289)
+        );
+        assert_eq!(digest, 0x17bd4f44f91e04f1);
+    }
 }
