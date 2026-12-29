@@ -6366,6 +6366,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     let account_request = crate::account_cargo_moves::parse_request(&packet.body);
                     let account_route = account_request.is_some();
+                    let swap_request = crate::personal_cargo_swap::parse_request(&packet.body);
+                    let swap_route = !account_route && swap_request.is_some();
                     let result = if let Some(request) = account_request {
                         crate::account_cargo_moves::execute(
                             &services.store,
@@ -6380,9 +6382,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             (now / 1000) as i64,
                         )
                         .map_err(db)?
-                    } else if let Some(request) =
-                        crate::personal_cargo_swap::parse_request(&packet.body)
-                    {
+                    } else if let Some(request) = swap_request {
                         let selected_view = command_selected_view(&session).map_err(db)?;
                         Some(
                             crate::personal_cargo_swap::execute(
@@ -6440,9 +6440,33 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             if shared_commit {
                                 shared_snapshot = Some(saved.snapshot.clone());
                             }
+                            if swap_route {
+                                // Source ApplyTicketRow changes this actor only;
+                                // cached siblings retain their original authority.
+                                session.roster_authority.insert(
+                                    saved.character.id,
+                                    crate::selection_session::RequestedRoster::from_physical(
+                                        &saved.snapshot,
+                                        &saved.character,
+                                    )
+                                    .map_err(db)?,
+                                );
+                                if let Some(row) = session
+                                    .roster
+                                    .iter_mut()
+                                    .find(|row| row.id == saved.character.id)
+                                {
+                                    *row = saved.character.clone();
+                                }
+                                session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                                    &saved.character.state().map_err(db)?,
+                                )
+                                .map_err(db)?;
+                            } else {
+                                session.adopt_roster_snapshot(&saved.snapshot);
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
-                            session.adopt_roster_snapshot(&saved.snapshot);
                         }
                         for response in result.packets {
                             writer.write_packet(
