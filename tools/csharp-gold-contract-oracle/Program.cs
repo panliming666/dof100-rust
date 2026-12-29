@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using FreshRoot;
 using MySqlConnector;
 
+AppDomain.CurrentDomain.UnhandledException += (_, failure) => { Console.Error.WriteLine("GOLD_CONTRACT_SOURCE_UNHANDLED type="+(failure.ExceptionObject as Exception)?.GetType().Name); Environment.Exit(1); };
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 if(args.Length!=1)throw new ArgumentException("Explicit isolated output required");
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -141,6 +142,7 @@ try{await(Task<bool>)buy.Invoke(game,[stream,session,105770u,1])!;}
 catch(Exception error){prefixError=(error is TargetInvocationException invocation?invocation.InnerException:error)!.GetType().Name;}
 long prefixEnd=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var prefixAfter=Checkpoint();
 stream.Position=0;var prefixFrames=new List<byte[]>();while(stream.Position<stream.Length)prefixFrames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
+Console.WriteLine("GOLD_CONTRACT_PREFIX_DIAGNOSTIC type="+(prefixError??"none")+" frames="+prefixFrames.Count+" ops="+string.Join(",",prefixFrames.Select(frame=>frame[0]+":"+BitConverter.ToUInt16(frame,1))));
 if(prefixError!="NullReferenceException"||prefixFrames.Count!=3||prefixFrames[0][0]!=1||BitConverter.ToUInt16(prefixFrames[0],1)!=64||prefixFrames[0][16]!=1||BitConverter.ToUInt16(prefixFrames[1],1)!=1755||BitConverter.ToUInt16(prefixFrames[2],1)!=66)
     throw new InvalidOperationException("Original late premium publication failure prefix changed");
 var prefixAfterView=JsonSerializer.SerializeToNode(prefixAfter)!;
