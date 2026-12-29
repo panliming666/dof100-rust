@@ -225,9 +225,9 @@ try {
         $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
         if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
     }
-    $formats=@('apps/native-host/src/mailbox_commands.rs')
+    $formats=@('apps/native-host/src/mailbox_commands.rs','apps/native-host/tests/mail_extract.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    if(-not $SourceOnly){$null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--locked','--offline','--','-D','warnings') 'owned-clippy'}
+    if(-not $SourceOnly){$null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','mail_extract','--locked','--offline','--','-D','warnings') 'owned-clippy'}
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_mailextract_source_$suffix"; $script:RustDb="dnf100_mailextract_rust_$suffix"
     $script:AuditUser='cn100_mailextract_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -270,9 +270,12 @@ try {
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     }
     VerifyServer
-    if(-not $SourceOnly){Fail 'native-not-yet-registered'}
+    if(-not $SourceOnly){
+        $native=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','mail_extract','--locked','--offline','actual_fd72_mail_extract_all_denied_partial_and_receipt_retries','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
+        RequirePass $native.Output '^NATIVE_FD72_MAIL_EXTRACT_PASS cases=18 full-bodies=true role-and-header-faults=true\r?$'
+    }
     $script:Summary.Status='passed'; $exitCode=0
-    Write-Host 'MAIL_EXTRACT_LOCAL_SOURCE_PASS cases=18 no-native-claim'
+    if($SourceOnly){Write-Host 'MAIL_EXTRACT_LOCAL_SOURCE_PASS cases=18 no-native-claim'}else{Write-Host 'MAIL_EXTRACT_LOCAL_SQL_PASS source=18 native=18 full-bodies=true no-tcp-claim'}
 } catch {
     $category=if ($_.Exception.Message -match '^MAIL_EXTRACT_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

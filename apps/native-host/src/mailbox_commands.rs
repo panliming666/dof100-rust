@@ -1435,7 +1435,9 @@ pub fn claim_mail_supported(
     let mut pending = BTreeSet::new();
     claim_mail_inner(store, selected, body, now, &mut shared, &mut pending, false)
 }
-pub(crate) fn claim_mail_shared(
+/// Shared-cache service; the game dispatcher supplies its current authorized actor.
+/// Public for isolated Source/SQL parity callers; it exposes no network route.
+pub fn claim_mail_shared(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
     body: &[u8],
