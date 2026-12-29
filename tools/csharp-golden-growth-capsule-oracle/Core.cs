@@ -58,7 +58,7 @@ internal static class NativeGoldenCapsuleCore
             Console.WriteLine("GOLDEN_CAPSULE_SOURCE_CASE "+input.Name);string owner=account+"_"+variant.ToString("D2");variant++;
             if(!store.CreateAccount(owner,password))throw new InvalidOperationException("Unique source owner required");
             var main=store.CreateCharacter(owner,"成长主角"+variant,0,0,0)??throw new InvalidOperationException("Unique source main required");
-            var sibling=store.CreateCharacter(owner,"成长同户"+variant,0,0,0)??throw new InvalidOperationException("Unique source sibling required");
+            var sibling=store.CreateCharacter(owner,"成长同户"+variant,0,1,0)??throw new InvalidOperationException("Unique source sibling required");
             var state=JsonNode.Parse((string)growth.Invoke(null,[main.StateJson,total.Invoke(null,[input.JsonLevel])!,input.JsonLevel])!)!.AsObject();
             state["tutorial_finished"]=true;state["inventory_expansion_stage"]=input.Stage;state["inventory"]=new JsonArray(new JsonArray(input.Slot,Capsule,input.Count),new JsonArray(70,6002,3));
             if(input.Pool)state["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
