@@ -12,6 +12,7 @@ use std::{
 mod plan;
 pub use plan::{UpgradePlan, plan};
 mod service;
+mod source_json;
 pub use service::{Context, Outcome, execute, execute_with_random, publish};
 
 const SOURCE: &str = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
@@ -331,6 +332,15 @@ pub fn transition(mode: Mode, gauge: i32, roll: i32) -> Option<Transition> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_string_encoder_keeps_numeric_exponents_and_json_values() {
+        let value = serde_json::json!({"number":1e30,"text":"+\"<>&'`中文😀\u{001b}"});
+        let encoded = super::source_json::state(&value).unwrap();
+        assert!(encoded.contains(&format!("\"number\":{}", value["number"])));
+        assert!(encoded.contains("\\u002B\\u0022\\u003C\\u003E\\u0026\\u0027\\u0060"));
+        assert!(encoded.contains("\\u4E2D\\u6587\\uD83D\\uDE00\\u001B"));
+        assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), value);
+    }
     fn body(values: [i32; 8]) -> Vec<u8> {
         let mut body = vec![0xff; 13];
         for value in values {

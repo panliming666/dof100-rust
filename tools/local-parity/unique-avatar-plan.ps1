@@ -159,7 +159,7 @@ try {
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     if ($Plan -or -not $Execute) {
         Write-Host "UNIQUE_AVATAR_LOCAL_PLAN source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360 source-store-cases=121 commits=98 failures=32"
-        Write-Host 'UNIQUE_AVATAR_LOCAL_PLAN pure=5 transitions-models=3 source-store=121 native-plan=121 native-sql=121 guaranteed-tcp=40 exact-batches=28'
+        Write-Host 'UNIQUE_AVATAR_LOCAL_PLAN pure=5 transitions-models=4 source-store=121 native-plan=121 native-sql=121 guaranteed-tcp=40 exact-batches=28'
         Write-Host 'UNIQUE_AVATAR_LOCAL_PLAN no-processes-started no-schema-or-user-created'
         exit 0
     }
@@ -229,7 +229,7 @@ try {
     if (-not $hasUser) { Fail 'admin-defaults-user' }
     $script:AdminArguments=@("--defaults-file=$(FullPath $AdminDefaultsFile)",'--no-login-paths','--protocol=TCP','--host=127.0.0.1','--port=33360','--connect-timeout=5','--batch','--raw','--skip-column-names','--default-character-set=utf8mb4','--binary-mode','--local-infile=0','--skip-reconnect')
     VerifyServer
-    $formats=@('apps/native-host/src/unique_avatar.rs','apps/native-host/src/unique_avatar/plan.rs','apps/native-host/tests/unique_avatar.rs','apps/native-host/tests/unique_avatar_transaction.rs','apps/native-host/src/unique_avatar/service.rs','apps/native-host/src/game_unique_avatar.rs','apps/native-host/tests/unique_avatar_network.rs','apps/native-host/tests/unique_avatar_publication.rs','apps/native-host/src/bag_protection_replay.rs')
+    $formats=@('apps/native-host/src/unique_avatar.rs','apps/native-host/src/unique_avatar/plan.rs','apps/native-host/tests/unique_avatar.rs','apps/native-host/tests/unique_avatar_transaction.rs','apps/native-host/src/unique_avatar/service.rs','apps/native-host/src/game_unique_avatar.rs','apps/native-host/tests/unique_avatar_network.rs','apps/native-host/tests/unique_avatar_publication.rs','apps/native-host/src/bag_protection_replay.rs','apps/native-host/src/unique_avatar/source_json.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
     $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','unique_avatar','--test','unique_avatar_transaction','--test','unique_avatar_network','--test','unique_avatar_publication','--test','bag_protection_replay','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
@@ -293,7 +293,7 @@ try {
     RequirePass $sql.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $sql.Output '^NATIVE_FD72_UNIQUE_AVATAR_SQL_PASS cases=121 commits=98 publication-faults=490\r?$'
     $lib=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--lib','unique_avatar::tests','--locked','--offline','--','--nocapture') 'native-transition-models'
-    RequirePass $lib.Output '^test result: ok\. 3 passed; 0 failed;'
+    RequirePass $lib.Output '^test result: ok\. 4 passed; 0 failed;'
     $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar_network','--locked','--offline','actual_fd72_unique_avatar_guaranteed_tcp_chain','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
     RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $tcp.Output '^NATIVE_FD72_UNIQUE_AVATAR_TCP_PASS families=4 steps=40 exact-command-batches=28\r?$'

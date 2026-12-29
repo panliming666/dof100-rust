@@ -451,7 +451,7 @@ pub(super) fn finish(
         }
         state["avatar_dyes"] = Value::Object(serialized);
     }
-    character.state_json = state.to_string();
+    character.state_json = super::source_json::state(&state)?;
     // Source WithAccountChallenges runs inside CommitTeamAndCharacter, after
     // all detached inventory checks, and rolls back with a rejected save.
     let account = adventure_account::account_challenges(previous, &account, now)?;

@@ -85,8 +85,12 @@ pub fn execute_with_random(
             })
             .ok_or(StoreError::RevisionConflict)?;
         let next = crate::selection_switch::source_selected_physical(&snapshot, &result.character)?;
-        let next =
+        let mut next =
             crate::selection_switch::commit_projection(&snapshot, before, &next, context.now)?;
+        // Fixed-pool stripping and switch pruning can reserialize the JSON.
+        // Match the final source write after those transforms, never its old
+        // Selected/CAS input. Only string contents use the source encoder.
+        next.state_json = super::source_json::state(&next.state()?)?;
         store.save_native_unique_avatar_stage(&snapshot, &next, &result.account)
     })();
     match attempt {
