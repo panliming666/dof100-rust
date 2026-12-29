@@ -575,6 +575,7 @@ pub fn initialize_auction_cache(
     let mut document = NativeJourneyCatalog::pinned()?.document(input.as_ref())?;
     // The original typed deserializer reads foreign Journey books before it
     // can attempt pending recovery or persist the recovered mailbox.
+    crate::mailbox_commands::mail_record::decode(&mut document)?;
     crate::ordinary3_session::decode_auction_journeys(&mut document)?;
     if null_festivals {
         document["Festivals"] = Value::Null;

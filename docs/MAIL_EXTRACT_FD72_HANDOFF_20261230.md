@@ -1,0 +1,30 @@
+# fd72 C95 邮件全部拒绝交付
+
+基准C# fd72e69992bcdf9cf46257469944832420df8a28，原入口AuctionHouse.cs8214 HandleMailboxExtractAsync；差异8293：claimed为空且deferred非空时ACK95为Fail20，随后仍发N97/N99及原失败反馈，未进入成功附件处理。部分成功继续ACK1及成功附件刷新；只有过期/已领/空内容导致stale时仍返回ACK1零条。原请求body允许尾缀、distinct首次顺序、独立角色与邮件头保存、当前owner与支持附件前置保持。
+
+## 生产修改
+
+mailbox_commands::claim_mail_inner只调整该ACK分支；生产C95已有完整路由，本次没有新增入口或修改game/lib。claim_mail_shared仅提升Rust可见性供隔离Source/SQL专项调用，真实网络调用方继续提供当前已认证角色。
+
+真实TCP发现稀疏旧邮件冷读缺口：Source私有AuctionMail/AuctionMailItem会补普通字段默认值，运行态归一化后保存写完整字段，初次读取本身零SQL写。新增mail_record reader按实际Source默认模板处理普通头/附件标量及byte[]，显式null、整型范围、未知字段忽略、Base64空白与Canonical输出均有Source24纯模型。特殊Transfer/GmGear/OnlineProof对象仍由已有专用消费者处理，本块不扩展实例附件资格；没有将其任意对象当作新可领取附件。
+
+ordinary3_session及classic_jar/session仅各加一处运行态解码调用，位置在原共享读取后、原Journey解码及恢复前。原Pending资格/三阶段与Grave规则未扩展。稀疏原输入保留，没有给fixture预填默认字段。外部owner邮件也按原类型读取，不提前按选中角色过滤。
+
+## 实际证据与固定输入
+
+原Source18为完整DispatchTestSerializedAsync，覆盖金币/点券上限、同连接重复全拒绝、材料栏满、坏数量+钱包部分成功、过期、无可选内容、零请求数、同请求去重、成功后重复、stale+deferred、截断body、跨owner、损坏receipt、真实world保存失败、角色到账后doc保存失败、同缓存头保存重试、合法尾缀。fixture local-env/private-mailextract-runs/20261229185153681-7e46eb60/source.json，SHA256 0bcee51669944b57a318e663418145d02aff8f9e39a2e83e7af51653b5bf8e53，producer174e415f1c8c30cea4a9fadc6c1977e4a270609d。
+
+Source纯模型24：同目录mail-model.json，SHA256 b8606b6a286e238250c99844c90f6a604b3afd52bec9450f165a6bc7d01d5ef7；由原.NET10私有类型直接反序列化并完整序列化，资源mail-record-model.json为原始实际输出。包含Items=null/[null]、缺省、未知字段、null字符串/非法null标量、整型越界、合法/非法附件byte[]与空白Base64。Native逐值完整比对，不只比接受状态。
+
+Source实际冷EnsureAuctionState8：local-env/private-mailextract-runs/20261229190752244-0a2a23bf/source.json，SHA256 f93ab152402fae4215536feb8504113204367da1973e57c7daf3e7cab5704b82，producer414b7104da3ca9d3f56577ffcea0a01639fc9995。覆盖own/foreign稀疏记录、Mails=null、null邮件、Items=null、null附件、坏bool、坏Base64与有空白的合法字节。原每例完整数据库不变；失败仍保留未初始化cache。
+
+## 精确目标与执行
+
+runner tools/local-parity/mail-extract.ps1默认Plan，-Execute执行Source18/NativeSQL18/真实TCP18/纯24；-Cold切换Source8/两种loader各8/纯24。复用需同时给SourceFixture、SourceFixtureSha256、SourceFixtureProducer，完整校验后才采用；本轮原始fixture保持私有。独立33360双库/用户、UUID校验与仅本轮清理，stdout只标志与错误类别。
+
+- tests/mail_extract.rs：actual_fd72_mail_extract_all_denied_partial_and_receipt_retries，逐有序完整正文、Selected原串、runtime cache、pending头集合、完整SQL/全部外部角色与所有文档/revision。
+- tests/mail_extract_tcp.rs：actual_fd72_mail_extract_all_denied_partial_and_warm_retry_tcp，实际认证/C8/C4后通过生产C95路由全18例，3条同连接重试，真实world/doc触发器、完整包种类/正文/校验及全SQL；原始全帧的连接seq随真实前置不同，校验每帧自身checksum，正文不做字段归零。
+- tests/mail_extract_model.rs：actual_fd72_mail_record_defaults_null_ranges_and_byte_arrays，普通纯24。
+- tests/mail_extract_cold.rs：actual_fd72_mail_extract_cold_defaults_foreign_and_invalid_records_zero_write，两种真实共享loader分别强比原cache及全SQL零写。
+
+范围为本次已支持普通钱包/材料附件下fd72拒绝ACK及冷读默认值，不将邮件所有专用实例附件或全邮箱功能标为完成。“零选项”证据明确为空请求数/无可选内容及坏数量，未以此声称新GM特殊装备选项已实现。

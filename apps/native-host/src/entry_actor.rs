@@ -263,8 +263,16 @@ fn scene_from_template(
     avatar_inventory::color_scene(&mut body, &state)?;
     // Rename the variable field last, as in FillActorName. No fixed-width
     // truncation or sample identity can survive this expansion.
+    stored_actor_name(&body, &row.name)
+}
+
+/// Original FillActorName display field; creation and rename admission are separate.
+pub fn stored_actor_name(body: &[u8], stored_name: &str) -> Result<Vec<u8>, StoreError> {
+    if body.len() < 151 {
+        return Err(StoreError::InvalidRecord);
+    }
     let name = codec()?
-        .encode_text(&row.name)
+        .encode_text(stored_name)
         .map_err(|_| StoreError::InvalidRecord)?;
     if name.is_empty() || name.len() > 128 {
         return Err(StoreError::InvalidRecord);
@@ -274,6 +282,9 @@ fn scene_from_template(
             .try_into()
             .map_err(|_| StoreError::InvalidRecord)?,
     ) as usize;
+    if old > 128 || old > body.len() - 151 {
+        return Err(StoreError::InvalidRecord);
+    }
     let mut renamed = body[..147].to_vec();
     renamed.extend((name.len() as u32).to_le_bytes());
     renamed.extend(name);
