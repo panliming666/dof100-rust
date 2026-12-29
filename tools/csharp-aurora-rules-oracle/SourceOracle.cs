@@ -152,6 +152,59 @@ internal static class NativeAuroraSourceOracle
         }
         if (total != 352 || commits != 160 || heroCommits != 20) throw new InvalidDataException("Aurora source case accounting");
         Console.WriteLine("CSHARP_C1_AURORA_NETWORK_PASS families=16 steps=352 commits=160");
-        return new { Families = families, Steps = total, Commits = commits, HeroCommits = heroCommits };
+        Stage = "post-hero-failure-setup";
+        const string failureOwner = "aurora_post_failure";
+        if (!store.CreateAccount(failureOwner, "economy-test-only")) throw new InvalidDataException("Post failure owner");
+        var failureRole = store.CreateCharacter(failureOwner, "LateAura", job: 9, slot: 0) ?? throw new InvalidDataException("Post failure role");
+        _ = store.CreateCharacter(failureOwner, "LatePeer", job: 9, slot: 1) ?? throw new InvalidDataException("Post failure peer");
+        var failureState = JsonNode.Parse(failureRole.StateJson)!.AsObject();
+        failureState["tutorial_finished"] = true; failureState["accepted_quests"] = new JsonArray(); failureState["completed_quests"] = new JsonArray();
+        failureState["avatar_inventory"] = new JsonArray(new JsonArray(0, 401590160, 3, 123, 1, 0));
+        failureState["worn_avatars"] = new JsonArray();
+        if (commit.Invoke(store, [failureRole, failureState.ToJsonString()]) == null) throw new InvalidDataException("Post failure source seed");
+        var failureGame = new GameServer(config, store, log, new AuthPending()); using var failureWire = new ObservedStream();
+        GameSession FailureSession() => new() { Authed = true, Account = failureOwner, Roster = store.ListCharacters(failureOwner),
+            Phase = "CharacterList", Town = 38, Area = 1, Stream = failureWire, Perks = SoloPerks.Legacy, GamePort = 10019, IsLoopback = true };
+        var failureSession = FailureSession(); await Dispatch(failureGame, failureSession, failureWire, 4, [0, 0]);
+        await Dispatch(failureGame, failureSession, failureWire, 7, []);
+        var failureInitial = Snapshot(); long failureNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        failureSession = FailureSession(); await Dispatch(failureGame, failureSession, failureWire, 4, [0, 0]);
+        var failureBefore = Snapshot(); long failureRevision = Revision(); var failureSelected = failureSession.Selected!;
+        object? failureCore = null; long? failureCoreRevision = null;
+        failureWire.BeforeFrame = frame =>
+        {
+            if (frame.Length > 16 && frame[0] == 1 && BitConverter.ToUInt16(frame, 1) == 19 && frame[16] == 1)
+            { failureCoreRevision = Revision(); failureCore = Snapshot(); }
+        };
+        const string aradPath = "$.AdventureAccounts.aurora_post_failure.AradState";
+        Sql($"CREATE TRIGGER aurora_post_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN IF NOT (JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'{aradPath}')) <=> JSON_UNQUOTE(JSON_EXTRACT(OLD.globals_json,'{aradPath}'))) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated post hero failure'; END IF; END");
+        byte[][] failureFrames = []; string? failureError = null; byte[] failureBody = Move(1, 0, 401590160, 3, 9, 0);
+        try { failureFrames = await Dispatch(failureGame, failureSession, failureWire, 19, failureBody); }
+        catch (Exception exception)
+        {
+            failureError = (exception is TargetInvocationException ? exception.InnerException! : exception).GetType().Name;
+            using var copy = new MemoryStream(failureWire.ToArray(), writable: false); var prefix = new List<byte[]>();
+            while (copy.Position < copy.Length) prefix.Add(await Wire.ReadServerFrameAsync(copy, CancellationToken.None));
+            failureFrames = prefix.ToArray();
+        }
+        finally { failureWire.BeforeFrame = null; Sql("DROP TRIGGER aurora_post_fault"); }
+        var failureAfter = Snapshot();
+        if (failureError == null || failureCoreRevision != failureRevision + 1 || Revision() != failureCoreRevision ||
+            failureCore == null || JsonSerializer.Serialize(failureCore) != JsonSerializer.Serialize(failureAfter) ||
+            !AradRoster.HeroChanged(failureSelected, failureSession.Selected!) || failureFrames.Length != 5 ||
+            failureFrames.Any(frame => frame[0] == 0 && BitConverter.ToUInt16(frame, 1) is 1880 or 1879))
+            throw new InvalidDataException("Original post failure preserves committed core and prefix");
+        await Dispatch(failureGame, failureSession, failureWire, 7, []);
+        failureSession = FailureSession(); var failureRelog = await Dispatch(failureGame, failureSession, failureWire, 4, [0, 0]);
+        var failureAfterRelog = Snapshot(); long repeatRevision = Revision(); string repeatPhysical = Physical();
+        var failureRepeated = await Dispatch(failureGame, failureSession, failureWire, 19, failureBody);
+        if (Revision() != repeatRevision || Physical() != repeatPhysical || failureRepeated.Length != 1 || failureRepeated[0][16] != 0)
+            throw new InvalidDataException("Original post failure reconnect duplicate is zero write");
+        var failureFinal = Snapshot(); await Dispatch(failureGame, failureSession, failureWire, 7, []);
+        Console.WriteLine("CSHARP_C1_AURORA_POST_FAILURE_PASS cases=1 core-committed=true hero-rolled-back=true prefix=5 repeat=zero-write");
+        return new { Families = families, Steps = total, Commits = commits, HeroCommits = heroCommits,
+            PostFailure = new { Owner = failureOwner, Now = failureNow, Initial = failureInitial, Before = failureBefore,
+                Body = failureBody, CoreAfter = failureCore, After = failureAfter, Error = failureError, Frames = failureFrames,
+                Relog = failureRelog, AfterRelog = failureAfterRelog, Repeated = failureRepeated, Final = failureFinal } };
     }
 }
