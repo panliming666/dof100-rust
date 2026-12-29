@@ -7,7 +7,7 @@ param(
     [string]$MysqlBin,[string]$AdminDefaultsFile,[string]$DotnetExe,
     [string]$PublicNugetFeed,[string]$CSharpReferenceAssembly,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
-    [switch]$Execute,[switch]$Plan
+    [switch]$Execute,[switch]$Plan,[switch]$Native
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -159,12 +159,20 @@ try {
     foreach($line in [IO.File]::ReadAllLines((FullPath $AdminDefaultsFile))){$value=$line.Trim();if(-not $value -or $value.StartsWith('#') -or $value.StartsWith(';')){continue};if($value -match '^\[([^\]]+)\]$'){$section=$Matches[1];if($section -ne 'client'){Fail 'admin-defaults-section'};continue};if($section -ne 'client' -or $value -notmatch '^(user|password|host|port|protocol)\s*=\s*(.*)$'){Fail 'admin-defaults-option'};$key=$Matches[1];$entry=$Matches[2].Trim().Trim('"').Trim("'");if($key -eq 'user'){$hasUser=$entry.Length -gt 0};if($key -eq 'password' -and $entry){$script:Secrets.Add($entry)};if($key -eq 'host' -and $entry -notin @('127.0.0.1','localhost','::1')){Fail 'admin-defaults-endpoint'};if($key -eq 'port' -and $entry -ne '33360'){Fail 'admin-defaults-endpoint'};if($key -eq 'protocol' -and $entry -ne 'TCP'){Fail 'admin-defaults-protocol'}}
     if(-not $hasUser){Fail 'admin-defaults-user'};VerifyServer
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
-    $script:SourceDb="dnf100_wisdom_source_$suffix";$script:AuditUser='cn100_wisdom_'+(RandomHex 6);$password=RandomHex 24
+    $script:SourceDb="dnf100_wisdom_source_$suffix";if($Native){$script:RustDb="dnf100_wisdom_rust_$suffix"};$script:AuditUser='cn100_wisdom_'+(RandomHex 6);$password=RandomHex 24
     foreach($secret in @($script:AuditUser,$password)){$script:Secrets.Add($secret)};RecordOwnership
     if($script:SourceDb -notmatch '^dnf100_wisdom_source_[0-9]{23}$'){Fail 'schema-name'}
     $null=Mysql "CREATE DATABASE $script:SourceDb;" 'create-db';$script:CreatedSchemas.Add($script:SourceDb);RecordOwnership
     $null=Mysql "CREATE USER '$script:AuditUser'@'%' IDENTIFIED BY '$password';" 'create-user';$script:CreatedUser=$true;RecordOwnership
     $null=Mysql "GRANT ALL ON $script:SourceDb.* TO '$script:AuditUser'@'%';" 'grant-source'
+    if($Native){
+        if($script:RustDb -notmatch '^dnf100_wisdom_rust_[0-9]{23}$'){Fail 'rust-schema-name'}
+        $null=Mysql "CREATE DATABASE $script:RustDb;" 'create-rust-db';$script:CreatedSchemas.Add($script:RustDb);RecordOwnership
+        $null=Mysql "GRANT ALL ON $script:RustDb.* TO '$script:AuditUser'@'%';" 'grant-rust'
+        $bin=Join-Path $ToolRoot 'rustup/toolchains/1.88.0-x86_64-pc-windows-msvc/bin'
+        $script:Environment.RUSTUP_HOME=Join-Path $ToolRoot 'rustup';$script:Environment.CARGO_HOME=Join-Path $ToolRoot 'cargo';$script:Environment.CARGO_TARGET_DIR=Join-Path $ToolRoot 'target-wisdom-pillar';$script:Environment.RUSTUP_TOOLCHAIN='1.88.0-x86_64-pc-windows-msvc';$script:Environment.RUSTC=Join-Path $bin 'rustc.exe';$script:Environment.RUSTDOC=Join-Path $bin 'rustdoc.exe';$script:Environment.PATH=$bin+[IO.Path]::PathSeparator+$env:PATH;$script:Environment.CARGO_BUILD_JOBS='2';$script:Environment.CARGO_PROFILE_DEV_DEBUG='0';$script:Environment.CARGO_PROFILE_TEST_DEBUG='0';$script:Environment.CARGO_TERM_COLOR='never'
+        $script:Environment.RUST_WISDOM_DATABASE=$script:RustDb;$script:Environment.RUST_WISDOM_SQL_USER=$script:AuditUser;$script:Environment.RUST_AUTH_TEST_PASSWORD=$password
+    }
     $script:Environment.CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$script:AuditUser;Password=$password;Database=$script:SourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
     $freshRootLock=Join-Path $ToolRoot 'locks/freshroot-c1-build.lock';$wait=[Diagnostics.Stopwatch]::StartNew()
     while($null -eq $sourceLock){try{$sourceLock=[IO.File]::Open($freshRootLock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch [IO.IOException]{if($wait.Elapsed.TotalSeconds -ge $SourceLockWaitSeconds){Fail 'freshroot-lock-timeout'};Start-Sleep -Milliseconds 500}}
@@ -175,6 +183,15 @@ try {
     VerifyServer
     $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--flow',(Join-Path $script:LogRoot 'source.json'))) 'source-flow'
     RequirePass $source.Output '^CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true\r?$'
+    if($sourceLock){$sourceLock.Dispose();$sourceLock=$null}
+    if($Native){
+        $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
+        $cargo=Join-Path $bin 'cargo.exe'
+        $pure=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry','--locked','--offline','actual_fd72_wisdom_paid_entry_state_and_complete_packets','--','--ignored','--exact','--nocapture') 'native-entry'
+        RequirePass $pure.Output '^NATIVE_FD72_WISDOM_ENTRY_PASS families=2 frames=86 source-candidate=true host=false\r?$'
+        $native=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry_sql','--locked','--offline','actual_fd72_wisdom_entry_sql_and_publication_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-entry-sql'
+        RequirePass $native.Output '^NATIVE_FD72_WISDOM_ENTRY_SQL_PASS cases=14 original-debit=true source-bodies-except-rng=true host=false\r?$'
+    }
     $script:Summary.Status='passed';$script:Summary.SourceFixtureSha256=(Get-FileHash -LiteralPath (Join-Path $script:LogRoot 'source.json') -Algorithm SHA256).Hash.ToLowerInvariant();$exitCode=0
     Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'
 } catch {
@@ -185,7 +202,7 @@ try {
     Write-Host "WISDOM_SOURCE_LOCAL_ERROR type=$($_.Exception.GetType().Name) line=$($_.InvocationInfo.ScriptLineNumber)"
 } finally {
     if($sourceLock){$sourceLock.Dispose()};$cleanup=$true
-    if($script:CreatedSchemas.Count -gt 0 -or $script:CreatedUser){try{VerifyServer;foreach($database in $script:CreatedSchemas){if($database -ne $script:SourceDb -or $database -notmatch '^dnf100_wisdom_source_[0-9]{23}$'){Fail 'cleanup-ownership'};$null=Mysql "DROP DATABASE $database;" 'cleanup-db'};if($script:CreatedUser){if($script:AuditUser -notmatch '^cn100_wisdom_[a-f0-9]{12}$'){Fail 'cleanup-user'};$null=Mysql "DROP USER '$script:AuditUser'@'%';" 'cleanup-user'}}catch{$cleanup=$false;$exitCode=1;$script:Summary.Status='failed';Write-Host 'WISDOM_SOURCE_LOCAL_FAIL category=cleanup stage=owned-resources'}}
+    if($script:CreatedSchemas.Count -gt 0 -or $script:CreatedUser){try{VerifyServer;foreach($database in $script:CreatedSchemas){if($database -notin @($script:SourceDb,$script:RustDb) -or $database -notmatch '^dnf100_wisdom_(source|rust)_[0-9]{23}$'){Fail 'cleanup-ownership'};$null=Mysql "DROP DATABASE $database;" 'cleanup-db'};if($script:CreatedUser){if($script:AuditUser -notmatch '^cn100_wisdom_[a-f0-9]{12}$'){Fail 'cleanup-user'};$null=Mysql "DROP USER '$script:AuditUser'@'%';" 'cleanup-user'}}catch{$cleanup=$false;$exitCode=1;$script:Summary.Status='failed';Write-Host 'WISDOM_SOURCE_LOCAL_FAIL category=cleanup stage=owned-resources'}}
     $script:Summary.ResourcesCleaned=$cleanup;if($script:LogRoot){[IO.File]::WriteAllText((Join-Path $script:LogRoot 'summary.json'),($script:Summary|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))};if($suiteLock){$suiteLock.Dispose()}
 }
 exit $exitCode

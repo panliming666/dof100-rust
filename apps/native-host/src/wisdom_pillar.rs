@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 
+pub mod entry;
 pub mod rewards;
+pub mod session;
 
 pub const DUNGEON: u32 = 100000151;
 fn invalid() -> StoreError {

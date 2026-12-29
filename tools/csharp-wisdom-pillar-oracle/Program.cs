@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--entry-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){EntryMetadata.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--flow"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
 {
     try {await WisdomFlow.Read(args[1]);}
