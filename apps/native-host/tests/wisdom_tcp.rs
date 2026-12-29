@@ -286,8 +286,19 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                     .iter()
                     .find(|c| c["Name"] == "settle-pieces")
                     .unwrap();
+                let mut expected_guilds = original["After"]["Globals"]["Guilds"].clone();
                 assert_eq!(
-                    after.globals["Guilds"], original["After"]["Globals"]["Guilds"],
+                    expected_guilds["People"][id.to_string()]["LastClear"],
+                    original["RuntimeBefore"]["DungeonEnteredAtTicks"],
+                    "Source stores its actual entry clock, not clear wall time"
+                );
+                // The actual TCP host uses this independently supplied fixed
+                // clock. Source has its original unmodified wall clock. Only
+                // this input timestamp differs; all ledger fields stay exact.
+                let entered_ticks = 621_355_968_000_000_000i64 + now as i64 * 10_000;
+                expected_guilds["People"][id.to_string()]["LastClear"] = json!(entered_ticks);
+                assert_eq!(
+                    after.globals["Guilds"], expected_guilds,
                     "real host guild clear ledger"
                 );
                 let original_feedback = original["Frames"]
