@@ -5,6 +5,17 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 
 const string sourceCommit = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
+if (args.Length == 2 && args[0] == "--source")
+{
+    try { await NativeTitleBeadSourceOracle.Run(args[1]); }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine("FIXTURE_CHECKPOINT title_bead_source_failed index=0");
+        Console.Error.WriteLine("Source exception type: " + error.GetType().Name);
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args.Length != 2 || args[0] != "--metadata") throw new ArgumentException("Expected --metadata and output path");
 if (Environment.GetEnvironmentVariable("SOURCE_COMMIT") != sourceCommit) throw new InvalidDataException("Title bead source commitment");
 string rustCommit = Environment.GetEnvironmentVariable("RUST_COMMIT") ?? "";
