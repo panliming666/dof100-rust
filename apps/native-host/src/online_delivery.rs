@@ -16,6 +16,8 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+mod adventure_share;
+pub(crate) use adventure_share::AdventureActorView;
 
 #[derive(Clone)]
 pub(crate) struct SharedWriter {
@@ -196,6 +198,10 @@ struct PeerState {
     chat_ready: bool,
     guild_update: Option<GuildPeerUpdate>,
     beast: Option<crate::town_beast::Active>,
+    // Read-only actor inputs, bound to the existing transport generation.
+    // They never grant commit authority or replace the owner's Selected.
+    adventure_actor: Option<AdventureActorView>,
+    adventure_group_update: Option<String>,
 }
 pub(crate) struct PeerEndpoint {
     pub writer: SharedWriter,
@@ -337,6 +343,8 @@ impl PeerEndpoint {
         state.chat_ready = false;
         state.guild_update = None;
         state.beast = None;
+        state.adventure_actor = None;
+        state.adventure_group_update = None;
         state.binding = offered.map(|(account, character)| OwnerBinding {
             account: account.to_owned(),
             character,
@@ -354,6 +362,8 @@ impl PeerEndpoint {
             state.chat_ready = false;
             state.guild_update = None;
             state.beast = None;
+            state.adventure_actor = None;
+            state.adventure_group_update = None;
         }
     }
     /// Visual actions are bound to the currently selected owner generation.
@@ -562,71 +572,6 @@ impl PeerEndpoint {
         cache.challenges = body.to_vec();
         Ok(true)
     }
-    /// Only an unchanged-level account profile (including C4 and Journey coin
-    /// materials) is admitted here. A changed adventure level needs the separate actor/
-    /// skill publication and must not be misrepresented as this narrow flow.
-    pub(crate) fn share_materials(
-        &self,
-        binding: &OwnerBinding,
-        snapshot: &NativeAccountSnapshot,
-        now: i64,
-    ) -> io::Result<bool> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| io::Error::other("online publication state"))?;
-        if state.binding.as_ref() != Some(binding)
-            || self.writer.retired()
-            || snapshot.account.id != binding.account
-            || !snapshot
-                .characters
-                .iter()
-                .any(|r| r.id == binding.character && r.account_id == binding.account)
-        {
-            return Ok(false);
-        }
-        let Some(cache) = state
-            .adventure
-            .as_mut()
-            .filter(|c| c.owner == binding.character)
-        else {
-            return Ok(false);
-        };
-        let next = AdventureSession::from_snapshot(snapshot, binding.character, now)
-            .map_err(io::Error::other)?;
-        if cache.progress.level != next.progress.level {
-            return Ok(false);
-        }
-        if cache.progress.materials != next.progress.materials {
-            let body = crate::inventory::arad_inventory_body(&next.progress.materials)
-                .map_err(io::Error::other)?;
-            self.writer.write_packet(
-                MessageKey {
-                    class: 0,
-                    opcode: 13,
-                },
-                &body,
-                false,
-            )?;
-        }
-        // Source RememberAdventure changes the profile and login day but
-        // leaves the recipient's challenge/mastery view to its own hooks.
-        cache.progress = next.progress;
-        cache.day = next.day;
-        let profile =
-            NativeAdventureProfile::from_snapshot(snapshot, now).map_err(io::Error::other)?;
-        self.writer.write_packet(
-            MessageKey {
-                class: 0,
-                opcode: 1331,
-            },
-            &profile
-                .info_body(binding.character, false)
-                .map_err(io::Error::other)?,
-            false,
-        )?;
-        Ok(true)
-    }
 }
 
 #[cfg(test)]
@@ -832,6 +777,8 @@ mod warm_adventure_peer_tests {
             },
             selected: warm_selection_digest(row),
             cache: AdventureSession {
+                challenge_award_pending: false,
+                last_challenge_state: String::new(),
                 owner: row.id,
                 day: 1,
                 progress: crate::adventure_session::AdventureProgress {

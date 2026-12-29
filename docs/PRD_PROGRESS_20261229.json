@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "fe8d83f881c87894fce3f53a8feb7ed29883d56f",
+  "rust_dev": "1749805588113bf22a14aa7d08bc3fe67f135c10",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
   "counts_scope": "613 unique existing leaves; F-113 explicitly mapped fd72 narrow entry evidence; historic pins retained",
@@ -45,7 +45,14 @@
     413,
     414,
     416,
-    417
+    417,
+    419,
+    420,
+    421,
+    422,
+    424,
+    425,
+    427
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",

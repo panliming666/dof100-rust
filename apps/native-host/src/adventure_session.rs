@@ -95,6 +95,8 @@ pub struct AdventureSession {
     pub challenges: Vec<u8>,
     pub mastery_level: u32,
     pub last_mastery_experience: u64,
+    pub challenge_award_pending: bool,
+    pub last_challenge_state: String,
 }
 impl AdventureSession {
     pub fn from_snapshot(
@@ -110,6 +112,8 @@ impl AdventureSession {
             now,
         )?;
         Ok(Self {
+            challenge_award_pending: false,
+            last_challenge_state: data["ChallengeState"].as_str().unwrap_or("").to_owned(),
             owner,
             day: service_day(now)?,
             progress: AdventureProgress::read(snapshot, now)?,
