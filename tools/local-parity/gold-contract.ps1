@@ -1,6 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
+    [ValidateSet('gold-contract','bag-cash-expansion')][string]$Suite = 'gold-contract',
     [string]$ToolRoot = 'D:/dnf/rust-parity-audit/local-env',
     [string]$MysqlBin,
     [string]$AdminDefaultsFile,
@@ -194,6 +195,9 @@ function DiscoverSuite([string]$Name) {
         actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase = '^RUST_GOLD_CONTRACT_SQL_SOURCE_PASS commands=33 concurrent_winners=1\r?$'
         actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix = '^RUST_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3\r?$'
         actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp = '^RUST_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9 success=6 rejected=3 late=1 frames=[0-9]+\r?$'
+        actual_csharp_bag_cash_expansion_catalog_and_legacy_stage_plan = '^RUST_BAG_CASH_SOURCE_PASS commands=33 successes=13 offers=3\r?$'
+        actual_csharp_bag_cash_expansion_sql_cera_mirror_faults_and_concurrency = '^RUST_BAG_CASH_SQL_SOURCE_PASS commands=33 frames=79 concurrent_winners=1\r?$'
+        actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp = '^RUST_BAG_CASH_TCP_SOURCE_PASS commands=10 success=4 rejected=6 frames=[0-9]+\r?$'
     }
     foreach ($test in $tests) {
         if (-not $known.ContainsKey($test.Exact)) { Fail 'unregistered-ci-exact' }
@@ -202,12 +206,20 @@ function DiscoverSuite([string]$Name) {
         if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) { Fail 'missing-suite-test' }
         if (-not [regex]::IsMatch([System.IO.File]::ReadAllText($testFile), ('\bfn\s+' + [regex]::Escape($test.Exact) + '\s*\('))) { Fail 'missing-ci-exact-function' }
     }
-    $required = @('actual_csharp_gold_contract_native_front_parser_boundaries', 'actual_csharp_gold_contract_catalog_plan_and_packets', 'actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase', 'actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix', 'actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp')
+    $required = if($Name -eq 'gold-contract') {
+        @('actual_csharp_gold_contract_native_front_parser_boundaries', 'actual_csharp_gold_contract_catalog_plan_and_packets', 'actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase', 'actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix', 'actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp')
+    } else {
+        @('actual_csharp_bag_cash_expansion_catalog_and_legacy_stage_plan','actual_csharp_bag_cash_expansion_sql_cera_mirror_faults_and_concurrency','actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp')
+    }
     foreach ($exact in $required) {
         if (@($tests | Where-Object Exact -CEQ $exact).Count -ne 1) { Fail 'incomplete-suite-contract' }
     }
     if ($tests.Count -ne $required.Count) { Fail 'unexpected-suite-contract' }
-    $requiredSource = @('CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4', 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19', 'CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3', 'CSHARP_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9')
+    $requiredSource = if($Name -eq 'gold-contract') {
+        @('CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4', 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19', 'CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3', 'CSHARP_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9')
+    } else {
+        @('CSHARP_BAG_CASH_SOURCE_PASS commands=33 offers=3','CSHARP_BAG_CASH_TCP_SOURCE_PASS commands=10')
+    }
     foreach ($marker in $requiredSource) { if ($sourceMarkers -cnotcontains $marker) { Fail 'incomplete-source-contract' } }
     [pscustomobject]@{ Name = $Name; Tests = $tests; Formats = @($formats | Select-Object -Unique); SourceMarkers = $sourceMarkers; WorkflowSha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
@@ -217,19 +229,25 @@ function RunSuite($Configuration, [int]$Index) {
     $suiteDir = Join-Path $script:LogRoot $name
     PrivateDirectory $suiteDir
     $suffix = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + ([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(100000, 1000000)).ToString()
-    $sourceDb = "dnf100_gold_source_$suffix"; $rustDb = "dnf100_gold_rust_$suffix"
+    $schemaKind = if($name -eq 'gold-contract'){'gold'}else{'bagcash'}
+    $sourceDb = "dnf100_${schemaKind}_source_$suffix"; $rustDb = "dnf100_${schemaKind}_rust_$suffix"
     $user = 'cn100_audit_' + (RandomHex 6); $password = RandomHex 24
-    $account = 'contract_' + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
+    $account = $(if($name -eq 'gold-contract'){'contract_'}else{'bagcash_'}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
     foreach ($secret in @($user, $password, $account, $loginPassword, $mac)) { $script:Secrets.Add($secret) }
     $resource = [pscustomobject]@{ Source = $sourceDb; Rust = $rustDb; User = $user; ServerUuid = $script:ServerUuid; CreatedSchemas = [System.Collections.Generic.List[string]]::new(); CreatedUser = $false }
-    $environment = @{
+    $environment = if($name -eq 'gold-contract'){@{
         CN100_MYSQL_CONNECTION = "Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
         RUST_GOLD_CONTRACT_SQL_USER = $user; RUST_GOLD_CONTRACT_ACCOUNT = $account
         RUST_GOLD_CONTRACT_LOGIN_PASSWORD = $loginPassword; RUST_GOLD_CONTRACT_MAC = $mac
         RUST_GOLD_CONTRACT_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
-    }
+    }}else{@{
+        CN100_MYSQL_CONNECTION = "Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
+        RUST_BAG_CASH_SQL_USER = $user; RUST_BAG_CASH_ACCOUNT = $account
+        RUST_BAG_CASH_LOGIN_PASSWORD = $loginPassword; RUST_BAG_CASH_MAC = $mac
+        RUST_BAG_CASH_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
+    }}
     $fixture = Join-Path $suiteDir 'source.json'
-    $sourceVariable = 'CSHARP_GOLD_CONTRACT_SOURCE_JSON'
+    $sourceVariable = if($name -eq 'gold-contract'){'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}else{'CSHARP_BAG_CASH_SOURCE_JSON'}
     $environment[$sourceVariable] = $fixture
     $null = InvokePrivate $script:Rustfmt (@('--edition', '2024', '--check') + $Configuration.Formats) "format-$Index"
     $testTargets = @($Configuration.Tests | ForEach-Object Target | Select-Object -Unique)
@@ -243,7 +261,7 @@ function RunSuite($Configuration, [int]$Index) {
     $ownershipFile = Join-Path $suiteDir 'owned-resources.json'
     [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
     foreach ($database in @($sourceDb, $rustDb)) {
-        if ($database -notmatch '^dnf100_gold_(source|rust)_[0-9]{23}$') { Fail 'schema-name' }
+        if ($database -notmatch '^dnf100_(gold|bagcash)_(source|rust)_[0-9]{23}$') { Fail 'schema-name' }
         $null = Mysql "CREATE DATABASE $database;" "create-schema-$Index-$($resource.CreatedSchemas.Count)"
         $resource.CreatedSchemas.Add($database)
         [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
@@ -282,7 +300,7 @@ try {
     if (-not $Offline) { Fail 'offline-required' }
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
-    $names = @('gold-contract')
+    $names = @($Suite)
     $configurations = @($names | ForEach-Object { DiscoverSuite $_ })
     if ($Plan -or -not $Execute) {
         foreach ($configuration in $configurations) {
@@ -293,14 +311,15 @@ try {
     }
     if (-not $MysqlBin) { $MysqlBin = Join-Path $ToolRoot 'mysql/mysql-8.4.13.1-winx64/bin' }
     if (-not $AdminDefaultsFile) { $AdminDefaultsFile = Join-Path $ToolRoot 'private/mysql-admin.cnf' }
-    PrivateDirectory (Join-Path $ToolRoot 'private-gold-contract-runs')
-    $script:LogRoot = Join-Path $ToolRoot ('private-gold-contract-runs/' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + '-' + (RandomHex 4))
+    $privateRuns = 'private-'+$Suite+'-runs'
+    PrivateDirectory (Join-Path $ToolRoot $privateRuns)
+    $script:LogRoot = Join-Path $ToolRoot ($privateRuns+'/' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + '-' + (RandomHex 4))
     PrivateDirectory $script:LogRoot
     if (-not $PublicNugetFeed) { $PublicNugetFeed = Join-Path $CSharpRepo '100CN/构建支持/离线包' }
     PrepareOfflineNuget $PublicNugetFeed
     $null = [System.IO.Directory]::CreateDirectory((Join-Path $ToolRoot 'locks'))
     $script:FreshRootLock = Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'
-    $lock = [System.IO.File]::Open((Join-Path $ToolRoot 'gold-contract-parity.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    $lock = [System.IO.File]::Open((Join-Path $ToolRoot ($Suite+'-parity.lock')), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
     $bin = Join-Path $ToolRoot "rustup/toolchains/$Toolchain/bin"
     $script:Cargo = Join-Path $bin 'cargo.exe'; $script:Rustfmt = Join-Path $bin 'rustfmt.exe'
     foreach ($file in @($script:Cargo, $script:Rustfmt, (Join-Path $bin 'rustc.exe'), (Join-Path $bin 'cargo-clippy.exe'), (Join-Path (FullPath $MysqlBin) 'mysql.exe'), (FullPath $AdminDefaultsFile))) { if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail 'missing-tool-or-defaults' } }
@@ -308,7 +327,7 @@ try {
     $script:Dotnet = FullPath $DotnetExe
     $script:MysqlExe = Join-Path (FullPath $MysqlBin) 'mysql.exe'
     if (-not $CargoHome) { $CargoHome = Join-Path $ToolRoot 'cargo' }
-    if (-not $CargoTargetDir) { $CargoTargetDir = Join-Path $ToolRoot 'targets/gold-contract-parity' }
+    if (-not $CargoTargetDir) { $CargoTargetDir = Join-Path $ToolRoot ('targets/'+$Suite+'-parity') }
     $script:Environment = @{
         RUSTUP_HOME = (Join-Path $ToolRoot 'rustup'); CARGO_HOME = (FullPath $CargoHome)
         RUSTUP_TOOLCHAIN = $Toolchain; CARGO_BUILD_TARGET = 'x86_64-pc-windows-msvc'
@@ -369,7 +388,7 @@ try {
             foreach ($resource in $script:Owned) {
                 if ($resource.ServerUuid -cne $script:ServerUuid) { Fail 'cleanup-instance-identity' }
                 foreach ($database in $resource.CreatedSchemas) {
-                    if ($database -notin @($resource.Source, $resource.Rust) -or $database -notmatch '^dnf100_gold_(source|rust)_[0-9]{23}$') { Fail 'cleanup-ownership' }
+                    if ($database -notin @($resource.Source, $resource.Rust) -or $database -notmatch '^dnf100_(gold|bagcash)_(source|rust)_[0-9]{23}$') { Fail 'cleanup-ownership' }
                     $null = Mysql "DROP DATABASE $database;" ('cleanup-db-' + $script:Owned.IndexOf($resource) + '-' + $resource.CreatedSchemas.IndexOf($database))
                 }
                 if ($resource.CreatedUser) {
