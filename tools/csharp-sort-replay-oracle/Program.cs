@@ -10,10 +10,11 @@ try {
     Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
     const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
-    if(args.Length!=1||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed original source");
+    bool encoding=args.Length==2&&args[1]=="--encoding";
+    if((args.Length!=1&&!encoding)||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed original source");
     string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"",secret=Environment.GetEnvironmentVariable("CN100_SYNTHETIC_LOGIN_SECRET")??"",mac=Environment.GetEnvironmentVariable("CN100_BAG_PROTECTION_MAC")??"";
     var options=new MySqlConnectionStringBuilder(connection);
-    if(options.Server!="127.0.0.1"||options.Port!=33360||!Regex.IsMatch(options.UserID,"^cn100_audit_[a-f0-9]{12}$")||!Regex.IsMatch(options.Database,"^dnf100_sort_replay_source_[0-9]+$")||!Regex.IsMatch(secret,"^[a-f0-9]{32}$")||!Regex.IsMatch(mac,"^[a-f0-9]{12}$"))throw new InvalidDataException("Isolated original store");
+    if(options.Server!="127.0.0.1"||options.Port!=33360||!Regex.IsMatch(options.UserID,"^cn100_audit_[a-f0-9]{12}$")||!Regex.IsMatch(options.Database,encoding?"^dnf100_sort_encoding_source_[0-9]+$":"^dnf100_sort_replay_source_[0-9]+$")||!Regex.IsMatch(secret,"^[a-f0-9]{32}$")||!Regex.IsMatch(mac,"^[a-f0-9]{12}$"))throw new InvalidDataException("Isolated original store");
     string directory=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(directory);
     var config=new AppConfig();CharStore.InitializeMySql(config);var log=new FileLog(Path.Combine(directory,"sort-source-log"));string world=Path.Combine(directory,"sort-world");var store=new CharStore(config,log,world);
     const string owner="sort_replay";
@@ -30,10 +31,11 @@ try {
     byte[] Body(byte list,byte category,byte order)=>[6,0,0,0,16,list,24,category,32,order];
     var cases=new List<object>();
     (string Name,bool Sorted,bool Alias,byte List,byte Category,byte Order,int Stop)[] specs=[(Name:"main-save",Sorted:false,Alias:false,List:(byte)0,Category:(byte)2,Order:(byte)0,Stop:-1),("main-repeat",true,false,(byte)0,(byte)2,(byte)0,-1),("main-alias-repeat",true,true,(byte)0,(byte)2,(byte)0,-1),("main-order-rejected",false,false,(byte)0,(byte)2,(byte)1,-1),("main-category-rejected",false,false,(byte)0,(byte)99,(byte)0,-1),("personal-empty",false,false,(byte)2,(byte)2,(byte)0,-1),("main-frame-io",false,false,(byte)0,(byte)2,(byte)0,0),("ack-io",false,false,(byte)0,(byte)2,(byte)0,1),("first-lock-io",false,false,(byte)0,(byte)2,(byte)0,2),("later-lock-io",false,false,(byte)0,(byte)2,(byte)0,4)];
+    if(encoding)specs=[("main-alias-save",false,true,0,2,0,-1)];
     foreach(var spec in specs){
         checkpoint=spec.Name;Restore();store=new CharStore(config,log,world);var row=store.FindCharacter(main.Id)!;var state=JsonNode.Parse(row.StateJson)!.AsObject();
         state["inventory"]=new JsonArray(new JsonArray(spec.Sorted?65:73,1107,2),new JsonArray(spec.Sorted?66:76,1113,1));
-        state["personal_cargo_items"]=new JsonArray();state["equipment_lock"]=new JsonObject{[spec.Alias?"09":"9"]=null,["10"]=false};state["sort_lock"]=new JsonObject{[spec.Alias?"+67":"67"]=null,[spec.Alias?"066":"68"]=true};
+        state["personal_cargo_items"]=new JsonArray();state["equipment_lock"]=new JsonObject{[spec.Alias?"09":"9"]=null,["10"]=false};state["sort_lock"]=new JsonObject{[spec.Alias?"+67":"67"]=null,[spec.Alias?(encoding?"068":"066"):"68"]=true};
         if(commit.Invoke(store,[row,state.ToJsonString()])==null)throw new InvalidDataException("Original existing archive commit");
         string initial=Physical();long initialMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
         var login=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password=secret,mac}),null])!;if(login.Item1!=200)throw new InvalidDataException("Original HTTP proof");
@@ -51,8 +53,9 @@ try {
         typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[s]);string afterClose=Physical();
         cases.Add(new{Name=spec.Name,List=spec.List,Stop=spec.Stop,Initial=initial,InitialMillis=initialMillis,AfterEntry=afterEntry,EntryEntropy=entropy,Before=before,After=after,AfterClose=afterClose,NowMillis=now,SelectedBefore=selected,SelectedAfter=s.Selected,Body=body,Frames=frames,Error=error,Saved=delta==1});
     }
-    if(cases.Count!=10)throw new InvalidDataException("Complete supplemental scenarios");
+    if(cases.Count!=(encoding?1:10))throw new InvalidDataException("Complete supplemental scenarios");
     File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Owner=owner,Cases=cases}));File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=owner,LoginPassword=secret,Mac=mac}));
-    Console.WriteLine("CSHARP_SORT_REPLAY_PASS cases=10 normal=6 io=4 saves=5 actual-http=true");
-}catch(Exception ex){Console.Error.WriteLine($"CSHARP_SORT_REPLAY_FAIL checkpoint={checkpoint} type={ex.GetBaseException().GetType().Name}");if(args.Length==1)File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0]))!,"source-error.log"),ex.ToString());Environment.ExitCode=1;}
+    if(encoding)Console.WriteLine("CSHARP_SORT_ENCODING_PASS cases=1 saves=1 actual-http=true");
+    else Console.WriteLine("CSHARP_SORT_REPLAY_PASS cases=10 normal=6 io=4 saves=5 actual-http=true");
+}catch(Exception ex){Console.Error.WriteLine($"CSHARP_SORT_REPLAY_FAIL checkpoint={checkpoint} type={ex.GetBaseException().GetType().Name}");if(args.Length>=1)File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0]))!,"source-error.log"),ex.ToString());Environment.ExitCode=1;}
 sealed class FaultStream:MemoryStream {int stop=-1,writes;public void Reset(int at){stop=at;writes=0;SetLength(0);Position=0;}public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){if(writes++==stop)throw new IOException("Isolated sort publication failure");return base.WriteAsync(bytes,token);}}
