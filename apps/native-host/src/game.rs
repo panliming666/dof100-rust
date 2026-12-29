@@ -10175,6 +10175,57 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     })
                     .map_err(db)?;
                 }
+                1818 => {
+                    let current = current_town_owner(&session, services)?;
+                    let ordinary = session.room_runtime.phase == "Town"
+                        && session.room_runtime.active_dungeon_route.is_none()
+                        && session.room_runtime.siroco_chain_quest == 0
+                        && services.activity_file.is_none();
+                    let now_ms = i64::try_from(services.clock.unix_millis()?)
+                        .map_err(|_| io::Error::other("retune clock"))?;
+                    let tick = services.clock.monotonic_millis()?;
+                    let context = crate::rune_moves::Context {
+                        current,
+                        phase: &session.room_runtime.phase,
+                        now: now_ms / 1000,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::rune_moves::execute_retune(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                        ordinary,
+                        crate::rune_moves::retune_ready(&session.ordinary_recovery_ready, tick),
+                    )
+                    .map_err(db)?;
+                    let mut committed_tick = None;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        let stamp = services.clock.monotonic_millis().unwrap_or(tick).max(tick);
+                        committed_tick = Some(stamp);
+                        crate::rune_moves::mark_retune_ready(
+                            &mut session.ordinary_recovery_ready,
+                            stamp,
+                        );
+                    }
+                    for reply in outcome.packets {
+                        send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                    }
+                    if let Some(first) = committed_tick {
+                        let stamp = services.clock.monotonic_millis().unwrap_or(first).max(first);
+                        crate::rune_moves::mark_retune_ready(
+                            &mut session.ordinary_recovery_ready,
+                            stamp,
+                        );
+                    }
+                }
                 op @ (1651 | 1652) => {
                     let context = crate::rune_moves::Context {
                         current: session.selected.as_ref().is_some_and(|row| {

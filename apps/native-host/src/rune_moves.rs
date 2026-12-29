@@ -639,6 +639,301 @@ pub(crate) fn execute(
     })
 }
 
+const RETUNE_STONE: u32 = 100400002;
+const RETUNE_TOOL: i64 = 10317421;
+pub(crate) const RETUNE_TIMER_KEY: i64 = -2000001818;
+const RETUNE_FEEDBACK: &str = "重调未执行。请核对本职业护石与重调器的背包位置。";
+
+#[derive(Clone, Copy)]
+struct RetuneRequest {
+    stone_slot: u16,
+    stone: u32,
+    tool_slot: u16,
+}
+fn retune_request(body: &[u8]) -> Option<RetuneRequest> {
+    if body.len() != 21 {
+        return None;
+    }
+    Some(RetuneRequest {
+        stone_slot: u16at(body, 13)?,
+        stone: u32at(body, 15)?,
+        tool_slot: u16at(body, 19)?,
+    })
+}
+pub(crate) fn retune_ready(timers: &BTreeMap<i64, i64>, now_ms: i64) -> bool {
+    timers
+        .get(&RETUNE_TIMER_KEY)
+        .is_none_or(|deadline| *deadline <= now_ms)
+}
+pub(crate) fn mark_retune_ready(timers: &mut BTreeMap<i64, i64>, now_ms: i64) {
+    timers.insert(RETUNE_TIMER_KEY, now_ms.saturating_add(1000));
+}
+
+// Original C1818 only, currently the actual source-proven ordinary specimen.
+// The caller supplies the authenticated real physical row and trusted RNG.
+fn retune_plan(
+    row: &CharacterRecord,
+    request: RetuneRequest,
+    now: i64,
+    random: &mut impl crate::ordinary3_combat::LootRandom,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    use dof100_domain::native_rune_reroll_observation::{RerollShape, observe_reroll_shape};
+    if request.stone != RETUNE_STONE
+        || request.stone_slot >= 80
+        || !(65..=96).contains(&request.tool_slot)
+        || !(1..i64::from(u32::MAX)).contains(&now)
+    {
+        return Ok(None);
+    }
+    let cat = Catalog::pinned()?;
+    let Some(rule) = cat.entry(request.stone) else {
+        return Ok(None);
+    };
+    if !cat.stone(request.stone) || rule[1] != 1 || rule[2] != 3 || !own(row, rule)? {
+        return Ok(None);
+    }
+    let mut state = row.state()?;
+    let before = state.clone();
+    let mut stones = read(&state, "talisman_inventory")?;
+    if !unique(&stones)
+        || state.get("talisman_inventory")
+            != Some(&serde_json::to_value(&stones).map_err(|_| invalid())?)
+        || stones.iter().any(|stone| match stone.slot {
+            0..=79 => !ordinary_sort_row(stone, cat, true),
+            80..=328 => !ordinary_sort_row(stone, cat, false),
+            _ => true,
+        })
+        || ["talisman_locks", "rune_locks"].iter().any(|key| {
+            state
+                .get(*key)
+                .is_some_and(|v| !v.is_null() && v.as_object().is_none_or(|m| !m.is_empty()))
+        })
+    {
+        return Ok(None);
+    }
+    let Some(at) = stones.iter().position(|stone| {
+        stone.slot == i32::from(request.stone_slot) && stone.item == request.stone
+    }) else {
+        return Ok(None);
+    };
+    if observe_reroll_shape(Some(rule), &stones[at].bytes()?) != RerollShape::ReforgeAndRetune {
+        return Ok(None);
+    }
+
+    let tool_slot = i32::from(request.tool_slot);
+    let mut bag = crate::tutorial_flags::inventory(&state, now);
+    let canonical = serde_json::json!(
+        bag.iter()
+            .map(|&(slot, item, count)| [i64::from(slot), item, count])
+            .collect::<Vec<_>>()
+    );
+    if state.get("inventory") != Some(&canonical)
+        || bag.iter().map(|item| item.0).collect::<BTreeSet<_>>().len() != bag.len()
+        || crate::tutorial_flags::locked(&state, tool_slot)
+        || crate::period_inventory::classify(RETUNE_TOOL) != 0
+        || crate::period_inventory::voucher_days(RETUNE_TOOL) != 0
+    {
+        return Ok(None);
+    }
+    if [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+        "adventure_item_expiry",
+    ]
+    .iter()
+    .any(|name| {
+        state.get(*name).is_some_and(|v| {
+            !v.is_null()
+                && v.as_object()
+                    .is_none_or(|m| m.keys().any(|k| k.parse::<i32>().ok() == Some(tool_slot)))
+        })
+    }) {
+        return Ok(None);
+    }
+    let Some(tool_at) = bag.iter().position(|item| {
+        item.0 == tool_slot && item.1 == RETUNE_TOOL && (1..=i64::from(i32::MAX)).contains(&item.2)
+    }) else {
+        return Ok(None);
+    };
+    bag[tool_at].2 -= 1;
+    if bag[tool_at].2 == 0 {
+        bag.remove(tool_at);
+        if !crate::tutorial_flags::clear_position(&mut state, &before, tool_slot, false, now) {
+            return Ok(None);
+        }
+    }
+
+    // Source NewStone uses a partial Fisher-Yates shuffle. The three independent
+    // unbiased ranges are defined by the server, never by the client.
+    let mut colors = [1u8, 2, 3, 4, 5];
+    for i in 0..3 {
+        let selected = random.draw(crate::ordinary3_combat::DrawKind::NextRange, i as i64, 5)?;
+        let Some(j) = usize::try_from(selected)
+            .ok()
+            .filter(|&j| (i..colors.len()).contains(&j))
+        else {
+            return Err(invalid());
+        };
+        colors.swap(i, j);
+    }
+    stones[at].sockets = Some(STANDARD.encode(&colors[..3]));
+    let expected_stones = serde_json::to_value(&stones).map_err(|_| invalid())?;
+    state["talisman_inventory"] = expected_stones.clone();
+    let Some(next) =
+        crate::tutorial_flags::write_received_untimed(row, state, &bag, now, |_| None)?
+    else {
+        return Ok(None);
+    };
+    let next_state = next.state()?;
+    let mut expected_inventory = bag;
+    expected_inventory.sort_by_key(|item| item.0);
+    if next_state.get("talisman_inventory") != Some(&expected_stones)
+        || crate::tutorial_flags::inventory(&next_state, now) != expected_inventory
+    {
+        return Ok(None);
+    }
+    // This first ordinary scope leaves all other original data unchanged.
+    let mut lhs = before;
+    let mut rhs = next_state;
+    for name in ["inventory", "talisman_inventory"] {
+        lhs.as_object_mut().ok_or_else(invalid)?.remove(name);
+        rhs.as_object_mut().ok_or_else(invalid)?.remove(name);
+    }
+    if lhs != rhs {
+        return Ok(None);
+    }
+    Ok(Some(next))
+}
+
+fn retune_failure(current: bool) -> Result<Outcome, StoreError> {
+    let mut packets = vec![packet(1, 1818, vec![0, 20, 0])];
+    if current {
+        for short in [false, true] {
+            packets.push(packet(
+                0,
+                488,
+                crate::town_entry::activity_body(RETUNE_FEEDBACK, short)?,
+            ));
+        }
+    }
+    Ok(Outcome {
+        prepared: None,
+        packets,
+    })
+}
+
+/// Same current owner, role, fixed-pool view and physical snapshot as the
+/// established ordinary inventory commands. Success has one prepared save.
+pub(crate) fn execute_retune(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: Context<'_>,
+    ordinary: bool,
+    ready: bool,
+) -> Result<Outcome, StoreError> {
+    let deny = || retune_failure(context.current);
+    let Some(request) = retune_request(body) else {
+        return deny();
+    };
+    let Some(selected) =
+        selected.filter(|_| context.current && context.phase == "Town" && ordinary && ready)
+    else {
+        return deny();
+    };
+    let snapshot = match store.account_snapshot(&selected.account_id) {
+        Ok(snapshot) => snapshot,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return deny();
+        }
+        Err(err) => return Err(err),
+    };
+    let owner = &selected.account_id;
+    if snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(owner))
+        .is_none()
+        || crate::legacy_fixed::blocked(&snapshot.globals, owner)
+        || snapshot
+            .globals
+            .get("AccountFixedMaterialBlocks")
+            .is_some_and(|v| !v.is_null() && !v.is_object())
+        || crate::selection_session::fixed_view_revision(&snapshot, owner).ok()
+            != Some(context.fixed_revision)
+    {
+        return deny();
+    }
+    let mut rows = snapshot
+        .characters
+        .iter()
+        .filter(|row| row.id == selected.id && row.account_id == *owner);
+    let Some(physical) = rows.next() else {
+        return deny();
+    };
+    if rows.next().is_some() {
+        return deny();
+    }
+    let row = if selected.state_json == physical.state_json {
+        match crate::selection_switch::source_selected_runtime(&snapshot, selected) {
+            Ok(row) => row,
+            Err(_) => return deny(),
+        }
+    } else {
+        selected.clone()
+    };
+    if crate::selection_switch::source_selected_physical(&snapshot, &row)
+        .as_ref()
+        .ok()
+        != Some(physical)
+    {
+        return deny();
+    }
+    let next = match retune_plan(
+        &row,
+        request,
+        context.now,
+        &mut crate::ordinary3_combat::TrustedLootRandom,
+    ) {
+        Ok(Some(next)) => next,
+        _ => return deny(),
+    };
+    let physical_next = match crate::selection_switch::source_selected_physical(&snapshot, &next)
+        .and_then(|next| {
+            crate::selection_switch::commit_projection(&snapshot, physical, &next, context.now)
+        }) {
+        Ok(next) => next,
+        Err(_) => return deny(),
+    };
+    let list = match crate::medal_rune::talisman_inventory(&physical_next) {
+        Ok(body) => body,
+        Err(_) => return deny(),
+    };
+    let main = match crate::inventory::main_bag_body(&snapshot, &physical_next, context.now) {
+        Ok(body) => body,
+        Err(_) => return deny(),
+    };
+    let packets = vec![
+        packet(0, 13, list),
+        packet(0, 13, main),
+        packet(1, 1818, vec![1]),
+    ];
+    let saved = match store.save_native_character_no_cera_delta_stage(&snapshot, &physical_next) {
+        Ok(saved) => saved,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return deny();
+        }
+        Err(err) => return Err(err),
+    };
+    Ok(Outcome {
+        prepared: Some(saved),
+        packets,
+    })
+}
+
 /// Sort only the existing ordinary list-46 rows. No socket or worn slot is
 /// relocated, and no attached metadata is interpreted as a new asset.
 pub(crate) fn sort_request(body: &[u8]) -> Option<Option<u32>> {
@@ -1093,5 +1388,224 @@ mod reroll_observation_tests {
             "RUST_RUNE_REROLL_SHAPE_PASS descriptors=17972 unsupported={} retune-only={} both={} digest={digest:016x} no-state=true no-db=true",
             count[0], count[1], count[2]
         );
+    }
+}
+
+#[cfg(test)]
+mod retune_tests {
+    use super::*;
+    use crate::ordinary3_combat::{DrawKind, LootRandom};
+    use serde_json::json;
+
+    struct Draws {
+        next: [i64; 3],
+        used: usize,
+    }
+    impl Draws {
+        fn new(next: [i64; 3]) -> Self {
+            Self { next, used: 0 }
+        }
+    }
+    impl LootRandom for Draws {
+        fn draw(&mut self, kind: DrawKind, lower: i64, upper: i64) -> Result<i64, StoreError> {
+            assert_eq!(kind.name(), "NextRange");
+            assert_eq!((lower, upper), (self.used as i64, 5));
+            let value = self.next[self.used];
+            self.used += 1;
+            Ok(value)
+        }
+    }
+    fn prior() -> CharacterRecord {
+        // Detached copy of the already source-validated ordinary shape.
+        CharacterRecord {
+            id: 1,
+            account_id: "detached-retune".into(),
+            slot: 0,
+            name: "detached".into(),
+            level: 100,
+            job: 0,
+            state_json: json!({
+                "grow_type":1,
+                "inventory":[[65,RETUNE_TOOL,2],[66,RETUNE_TOOL,1]],
+                "inventory_locks":{"66":true},
+                "talisman_inventory":[
+                    {"Slot":0,"Item":RETUNE_STONE,"Sockets":STANDARD.encode([1,2,3])},
+                    {"Slot":1,"Item":100400003,"Sockets":STANDARD.encode([3,4,5])},
+                    {"Slot":2,"Item":100400107,"Sockets":STANDARD.encode([2,3,4])}
+                ],
+                "worn_talisman":[],
+                "gold":123,
+                "fixture_sentinel":{"untouched":true}
+            })
+            .to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        }
+    }
+    fn request(stone_slot: u16, stone: u32, tool_slot: u16) -> RetuneRequest {
+        RetuneRequest {
+            stone_slot,
+            stone,
+            tool_slot,
+        }
+    }
+    const NOW: i64 = 1798300000;
+
+    #[test]
+    fn source_retune_all_sixty_draws_preserve_exact_same_existing_copy() {
+        let original = prior();
+        let old = original.state().unwrap();
+        let mut outputs = BTreeSet::new();
+        for a in 0..5 {
+            for b in 1..5 {
+                for c in 2..5 {
+                    let mut rng = Draws::new([a, b, c]);
+                    let next = retune_plan(&original, request(0, RETUNE_STONE, 65), NOW, &mut rng)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(rng.used, 3);
+                    let observed = next.state().unwrap();
+                    let stone = read(&observed, "talisman_inventory").unwrap().remove(0);
+                    let colors = stone.bytes().unwrap();
+                    assert_eq!((stone.slot, stone.item), (0, RETUNE_STONE));
+                    assert_eq!(colors.len(), 3);
+                    assert!(colors.iter().all(|&v| (1..=5).contains(&v)));
+                    assert_eq!(colors.iter().collect::<BTreeSet<_>>().len(), 3);
+                    assert!(outputs.insert(colors.clone()));
+                    let mut expected = old.clone();
+                    expected["inventory"][0][2] = json!(1);
+                    expected["talisman_inventory"][0]["Sockets"] = json!(STANDARD.encode(colors));
+                    assert_eq!(observed, expected);
+                }
+            }
+        }
+        assert_eq!(outputs.len(), 60);
+        assert_eq!(original, prior());
+    }
+
+    #[test]
+    fn source_retune_second_consumption_and_strict_denials_are_detached() {
+        let original = prior();
+        let mut rng = Draws::new([4, 3, 2]);
+        let first = retune_plan(&original, request(0, RETUNE_STONE, 65), NOW, &mut rng)
+            .unwrap()
+            .unwrap();
+        let mut rng = Draws::new([0, 1, 2]);
+        let second = retune_plan(&first, request(0, RETUNE_STONE, 65), NOW, &mut rng)
+            .unwrap()
+            .unwrap();
+        let state = second.state().unwrap();
+        assert_eq!(state["inventory"], json!([[66, RETUNE_TOOL, 1]]));
+        assert_eq!(
+            state["talisman_inventory"][0]["Sockets"],
+            json!(STANDARD.encode([1, 2, 3]))
+        );
+        assert_eq!(
+            state["talisman_inventory"].as_array().unwrap()[1..],
+            original.state().unwrap()["talisman_inventory"]
+                .as_array()
+                .unwrap()[1..]
+        );
+        assert_eq!(state["inventory_locks"], json!({"66":true}));
+        for (row, req) in [
+            (second, request(0, RETUNE_STONE, 65)),
+            (original.clone(), request(79, RETUNE_STONE, 65)),
+            (original.clone(), request(0, 100400003, 65)),
+            (original.clone(), request(1, 100400003, 65)),
+            (original.clone(), request(2, 100400107, 65)),
+            (original.clone(), request(0, RETUNE_STONE, 66)),
+            (original.clone(), request(0, RETUNE_STONE, 67)),
+            (original.clone(), request(0, RETUNE_STONE, 3)),
+            (original.clone(), request(0, RETUNE_STONE, 97)),
+        ] {
+            let mut rng = Draws::new([0, 1, 2]);
+            assert!(retune_plan(&row, req, NOW, &mut rng).unwrap().is_none());
+            assert_eq!(rng.used, 0);
+        }
+        let mut low = original.clone();
+        low.level = 90;
+        let mut rng = Draws::new([0, 1, 2]);
+        assert!(
+            retune_plan(&low, request(0, RETUNE_STONE, 65), NOW, &mut rng)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(rng.used, 0);
+        for change in [
+            "bad-colors",
+            "duplicate",
+            "noncanonical",
+            "timed",
+            "bag-duplicate",
+        ] {
+            let mut altered = original.clone();
+            let mut state = altered.state().unwrap();
+            match change {
+                "bad-colors" => {
+                    state["talisman_inventory"][0]["Sockets"] = json!(STANDARD.encode([1, 1, 2]))
+                }
+                "duplicate" => state["talisman_inventory"][1]["Slot"] = json!(0),
+                "noncanonical" => state["talisman_inventory"][0]["Unknown"] = json!(1),
+                "timed" => state["adventure_item_expiry"] = json!({"65":[RETUNE_TOOL,NOW+100]}),
+                "bag-duplicate" => {
+                    state["inventory"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!([65, RETUNE_TOOL, 1]))
+                }
+                _ => unreachable!(),
+            }
+            altered.state_json = state.to_string();
+            let mut rng = Draws::new([0, 1, 2]);
+            assert!(
+                retune_plan(&altered, request(0, RETUNE_STONE, 65), NOW, &mut rng)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(rng.used, 0);
+        }
+        assert_eq!(original, prior());
+    }
+
+    #[test]
+    fn source_retune_packet_failure_and_independent_cooldown_boundaries() {
+        let mut body = [0u8; 21];
+        body[13..15].copy_from_slice(&0u16.to_le_bytes());
+        body[15..19].copy_from_slice(&RETUNE_STONE.to_le_bytes());
+        body[19..21].copy_from_slice(&65u16.to_le_bytes());
+        let parsed = retune_request(&body).unwrap();
+        assert_eq!(
+            (parsed.stone_slot, parsed.stone, parsed.tool_slot),
+            (0, RETUNE_STONE, 65)
+        );
+        assert!(retune_request(&body[..20]).is_none());
+        let absent = retune_failure(false).unwrap();
+        assert!(absent.prepared.is_none());
+        assert_eq!(absent.packets.len(), 1);
+        assert_eq!(absent.packets[0].body, [0, 20, 0]);
+        let failure = retune_failure(true).unwrap();
+        assert_eq!(
+            failure
+                .packets
+                .iter()
+                .map(|p| (p.class, p.opcode))
+                .collect::<Vec<_>>(),
+            [(1, 1818), (0, 488), (0, 488)]
+        );
+        assert_eq!(failure.packets[0].body, [0, 20, 0]);
+        assert_eq!(failure.packets[1].body[0], 2);
+        assert_eq!(failure.packets[2].body[0], 3);
+        assert_eq!(failure.packets[1].body[1..], failure.packets[2].body[1..]);
+        let mut timers = BTreeMap::from([(-2000001766, 99999), (0, 88888), (-400, 77777)]);
+        assert!(retune_ready(&timers, 100));
+        mark_retune_ready(&mut timers, 100);
+        assert!(!retune_ready(&timers, 1099));
+        assert!(retune_ready(&timers, 1100));
+        mark_retune_ready(&mut timers, 130);
+        assert!(!retune_ready(&timers, 1129));
+        assert!(retune_ready(&timers, 1130));
+        assert_eq!(timers[&-2000001766], 99999);
+        assert_eq!(timers[&0], 88888);
+        assert_eq!(timers[&-400], 77777);
     }
 }
