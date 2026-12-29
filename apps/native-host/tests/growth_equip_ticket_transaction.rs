@@ -86,7 +86,7 @@ fn actual_fd72_equipment_slot_ticket_sql_and_projection() {
         .unwrap()
         .unwrap();
         let saved = outcome.prepared.as_ref().unwrap();
-        assert_eq!(outcome.used_at, Some(now));
+        assert!(outcome.used);
         assert!(
             (now..=case["EndMillis"].as_i64().unwrap())
                 .contains(&case["LastAfter"].as_i64().unwrap())
@@ -102,7 +102,7 @@ fn actual_fd72_equipment_slot_ticket_sql_and_projection() {
         );
         check_cache(&roster, &authority, &case["CacheAfter"]);
         let adventure = NativeAdventureProfile::from_snapshot(&after, now / 1000).unwrap();
-        let actor = ActorContext {
+        let actor = || ActorContext {
             region: 99,
             channel: 14,
             adventure_name: &adventure.name,
@@ -123,9 +123,9 @@ fn actual_fd72_equipment_slot_ticket_sql_and_projection() {
         assert!(
             growth_equip_ticket::publish(
                 outcome,
-                &actor,
+                |_, _, _| Ok(actor()),
                 &environment,
-                || now / 1000,
+                || Ok(now / 1000),
                 |frame| {
                     frames.push(frame);
                     Ok(())
@@ -151,14 +151,14 @@ fn actual_fd72_equipment_slot_ticket_sql_and_projection() {
         .unwrap();
         assert!(repeated.prepared.is_none());
         assert!(repeated.selected.is_none());
-        assert!(repeated.used_at.is_none());
+        assert!(!repeated.used);
         let mut repeat_frames = Vec::new();
         assert!(
             !growth_equip_ticket::publish(
                 repeated,
-                &actor,
+                |_, _, _| Ok(actor()),
                 &environment,
-                || now / 1000,
+                || Ok(now / 1000),
                 |frame| {
                     repeat_frames.push(frame);
                     Ok(())

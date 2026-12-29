@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
 mod service;
 pub use service::{Context, Outcome, execute, publish};
+pub mod pass;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]

@@ -11,6 +11,8 @@ try
  if(Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Explicit original fd72 reference");
  if(args.Length==2&&args[0]=="--store"){NativeGrowthEquipStore.Read(args[1]);return;}
  if(args.Length==2&&args[0]=="--host"){await NativeGrowthEquipHost.Read(args[1]);return;}
+ if(args.Length==2&&args[0]=="--pass"){NativeGrowthEquipPass.Read(args[1]);return;}
+ if(args.Length==2&&args[0]=="--pass-store"){NativeGrowthEquipStore.Read(args[1],true);return;}
  if(args.Length==2&&args[0]=="--metadata")
  {
   var rules=CompletionTickets.Active.Where(pair=>pair.Value.Stage==0&&pair.Value.SlotBit!=0).OrderBy(pair=>pair.Key).Select(pair=>new {

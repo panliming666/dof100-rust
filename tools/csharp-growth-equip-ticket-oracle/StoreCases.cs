@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 internal static class NativeGrowthEquipStore
 {
- internal static void Read(string output)
+ internal static void Read(string output,bool passEnabled=false)
  {
   string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"",secret=Environment.GetEnvironmentVariable("CN100_SYNTHETIC_LOGIN_SECRET")??"";
   var options=new MySqlConnectionStringBuilder(connection);
@@ -19,6 +19,12 @@ internal static class NativeGrowthEquipStore
   var level=store.AddExp(created.AccountId,created.Id,CharStore.TotalExpForLevel(100));
   if(level.Level!=100)throw new InvalidDataException("Original AddExp level prerequisite");
   var baseline=store.FindCharacter(created.Id)!;
+  if(passEnabled)
+  {
+   var control=store.ActivitySwitches;var settings=control.Read();
+   control.Update(settings.Revision,true,[new ActivityControl.Entry(2520,"阿拉德探险记",true)]);
+   if(!store.ActivitySwitches.Enabled(2520))throw new InvalidDataException("Original activity management save");
+  }
   const BindingFlags hidden=BindingFlags.Static|BindingFlags.Instance|BindingFlags.NonPublic;
   var withInventory=typeof(CharStore).GetMethod("WithInventory",hidden,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
   var commit=typeof(CharStore).GetMethod("CommitCharacterState",hidden,null,[typeof(CharRow),typeof(string)],null)!;
@@ -42,7 +48,7 @@ internal static class NativeGrowthEquipStore
    cases.Add(new{Item=entry.Key,Profile=profile,Count=count,Now=now,Slot=65,Before=before,BeforePhysical=physicalBefore,After=next.Row,AfterPhysical=Physical(),next.Remaining,FixedRevision=fixedProperty.GetValue(before),ExpectedConsumed=1});
    Console.WriteLine($"GROWTH_EQUIP_STORE_CASE index={cases.Count-1} saved=true");
   }
-  File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=false,Store=true,Cases=cases}));
-  Console.WriteLine("CSHARP_FD72_GROWTH_EQUIP_TICKET_STORE_PASS rules=17 cases=34 saves=34 host=false");
+  File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=false,Store=true,PassEnabled=passEnabled,Cases=cases}));
+  Console.WriteLine(passEnabled?"CSHARP_FD72_GROWTH_EQUIP_PASS_STORE_PASS rules=17 cases=34 saves=34 atomic=true host=false":"CSHARP_FD72_GROWTH_EQUIP_TICKET_STORE_PASS rules=17 cases=34 saves=34 host=false");
  }
 }

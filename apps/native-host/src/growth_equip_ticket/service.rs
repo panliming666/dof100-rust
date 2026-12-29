@@ -105,7 +105,9 @@ pub struct Outcome {
     pub prepared: Option<PreparedSessionCommand>,
     /// Adopt before ACK; failure paths never replace the original session row.
     pub selected: Option<CharacterRecord>,
-    pub used_at: Option<i64>,
+    /// After adopting Selected, sample the live UTC clock here, before ACK.
+    /// Never reuse the pre-SQL eligibility timestamp as LastTicketUse.
+    pub used: bool,
     request: Request,
     plan: Option<Plan>,
     silent: bool,
@@ -114,7 +116,7 @@ fn rejected(request: Request, silent: bool) -> Outcome {
     Outcome {
         prepared: None,
         selected: None,
-        used_at: None,
+        used: false,
         request,
         plan: None,
         silent,
@@ -213,11 +215,6 @@ pub fn execute(
     let Some(plan) = plan(&source_row, i32::from(request.slot), held.1, now)? else {
         return Ok(Some(rejected(request, false)));
     };
-    // The separately owned active pass-fact ledger is not approximated by a
-    // success/failure packet. Default ordinary source fixtures keep it closed.
-    if context.battle_pass_open {
-        return Err(StoreError::InvalidRecord);
-    };
     let saved = (|| {
         let snapshot = if let Some(snapshot) = current_snapshot {
             snapshot
@@ -244,7 +241,14 @@ pub fn execute(
         let mut physical =
             crate::selection_switch::commit_projection(&snapshot, before, &physical, now)?;
         physical.state_json = crate::source_state_json::state(&physical.state()?)?;
-        store.save_native_character_no_cera_delta_stage(&snapshot, &physical)
+        let globals = super::pass::stage(
+            &snapshot.globals,
+            &source_row.account_id,
+            plan.newly_completed,
+            context.battle_pass_open,
+            now,
+        )?;
+        store.save_native_world_no_cera_delta_stage(&snapshot, &physical, &globals, true)
     })();
     let prepared = match saved {
         Ok(saved) => saved,
@@ -258,7 +262,7 @@ pub fn execute(
     Ok(Some(Outcome {
         prepared: Some(prepared),
         selected: Some(adopted),
-        used_at: Some(context.now_millis),
+        used: true,
         request,
         plan: Some(plan),
         silent: false,
@@ -267,11 +271,15 @@ pub fn execute(
 
 /// Each getter runs only after its preceding frame has been accepted. The
 /// caller sets TicketProjectionCharacter only after this returns true.
-pub fn publish(
+pub fn publish<'a>(
     outcome: Outcome,
-    actor: &ActorContext<'_>,
+    mut actor: impl FnMut(
+        &NativeAccountSnapshot,
+        &CharacterRecord,
+        i64,
+    ) -> Result<ActorContext<'a>, StoreError>,
     environment: &crate::quests::QuestEnvironment<'_>,
-    mut clock: impl FnMut() -> i64,
+    mut clock: impl FnMut() -> Result<i64, StoreError>,
     mut send: impl FnMut(EntryPacket) -> Result<(), StoreError>,
 ) -> Result<bool, StoreError> {
     let Some(plan) = outcome.plan else {
@@ -307,28 +315,34 @@ pub fn publish(
         0,
     )?;
     send(packet(0, 14, body, false))?;
+    let now = clock()?;
+    let scene = actor(snapshot, row, now)?;
     send(packet(
         0,
         2,
-        crate::entry_actor::scene_actor(row, actor, clock())?,
+        crate::entry_actor::scene_actor(row, &scene, now)?,
         false,
     ))?;
+    let now = clock()?;
+    let detailed = actor(snapshot, row, now)?;
     send(packet(
         0,
         2,
-        crate::entry_actor::detailed_actor(row, actor, true, clock())?,
+        crate::entry_actor::detailed_actor(row, &detailed, true, now)?,
         false,
     ))?;
     for body in crate::medal_rune::worn_updates(row)? {
         send(packet(0, 14, body, false))?;
     }
+    let now = clock()?;
+    let skills = actor(snapshot, row, now)?;
     send(packet(
         0,
         19,
         crate::skills::skill19_body(
             row,
             crate::skills::NativeTpCatalog::pinned()?,
-            actor.skill_contract,
+            skills.skill_contract,
         )?,
         false,
     ))?;
@@ -357,7 +371,7 @@ pub fn publish(
                 row,
                 terminal,
                 stage,
-                actor.skill_contract,
+                skills.skill_contract,
             )?,
             false,
         ))?;
@@ -380,7 +394,7 @@ pub fn publish(
             &runtime,
             catalog,
             crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
-            clock(),
+            clock()?,
         )?
         .active561()?,
         false,
