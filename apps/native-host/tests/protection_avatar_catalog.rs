@@ -5,6 +5,55 @@ use dof100_native_host::{
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+#[test]
+#[ignore = "actual fd72 five finite directory CategoryRange only; not an acquisition or asset-flow test"]
+fn actual_fd72_protection_five_catalog_categories_no_gaps() {
+    let file =
+        std::fs::File::open(std::env::var("CSHARP_PROTECTION_FULL_CATEGORIES_JSON").unwrap())
+            .unwrap();
+    assert!(file.metadata().unwrap().len() < 67_108_864);
+    let source: Catalog = serde_json::from_reader(std::io::BufReader::new(file)).unwrap();
+    assert_eq!(
+        source.source_commit,
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    assert_eq!(source.schema, 1);
+    assert_eq!(source.entries.len(), 192274);
+    assert_eq!(
+        source
+            .directories
+            .iter()
+            .map(|(key, ids)| (key.as_str(), ids.len()))
+            .collect::<BTreeMap<_, _>>(),
+        BTreeMap::from([
+            ("GiftCatalog.Kinds", 167388),
+            ("GiftCatalog.Definitions", 23559),
+            ("EnchantCards.Items", 1239),
+            ("FatiguePotions.Available", 33),
+            ("PremiumContracts.Rules", 55)
+        ])
+    );
+    assert!(
+        source
+            .entries
+            .windows(2)
+            .all(|rows| rows[0].item < rows[1].item)
+    );
+    for entry in source.entries {
+        assert!(entry.checks.is_empty(), "this is a category-only proof");
+        assert_eq!(
+            bag_protection::known_category(entry.item).unwrap(),
+            Some((entry.start, entry.end)),
+            "original Source category {}",
+            entry.item
+        );
+    }
+    assert_eq!(bag_protection::known_category(i64::MAX).unwrap(), None);
+    println!(
+        "\nNATIVE_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 missing=0 mismatched=0 unknown-unmapped=true category-only=true"
+    );
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Catalog {

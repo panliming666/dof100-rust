@@ -12,8 +12,8 @@ try {
         File.WriteAllBytes(args[2],JsonSerializer.SerializeToUtf8Bytes(new{saved.SourceCommit,saved.Schema,SourceSha256=hash,saved.Directories,saved.Entries}));
         Console.WriteLine($"CSHARP_PROTECTION_COMPACT_PASS items={saved.Entries.Length} original-source-preserved=true");return;
     }
-    bool batch=args.Length==2&&args[1]=="--batch"; bool gifts=args.Length==2&&args[1]=="--gifts"; bool kinds=args.Length==2&&args[1]=="--kinds"; bool avatars=args.Length==2&&args[1]=="--avatars";
-    if((args.Length!=1&&!batch&&!gifts&&!kinds&&!avatars)||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed original catalog metadata");
+    bool batch=args.Length==2&&args[1]=="--batch"; bool gifts=args.Length==2&&args[1]=="--gifts"; bool kinds=args.Length==2&&args[1]=="--kinds"; bool avatars=args.Length==2&&args[1]=="--avatars"; bool categories=args.Length==2&&args[1]=="--categories";
+    if((args.Length!=1&&!batch&&!gifts&&!kinds&&!avatars&&!categories)||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Fixed original catalog metadata");
     long[] GiftKeys(string field){var lazy=typeof(GiftCatalog).GetField(field,BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;var dictionary=(IDictionary)lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;return dictionary.Keys.Cast<object>().Select(Convert.ToInt64).Order().ToArray();}
     var directories=new SortedDictionary<string,long[]>{["PremiumContracts.Rules"]=PremiumContracts.Rules.Keys.Order().ToArray(),["FatiguePotions.Available"]=FatiguePotions.Available.Keys.Order().ToArray(),["EnchantCards.Items"]=EnchantCards.Items.Keys.Order().ToArray(),["GiftCatalog.Definitions"]=GiftKeys("Definitions"),["GiftCatalog.Kinds"]=GiftKeys("Kinds")};
     if(batch){directories.Remove("GiftCatalog.Definitions");directories.Remove("GiftCatalog.Kinds");}
@@ -30,7 +30,7 @@ try {
     long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var entries=new List<object>();
     foreach(long item in ids){
         var range=CharStore.CategoryRange(item);var checks=new List<object>();
-        for(int stage=0;stage<=3;stage++){
+        for(int stage=0;!categories&&stage<=3;stage++){
             var prototype=new CharRow(1,"catalog_pure",0,"View",1,0,$"{{\"inventory_expansion_stage\":{stage}}}");
             var bag=CharStore.BagRange(prototype,item);
             foreach(int slot in new[]{0,1,2,3,8,9,range.Start-1,range.Start,bag.End,bag.End+1,range.End,range.End+1,360,361,363,374,375}.Distinct().Order()){
@@ -45,7 +45,8 @@ try {
         entries.Add(new{Item=item,Start=range.Start,End=range.End,Directories=directories.Where(d=>Array.BinarySearch(d.Value,item)>=0).Select(d=>d.Key).ToArray(),Checks=checks});
     }
     File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Schema=1,NowUnix=now,Directories=directories,Entries=entries}));
-    Console.WriteLine($"{(avatars?"CSHARP_PROTECTION_AVATAR_CATALOG_PASS":kinds?"CSHARP_PROTECTION_KIND_CATALOG_PASS":gifts?"CSHARP_PROTECTION_GIFT_CATALOG_PASS":batch?"CSHARP_PROTECTION_CATALOG_BATCH_PASS":"CSHARP_PROTECTION_CATALOG_PASS")} directories={directories.Count} items={ids.Length} allowed-source=true no-mysql=true");
+    if(categories)Console.WriteLine($"CSHARP_PROTECTION_ALL_CATEGORIES_PASS directories={directories.Count} items={ids.Length} category-only=true no-mysql=true");
+    else Console.WriteLine($"{(avatars?"CSHARP_PROTECTION_AVATAR_CATALOG_PASS":kinds?"CSHARP_PROTECTION_KIND_CATALOG_PASS":gifts?"CSHARP_PROTECTION_GIFT_CATALOG_PASS":batch?"CSHARP_PROTECTION_CATALOG_BATCH_PASS":"CSHARP_PROTECTION_CATALOG_PASS")} directories={directories.Count} items={ids.Length} allowed-source=true no-mysql=true");
     foreach(var entry in directories)Console.WriteLine($"CSHARP_PROTECTION_CATALOG_DIRECTORY name={entry.Key} items={entry.Value.Length}");
 }catch(Exception ex){Console.Error.WriteLine("CSHARP_PROTECTION_CATALOG_FAIL type="+ex.GetBaseException().GetType().Name);Environment.ExitCode=1;}
 sealed record CompactCatalog(string SourceCommit,int Schema,SortedDictionary<string,long[]> Directories,CompactEntry[] Entries);

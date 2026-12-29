@@ -101,6 +101,14 @@ jobs:
           grep -qx 'NATIVE_PROTECTION_AVATAR_CATALOG_PASS items=131790 allowed=8698060 plan=17396120 unknown-unmapped=true' "$fixture_dir/native-batch.log"
           echo 'NATIVE_PROTECTION_AVATAR_CATALOG_PASS items=131790 allowed=8698060 plan=17396120 unknown-unmapped=true' | tee -a artifacts/protection-avatar-catalog/summary.txt
           printf 'BATCH_SHA256=%s\n' "$(sha256sum "$CSHARP_PROTECTION_AVATAR_CATALOG_JSON" | cut -d' ' -f1)" >> artifacts/protection-avatar-catalog/summary.txt
+          export CSHARP_PROTECTION_FULL_CATEGORIES_JSON="$fixture_dir/categories.json"
+          if ! dotnet run --project "$batch_project" --no-build --no-restore "${batch_properties[@]}" -- "$CSHARP_PROTECTION_FULL_CATEGORIES_JSON" --categories > "$fixture_dir/categories-source.log" 2>&1; then echo 'PROTECTION_AVATAR_SOURCE_FAIL stage=categories private-log-withheld=true'; exit 1; fi
+          grep -qx 'CSHARP_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 category-only=true no-mysql=true' "$fixture_dir/categories-source.log"
+          echo 'CSHARP_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 category-only=true no-mysql=true' | tee -a artifacts/protection-avatar-catalog/summary.txt
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test protection_avatar_catalog --locked --offline actual_fd72_protection_five_catalog_categories_no_gaps -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-categories.log" 2>&1; then echo 'PROTECTION_AVATAR_NATIVE_FAIL stage=categories private-log-withheld=true'; exit 1; fi
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$fixture_dir/native-categories.log"
+          grep -qx 'NATIVE_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 missing=0 mismatched=0 unknown-unmapped=true category-only=true' "$fixture_dir/native-categories.log"
+          echo 'NATIVE_PROTECTION_ALL_CATEGORIES_PASS directories=5 items=192274 missing=0 mismatched=0 unknown-unmapped=true category-only=true' | tee -a artifacts/protection-avatar-catalog/summary.txt
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test protection_avatar_cases --locked --offline actual_fd72_protection_avatar_cases_sql -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/sql.log" 2>&1; then echo 'PROTECTION_AVATAR_NATIVE_FAIL stage=sql private-log-withheld=true'; exit 1; fi
           grep -q '^test result: ok\. 1 passed; 0 failed;' "$fixture_dir/sql.log"
           grep -qx 'NATIVE_PROTECTION_AVATAR_CASES_SQL_PASS cases=17 saves=6 denied=5 noop=6 directories=11' "$fixture_dir/sql.log"
