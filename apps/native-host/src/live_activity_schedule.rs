@@ -145,7 +145,7 @@ impl LiveActivitySchedule {
 /// Source inactive N108 encoding is retained exactly. Active profiles use the
 /// already verified native visibility builder, not a new activity catalogue.
 pub fn visibility_body(schedule: &JourneySchedule) -> io::Result<Vec<u8>> {
-    if schedule.enabled || schedule.weekly_enabled {
+    if schedule.enabled || schedule.weekly_enabled || schedule.classic_enabled {
         schedule.visibility()
     } else {
         STANDARD

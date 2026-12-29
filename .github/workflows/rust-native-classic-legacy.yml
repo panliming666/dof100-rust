@@ -1,0 +1,81 @@
+name: Native fd72 classic existing batch high-level C4 parity
+on:
+  push:
+    branches: ['feat/prd-classic-legacy-candidate-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-classic-jar-oracle/**', '.github/workflows/rust-native-classic-legacy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-classic-legacy-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  classic-jar-source-sql-tcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exact source and native contract gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$(mktemp -d "$RUNNER_TEMP/native-jar-XXXXXX")"; chmod 700 "$private"
+          cid=''; label="native-jar-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() { if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$private"; }
+          trap cleanup EXIT
+          fail() { echo "CLASSIC_LEGACY_CI_FAIL category=$1"; exit 1; }
+          {
+            rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/classic_jar.rs apps/native-host/src/mailbox.rs apps/native-host/src/journey_schedule.rs apps/native-host/src/live_activity_schedule.rs apps/native-host/tests/classic_jar.rs apps/native-host/tests/classic_jar_legacy.rs
+            cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test classic_jar --test classic_jar_legacy --locked --offline -- -D warnings
+            git diff --check
+          } > "$private/build.log" 2>&1
+          echo 'CLASSIC_LEGACY_CI_BUILD_PASS rust=1.88.0'
+          test "$(git -C .csharp-reference rev-parse HEAD)" = fd72e69992bcdf9cf46257469944832420df8a28
+          export SOURCE_COMMIT=fd72e69992bcdf9cf46257469944832420df8a28 RUST_COMMIT="$GITHUB_SHA"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)" RUST_CLASSIC_SQL_USER="cn100_classic_$(openssl rand -hex 6)"
+          password="$(openssl rand -hex 24)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$RUST_CLASSIC_SQL_USER"; do echo "::add-mask::$secret"; done
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0; for _ in $(seq 1 90); do if echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          test "$ready" = 1 || fail mysql-start
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          source_db="dnf100_classic_source_$suffix"; export RUST_CLASSIC_DATABASE="dnf100_classic_rust_$suffix"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_CLASSIC_SQL_USER" "$password"; for database in "$source_db" "$RUST_CLASSIC_DATABASE"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_CLASSIC_SQL_USER"; done; } | sql > "$private/setup.log" 2>&1 || fail mysql-setup
+          export RUST_AUTH_TEST_PASSWORD="$password" CSHARP_CLASSIC_SOURCE_JSON="$private/source.json"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_CLASSIC_SQL_USER;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" > "$private/NuGet.Config"
+          dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" -p:NuGetAudit=false > "$private/original.log" 2>&1 || fail original-build
+          dotnet build tools/csharp-classic-jar-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" -p:NuGetAudit=false > "$private/oracle-build.log" 2>&1 || fail oracle-build
+          dotnet run --project tools/csharp-classic-jar-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" --no-build --no-restore -- --batch-read "$private/batch-read.json" > "$private/batch-read.log" 2>&1 || fail source-batch
+          grep -Fx 'CSHARP_FD72_CLASSIC_BATCH_READ_PASS cases=24 no-mysql=true' "$private/batch-read.log" || fail source-batch-count
+          cmp "$private/batch-read.json" apps/native-host/resources/native-entry/classic-batch-read.json || fail source-batch-metadata
+          dotnet run --project tools/csharp-classic-jar-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" --no-build --no-restore -- --legacy "$CSHARP_CLASSIC_SOURCE_JSON" > "$private/legacy-source.log" 2>&1 || fail source-legacy
+          grep -Fx 'CSHARP_FD72_CLASSIC_JAR_LEGACY_PASS grave=1 c4=1 prior-classic=true' "$private/legacy-source.log" || fail source-legacy-count
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test classic_jar --locked --offline actual_fd72_classic_jar_batch_readability_is_independent_of_reminder_eligibility -- --exact --nocapture --test-threads=1 > "$private/typed.log" 2>&1 || fail native-batch
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private/typed.log" || fail native-batch-count
+          grep -oE 'NATIVE_FD72_CLASSIC_BATCH_READ_PASS cases=24$' "$private/typed.log" || fail native-batch-marker
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test classic_jar_legacy --locked --offline actual_fd72_classic_jar_existing_batch_level100_grave_and_c4_tcp -- --ignored --exact --nocapture --test-threads=1 > "$private/legacy-native.log" 2>&1 || fail native-legacy
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private/legacy-native.log" || fail native-legacy-count
+          grep -oE 'NATIVE_FD72_CLASSIC_JAR_LEGACY_PASS grave=1 c4=1 full-frames=true$' "$private/legacy-native.log" || fail native-legacy-marker

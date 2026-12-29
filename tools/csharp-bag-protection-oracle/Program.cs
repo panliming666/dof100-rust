@@ -38,8 +38,10 @@ await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await
 string afterRoster=Physical();
 using(var audit=new MySqlCommand("CREATE TABLE cn100_bag_c4_observer (ordinal BIGINT AUTO_INCREMENT PRIMARY KEY,world_revision BIGINT NOT NULL,wallet_present BOOL NOT NULL,login_recorded BOOL NOT NULL,challenge_recorded BOOL NOT NULL,arad_recorded BOOL NOT NULL) ENGINE=MEMORY",sql))audit.ExecuteNonQuery();
 using(var audit=new MySqlCommand("CREATE TRIGGER cn100_bag_c4_observe AFTER UPDATE ON cn100_world FOR EACH ROW INSERT INTO cn100_bag_c4_observer(world_revision,wallet_present,login_recorded,challenge_recorded,arad_recorded) VALUES (NEW.revision,JSON_EXTRACT(NEW.globals_json,'$.AccountCera.bag_protection') IS NOT NULL,COALESCE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.bag_protection.LoginDay')>=0,FALSE),COALESCE(LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.bag_protection.ChallengeState')))>0,FALSE),COALESCE(LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.bag_protection.AradState')))>0,FALSE))",sql))audit.ExecuteNonQuery();
-var entryWrites=new List<object>();long observedRevision=Revision();
+var entryWrites=new List<object>();long observedRevision=Revision();long? entryChannelMillis=null;
 stream.BeforeSend=bytes=>{
+    if(bytes.Length>=3&&bytes.Span[0]==0&&BitConverter.ToUInt16(bytes.Span[1..3])==1)
+        entryChannelMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     long revision=Revision();if(revision==observedRevision)return;
     string physical=Physical();var stored=JsonSerializer.Deserialize<JsonElement>(physical);string w=stored.GetProperty("World")[0].GetString()!;
     int wallets=JsonSerializer.Deserialize<JsonElement>(w[(w.IndexOf(':')+1)..]).GetProperty("AccountCera").EnumerateObject().Count();
@@ -49,6 +51,7 @@ stream.BeforeSend=bytes=>{
 };
 stream.Reset(-1);checkpoint="original-c4";await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
 stream.BeforeSend=null;var entryFrames=await Frames(stream);
+if(entryChannelMillis==null)throw new InvalidDataException("Actual source channel clock observation");
 var entrySaveAudit=new List<object>();
 using(var audit=new MySqlCommand("SELECT world_revision,wallet_present,login_recorded,challenge_recorded,arad_recorded FROM cn100_bag_c4_observer ORDER BY ordinal",sql))using(var reader=audit.ExecuteReader())while(reader.Read()){
     Console.WriteLine($"BAG_PROTECTION_C4_STAGE ordinal={entrySaveAudit.Count} wallet={reader.GetBoolean(1)} login={reader.GetBoolean(2)} challenge={reader.GetBoolean(3)} arad={reader.GetBoolean(4)}");
@@ -98,20 +101,29 @@ var lockFrames=reentryFrames.Skip(switchEnd+1).Where(frame=>frame[0]==0&&BitConv
 Console.WriteLine($"BAG_PROTECTION_REENTRY_CHECK selected={s.Selected?.Id==created.Id} locks={lockFrames.Length}");
 if(s.Selected?.Id!=created.Id||lockFrames.Length!=4||lockFrames.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any())throw new InvalidDataException("Actual C7/C4 lock restoration");
 
+var replayRow=s.Selected;var consumer=new List<object>();
+foreach(var action in new(ushort Op,byte[] Body)[]{(268,[0,9,0]),(706,[0,9,0]),(19,blockedBody)}){
+    checkpoint="ordinary-consumer-"+consumer.Count;string before=Physical();long revision=Revision();
+    stream.Reset(-1);await Call(action.Op,action.Body);var frames=await Frames(stream);string after=Physical();
+    if(Revision()!=revision+1||frames.Length==0||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=action.Op||frames[0][16]!=1)throw new InvalidDataException("Actual unlock then gear move");
+    if(action.Op==19&&(!CharStore.GetInventory(s.Selected!).Any(item=>item.Slot==11&&item.ItemId==protectedItem.ItemId)||!frames.Any(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==251)||!frames.Any(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==705)))throw new InvalidDataException("Original ordinary gear move restores remaining other locks");
+    consumer.Add(new{Opcode=action.Op,Body=action.Body,Before=before,After=after,Frames=frames});
+}
 var replayInputs=new List<object>();long beforeFaults=Revision();
 for(int failAt=0;failAt<4;failAt++){
-    using var output=new FaultStream();var copy=new GameSession{Authed=s.Authed,Account=s.Account,Selected=s.Selected,Roster=s.Roster,Phase=s.Phase,Stream=output,GamePort=s.GamePort,Perks=s.Perks};
+    using var output=new FaultStream();var copy=new GameSession{Authed=s.Authed,Account=s.Account,Selected=replayRow,Roster=s.Roster,Phase=s.Phase,Stream=output,GamePort=s.GamePort,Perks=s.Perks};
     output.Reset(failAt);string? error=null;
     try{await(Task)replay.Invoke(game,[output,copy])!;}catch(IOException){error="IOException";}
     var prefix=await Frames(output);
     if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeFaults)throw new InvalidDataException("Source replay send-failure prefix");
     replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryFrames=entryFrames,EntryStorageWrites=entryWrites,EntrySaveAudit=entrySaveAudit,EntryEntropy=entropy,Setup=setup,Cases=cases,Blocked=blocked,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,EntryChannelMillis=entryChannelMillis.Value,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryFrames=entryFrames,EntryStorageWrites=entryWrites,EntrySaveAudit=entrySaveAudit,EntryEntropy=entropy,Setup=setup,Cases=cases,Blocked=blocked,Replay=new{Row=replayRow,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames},Consumer=consumer}));
 File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=created.AccountId,LoginPassword=secret,Mac=mac}));
 Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true");
 Console.WriteLine("CSHARP_BAG_PROTECTION_HTTP_PASS auth=1 original-unequip=2 commands=15 c7-c4-locks=4");
 Console.WriteLine("CSHARP_BAG_PROTECTION_LOCKED_MOVE_PASS attempts=1 saved=0");
+Console.WriteLine("CSHARP_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 source-replay=true");
 }
 catch(Exception failure){Console.Error.WriteLine($"CSHARP_BAG_PROTECTION_SOURCE_FAIL checkpoint={checkpoint} type={failure.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
 

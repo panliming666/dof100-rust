@@ -7379,6 +7379,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         None
                     };
                     if let Some(result) = result {
+                        let ordinary_main =
+                            crate::main_bag_moves::parse_request(&packet.body).is_some();
+                        let accepted = result.packets.first().is_some_and(|p| {
+                            p.class == 1 && p.opcode == 19 && p.body.first() == Some(&1)
+                        });
                         // Only a newly committed positive account move may publish a
                         // shared view. A rejection/resync never fans out.
                         let shared_commit = account_route
@@ -7427,6 +7432,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &response.body,
                                 response.compressed,
                             )?;
+                            if ordinary_main {
+                                replay_custody_main(
+                                    &mut writer,
+                                    &session,
+                                    crate::custody_replay::Route::Main,
+                                    accepted,
+                                    &response,
+                                )?;
+                            }
                             if response.class == 0
                                 && response.opcode == 13
                                 && response.body.first() == Some(&12)
@@ -12565,7 +12579,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         window: session.terranium_window.as_ref(),
                         now: (now / 1000) as i64,
                     };
-                    let outcome = crate::sale::execute_with_terranium(
+                    let outcome = crate::sale::execute_fd72_with_terranium(
                         &services.store,
                         session.selected.as_ref(),
                         owner,
@@ -12601,7 +12615,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             );
                         }
                     }
-                    crate::sale::publish(outcome, (now / 1000) as i64, |packet| {
+                    crate::sale::publish_fd72(outcome, (now / 1000) as i64, |packet| {
                         writer
                             .write_packet(
                                 MessageKey {

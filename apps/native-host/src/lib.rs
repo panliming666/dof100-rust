@@ -276,6 +276,7 @@ mod weekly_display;
 pub mod worn_inventory;
 
 pub(crate) mod sale;
+pub(crate) mod temporary_relic_sale;
 pub mod weekly_attendance;
 
 pub(crate) mod terranium_sale;

@@ -10,6 +10,8 @@ pub struct JourneySchedule {
     pub enabled: bool,
     pub weekly_enabled: bool,
     pub weekly_start_day: Option<i32>,
+    /// Classic C1956 is a distinct implemented entry, not a Journey unlock.
+    pub classic_enabled: bool,
     /// Exact isolated operator profile for a read-only existing contract.
     pub privilege_read_only: bool,
 }
@@ -53,6 +55,8 @@ impl JourneySchedule {
                 enabled: false,
                 weekly_enabled: false,
                 weekly_start_day: None,
+                classic_enabled: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| e.id == 2636 && e.enabled),
                 // An ordinary source master switch may have 2484 enabled by
                 // default. Never activate the read-only projection unless
                 // the operator explicitly isolates it and turns both the
@@ -116,6 +120,7 @@ impl JourneySchedule {
                 && snapshot.events.iter().any(|e| e.id == 389 && e.enabled),
             weekly_enabled,
             weekly_start_day,
+            classic_enabled: false,
             privilege_read_only: false,
         })
     }
@@ -131,6 +136,9 @@ impl JourneySchedule {
         }
         if self.weekly_enabled {
             ids.push(2208);
+        }
+        if self.classic_enabled {
+            ids.push(2636);
         }
         if self.privilege_read_only && owned {
             ids.push(2484);

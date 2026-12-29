@@ -1,7 +1,7 @@
 name: Native fd72 bag protection parity
 on:
   push:
-    branches: ['feat/prd-bag-protection-candidate-20261230']
+    branches: ['feat/prd-bag-lock-consumer-candidate-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-bag-protection-oracle/**', '.github/workflows/rust-native-bag-protection.yml']
   workflow_dispatch:
 permissions:
@@ -72,6 +72,8 @@ jobs:
           echo 'CSHARP_BAG_PROTECTION_HTTP_PASS auth=1 original-unequip=2 commands=15 c7-c4-locks=4'
           grep -q '^CSHARP_BAG_PROTECTION_LOCKED_MOVE_PASS attempts=1 saved=0$' "$fixture_dir/source.log"
           echo 'CSHARP_BAG_PROTECTION_LOCKED_MOVE_PASS attempts=1 saved=0'
+          grep -q '^CSHARP_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 source-replay=true$' "$fixture_dir/source.log"
+          echo 'CSHARP_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 source-replay=true'
           for target in actual_fd72_bag_protection_sql actual_fd72_bag_protection_replay; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test bag_protection "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo 'Protection SQL/replay failed (private log withheld)'; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
@@ -83,3 +85,6 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test bag_protection_tcp actual_fd72_bag_protection_native_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo 'Protection TCP failed (private log withheld)'; grep -E '^BAG_PROTECTION_(TCP_CASE|TCP_SETUP|INITIAL_C4_FRAME|WORLD_DIFF)' "$fixture_dir/tcp.log" | tail -2 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
           grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
           grep -E '^NATIVE_BAG_PROTECTION_TCP_PASS auth=1 original-unequip=2 commands=15 frames=23 c7-c4-locks=4$' "$fixture_dir/tcp.log"
+
+          grep -q '^NATIVE_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 frames=7 replay=2$' "$fixture_dir/tcp.log"
+          echo 'NATIVE_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 frames=7 replay=2'
