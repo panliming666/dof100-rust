@@ -8,6 +8,7 @@ use crate::{
     tutorial_flags,
 };
 use serde_json::{Value, json};
+pub(crate) use service::publish_craft_changes;
 pub use service::{Context, Outcome, execute, publish};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
