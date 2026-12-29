@@ -45,13 +45,20 @@ internal static class NativeStaleGround
         var area=new byte[10];BitConverter.GetBytes(38u).CopyTo(area,0);area[4]=2;BitConverter.GetBytes((ushort)300).CopyTo(area,5);BitConverter.GetBytes((ushort)250).CopyTo(area,7);area[9]=5;
         await Call(36,area);await Call(16,[3,0,0,0,0]);await Call(37,[]);
         if(session.Selected?.Id!=main.Id||session.Phase!="Dungeon"||session.DungeonId!=3||session.MapId==0||!(bool)current.Invoke(game,[session])!)throw new InvalidOperationException("Original ordinary entry required");
-        var publications=new List<byte[]>();
-        foreach(var actor in Packets.BaseRoomMonsters(session.MapId)){
-            publications.AddRange(await Call(39,BitConverter.GetBytes((uint)actor.Item1)));
-            if(session.GroundDrops.Values.Any(drop=>drop.Item==0&&drop.CoinSource==null))break;
+        var publications=new List<byte[]>();DungeonGroundDrop? gold=null;
+        // Qualify only an actually published instance. An empty original RNG
+        // run is retired and another legal entry is attempted without changing
+        // drop rates, inventory, fatigue or any server eligibility.
+        for(int attempt=0;attempt<24 && gold==null;attempt++){
+            publications.Clear();
+            foreach(var actor in Packets.BaseRoomMonsters(session.MapId)){
+                publications.AddRange(await Call(39,BitConverter.GetBytes((uint)actor.Item1)));
+                gold=session.GroundDrops.Values.FirstOrDefault(drop=>drop.Item==0&&drop.Count>0&&drop.CoinSource==null);
+                if(gold!=null)break;
+            }
+            if(gold==null && attempt<23){await Call(42,[]);await Call(36,area);await Call(16,[3,0,0,0,0]);await Call(37,[]);}
         }
-        var gold=session.GroundDrops.Values.FirstOrDefault(drop=>drop.Item==0&&drop.CoinSource==null)??throw new InvalidOperationException("Original C39 must publish a real gold instance");
-        if(!publications.Any(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==38&&frame.Length>=24&&Enumerable.Range(0,BitConverter.ToUInt16(frame,18)).Any(index=>20+161*index+4<=frame.Length&&BitConverter.ToUInt32(frame,20+161*index)==gold.Key)))throw new InvalidOperationException("Original N38 publication witness required");
+        if(gold==null)throw new InvalidOperationException("Original bounded legal entries did not publish a gold instance");        if(!publications.Any(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==38&&frame.Length>=24&&Enumerable.Range(0,BitConverter.ToUInt16(frame,18)).Any(index=>20+161*index+4<=frame.Length&&BitConverter.ToUInt32(frame,20+161*index)==gold.Key)))throw new InvalidOperationException("Original N38 publication witness required");
         if(network){
             var result=await NativeStaleGroundNetwork.Run(game,session,store,Call,Checkpoint,gold,publications,owner,initialNow,initial,entryEntropy,area);
             typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);

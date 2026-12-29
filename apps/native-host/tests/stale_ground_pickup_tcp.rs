@@ -270,14 +270,27 @@ fn actual_fd72_stale_ground_socket_preserves_and_retries_native_published_instan
     let first = rooms.first().unwrap();
     let second = &rooms[1];
     let mut ground = None;
-    for actor in first["Actors"].as_array().unwrap() {
-        let frames = command(
-            &mut stream,
-            39,
-            &(actor.as_u64().unwrap() as u32).to_le_bytes(),
-            true,
+    for attempt in 0..24 {
+        for actor in first["Actors"].as_array().unwrap() {
+            let frames = command(
+                &mut stream,
+                39,
+                &(actor.as_u64().unwrap() as u32).to_le_bytes(),
+                true,
+            );
+            ground = ground.or_else(|| observed_gold(&frames));
+        }
+        if ground.is_some() {
+            break;
+        }
+        assert!(
+            attempt < 23,
+            "bounded original legal entries must actually publish; never inject ground"
         );
-        ground = ground.or_else(|| observed_gold(&frames));
+        command(&mut stream, 42, &[], true);
+        command(&mut stream, 36, &bytes(&source["AreaBody"]), true);
+        command(&mut stream, 16, &[3, 0, 0, 0, 0], true);
+        command(&mut stream, 37, &[], true);
     }
     let (key, count) =
         ground.expect("real Native C39/N38 gold instance; no injected ground authority");
