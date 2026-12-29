@@ -164,6 +164,45 @@ fn actual_source_ordinary_controlled_pet_evolution_63006_tcp() {
     run_source_ordinary_pet_growth(true, true);
 }
 
+// Diagnostic only. The fixed original WornSnapshot13 body has a list-3
+// header and 153-byte rows. Original WornUpdate14 uses the two current
+// durability bytes at row offset 11. CombatWear can independently wear the
+// weapon/offhand and original five armor positions; no pet, talisman or
+// other row is exempted here. Full equality below remains mandatory.
+fn worn_combat_durability_observation(source: &[u8], native: &[u8]) -> (bool, bool, bool) {
+    fn row_count(body: &[u8]) -> Option<usize> {
+        if body.len() < 3 || body[0] != 3 {
+            return None;
+        }
+        let count = usize::from(u16::from_le_bytes([body[1], body[2]]));
+        (body.len() == 3 + count * 153).then_some(count)
+    }
+    let (Some(source_count), Some(native_count)) = (row_count(source), row_count(native)) else {
+        return (false, false, false);
+    };
+    if source_count != native_count || source[..3] != native[..3] {
+        return (false, false, false);
+    }
+    let mut non_durability_equal = true;
+    let mut durability_diff = false;
+    for (a, b) in source[3..]
+        .chunks_exact(153)
+        .zip(native[3..].chunks_exact(153))
+    {
+        if a[..2] != b[..2] {
+            return (false, false, false);
+        }
+        let slot = u16::from_le_bytes([a[0], a[1]]);
+        if matches!(slot, 12 | 24 | 15 | 14 | 18 | 16 | 17) {
+            non_durability_equal &= a[..11] == b[..11] && a[13..] == b[13..];
+            durability_diff |= a[11..13] != b[11..13];
+        } else {
+            non_durability_equal &= a == b;
+        }
+    }
+    (true, non_durability_equal, durability_diff)
+}
+
 fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
     assert!(!evolution63006 || evolution);
     if evolution {
@@ -758,6 +797,19 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                         "{name}: pet notice order"
                     );
                     if evolution {
+                        if evolution63006 && evolution_settle && offset == 3 {
+                            let (shape, non_durability, durability_diff) =
+                                worn_combat_durability_observation(
+                                    &source_frames[i + offset][16..],
+                                    &frames[j + offset][16..],
+                                );
+                            eprintln!(
+                                "ordinary controlled pet evolution worn: shape={} non_durability_equal={} durability_diff={}",
+                                u8::from(shape),
+                                u8::from(non_durability),
+                                u8::from(durability_diff)
+                            );
+                        }
                         if evolution_settle {
                             eprintln!(
                                 "ordinary controlled pet evolution notice: ordinal={offset} check=body"
