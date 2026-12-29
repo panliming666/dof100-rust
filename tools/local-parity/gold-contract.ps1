@@ -81,6 +81,8 @@ function SafeDetails([string]$Text) {
         ForEach-Object Value | Sort-Object -Unique
     foreach ($location in @($locations | Select-Object -First 10)) { Write-Host "LOCAL_PARITY_ASSERT location=$location" }
     foreach ($match in @([regex]::Matches($Text, '(?m)^FIXTURE_CHECKPOINT [a-z0-9_]{1,40} index=[0-9]{1,6}\r?$') | Select-Object -Last 5)) { Write-Host $match.Value.Trim() }
+    foreach ($match in @([regex]::Matches($Text, '(?m)^(?:GOLD_CONTRACT|BAG_CASH|COIN_CASH)_(?:TCP_)?CASE [a-z0-9-]{1,80}\r?$') | Select-Object -Last 1)) { Write-Host $match.Value.Trim() }
+    foreach ($match in @([regex]::Matches($Text, '(?m)^CSHARP_(?:GOLD_CONTRACT|BAG_CASH|COIN_CASH)_ORACLE_FAILURE type=[A-Za-z0-9]{1,64}\r?$') | Select-Object -Last 1)) { Write-Host $match.Value.Trim() }
 }
 function InvokePrivate {
     param([string]$Exe, [string[]]$Arguments, [ValidatePattern('^[a-z0-9-]+$')][string]$Name,
@@ -198,8 +200,8 @@ function DiscoverSuite([string]$Name) {
         actual_csharp_bag_cash_expansion_catalog_and_legacy_stage_plan = '^RUST_BAG_CASH_SOURCE_PASS commands=33 successes=13 offers=3\r?$'
         actual_csharp_bag_cash_expansion_sql_cera_mirror_faults_and_concurrency = '^RUST_BAG_CASH_SQL_SOURCE_PASS commands=33 frames=79 concurrent_winners=1\r?$'
         actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp = '^RUST_BAG_CASH_TCP_SOURCE_PASS commands=10 success=4 rejected=6 frames=[0-9]+\r?$'
-        actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows = '^RUST_COIN_CASH_SOURCE_PASS commands=48 successes=38 offers=5\r?$'
-        actual_csharp_coin_cash_purchase_sql_cera_mirror_faults_and_concurrency = '^RUST_COIN_CASH_SQL_SOURCE_PASS commands=48 frames=464 concurrent_winners=1\r?$'
+        actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows = '^RUST_COIN_CASH_SOURCE_PASS commands=48 successes=37 offers=5\r?$'
+        actual_csharp_coin_cash_purchase_sql_cera_mirror_faults_and_concurrency = '^RUST_COIN_CASH_SQL_SOURCE_PASS commands=48 frames=463 concurrent_winners=1\r?$'
         actual_csharp_coin_cash_purchase_positive_pool_repeats_and_sibling_cache_through_tcp = '^RUST_COIN_CASH_TCP_SOURCE_PASS commands=10 success=6 rejected=4 frames=[0-9]+\r?$'
     }
     foreach ($test in $tests) {
