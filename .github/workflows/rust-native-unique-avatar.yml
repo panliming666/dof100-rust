@@ -6,6 +6,7 @@ on:
       - 'apps/native-host/**'
       - 'tools/csharp-unique-avatar-oracle/**'
       - 'tools/csharp-bag-replay-oracle/**'
+      - 'tools/csharp-unique-tint-oracle/**'
       - '.github/workflows/rust-native-unique-avatar.yml'
   workflow_dispatch:
 permissions:
@@ -98,6 +99,12 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test bag_protection_replay --locked --offline actual_fd72_ordered_bag_replay_number_keys_and_lazy_errors -- --ignored --exact --nocapture > "$fixture/native-replay.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-pure-replay'; exit 1; }
           grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/native-replay.log" && grep -qx 'NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true' "$fixture/native-replay.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-pure-replay-marker'; exit 1; }
           echo 'NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true'
+          export CSHARP_UNIQUE_TINT_SOURCE_JSON="$fixture/tints.json"
+          dotnet run --project tools/csharp-unique-tint-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$original" -- "$CSHARP_UNIQUE_TINT_SOURCE_JSON" > "$fixture/source-tints.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-pure-tints'; exit 1; }
+          grep -qx 'CSHARP_FD72_UNIQUE_TINT_PURE_PASS cases=39 keys=29 no-mysql=true' "$fixture/source-tints.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-pure-tints-marker'; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline unique_avatar::plan::source_tint_tests::actual_fd72_avatar_tint_dictionary_keys_and_defaults -- --ignored --exact --nocapture > "$fixture/native-tints.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-pure-tints'; exit 1; }
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/native-tints.log" && grep -qx 'NATIVE_FD72_UNIQUE_TINT_PURE_PASS cases=39 keys=29 no-mysql=true' "$fixture/native-tints.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-pure-tints-marker'; exit 1; }
+          echo 'NATIVE_FD72_UNIQUE_TINT_PURE_PASS cases=39 keys=29 no-mysql=true'
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test unique_avatar --locked --offline -- --nocapture > "$fixture/core.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-core'; exit 1; }
           grep -q '^test result: ok. 5 passed; 0 failed;' "$fixture/core.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-core-marker'; exit 1; }
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib unique_avatar::tests --locked --offline -- --nocapture > "$fixture/model.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-model'; exit 1; }

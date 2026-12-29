@@ -309,6 +309,14 @@ try {
     $pureReplay=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','bag_protection_replay','--locked','--offline','actual_fd72_ordered_bag_replay_number_keys_and_lazy_errors','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-pure-replay'
     RequirePass $pureReplay.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $pureReplay.Output '^NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true\r?$'
+    $script:Environment.CSHARP_UNIQUE_TINT_SOURCE_JSON=Join-Path $script:LogRoot 'tints.json'
+    $tintProject=Join-Path $script:RepoRoot 'tools/csharp-unique-tint-oracle/Oracle.csproj'
+    $tintProperties=@($replayProperties|ForEach-Object {if($_ -like '-p:ArtifactsPath=*'){"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'tint-artifacts')"}else{$_}})
+    $tintSource=InvokePrivate $script:Dotnet (@('run','--project',$tintProject)+$tintProperties+@('--',$script:Environment.CSHARP_UNIQUE_TINT_SOURCE_JSON)) 'source-pure-tints'
+    RequirePass $tintSource.Output '^CSHARP_FD72_UNIQUE_TINT_PURE_PASS cases=39 keys=29 no-mysql=true\r?$'
+    $tintNative=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--lib','--locked','--offline','unique_avatar::plan::source_tint_tests::actual_fd72_avatar_tint_dictionary_keys_and_defaults','--','--ignored','--exact','--nocapture') 'native-pure-tints'
+    RequirePass $tintNative.Output '^test result: ok\. 1 passed; 0 failed;'
+    RequirePass $tintNative.Output '^NATIVE_FD72_UNIQUE_TINT_PURE_PASS cases=39 keys=29 no-mysql=true\r?$'
     VerifyServer
     if(-not $PublicationOnly) {
     $core=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar','--locked','--offline','--','--nocapture') 'native-core'
