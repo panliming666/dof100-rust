@@ -82,7 +82,8 @@ JsonElement account;using(var q=new MySqlCommand("SELECT snapshot_json FROM cn10
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
 var offers=products.Select(product=>new{Product=product,Offer=CashShopCatalog.Offers[product],Special=CharStore.SpecialCashProduct(product,CashShopCatalog.Offers[product])}).ToArray();
 var itemRules=new long[]{14,15}.Select(item=>new{Item=item,CharStore.CategoryRange(item).Start,CharStore.CategoryRange(item).End,Separate=CharStore.SeparateCopies(item),StackCapacity=(long)typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[item])!,Durability=RepairCatalog.MaxDurability((int)item),VoucherDays=CharStore.VoucherDays(item)}).ToArray();
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.DispatchCoreAsync:64",Owner=owner,Account=account,Offers=offers,ItemRules=itemRules,Cases=cases}));
+var network=await NativeStackCashNetwork.Read(config,store,log,connection,owner,password,mac);
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.DispatchCoreAsync:64",Owner=owner,Account=account,Offers=offers,ItemRules=itemRules,Cases=cases,Network=network}));
 Console.WriteLine("CSHARP_STACK_CASH_SOURCE_PASS commands=76 offers=8");
 } catch(Exception failure) {
     // Oracle failures exit normally, so an unattended Windows error dialog
