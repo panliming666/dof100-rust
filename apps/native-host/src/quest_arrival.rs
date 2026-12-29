@@ -173,7 +173,7 @@ pub(crate) fn collection_progress_target(body: &[u8]) -> Option<u32> {
         return None;
     }
     let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
-    matches!(id, 3229 | 3233 | 3203).then_some(id)
+    matches!(id, 3229 | 3233 | 3203 | 3182 | 3209 | 3291).then_some(id)
 }
 
 fn progress_ack(quest: u32, remaining: u32) -> [u8; 7] {
@@ -196,7 +196,7 @@ pub(crate) fn collection_progress_response(
     quest: u32,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
-    if !matches!(quest, 3229 | 3233 | 3203)
+    if !matches!(quest, 3229 | 3233 | 3203 | 3182 | 3209 | 3291)
         || !current_owner
         || runtime.phase != "Town"
         || snapshot.account.id != selected.account_id
@@ -691,6 +691,196 @@ mod npc_tests {
         println!(
             "NATIVE_ORDINARY_COLLECTION_TRIGGER_PROGRESS_PASS cases={cases} rejects={rejects} sha256={:x} read-only=true no-db=true no-drop=true",
             digest.finalize(),
+        );
+    }
+
+    #[test]
+    fn ordinary_known_collection_query_observed_batch_response() {
+        use crate::store::AccountRecord;
+        use sha2::{Digest, Sha256};
+
+        // Detached observations of the exact previously source-verified
+        // fixtures, not new assets or a current quest acceptance.
+        type Observation = (i64, bool, bool, u32);
+        let observations: [(u32, u16, u32, &[Observation]); 3] = [
+            (
+                3182,
+                21,
+                3181,
+                &[
+                    (30, true, false, 0),
+                    (29, true, false, 1),
+                    (30, false, false, 2),
+                    (30, true, true, 2),
+                    (0, false, false, 3),
+                ],
+            ),
+            (
+                3209,
+                29,
+                3208,
+                &[
+                    (100, false, false, 0),
+                    (99, false, false, 1),
+                    (200, false, false, 0),
+                ],
+            ),
+            (3291, 41, 3290, &[(0, false, false, 0)]),
+        ];
+        let mut digest = Sha256::new();
+        let mut cases = 0;
+        let mut rejects = 0;
+        let mut shared = 0;
+        let mut multi = 0;
+        let mut locked = 0;
+        for (quest, level, previous, inputs) in observations {
+            assert_eq!(collection_progress_target(&meeting(quest, 0)), Some(quest));
+            assert!(!request(&meeting(quest, 0)));
+            assert_eq!(collection_progress_target(&meeting(quest, 0)[..5]), None);
+            let runtime = RoomRuntime {
+                phase: "Town".into(),
+                accepted_quests: vec![quest],
+                ..RoomRuntime::default()
+            };
+            let mut row = character(quest);
+            row.level = u8::try_from(level).unwrap();
+            row.job = 9;
+            let mut final_snapshot = None;
+            for &(cube, token, token_locked, expected) in inputs {
+                // Shared rows are absent from the physical character; the
+                // historical canonical same-owner pool is observed read-only.
+                let inventory: Vec<Value> = if quest == 3291 {
+                    (0..6).map(|i| json!([177 + i, 10165048 + i, 1])).collect()
+                } else if token {
+                    vec![json!([177, 10165043, 1])]
+                } else {
+                    vec![]
+                };
+                row.state_json = json!({
+                    "level": level, "grow_type": 0,
+                    "accepted_quests": [quest], "completed_quests": [previous],
+                    "inventory": inventory,
+                    "inventory_locks": if token_locked { json!({"177": true}) } else { json!({}) },
+                })
+                .to_string();
+                let counts = if quest == 3291 {
+                    [0_i64; 12]
+                } else {
+                    [7, 0, 0, 0, cube, 0, 3, 0, 0, 0, 0, 0]
+                };
+                let globals = json!({"AccountFixedMaterials":{
+                    (row.account_id.clone()): {"Version":1,
+                        "Revision": if quest == 3291 {0} else {1}, "Counts": counts}
+                }});
+                let snapshot = NativeAccountSnapshot {
+                    revision: 1,
+                    globals: globals.clone(),
+                    account: AccountRecord {
+                        id: row.account_id.clone(),
+                        created: 1,
+                        password_hash: None,
+                        other: BTreeMap::new(),
+                    },
+                    characters: vec![row.clone()],
+                };
+                let selected =
+                    crate::selection_switch::source_selected_runtime(&snapshot, &row).unwrap();
+                assert_eq!(
+                    crate::selection_switch::source_selected_physical(&snapshot, &selected)
+                        .unwrap(),
+                    row
+                );
+                let selected_before = selected.clone();
+                let response = |selected: &CharacterRecord, view: &RoomRuntime, owner| {
+                    collection_progress_response(
+                        &snapshot,
+                        selected,
+                        view,
+                        owner,
+                        quest,
+                        1_800_000_000,
+                    )
+                    .unwrap()
+                };
+                let actual = response(&selected, &runtime, true);
+                assert_eq!(actual.as_slice(), &progress_ack(quest, expected));
+                digest.update(actual);
+                assert_eq!(
+                    response(&selected, &runtime, false),
+                    collection_progress_rejected()
+                );
+                let mut not_town = runtime.clone();
+                not_town.phase = "Dungeon".into();
+                assert_eq!(
+                    response(&selected, &not_town, true),
+                    collection_progress_rejected()
+                );
+                let mut stale = selected.clone();
+                stale.name = "stale".into();
+                assert_eq!(
+                    response(&stale, &runtime, true),
+                    collection_progress_rejected()
+                );
+                let mut foreign = selected.clone();
+                foreign.account_id = "foreign".into();
+                assert_eq!(
+                    response(&foreign, &runtime, true),
+                    collection_progress_rejected()
+                );
+                assert_eq!(selected, selected_before);
+                assert_eq!(snapshot.characters, vec![row.clone()]);
+                assert_eq!(snapshot.revision, 1);
+                assert_eq!(snapshot.globals, globals);
+                cases += 1;
+                shared += usize::from(quest != 3291);
+                multi += usize::from(quest == 3291);
+                locked += usize::from(token_locked);
+                final_snapshot = Some(snapshot);
+            }
+            let mut snapshot = final_snapshot.unwrap();
+            let mut absent = row.clone();
+            let mut state = absent.state().unwrap();
+            state["accepted_quests"] = json!([]);
+            absent.state_json = state.to_string();
+            snapshot.characters = vec![absent.clone()];
+            let selected =
+                crate::selection_switch::source_selected_runtime(&snapshot, &absent).unwrap();
+            let mut inactive = runtime.clone();
+            inactive.accepted_quests.clear();
+            let globals = snapshot.globals.clone();
+            let reject = collection_progress_response(
+                &snapshot,
+                &selected,
+                &inactive,
+                true,
+                quest,
+                1_800_000_000,
+            )
+            .unwrap();
+            assert_eq!(reject, collection_progress_rejected());
+            digest.update(reject);
+            // An in-memory accepted observation alone is not sufficient.
+            assert_eq!(
+                collection_progress_response(
+                    &snapshot,
+                    &selected,
+                    &runtime,
+                    true,
+                    quest,
+                    1_800_000_000
+                )
+                .unwrap(),
+                collection_progress_rejected()
+            );
+            assert_eq!(snapshot.characters, vec![absent]);
+            assert_eq!(snapshot.globals, globals);
+            assert_eq!(snapshot.revision, 1);
+            rejects += 1;
+        }
+        assert_eq!((cases, rejects, shared, multi, locked), (9, 3, 8, 1, 1));
+        println!(
+            "NATIVE_ORDINARY_KNOWN_COLLECTION_TRIGGER_BATCH_PASS cases={cases} rejects={rejects} quests=3 shared={shared} multi={multi} locked={locked} sha256={:x} read-only=true no-db=true no-grant=true",
+            digest.finalize()
         );
     }
 
