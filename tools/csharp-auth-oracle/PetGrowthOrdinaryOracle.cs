@@ -126,6 +126,55 @@ internal static class NativeOrdinaryPetGrowthOracle
             PetProgress.Definition(0)==null&&PetProgress.Definition(uint.MaxValue)==null);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CATALOG_PASS automatic=6 quest_forms=8 steps=13 quest_evolves=11 no_evolve=2 material_steps=6 dungeon_steps=5 thresholds=55 unknown=2 read_only=1");
     }
+    // Detached numerical boundary observations only. The inputs are invented
+    // unit-test numbers, not a real player's earned EXP or quest eligibility.
+    // Grow returns a new JSON string; no store, DB, session or dispatcher is
+    // opened, and the returned data is never saved or published.
+    internal static void EvolutionBoundaryPure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original detached pet evolution boundary mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Source);
+        Need(PetProgress.Definition(63036) is {Egg:false,Start:1,Max:50,Output:63037,At:10,Quest:false}&&
+            PetProgress.Definition(63037) is {Egg:false,Start:1,Max:50,At:30,Quest:true});
+        const uint serial=101;
+        int cases=0,unchanged=0;
+        void Observe(PetItem input,uint observedSerial,int fatigue,PetItem expected)
+        {
+            // Sentinel identity only; the row is not registered or persisted.
+            const string marker="{\"detached_observation\":1}";
+            string prior=PetInventory.Write(marker,[input]);
+            var row=new CharRow(0,"",0,"",1,0,prior);
+            Need(!PetArtifacts.Active(row,PetInventory.Read(row)).Any());
+            string result=PetProgress.Grow(row,prior,observedSerial,fatigue);
+            Need(row.StateJson==prior&&PetInventory.Read(row).SequenceEqual(new[]{input}));
+            Need(PetInventory.Read(row with{StateJson=result}).SequenceEqual(new[]{expected}));
+            var other=JsonNode.Parse(result)!.AsObject();
+            other.Remove("pet_inventory");
+            Need(JsonNode.DeepEquals(other,JsonNode.Parse(marker)));
+            if(expected==input){
+                Need(result==prior);
+                unchanged++;
+            }
+            cases++;
+        }
+        var before=new PetItem(1000,63036,serial,Level:9,Exp:69);
+        Observe(before,serial,1,before with{Exp=70});
+        var edge=before with{Exp=70};
+        Observe(edge,serial,1,edge with{Item=63037,Level=10,Exp=71});
+        Observe(edge,serial+1,1,edge);
+        Observe(edge,serial,0,edge);
+        var hungry=edge with{Satiety=0};
+        Observe(hungry,serial,1,hungry);
+        // The quest-tagged form grows normally but never performs its task
+        // transition solely because the numerical level reaches the boundary.
+        var questEdge=new PetItem(1000,63037,serial,Level:29,Exp:784);
+        Observe(questEdge,serial,1,questEdge with{Level=30,Exp=785});
+        Need(cases==6&&unchanged==3);
+        Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
+    }
     internal static async Task Run(string output)
     {
         string phase="metadata";

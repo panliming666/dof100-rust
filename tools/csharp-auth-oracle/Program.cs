@@ -6,6 +6,7 @@ using FreshRoot;
 using MySqlConnector;
 
 if(args.Length==1&&args[0]=="--ordinary-pet-evolution-catalog-pure"){NativeOrdinaryPetGrowthOracle.EvolutionCatalogPure();return;}
+if(args.Length==1&&args[0]=="--ordinary-pet-evolution-boundary-pure"){NativeOrdinaryPetGrowthOracle.EvolutionBoundaryPure();return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-growth-pure"){NativeOrdinaryPetGrowthOracle.Pure(args[1]);return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-growth"){await NativeOrdinaryPetGrowthOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--career-preview-fault"){await NativeCareerPreviewFaultOracle.Run(args[1]);return;}
