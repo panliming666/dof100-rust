@@ -153,6 +153,7 @@ jobs:
             grep -Ex 'ordinary controlled pet evolution notice: ordinal=[0-8] check=(kind|body)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
             grep -Ex 'ordinary controlled pet evolution worn: shape=[01] non_durability_equal=[01] durability_diff=[01]' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
             grep -Ex 'ordinary controlled pet evolution weapon: shape=[01] non_durability_equal=[01] durability_diff=[01] own_projection=[01]' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
+            grep -Ex 'ordinary controlled pet evolution mode1: shape=[01] non_durability_equal=[01] durability_diff=[01]' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
             grep -Ex 'ordinary additional pet growth stage: (select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
             exit 1
           fi
@@ -161,6 +162,8 @@ jobs:
           echo 'NATIVE_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 nonrandom_equal=1 wear_bound=1'
           grep -qxF 'NATIVE_ORDINARY_PET_EVOLUTION_WEAPON_PHYSICAL_PASS own_projection=1 nonrandom_equal=1 wear_bound=1' "$work/native.log"
           echo 'NATIVE_ORDINARY_PET_EVOLUTION_WEAPON_PHYSICAL_PASS own_projection=1 nonrandom_equal=1 wear_bound=1'
+          grep -qxF 'NATIVE_ORDINARY_PET_EVOLUTION_MODE1_PHYSICAL_PASS own_projection=1 nonrandom_equal=1 wear_bound=1' "$work/native.log"
+          echo 'NATIVE_ORDINARY_PET_EVOLUTION_MODE1_PHYSICAL_PASS own_projection=1 nonrandom_equal=1 wear_bound=1'
           grep -q '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"
           grep -qxF 'NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1' "$work/native.log"
           echo 'NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1'
