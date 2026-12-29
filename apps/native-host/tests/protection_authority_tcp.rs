@@ -143,12 +143,23 @@ fn compare(actual: &[u8], original: &Value) {
 #[test]
 #[ignore = "fd72 positive fixed pool and cached session authority through real TCP; isolated MySQL"]
 fn actual_fd72_protection_authority_tcp() {
-    let data = authority_source();
+    run_authority_tcp(
+        authority_source(),
+        "dnf100_protection_authority_rust_",
+        (10, 4),
+    );
+    println!(
+        "\nNATIVE_PROTECTION_AUTHORITY_TCP_PASS cases=10 offline-noop=4 source-authority=true"
+    );
+}
+
+fn run_authority_tcp(data: Value, prefix: &str, expected: (usize, usize)) {
     let cases = data["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), expected.0);
     let owner = row(&cases[0]["SelectedBefore"]).account_id;
     let name = std::env::var("RUST_PROTECTION_AUTHORITY_DATABASE").unwrap();
     assert!(
-        name.strip_prefix("dnf100_protection_authority_rust_")
+        name.strip_prefix(prefix)
             .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
     );
     let user = std::env::var("RUST_BAG_PROTECTION_SQL_USER").unwrap();
@@ -278,11 +289,8 @@ fn actual_fd72_protection_authority_tcp() {
         barrier(&mut stream, true, false);
         check_physical(&mut sql, &case["After"]);
     }
-    assert_eq!(offline, 4);
+    assert_eq!(offline, expected.1);
     drop(stream);
     server.stop();
     check_physical(&mut sql, &data["AfterClose"]);
-    println!(
-        "\nNATIVE_PROTECTION_AUTHORITY_TCP_PASS cases=10 offline-noop=4 source-authority=true"
-    );
 }
