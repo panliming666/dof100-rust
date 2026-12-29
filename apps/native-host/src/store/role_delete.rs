@@ -44,6 +44,7 @@ fn drop_key(value: &mut Value, key: &str, null_empty: bool) -> Result<(), StoreE
     }
     Ok(())
 }
+#[cfg(test)]
 pub(crate) fn plan_removal(
     snapshot: &NativeAccountSnapshot,
     request: &DeleteRequest,
