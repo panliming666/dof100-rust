@@ -188,7 +188,11 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($Tcp){
+        if($PetProgress){
+            $script:Environment.CSHARP_WISDOM_PET_JSON=Join-Path $script:LogRoot 'source.json'
+            $petResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_pet_progress','--locked','--offline','actual_fd72_complete_pet_progress','--','--ignored','--exact','--nocapture') 'native-pet-progress'
+            RequirePass $petResult.Output '^NATIVE_FD72_PET_PROGRESS_PASS forms=1999 cases=6834 raw-state=true\r?$'
+        }elseif($Tcp){
             $tcpResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_tcp','--locked','--offline','actual_fd72_wisdom_paid_host_tcp','--','--ignored','--exact','--nocapture') 'native-wisdom-tcp'
             RequirePass $tcpResult.Output $(if($PetFlow){'^NATIVE_FD72_WISDOM_TCP_PASS families=4 actual-c4-entry=true original-room-bodies=true one-pillar=true explicit46=true direct42-no-fragments=true rng-independent=true\r?$'}else{'^NATIVE_FD72_WISDOM_TCP_PASS families=2 actual-c4-entry=true original-room-bodies=true one-pillar=true explicit46=true direct42-no-fragments=true rng-independent=true\r?$'})
         }elseif($PetFlow -or $Settlement -or $SettlementPublication -or $SettlementFaults){
