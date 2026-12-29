@@ -55,6 +55,25 @@ foreach (var (table, option, card) in new (ushort Table, ushort Option, uint Car
     Packets.ApplyCraftAttributes(body, 3, key, new() { [key] = craft }, new());
     projections.Add(new { List = list, Slot = slot, Key = key, State = craft, Body = body, CardVisible = ModCatalog.ShowCard(card) });
 }
+var plain = new CharStore.CraftState(400330435, TitleTable: 10001, TitleOption: 1);
+var array = plain with { Emblems = new uint[] { 1 } };
+var empty = plain with { Emblems = Array.Empty<uint>() };
+var fusion = plain with { Fusion = new CharStore.FusionPart(400330435, array, null, null, "") };
+var craftChanges = new List<object>();
+foreach (var (name, before, after) in new (string Name, CharStore.CraftState Before, CharStore.CraftState After)[] {
+    ("same-title",plain,plain), ("new-option",plain,plain with {TitleOption=2}),
+    ("new-table",plain,plain with {TitleTable=30016}), ("clear-title",plain,plain with {TitleTable=0,TitleOption=0}),
+    ("same-hidden-card",plain with {EnchantCard=1},plain with {EnchantCard=1}),
+    ("reparsed-emblems",array,array), ("reparsed-empty-emblems",empty,empty), ("reparsed-fusion",fusion,fusion)
+})
+{
+    string a = JsonSerializer.Serialize(new { equipment_craft = new Dictionary<int, CharStore.CraftState> { [9] = before } });
+    string b = JsonSerializer.Serialize(new { equipment_craft = new Dictionary<int, CharStore.CraftState> { [9] = after } });
+    var old = CharStore.GetCraftState(new CharRow(1,"",0,"",1,0,a)).GetValueOrDefault(9);
+    var next = CharStore.GetCraftState(new CharRow(1,"",0,"",1,0,b)).GetValueOrDefault(9);
+    // SendCraftChangesAsync reparses both records before the C# record != check.
+    craftChanges.Add(new { Name = name, Before = JsonSerializer.Deserialize<JsonElement>(a), After = JsonSerializer.Deserialize<JsonElement>(b), Changed = old != next });
+}
 if (beads.Any(row => row.Table == 0 || !weights.ContainsKey(row.Table)) || weights.Count != 32)
     throw new InvalidDataException("Original title bead tables");
 string output = Path.GetFullPath(args[1]); Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -62,6 +81,6 @@ File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(new {
     Schema = 1, SourceCommit = sourceCommit, RustCommit = rustCommit, Beads = beads, Options = weights, Targets = targets,
     InternalTitleSlot = EquipmentMetadata.WornSlot(400330435),
     ActorTitleSlot = CharStore.ActorSlotForEquipSlot(EquipmentMetadata.WornSlot(400330435)),
-    Projections = projections
+    Projections = projections, CraftChanges = craftChanges
 }));
-Console.WriteLine($"CSHARP_TITLE_BEAD_METADATA_PASS beads={beads.Length} tables={weights.Count} projections={projections.Count} source=c1a8d2");
+Console.WriteLine($"CSHARP_TITLE_BEAD_METADATA_PASS beads={beads.Length} tables={weights.Count} projections={projections.Count} changes={craftChanges.Count} source=c1a8d2");

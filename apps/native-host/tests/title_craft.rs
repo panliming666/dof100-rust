@@ -76,5 +76,13 @@ fn actual_csharp_title_craft_core_projections() {
             .unwrap();
         assert_eq!(body, STANDARD.decode(case["Body"].as_str().unwrap()).unwrap());
     }
+    let changes = source["CraftChanges"].as_array().unwrap();
+    assert_eq!(changes.len(), 8);
+    for case in changes {
+        let before = NativeCraftView::read(&case["Before"]).unwrap();
+        let after = NativeCraftView::read(&case["After"]).unwrap();
+        assert_eq!(after.changed_from(&before, 9), case["Changed"].as_bool().unwrap(), "{}", case["Name"]);
+    }
     println!("NATIVE_TITLE_CRAFT_CORE_PASS cases=16 legacy-fields=true source=c1a8d2");
+    println!("NATIVE_TITLE_CRAFT_CHANGES_PASS cases=8 same-title-and-reparsed-records=true source=c1a8d2");
 }
