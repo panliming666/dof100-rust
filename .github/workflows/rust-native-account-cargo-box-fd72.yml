@@ -1,7 +1,7 @@
 name: Native fd72 three account cargo boxes source parity
 on:
   push:
-    branches: ['feat/prd-resume-account-boxes-fd72-20261229']
+    branches: ['feat/prd-resume-account-boxes-fd72-20261229', 'feat/prd-account-boxes-fd72-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-account-cargo-box-oracle/**'
