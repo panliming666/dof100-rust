@@ -35,18 +35,7 @@ fn packet(opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket { class: 0, opcode, body, compressed: false }
 }
 
-/// Current c1 full selector: all 38 targets clear stale client references.
-/// The delta encoder is deliberately not used for this full snapshot.
-pub fn full_switch_body(view: &SwitchLoadout, clear_skill: bool) -> Vec<u8> {
-    let mut body = (if clear_skill { 0u16 } else { view.skill }).to_le_bytes().to_vec();
-    body.push(38);
-    for target in 0..38u8 {
-        let part = view.parts.iter().find(|part| part.target == target);
-        body.extend([u8::from(part.is_some()), target, part.map_or(49, |part| part.list)]);
-        body.extend(part.map_or(u16::MAX, |part| part.slot).to_le_bytes());
-    }
-    body
-}
+pub use crate::skill_switch_c1::full_switch_body;
 
 /// GetEquipment's first real internal slot 11, distinct from appearance rows.
 fn weapon(row: &CharacterRecord, now: i64) -> Option<(Value, u32)> {
@@ -90,8 +79,7 @@ where
     }
     if row.state_json.contains("\"skill_switch_cn\"") {
         let view = active_switch()?;
-        if view.skill != 0 { send(packet(1361, full_switch_body(&view, true)))?; }
-        send(packet(1361, full_switch_body(&view, false)))?;
+        for packet in crate::skill_switch_c1::inventory_packets(&view) { send(packet)?; }
     }
     Ok(())
 }

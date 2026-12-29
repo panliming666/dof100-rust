@@ -20,6 +20,7 @@ pub struct SwitchScope<'a> {
 pub struct SwitchResult {
     pub saved: Option<PreparedSessionCommand>,
     packets: Vec<(u8, u16, Vec<u8>)>,
+    active: Option<SwitchLoadout>,
 }
 impl SwitchResult {
     pub fn publish(
@@ -44,14 +45,15 @@ impl SwitchResult {
 }
 fn denied(message: &str, restore: Option<SwitchLoadout>) -> Result<SwitchResult, StoreError> {
     let mut packets = vec![(1, 1421, vec![0, 1, 0])];
-    if let Some(active) = restore {
-        packets.push((0, 1361, projection::inventory_body(&active)?));
+    if let Some(active) = restore.as_ref() {
+        packets.push((0, 1361, projection::inventory_body(active)?));
         packets.push((0, 488, activity_body(message, false)?));
         packets.push((0, 488, activity_body(message, true)?));
     }
     Ok(SwitchResult {
         saved: None,
         packets,
+        active: restore,
     })
 }
 fn accepted(
@@ -76,7 +78,21 @@ fn accepted(
     Ok(SwitchResult {
         saved,
         packets: vec![(1, 1421, vec![1]), (0, 488, activity_body(&text, false)?)],
+        active: Some(active),
     })
+}
+
+/// c1 retains the original transaction and adoption behavior, then restores
+/// the full inventory immediately after either ACK or eligible rejection.
+pub fn execute_c1(store: &NativeMysqlStore, scope: SwitchScope<'_>) -> Result<SwitchResult, StoreError> {
+    let mut result = execute(store, scope)?;
+    if let Some(active) = &result.active {
+        result.packets.retain(|(_, opcode, _)| *opcode != 1361);
+        let full = crate::skill_switch_c1::inventory_packets(active).into_iter()
+            .map(|packet| (packet.class, packet.opcode, packet.body));
+        result.packets.splice(1..1, full);
+    }
+    Ok(result)
 }
 pub fn execute(
     store: &NativeMysqlStore,
@@ -153,8 +169,36 @@ pub fn publish_skill_change(
     after: Option<&CharacterRecord>,
     phase: &str,
     now: i64,
-    mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
+    send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
+    publish_skill_change_using(store, (before, after, phase), now, send, |prior, next| {
+        Ok(projection::change_packet(prior, next)?.into_iter().map(|(opcode, body)| crate::town_entry::EntryPacket {
+            class: 0, opcode, body, compressed: false,
+        }).collect())
+    })
+}
+
+/// c1 post-command suffix. Core ACK/N19 and persistence still finish before
+/// this method; a failed clear write prevents the following replay write.
+pub fn publish_skill_change_c1(
+    store: &NativeMysqlStore,
+    before: Option<&CharacterRecord>,
+    after: Option<&CharacterRecord>,
+    phase: &str,
+    now: i64,
+    send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    publish_skill_change_using(store, (before, after, phase), now, send, crate::skill_switch_c1::change_packets)
+}
+
+fn publish_skill_change_using(
+    store: &NativeMysqlStore,
+    views: (Option<&CharacterRecord>, Option<&CharacterRecord>, &str),
+    now: i64,
+    mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
+    encode: impl FnOnce(&SwitchLoadout, &SwitchLoadout) -> Result<Vec<crate::town_entry::EntryPacket>, StoreError>,
+) -> io::Result<()> {
+    let (before, after, phase) = views;
     let Some((before, after)) = before.zip(after).filter(|(a, b)| {
         phase == "Town"
             && a.id == b.id
@@ -172,10 +216,8 @@ pub fn publish_skill_change(
         .active(22, now);
     let prior = projection::active_switch(before, now, growth).map_err(io::Error::other)?;
     let next = projection::active_switch(after, now, growth).map_err(io::Error::other)?;
-    if let Some((opcode, body)) =
-        projection::change_packet(&prior, &next).map_err(io::Error::other)?
-    {
-        send(0, opcode, &body)?;
+    for packet in encode(&prior, &next).map_err(io::Error::other)? {
+        send(packet.class, packet.opcode, &packet.body)?;
     }
     Ok(())
 }
