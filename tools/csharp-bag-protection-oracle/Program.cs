@@ -47,8 +47,8 @@ stream.BeforeSend=bytes=>{
     Console.WriteLine($"BAG_PROTECTION_C4_SAVE delta={revision-observedRevision} next-class={bytes.Span[0]} next-op={opcode} wallets={wallets}");
     entryWrites.Add(new{BeforeFrameClass=bytes.Span[0],BeforeFrameOpcode=opcode,BeforeRevision=observedRevision,Revision=revision,Physical=physical});observedRevision=revision;
 };
-checkpoint="original-c4";await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
-stream.BeforeSend=null;
+stream.Reset(-1);checkpoint="original-c4";await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
+stream.BeforeSend=null;var entryFrames=await Frames(stream);
 var entrySaveAudit=new List<object>();
 using(var audit=new MySqlCommand("SELECT world_revision,wallet_present,login_recorded,challenge_recorded,arad_recorded FROM cn100_bag_c4_observer ORDER BY ordinal",sql))using(var reader=audit.ExecuteReader())while(reader.Read()){
     Console.WriteLine($"BAG_PROTECTION_C4_STAGE ordinal={entrySaveAudit.Count} wallet={reader.GetBoolean(1)} login={reader.GetBoolean(2)} challenge={reader.GetBoolean(3)} arad={reader.GetBoolean(4)}");
@@ -101,7 +101,7 @@ for(int failAt=0;failAt<4;failAt++){
     if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeFaults)throw new InvalidDataException("Source replay send-failure prefix");
     replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryStorageWrites=entryWrites,EntrySaveAudit=entrySaveAudit,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryFrames=entryFrames,EntryStorageWrites=entryWrites,EntrySaveAudit=entrySaveAudit,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
 File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=created.AccountId,LoginPassword=secret,Mac=mac}));
 Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true");
 Console.WriteLine("CSHARP_BAG_PROTECTION_HTTP_PASS auth=1 original-unequip=2 commands=15 c7-c4-locks=4");
