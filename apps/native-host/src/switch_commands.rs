@@ -84,11 +84,15 @@ fn accepted(
 
 /// c1 retains the original transaction and adoption behavior, then restores
 /// the full inventory immediately after either ACK or eligible rejection.
-pub fn execute_c1(store: &NativeMysqlStore, scope: SwitchScope<'_>) -> Result<SwitchResult, StoreError> {
+pub fn execute_c1(
+    store: &NativeMysqlStore,
+    scope: SwitchScope<'_>,
+) -> Result<SwitchResult, StoreError> {
     let mut result = execute(store, scope)?;
     if let Some(active) = &result.active {
         result.packets.retain(|(_, opcode, _)| *opcode != 1361);
-        let full = crate::skill_switch_c1::inventory_packets(active).into_iter()
+        let full = crate::skill_switch_c1::inventory_packets(active)
+            .into_iter()
             .map(|packet| (packet.class, packet.opcode, packet.body));
         result.packets.splice(1..1, full);
     }
@@ -172,9 +176,15 @@ pub fn publish_skill_change(
     send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     publish_skill_change_using(store, (before, after, phase), now, send, |prior, next| {
-        Ok(projection::change_packet(prior, next)?.into_iter().map(|(opcode, body)| crate::town_entry::EntryPacket {
-            class: 0, opcode, body, compressed: false,
-        }).collect())
+        Ok(projection::change_packet(prior, next)?
+            .into_iter()
+            .map(|(opcode, body)| crate::town_entry::EntryPacket {
+                class: 0,
+                opcode,
+                body,
+                compressed: false,
+            })
+            .collect())
     })
 }
 
@@ -188,7 +198,13 @@ pub fn publish_skill_change_c1(
     now: i64,
     send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
-    publish_skill_change_using(store, (before, after, phase), now, send, crate::skill_switch_c1::change_packets)
+    publish_skill_change_using(
+        store,
+        (before, after, phase),
+        now,
+        send,
+        crate::skill_switch_c1::change_packets,
+    )
 }
 
 fn publish_skill_change_using(
@@ -196,7 +212,10 @@ fn publish_skill_change_using(
     views: (Option<&CharacterRecord>, Option<&CharacterRecord>, &str),
     now: i64,
     mut send: impl FnMut(u8, u16, &[u8]) -> io::Result<()>,
-    encode: impl FnOnce(&SwitchLoadout, &SwitchLoadout) -> Result<Vec<crate::town_entry::EntryPacket>, StoreError>,
+    encode: impl FnOnce(
+        &SwitchLoadout,
+        &SwitchLoadout,
+    ) -> Result<Vec<crate::town_entry::EntryPacket>, StoreError>,
 ) -> io::Result<()> {
     let (before, after, phase) = views;
     let Some((before, after)) = before.zip(after).filter(|(a, b)| {
