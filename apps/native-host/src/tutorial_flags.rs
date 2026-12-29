@@ -373,12 +373,12 @@ pub(crate) fn write_received_items(
     now: i64,
     maximum: impl Fn(i64) -> Option<u16>,
 ) -> Result<Option<CharacterRecord>, StoreError> {
-    write_received_items_inner(row, next, items, now, maximum, true)
+    write_received_items_inner(row, next, items, now, maximum)
 }
 
-/// Only the source C64 item-one transformation may bypass ordinary unique-slot
-/// placement: non-coin rows stay in their exact getter order, while all coins
-/// aggregate into one canonical slot. No caller can submit other new rows.
+/// Source C64 aggregates all old coins into canonical slot one, then the
+/// original receipt writer still rejects any remaining duplicate positions.
+/// No caller can submit arbitrary new rows through this item-one entry point.
 pub(crate) fn write_cash_coins(
     row: &CharacterRecord,
     credit: i64,
@@ -408,14 +408,7 @@ pub(crate) fn write_cash_coins(
     items.retain(|item| item.1 != 1);
     items.push((1, 1, total));
     next["cera"] = json!(cera_after);
-    write_received_items_inner(
-        row,
-        next,
-        &items,
-        now,
-        |item| (item == 1).then_some(0),
-        false,
-    )
+    write_received_items_inner(row, next, &items, now, |item| (item == 1).then_some(0))
 }
 
 fn write_received_items_inner(
@@ -424,11 +417,10 @@ fn write_received_items_inner(
     items: &[(i32, i64, i64)],
     now: i64,
     maximum: impl Fn(i64) -> Option<u16>,
-    require_unique: bool,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let before = row.state()?;
     let existing = inventory(&before, now);
-    if require_unique && items.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != items.len() {
+    if items.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != items.len() {
         return Ok(None);
     }
     for &(slot, item, _) in items {
@@ -597,15 +589,18 @@ mod cash_coin_writer_tests {
                 .unwrap()
                 .is_none()
         );
-        let received = write_cash_coins(&row, 1, 900, 1_800_000_000)
+        assert!(
+            write_cash_coins(&row, 1, 900, 1_800_000_000)
+                .unwrap()
+                .is_none()
+        );
+        let merged = row_for_coins();
+        let received = write_cash_coins(&merged, 1, 900, 1_800_000_000)
             .unwrap()
             .unwrap()
             .state()
             .unwrap();
-        assert_eq!(
-            received["inventory"],
-            json!([[1, 1, 1], [65, 8474, 2], [65, 6002, 3]])
-        );
+        assert_eq!(received["inventory"], json!([[1, 1, 6], [65, 8474, 4]]));
         assert_eq!(received["future_asset_state"], state["future_asset_state"]);
         assert!(
             write_cash_coins(&row, 0, 900, 1_800_000_000)
@@ -634,6 +629,9 @@ mod cash_coin_writer_tests {
     }
     fn row_for_limit(coins: i64) -> CharacterRecord {
         row(json!([[1, 1, coins]]))
+    }
+    fn row_for_coins() -> CharacterRecord {
+        row(json!([[3, 1, 2], [3, 1, 3], [65, 8474, 4]]))
     }
 }
 

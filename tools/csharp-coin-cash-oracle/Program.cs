@@ -57,10 +57,10 @@ async Task Check(string name,uint product,int count,bool expected,int? error=nul
 uint[] products=[100000,100001,100002,100003,100004];
 foreach(uint product in products)foreach(int count in new[]{1,3,32}){Seed();await Check("product-"+product+"-count-"+count,product,count,true);await Check("repeat-"+product+"-count-"+count,product,count,true);}
 foreach(uint product in products){Seed(balance:(int)CashShopCatalog.Offers[product].Cera-1);await Check("insufficient-"+product,product,1,false,11);}
-Seed(new JsonArray(new JsonArray(1,1,2),new JsonArray(3,1,3),new JsonArray(65,1,4)));await Check("aggregate-legacy-coins",100004,1,true);
+Seed(new JsonArray(new JsonArray(3,1,2),new JsonArray(3,1,3),new JsonArray(65,1,4)));await Check("aggregate-legacy-coins",100004,1,true);
 var full=new JsonArray();for(int slot=3;slot<=8;slot++)full.Add(new JsonArray(slot,8474,1));for(int slot=65;slot<=96;slot++)full.Add(new JsonArray(slot,8474,1));Seed(full);await Check("full-normal-bag",100004,1,true);
 Seed(new JsonArray(new JsonArray(1,1,7)),edit:root=>root["inventory_locks"]=new JsonObject{["1"]=true});await Check("canonical-coin-lock-is-not-placement",100004,1,true);
-Seed(new JsonArray(new JsonArray(70,8474,2,new JsonObject{["legacy"]=true}),new JsonArray(65,8474,3),new JsonArray(65,6002,4)));await Check("preserve-noncoin-duplicate-slots",100004,1,true);
+Seed(new JsonArray(new JsonArray(70,8474,2,new JsonObject{["legacy"]=true}),new JsonArray(65,8474,3),new JsonArray(65,6002,4)));await Check("preserve-noncoin-duplicate-slots",100004,1,false,20);
 Seed(new JsonArray(new JsonArray(1,1,int.MaxValue-1)));await Check("exact-int32-limit",100004,1,true);
 Seed(new JsonArray(new JsonArray(1,1,int.MaxValue)));await Check("coin-int32-overflow",100004,1,false,20);
 Seed();session.Phase="Dungeon";await Check("current-dungeon-purchase",100004,1,true);

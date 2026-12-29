@@ -4,7 +4,7 @@
 
 Source48：每商品数量1/3/32与合法重复30条，余额不足5条，历史币行合并、普通满包、锁定canonical币槽、同槽非币双行及乱序/额外列、int32刚好上限/溢出、没有Town guard的Dungeon core、角色/世界真实SQL故障、旧raw及同值旧hidden、周期清理/未知字段、空canonical槽metadata清理。每条完整前后角色与World、原协议字节、原GetInventory非币序列均记录。
 
-原CharStore.Bag.cs140..151在普通槽唯一性和锁位处理前特殊合并item1，保留全部非币有效行；WithInventory按slot稳定排序并重写三列，历史额外列按原源丢弃，顶层及其它未知字段保留。新增tutorial_flags::write_cash_coins只接受1..3200币增量和真实正点券扣减，内部自构造唯一canonical币行，非币行从原getter逐项保留，无任意新增行入口。原write_received_items仍默认严格拒重复槽；只coin专用口可保留其它历史重复槽，共用后续元数据/期限/职业工具写入和完整getter相等验证。新增单位测试实际确认默认严格行为和专用上限，不把新增物品塞进removal API。
+原CharStore.Bag.cs140..151在放置阶段先特殊合并item1，但随后211行WriteReceivedItems仍严格检查全部剩余槽唯一性。同槽旧币行被合并消除后可成功；非币重复槽保留全部原始状态并拒绝购买。WithInventory按slot稳定排序重写三列，历史额外列按原源丢弃，顶层及其它未知字段保留。新增tutorial_flags::write_cash_coins只接受1..3200币增量和正点券扣减，内部构造canonical币行并经过同一严格writer，无任意新增行或绕过重复槽入口。原write_received_items保持原断言；单位测试同时确认两入口拒非币重复槽、旧币合并及int32上限，不使用removal API伪造新增。Source48保留非币重复槽拒绝案例，实际成功37、完整463帧。
 
 原Core48仍独立保留。新增Network10使用真实HTTP登录→585→8→C637→C4，再完整Dispatch C64；六成功四拒绝，包含重复合法购买、多行ACK、旧raw/hidden、重选、外部sibling库存/等级变化与直接C4换角。完整Source前后world/rows/accounts/documents、所有协议帧及sibling缓存均与实际NativeTCP对照。只读确认原factory战令关闭，不修改活动资格。新增game接线复用已验证command_selected_view和当前ID采用助手，继续原公共post；资产成功后异常保留prepared及已形成前缀。Source/SQL/NativeTCP尚待主控实际运行，不将编译通过记作outer已通过。
 

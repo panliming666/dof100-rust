@@ -154,8 +154,8 @@ fn actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows() {
             "all original non-coin getter rows in stable slot order"
         );
     }
-    assert_eq!(successes, 38);
-    println!("RUST_COIN_CASH_SOURCE_PASS commands=48 successes=38 offers=5");
+    assert_eq!(successes, 37);
+    println!("RUST_COIN_CASH_SOURCE_PASS commands=48 successes=37 offers=5");
 }
 
 fn input(
@@ -310,6 +310,6 @@ fn actual_csharp_coin_cash_purchase_sql_cera_mirror_faults_and_concurrency() {
         1
     );
     checkpoint(&store, &source, &case["After"]);
-    assert_eq!(frames, 464);
-    println!("RUST_COIN_CASH_SQL_SOURCE_PASS commands=48 frames=464 concurrent_winners=1");
+    assert_eq!(frames, 463);
+    println!("RUST_COIN_CASH_SQL_SOURCE_PASS commands=48 frames=463 concurrent_winners=1");
 }
