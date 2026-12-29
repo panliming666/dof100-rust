@@ -250,6 +250,7 @@ fn actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp()
     println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=5");
     barrier(&mut stream, false, true);
     println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=6");
+    checkpoint(&mut sql, &fixture["AfterRoster"]);
     println!("PERSONAL_CARGO_SWAP_TCP_CASE entry-c4");
     client(&mut stream, 4, &[0, 0]);
     barrier(&mut stream, true, true);

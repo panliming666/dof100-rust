@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FreshRoot;
@@ -35,8 +36,17 @@ internal static class NativePersonalCargoSwapNetwork
             return new{Revision=revision,Globals=globals,Accounts=Rows("cn100_accounts","ordinal_value"),Rows=Rows("cn100_characters","ordinal_value"),Documents=Documents()};
         }
         long initialNow=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var initial=Checkpoint();
-        var game=new GameServer(config,store,log,new AuthPending());using var stream=new MemoryStream();
-        var session=new GameSession{Authed=true,Account=owner,Roster=store.ListCharacters(owner),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+        var pending=new AuthPending();
+        var auth=new AuthHttpHost(store,log,pending);
+        string mac=Environment.GetEnvironmentVariable("RUST_PERSONAL_CARGO_TEST_MAC")??throw new InvalidOperationException("Isolated device observation required");
+        var credentials=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac});
+        // Invoke the original HTTP route handler, including its real password,
+        // device validation and one-use pending login; no Authed/Account seed.
+        var login=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",Private)!.Invoke(auth,[credentials,null])!;
+        if(login.Item1!=200||!JsonSerializer.SerializeToElement(login.Item2).GetProperty("ok").GetBoolean())
+            throw new InvalidOperationException("Original HTTP login handler rejected isolated fixture");
+        var game=new GameServer(config,store,log,pending);using var stream=new MemoryStream();
+        var session=new GameSession{Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
         var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
         async Task<byte[][]> Call(ushort opcode,byte[] body){
@@ -50,6 +60,12 @@ internal static class NativePersonalCargoSwapNetwork
                !JsonNode.DeepEquals(before,JsonSerializer.SerializeToNode(Checkpoint())))
                 throw new InvalidOperationException("Original C637 read-only completion barrier changed");
         }
+        Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE login-585");
+        await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());
+        if(!session.Authed||session.Account!=owner||session.LoginRejected)
+            throw new InvalidOperationException("Original C585 did not consume verified login");
+        Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE roster-8");
+        await Call(8,[]);await Barrier(false);var afterRoster=Checkpoint();
         Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE entry-c4");
         await Call(4,[0,0]);
         await Barrier(true);
@@ -88,6 +104,6 @@ internal static class NativePersonalCargoSwapNetwork
         await Check("reselect-fresh-fixed-version",19,swap,true,true);
         typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
         Console.WriteLine("CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6");
-        return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterEntry=afterEntry,Commands=commands};
+        return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,Commands=commands};
     }
 }
