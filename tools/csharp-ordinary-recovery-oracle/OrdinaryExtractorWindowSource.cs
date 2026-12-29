@@ -17,13 +17,20 @@ internal static class OrdinaryExtractorWindowSource
         if(!condition)throw new InvalidDataException("Original ordinary extractor window observation");
     }
     private sealed record Physical(string[] Accounts,string[] Characters,long Revision,string Globals,string[] Documents);
-    internal static async Task Run()
+    internal static async Task Run(string? privateReceipt=null)
     {
         string? temp=null;
         try
         {
             Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"&&
                 Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[a-f0-9]{40}$"));
+            if(privateReceipt!=null)
+            {
+                string root=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")!)+Path.DirectorySeparatorChar;
+                privateReceipt=Path.GetFullPath(privateReceipt);
+                Need(privateReceipt.StartsWith(root,StringComparison.Ordinal)&&!File.Exists(privateReceipt)&&
+                    Directory.Exists(Path.GetDirectoryName(privateReceipt)!));
+            }
             var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
             var options=new MySqlConnectionStringBuilder(connection);
             Need(options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID=="cn100_audit"&&
@@ -88,6 +95,24 @@ internal static class OrdinaryExtractorWindowSource
             Need(ExpertJobs.Current(siblingHeld)==0&&!ExpertJobs.CanExtract(siblingHeld,Tool)&&
                 CharStore.GetInventory(siblingHeld).Single(v=>v.Slot==65)==(65,(long)Tool,1L)&&!CharStore.LockedInBag(siblingHeld,65));
 
+            // Only the necessary known synthetic business fields and
+            // exact original response bodies leave this process, privately.
+            var nativeCases=new List<object>();
+            object Projection(CharRow row)
+            {
+                var current=JsonNode.Parse(row.StateJson)!.AsObject();
+                return new{Bag=current["inventory"]?.DeepClone(),Locks=current["inventory_locks"]?.DeepClone(),
+                    Expert=current["expert_job"]?.DeepClone(),Gold=CharStore.GetGold(row)};
+            }
+            object PriorReceipt(CharRow row)
+            {
+                var current=JsonNode.Parse(row.StateJson)!.AsObject();
+                return new{row.Level,row.Job,Grow=CharStore.GetGrowType(row),StoredLevel=current["level"]?.DeepClone(),
+                    Exp=current["exp"]?.DeepClone(),Tutorial=current["tutorial_finished"]?.DeepClone(),
+                    Accepted=current["accepted_quests"]?.DeepClone(),Completed=current["completed_quests"]?.DeepClone(),
+                    Ready=current["npc_quest_ready"]?.DeepClone(),Skills=current["skills"]?.DeepClone(),SpSpent=CharStore.GetSpSpent(row),
+                    Held=Projection(row)};
+            }
             using var sql=new MySqlConnection(connection);sql.Open();
             string[] Rows(string command)
             {
@@ -144,6 +169,9 @@ internal static class OrdinaryExtractorWindowSource
                 Phase=name;var before=Capture();int id=session.Selected!.Id;
                 var actual=await Request(44,Open(slot,instance,code));
                 var after=Capture();
+                if(privateReceipt!=null)nativeCases.Add(new{Name=name,Slot=session.Selected!.Slot,Body=Open(slot,instance,code),
+                    Success=success,Before=Projection(Own(before,id)),After=Projection(Own(after,id)),
+                    Frames=actual.Select(f=>new{Class=f[0],Opcode=Op(f),Body=f[16..]}).ToArray()});
                 Need(Same(before,after)&&actual.Length==(success?2:1)&&actual[0][0]==1&&Op(actual[0])==44);
                 byte[] ack=new byte[12];
                 if(success)
@@ -183,6 +211,15 @@ internal static class OrdinaryExtractorWindowSource
             Need(store.FindCharacter(first.Id)!.StateJson==prior);
             await Step("reselect-open",65,50,Tool,true);
             Need(cases==9&&successes==3&&rejected==6);
+            if(privateReceipt!=null)
+            {
+                Phase="receipt";
+                Need(nativeCases.Count==cases);
+                File.WriteAllBytes(privateReceipt,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Environment.GetEnvironmentVariable("SOURCE_COMMIT"),RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),
+                    OrdinaryExtractorWindow=true,ControlledPrior=true,Complete=true,
+                    Primary=PriorReceipt(held),Sibling=PriorReceipt(siblingHeld),Cases=nativeCases}));
+            }
             Console.WriteLine("CSHARP_ORDINARY_EXTRACTOR_WINDOW_SOURCE_PASS tool=2600463 cases=9 success=3 rejected=6 consumed=0 writes=0 reselect=1 controlled_prior=1");
         }
         catch

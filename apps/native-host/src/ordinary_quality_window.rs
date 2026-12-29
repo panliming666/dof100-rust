@@ -1,5 +1,5 @@
-//! Original ordinary C44 non-consuming quality box window only. The
-//! confirmation, grade draw, acquisition and all other tools remain closed.
+//! Original ordinary C44 non-consuming quality box and extractor windows. The
+//! confirmation, grade draw, extraction, acquisition and all other tools remain closed.
 use crate::{
     store::{CharacterRecord, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
@@ -8,12 +8,14 @@ use dof100_wire::InventoryRow153;
 use serde_json::Value;
 
 const TOOL: u32 = 15;
+const EXTRACTOR: u32 = 2600463;
 
 #[derive(Clone, Copy)]
 pub(super) struct Request {
     slot: u16,
     instance: u32,
     code: u32,
+    tool: u32,
 }
 pub(super) struct Context {
     pub current: bool,
@@ -26,6 +28,17 @@ pub(super) struct Context {
 // arrives for that same existing own slot, route it to the original deny.
 // Every unrelated C44, including all other tools, keeps the existing path.
 pub(super) fn recognize(selected: Option<&CharacterRecord>, body: &[u8]) -> Option<Request> {
+    recognize_tool(selected, body, TOOL)
+}
+
+pub(super) fn recognize_extractor(
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+) -> Option<Request> {
+    recognize_tool(selected, body, EXTRACTOR)
+}
+
+fn recognize_tool(selected: Option<&CharacterRecord>, body: &[u8], tool: u32) -> Option<Request> {
     if body.len() != 10 {
         return None;
     }
@@ -33,6 +46,7 @@ pub(super) fn recognize(selected: Option<&CharacterRecord>, body: &[u8]) -> Opti
         slot: u16::from_le_bytes(body[..2].try_into().ok()?),
         instance: u32::from_le_bytes(body[2..6].try_into().ok()?),
         code: u32::from_le_bytes(body[6..10].try_into().ok()?),
+        tool,
     };
     let own_slot = selected.and_then(|r| r.state().ok()).is_some_and(|s| {
         s.get("inventory")
@@ -40,11 +54,11 @@ pub(super) fn recognize(selected: Option<&CharacterRecord>, body: &[u8]) -> Opti
             .is_some_and(|items| {
                 items.iter().any(|raw| {
                     raw[0].as_i64() == Some(i64::from(req.slot))
-                        && raw[1].as_u64() == Some(u64::from(TOOL))
+                        && raw[1].as_u64() == Some(u64::from(tool))
                 })
             })
     });
-    (req.code == TOOL || own_slot).then_some(req)
+    (req.code == tool || own_slot).then_some(req)
 }
 
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
@@ -67,15 +81,25 @@ fn replies(
     request: Request,
     now: i64,
 ) -> Result<Option<Vec<EntryPacket>>, StoreError> {
-    if request.code != TOOL || !(65..=96).contains(&request.slot) || row.level == 0 {
+    let tool = request.tool;
+    if request.code != tool || !(65..=96).contains(&request.slot) || row.level == 0 {
         return Ok(None);
     }
     let state = row.state()?;
+    // Fixed ExpertJobs.CanExtract source rule, restricted to the actual
+    // verified existing alchemy rank1. Never learn or change a profession.
+    if tool == EXTRACTOR
+        && !state.get("expert_job").is_some_and(|job| {
+            job.is_object() && job["id"].as_i64() == Some(2) && job["level"].as_i64() == Some(1)
+        })
+    {
+        return Ok(None);
+    }
     let slot = i32::from(request.slot);
     if crate::tutorial_flags::locked(&state, slot)
-        || crate::period_inventory::voucher_days(i64::from(TOOL)) != 0
-        || crate::period_inventory::classify(i64::from(TOOL)) != 0
-        || crate::repair_catalog::max_durability(TOOL)? != 0
+        || crate::period_inventory::voucher_days(i64::from(tool)) != 0
+        || crate::period_inventory::classify(i64::from(tool)) != 0
+        || crate::repair_catalog::max_durability(tool)? != 0
         || [
             "unsealed",
             "durability",
@@ -120,9 +144,12 @@ fn replies(
     else {
         return Ok(None);
     };
+    if tool == EXTRACTOR && count != 1 {
+        return Ok(None);
+    }
     let bag = crate::tutorial_flags::inventory(&state, now);
     if bag.iter().filter(|v| v.0 == slot).count() != 1
-        || !bag.contains(&(slot, i64::from(TOOL), count))
+        || !bag.contains(&(slot, i64::from(tool), count))
     {
         return Ok(None);
     }
@@ -130,14 +157,14 @@ fn replies(
     ack.extend(request.slot.to_le_bytes());
     ack.push(0);
     ack.extend(request.instance.to_le_bytes());
-    ack.extend(TOOL.to_le_bytes());
+    ack.extend(tool.to_le_bytes());
     // Source UpdateItem14 uses the same unchanged quantity. This is a
     // verified non-equipment slot with no seal, durability or craft metadata.
     let mut update = vec![0, 1, 0];
     update.extend(
         InventoryRow153 {
             slot: request.slot,
-            template: TOOL,
+            template: tool,
             quantity: count as u32,
             attributes: [0; 143],
         }
@@ -313,5 +340,64 @@ mod tests {
             assert!(replies(&altered, request, NOW).unwrap().is_none());
         }
         assert_eq!(row, fixture());
+    }
+    #[test]
+    fn original_extractor_window_requires_existing_ordinary_job_and_keeps_tool() {
+        let mut row = fixture();
+        row.level = 30;
+        row.state_json = json!({
+            "inventory": [[65, EXTRACTOR, 1], [66, EXTRACTOR, 1]],
+            "inventory_locks": {"66": true},
+            "expert_job": {"id": 2, "level": 1, "exp": 5}
+        })
+        .to_string();
+        let original = row.clone();
+        let raw = body(65, 42, EXTRACTOR);
+        assert!(recognize(Some(&row), &raw).is_none());
+        let request = recognize_extractor(Some(&row), &raw).unwrap();
+        let packets = replies(&row, request, NOW).unwrap().unwrap();
+        let mut ack = vec![1, 65, 0, 0];
+        ack.extend(42_u32.to_le_bytes());
+        ack.extend(EXTRACTOR.to_le_bytes());
+        assert_eq!((packets[0].class, packets[0].opcode), (1, 44));
+        assert_eq!(packets[0].body, ack);
+        let mut update = vec![0, 1, 0, 65, 0];
+        update.extend(EXTRACTOR.to_le_bytes());
+        update.extend(1_u32.to_le_bytes());
+        update.extend([0_u8; 143]);
+        assert_eq!((packets[1].class, packets[1].opcode), (0, 14));
+        assert_eq!(packets[1].body, update);
+        assert_eq!(row, original);
+        for (slot, code) in [
+            (66, EXTRACTOR),
+            (67, EXTRACTOR),
+            (65, 15),
+            (65, 0),
+            (97, EXTRACTOR),
+        ] {
+            let request = recognize_extractor(Some(&row), &body(slot, 43, code)).unwrap();
+            assert!(replies(&row, request, NOW).unwrap().is_none());
+        }
+        for job in [
+            Value::Null,
+            json!({"id":1,"level":1}),
+            json!({"id":2,"level":0}),
+            json!({"id":2,"level":2}),
+            json!({"id":"2","level":1}),
+            json!({"id":2,"level":"1"}),
+        ] {
+            let mut altered = row.clone();
+            let mut state = altered.state().unwrap();
+            state["expert_job"] = job;
+            altered.state_json = state.to_string();
+            assert!(replies(&altered, request, NOW).unwrap().is_none());
+        }
+        let mut wrong_count = row.clone();
+        let mut state = wrong_count.state().unwrap();
+        state["inventory"][0][2] = json!(2);
+        wrong_count.state_json = state.to_string();
+        assert!(replies(&wrong_count, request, NOW).unwrap().is_none());
+        assert!(recognize_extractor(Some(&row), &body(69, 1, 2600464)).is_none());
+        assert_eq!(row, original);
     }
 }
