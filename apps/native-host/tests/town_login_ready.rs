@@ -296,7 +296,22 @@ impl Client {
 }
 
 fn compare_tcp(actual: &[Vec<u8>], expected: &[&Value]) {
-    assert_eq!(actual.len(), expected.len());
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "actual packet kinds {:?}; source packet kinds {:?}",
+        actual
+            .iter()
+            .map(|frame| (frame[0], u16::from_le_bytes([frame[1], frame[2]])))
+            .collect::<Vec<_>>(),
+        expected
+            .iter()
+            .map(|frame| {
+                let f = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                (f[0], u16::from_le_bytes([f[1], f[2]]))
+            })
+            .collect::<Vec<_>>()
+    );
     for (actual, expected) in actual.iter().zip(expected) {
         let mut expected = STANDARD.decode(expected.as_str().unwrap()).unwrap();
         assert_eq!(actual[15], 0);
