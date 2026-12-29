@@ -107,6 +107,6 @@ internal static class NativeDarkRemodelHost
    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=main.AccountId,LoginPassword=secret,Mac=mac}));
    Console.WriteLine(edges?"CSHARP_FD72_DARK_REMODEL_EDGES_PASS positive=2 rejected=13 io=3 boundary=16 opcode=160":"CSHARP_FD72_DARK_REMODEL_HOST_PASS templates=35 cases=70 saved=70 frames=210 opcode=160 c44-rejected=1 original-entry=true");
   }
-  catch(Exception error){Console.Error.WriteLine($"DARK_REMODEL_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
+  catch(Exception error){Console.Error.WriteLine($"DARK_REMODEL_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");foreach(var frame in new System.Diagnostics.StackTrace(error.GetBaseException(),true).GetFrames().Take(6)){var method=frame.GetMethod();Console.Error.WriteLine($"DARK_REMODEL_HOST_STACK method={method?.DeclaringType?.FullName}.{method?.Name} line={frame.GetFileLineNumber()}");}Environment.ExitCode=1;}
  }
 }
