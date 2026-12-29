@@ -103,6 +103,24 @@ pub struct Outcome {
     pub prepared: Option<PreparedSessionCommand>,
     pub packets: Vec<EntryPacket>,
 }
+/// ApplyTicketRow updates only this ID; account wallet mirrors in durable
+/// siblings do not replace their old session headers/raw/hidden credential.
+pub fn adopt_current_cache(
+    snapshot: &NativeAccountSnapshot,
+    current: &CharacterRecord,
+    roster: &mut [CharacterRecord],
+    authority: &mut std::collections::BTreeMap<u16, RequestedRoster>,
+) -> Result<(), StoreError> {
+    if snapshot.account.id != current.account_id {
+        return Err(StoreError::InvalidRecord);
+    }
+    let requested = RequestedRoster::from_physical(snapshot, current)?;
+    if let Some(old) = roster.iter_mut().find(|row| row.id == current.id) {
+        *old = current.clone();
+    }
+    authority.insert(current.id, requested);
+    Ok(())
+}
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
         class,

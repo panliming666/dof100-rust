@@ -1,7 +1,7 @@
 name: Native backpack cash expansion c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-bag-cash-expansion-20261229']
+    branches: ['feat/prd-resume-bag-cash-expansion-20261229', 'feat/prd-resume-bag-cash-host-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-bag-cash-expansion-oracle/**'
@@ -35,9 +35,9 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/bag_cash_expansion.rs apps/native-host/tests/bag_cash_expansion.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/bag_cash_expansion.rs apps/native-host/tests/bag_cash_expansion.rs apps/native-host/tests/bag_cash_expansion_tcp.rs apps/native-host/tests/support/observed_arad.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test bag_cash_expansion --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test bag_cash_expansion --test bag_cash_expansion_tcp --locked --offline -- -D warnings
           git diff --check
       - name: Original CSharp expansion and Rust independent wallet-capacity SQL
         shell: bash
@@ -74,8 +74,13 @@ jobs:
           dotnet run --project tools/csharp-bag-cash-expansion-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_BAG_CASH_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo 'Original backpack expansion oracle failed (private fixture log withheld)'; grep -E '^BAG_CASH_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_BAG_CASH_SOURCE_PASS commands=33 offers=3$' "$fixture_dir/source.log"
           echo 'CSHARP_BAG_CASH_SOURCE_PASS commands=33 offers=3'
+          grep -q '^CSHARP_BAG_CASH_TCP_SOURCE_PASS commands=10$' "$fixture_dir/source.log"
+          echo 'CSHARP_BAG_CASH_TCP_SOURCE_PASS commands=10'
           for target in actual_csharp_bag_cash_expansion_catalog_and_legacy_stage_plan actual_csharp_bag_cash_expansion_sql_cera_mirror_faults_and_concurrency; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test bag_cash_expansion "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo 'Rust backpack expansion parity failed (private fixture log withheld)'; grep -E '^BAG_CASH_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
             grep -E '^RUST_BAG_CASH_(SQL_)?SOURCE_PASS ' "$fixture_dir/$target.log"
           done
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test bag_cash_expansion_tcp actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo 'Rust backpack expansion TCP failed (private fixture log withheld)'; grep -E '^BAG_CASH_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
+          grep -E '^RUST_BAG_CASH_TCP_SOURCE_PASS commands=10 success=4 rejected=6 frames=[0-9]+$' "$fixture_dir/tcp.log"
