@@ -81,12 +81,16 @@ fn barrier(stream: &mut TcpStream, selected: bool, discard: bool) {
 #[test]
 #[ignore = "actual fd72 authenticated C20 native socket; isolated MySQL"]
 fn actual_fd72_sort_lock_replay_tcp() {
-    let source = sort_source();
+    run_native_sort_tcp(sort_source(), (6, 22), "dnf100_sort_replay_rust_");
+    println!("\nNATIVE_SORT_REPLAY_TCP_PASS cases=6 source-frames=true frames=22");
+}
+
+fn run_native_sort_tcp(source: Value, expected: (usize, usize), prefix: &str) {
     let owner = source["Owner"].as_str().unwrap();
     let database = std::env::var("RUST_SORT_REPLAY_DATABASE").unwrap();
     assert!(
         database
-            .strip_prefix("dnf100_sort_replay_rust_")
+            .strip_prefix(prefix)
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let user = std::env::var("RUST_BAG_PROTECTION_SQL_USER").unwrap();
@@ -191,6 +195,5 @@ fn actual_fd72_sort_lock_replay_tcp() {
         check_physical(&mut sql, &case["AfterClose"]);
         cases += 1;
     }
-    assert_eq!((cases, frames), (6, 22));
-    println!("\nNATIVE_SORT_REPLAY_TCP_PASS cases=6 source-frames=true frames=22");
+    assert_eq!((cases, frames), expected);
 }
