@@ -4,11 +4,12 @@ using System.Text.Json;
 
 try
 {
-    if(args.Length!=2||args[0] is not ("--metadata" or "--store" or "--publication" or "--craft-keys"))throw new ArgumentException("Explicit metadata/store/publication/craft-key output required");
+    if(args.Length!=2||args[0] is not ("--metadata" or "--store" or "--publication" or "--craft-keys" or "--network"))throw new ArgumentException("Explicit metadata/store/publication/craft-key output required");
     const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
     if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Pinned temporary relic source required");
     string output=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
     if(args[0]=="--craft-keys"){NativeRelicCraftKeys.Read(output);return;}
+    if(args[0]=="--network"){await NativeTemporaryRelicSaleNetwork.Read(output);return;}
     if(args[0]=="--store"){await NativeTemporaryRelicSaleStore.Read(output);return;}
     if(args[0]=="--publication"){await NativeTemporaryRelicSaleStore.Read(output,true);return;}
     string client=Path.Combine(Path.GetDirectoryName(output)!,"isolated-factory-client");Directory.CreateDirectory(client);SoloLogin.ConfigureRemoteClientDirectory(client);
