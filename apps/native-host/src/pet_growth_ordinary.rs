@@ -773,6 +773,145 @@ mod tests {
         assert!(observe_original_automatic_boundary(Automatic63036, edge, true, 100, 2).is_err());
     }
 
+    // Fixed original C# PetProgress.Evolve mathematical observations only.
+    // No CharRecord, PetItem, serialization, quest owner/progress, or storage
+    // is involved. This private test reducer cannot authorize a task claim.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct DetachedTaskBoundary {
+        item: u32,
+        slot: u16,
+        serial: u32,
+        growth: Growth,
+        satiety: u8,
+    }
+
+    fn observe_original_task_boundary(
+        quest: u32,
+        input: DetachedTaskBoundary,
+        bound: u32,
+    ) -> Option<DetachedTaskBoundary> {
+        let (item, target, kind, next, target_start) = match quest {
+            2102 => (63001, 63002, 2, 3, 32),
+            2104 => (63029, 63030, 5, 6, 36),
+            2108 => (63020, 63021, 10, 11, 35),
+            2111 => (63033, 63034, 13, 14, 35),
+            2112 => (63037, 63038, 23, 24, 30),
+            _ => return None,
+        };
+        let step = dof100_domain::native_pet_quest_step_metadata::pet_quest_source_step(quest)?;
+        if step.current_species != kind
+            || step.next_species != next
+            || input.item != item
+            || input.slot != 1000
+            || input.serial == 0
+            || (bound != 0 && bound != input.serial)
+            || u32::from(input.growth.level) != step.minimum_pet_level
+        {
+            return None;
+        }
+        // The source-tested five target starts never exceed the boundary.
+        // Do not extrapolate to unobserved levels or shapes.
+        let level = input.growth.level.max(target_start);
+        let floor = *catalog().ok()?.thresholds.get(usize::from(level - 2))?;
+        Some(DetachedTaskBoundary {
+            item: target,
+            growth: Growth {
+                level,
+                exp: input.growth.exp.max(floor),
+                ..input.growth
+            },
+            ..input
+        })
+    }
+
+    #[test]
+    fn original_detached_task_evolution_boundary_math_only() {
+        // Same five detached fixtures as fixed original C# source pure
+        // proof, with no constructed current pet or real earned EXP.
+        let c = catalog().unwrap();
+        let floor = |level: u8| c.thresholds[usize::from(level - 2)];
+        let mut positive = 0;
+        let mut rejected = 0;
+        let mut invalid_serial = 0;
+        for (quest, item, target, level) in [
+            (2102, 63001, 63002, 32),
+            (2104, 63029, 63030, 36),
+            (2108, 63020, 63021, 35),
+            (2111, 63033, 63034, 35),
+            (2112, 63037, 63038, 30),
+        ] {
+            let input = DetachedTaskBoundary {
+                item,
+                slot: 1000,
+                serial: 101,
+                growth: Growth {
+                    level,
+                    exp: floor(level),
+                    remainder: 17,
+                },
+                satiety: 73,
+            };
+            assert_eq!(
+                observe_original_task_boundary(quest, input, input.serial),
+                Some(DetachedTaskBoundary {
+                    item: target,
+                    ..input
+                })
+            );
+            positive += 1;
+            let low = DetachedTaskBoundary {
+                growth: Growth {
+                    level: level - 1,
+                    exp: floor(level - 1),
+                    ..input.growth
+                },
+                ..input
+            };
+            let unequipped = DetachedTaskBoundary { slot: 0, ..input };
+            let unknown = DetachedTaskBoundary {
+                item: u32::MAX,
+                ..input
+            };
+            for (shape, bound) in [
+                (low, input.serial),
+                (input, input.serial + 1),
+                (unequipped, input.serial),
+                (unknown, input.serial),
+            ] {
+                assert_eq!(observe_original_task_boundary(quest, shape, bound), None);
+                rejected += 1;
+            }
+            // Original source pure writer rejects this even before Evolve;
+            // detached numeric observation likewise refuses it, without
+            // calling a serializer or constructing an invalid inventory.
+            assert_eq!(
+                observe_original_task_boundary(
+                    quest,
+                    DetachedTaskBoundary { serial: 0, ..input },
+                    0,
+                ),
+                None
+            );
+            invalid_serial += 1;
+            if quest == 2111 {
+                for no_evolution in [2109, 2110] {
+                    let step =
+                        dof100_domain::native_pet_quest_step_metadata::pet_quest_source_step(
+                            no_evolution,
+                        )
+                        .unwrap();
+                    assert_eq!(step.next_species, 0);
+                    assert_eq!(
+                        observe_original_task_boundary(no_evolution, input, input.serial),
+                        None
+                    );
+                    rejected += 1;
+                }
+            }
+        }
+        assert_eq!((positive, rejected, invalid_serial), (5, 22, 5));
+    }
+
     #[test]
     fn exact_automatic_edge_preserves_original_instance_and_closed_forms() {
         // Detached mathematical prior, only the internal plan, no live
