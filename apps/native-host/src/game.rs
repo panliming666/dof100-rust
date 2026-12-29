@@ -12999,7 +12999,7 @@ fn publish_roster_snapshot(
             .auction
             .lock()
             .map_err(|_| io::Error::other("shared auction cache"))?;
-        crate::ordinary3_session::initialize_shared_auction_cache(
+        crate::classic_jar::session::initialize_auction_cache(
             &services.store,
             &snapshot,
             &mut cache,
@@ -13043,7 +13043,7 @@ fn select_roster_image(
             .auction
             .lock()
             .map_err(|_| io::Error::other("shared auction cache"))?;
-        crate::ordinary3_session::initialize_shared_auction_cache(
+        crate::classic_jar::session::initialize_auction_cache(
             &services.store,
             &snapshot,
             &mut cache,
