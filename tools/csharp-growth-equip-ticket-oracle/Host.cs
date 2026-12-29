@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 internal static class NativeGrowthEquipHost
 {
- internal static async Task Read(string output,bool passFlow=false)
+ internal static async Task Read(string output,bool passFlow=false,bool edges=false)
  {
   string checkpoint="preflight";
   try
@@ -21,20 +21,25 @@ internal static class NativeGrowthEquipHost
    if(store.Counts()!=(0,0)||!store.CreateAccount("growth_ticket",secret))throw new InvalidDataException("Original empty account");
    var main=store.CreateCharacter("growth_ticket","EquipTicket",0,0,0)??throw new InvalidDataException("Original main role");
    var peer=store.CreateCharacter("growth_ticket","EquipPeer",0,1,0)??throw new InvalidDataException("Original sibling");
+   CharRow? low=null;
+   if(edges){low=store.CreateCharacter("growth_ticket","TicketLow",0,2,0)??throw new InvalidDataException("Original low-level role");if(store.AddExp(low.AccountId,low.Id,CharStore.TotalExpForLevel(59)).Level!=59)throw new InvalidDataException("Original AddExp below ticket requirement");low=store.FindCharacter(low.Id)!;}
    if(store.AddExp(main.AccountId,main.Id,CharStore.TotalExpForLevel(100)).Level!=100)throw new InvalidDataException("Original AddExp level prerequisite");
    var baseline=store.FindCharacter(main.Id)!;
    const BindingFlags hidden=BindingFlags.Static|BindingFlags.Instance|BindingFlags.NonPublic;
    var withInventory=typeof(CharStore).GetMethod("WithInventory",hidden,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
    var commit=typeof(CharStore).GetMethod("CommitCharacterState",hidden,null,[typeof(CharRow),typeof(string)],null)!;
    var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",hidden)!;
-   CharRow Archive(long ticket,ushort opcode)
+   CharRow Archive(long ticket,ushort opcode,int position=65,bool locked=false,bool completed=false,bool flagged=false,bool expired=false,bool useLow=false,bool pair=false)
    {
     var rule=CompletionTickets.Active[ticket];long count=opcode==507&&AdventureRules.Product(ticket)==null?2:1;
-    var root=JsonNode.Parse(baseline.StateJson)!.AsObject();root["completed_quests"]=new JsonArray(3145,3145);root["accepted_quests"]=new JsonArray(rule.Quests[0],rule.Quests[0],rule.Quests[1]);
-    var items=passFlow?new List<(int,long,long)>{(65,10319001,1),(66,10319002,1)}:new List<(int,long,long)>{(65,ticket,count)};
-    if(passFlow)root["accepted_quests"]=new JsonArray(674,649,675,650);
+    var source=useLow?low!:baseline;var root=JsonNode.Parse(source.StateJson)!.AsObject();root["completed_quests"]=completed?new JsonArray(rule.Quests[1]):new JsonArray(3145,3145);root["accepted_quests"]=new JsonArray(rule.Quests[0],rule.Quests[0],rule.Quests[1]);
+    if(flagged)root["ex_equip_slot_stat"]=rule.SlotBit;
+    if(locked)root["sort_lock"]=new JsonObject{[position.ToString()]=ticket};
+    var items=passFlow||pair?new List<(int,long,long)>{(65,10319001,1),(66,10319002,1)}:new List<(int,long,long)>{(position,ticket,count)};
+    if(passFlow||pair)root["accepted_quests"]=new JsonArray(674,649,675,650);
     string state=(string)withInventory.Invoke(null,[root.ToJsonString(),items])!;
-    var previous=store.FindCharacter(main.Id)!;
+    if(expired){var timed=JsonNode.Parse(state)!.AsObject();timed["adventure_item_expiry"]=new JsonObject{[position.ToString()]=new JsonArray(ticket,DateTimeOffset.UtcNow.ToUnixTimeSeconds()-1)};state=timed.ToJsonString();}
+    var previous=store.FindCharacter(source.Id)!;
     return(CharRow?)commit.Invoke(store,[previous,state])??throw new InvalidDataException("Original held ticket archive");
    }
    using var sql=new MySqlConnection(connection);sql.Open();
@@ -42,15 +47,16 @@ internal static class NativeGrowthEquipHost
    long Revision(){using var q=new MySqlCommand("SELECT revision FROM cn100_world",sql);return Convert.ToInt64(q.ExecuteScalar());}
    await using var stream=new GrowthTicketCaptureStream();
    var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
-   checkpoint="first-archive";Archive(10158900,44);string initial=Physical();long initialMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+   checkpoint="first-archive";Archive(edges?10319001:10158900,44);string initial=Physical();long initialMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
    var login=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;
    if(login.Item1!=200)throw new InvalidDataException("Original HTTP login");
    var game=new GameServer(config,store,log,pending);var session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};
    var dispatch=typeof(GameServer).GetMethod("DispatchTestSerializedAsync",hidden)!;
-   async Task<byte[][]> Call(ushort opcode,byte[] body)
+   async Task<byte[][]> Captured(){using var input=new MemoryStream(stream.Captured.ToArray());var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();}
+   async Task<byte[][]> Call(ushort opcode,byte[] body,int? failAt=null)
    {
-    stream.Reset();var args=new object?[dispatch.GetParameters().Length];args[0]=stream;args[1]=session;args[2]="growth-equip-ticket";args[3]=opcode;args[4]=body;
-    await(Task)dispatch.Invoke(game,args)!;using var input=new MemoryStream(stream.Captured.ToArray());var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();
+    stream.Reset();stream.FailAt=failAt;var args=new object?[dispatch.GetParameters().Length];args[0]=stream;args[1]=session;args[2]="growth-equip-ticket";args[3]=opcode;args[4]=body;
+    await(Task)dispatch.Invoke(game,args)!;return await Captured();
    }
    object[] Cache()=>session.Roster.Select(row=>new{Row=row,FixedRevision=fixedProperty.GetValue(row)}).Cast<object>().ToArray();
    object? PassView()=>session.BattlePassView is {} shown?new{shown.Character,shown.Day,shown.Revision}:null;
@@ -65,8 +71,8 @@ internal static class NativeGrowthEquipHost
    var entropy=new{LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
    ActivityControl.Snapshot? activity=null;
    if(passFlow){var configured=game.Activities.Read();activity=game.Activities.Update(configured.Revision,true,configured.Events.Select(entry=>entry with{Enabled=entry.Id==2520}).ToArray());if(!game.Activities.Enabled(2520))throw new InvalidDataException("Original managed pass activation after entry");}
-   var cases=new List<object>();
-   var operations=passFlow?new[]{(Ticket:10319001L,Opcode:(ushort)44,Slot:(ushort)65),(Ticket:10319002L,Opcode:(ushort)507,Slot:(ushort)66)}:
+   var cases=new List<object>();var boundaries=new List<object>();
+   var operations=edges?new[]{(Ticket:10319001L,Opcode:(ushort)44,Slot:(ushort)65)}:passFlow?new[]{(Ticket:10319001L,Opcode:(ushort)44,Slot:(ushort)65),(Ticket:10319002L,Opcode:(ushort)507,Slot:(ushort)66)}:
     CompletionTickets.Active.Where(pair=>pair.Value.Stage==0&&pair.Value.SlotBit!=0).OrderBy(pair=>pair.Key).SelectMany(pair=>new ushort[]{44,507}.Select(opcode=>(Ticket:pair.Key,Opcode:opcode,Slot:(ushort)65))).ToArray();
    foreach(var operation in operations)
    {
@@ -83,10 +89,51 @@ internal static class NativeGrowthEquipHost
     cases.Add(new{Ticket=ticket,Opcode=opcode,Body=body,BeforeArchive=beforeArchive,Archive=archive,Before=before,After=after,SelectedBefore=selected,Selected=selectedAfter,CacheBefore=cache,CacheAfter=cacheAfter,FixedRevision=fixedProperty.GetValue(selected),LastBefore=lastBefore.ToUnixTimeMilliseconds(),LastAfter=lastAfter,NowMillis=now,EndMillis=end,Marker=marker,Frames=frames,RepeatFrames=repeat,AfterRepeat=afterRepeat,PassViewBefore=passBefore,PassViewAfter=PassView()});
     Console.WriteLine($"GROWTH_EQUIP_HOST_CASE index={cases.Count-1} opcode={opcode} frames={frames.Length} repeat=1");
    }
-   await Call(7,[]);
-   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,PassFlow=passFlow,ActivityAfterEntry=activity,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Cases=cases,AfterClose=Physical()}));
+   if(edges)
+   {
+    async Task Prepare(long ticket=10319001,ushort opcode=44,int position=65,bool locked=false,bool completed=false,bool flagged=false,bool expired=false,bool useLow=false,bool pair=false)
+    {
+     Archive(ticket,opcode,position,locked,completed,flagged,expired,useLow,pair);await Call(7,[]);await Call(8,[]);await Call(637,[]);await Call(4,[useLow?(byte)2:(byte)0,0]);await Call(637,[]);
+     var wait=1000-(DateTimeOffset.UtcNow-session.LastTicketUse).TotalMilliseconds;if(wait>0)await Task.Delay(TimeSpan.FromMilliseconds(wait+20));
+    }
+    async Task Boundary(string name,ushort opcode,byte[] body,bool saved=false,int expectedFrames=1,int? failAt=null,bool denied=false,string? beforeExternal=null,object[]? externalSteps=null)
+    {
+     checkpoint=name;var selected=session.Selected;var cache=Cache();string phase=session.Phase;bool current=(bool)typeof(GameServer).GetMethod("CurrentPlayer",hidden)!.Invoke(game,[session])!;
+     long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();long last=session.LastTicketUse.ToUnixTimeMilliseconds();int marker=session.TicketProjectionCharacter;string before=Physical();long revision=Revision();
+     if(denied){using var command=new MySqlCommand("CREATE TRIGGER growth_ticket_deny BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic ticket host rollback'",sql);command.ExecuteNonQuery();}
+     byte[][] frames;string? error=null;
+     try{frames=await Call(opcode,body,failAt);}catch(Exception failure){error=failure.GetBaseException().GetType().Name;frames=await Captured();}finally{if(denied){using var command=new MySqlCommand("DROP TRIGGER growth_ticket_deny",sql);command.ExecuteNonQuery();}}
+     string after=Physical();long delta=Revision()-revision;
+     if(delta!=(saved?1:0)||frames.Length!=expectedFrames||error!=(failAt.HasValue?"IOException":null))throw new InvalidDataException("Original boundary commit and complete prefix");
+     if(!saved&&(selected!=session.Selected||last!=session.LastTicketUse.ToUnixTimeMilliseconds()||marker!=session.TicketProjectionCharacter))throw new InvalidDataException("Original rejected ticket changed runtime");
+     boundaries.Add(new{Name=name,Opcode=opcode,Body=body,BeforeExternal=beforeExternal??before,ExternalSteps=externalSteps??[],Before=before,After=after,SelectedBefore=selected,Selected=session.Selected,CacheBefore=cache,CacheAfter=Cache(),FixedRevision=selected==null?null:fixedProperty.GetValue(selected),Phase=phase,Current=current,NowMillis=now,LastBefore=last,LastAfter=session.LastTicketUse.ToUnixTimeMilliseconds(),MarkerBefore=marker,Marker=session.TicketProjectionCharacter,Saved=saved,Frames=frames,Error=error,FailAt=failAt,SqlDenied=denied});
+     Console.WriteLine($"GROWTH_EQUIP_EDGE_CASE index={boundaries.Count-1} saved={saved} frames={frames.Length} io={failAt.HasValue}");
+    }
+    await Prepare(useLow:true);await Boundary("below-level44",44,Body(10319001,44));await Boundary("below-level507",507,Body(10319001,507));
+    await Prepare(flagged:true);await Boundary("slot-open44",44,Body(10319001,44));await Boundary("slot-open507",507,Body(10319001,507));
+    await Prepare(completed:true);await Boundary("terminal-done44",44,Body(10319001,44));await Boundary("terminal-done507",507,Body(10319001,507));
+    await Prepare(locked:true);await Boundary("source-locked44",44,Body(10319001,44));await Boundary("source-locked507",507,Body(10319001,507));
+    await Prepare(position:121);await Boundary("wrong-position44",44,Body(10319001,44,121));await Boundary("wrong-position507",507,Body(10319001,507,121));
+    await Prepare(ticket:10303917,expired:true);await Boundary("expired-adventure44",44,Body(10303917,44));await Boundary("expired-adventure507",507,Body(10303917,507));
+    await Prepare();var wrong=Body(10319002,44);await Boundary("wrong-code44",44,wrong);var bad=Body(10319001,507);bad[3]=1;await Boundary("bad-zero507",507,bad,expectedFrames:0);await Boundary("truncated507",507,Body(10319001,507)[..18],expectedFrames:0);
+    await Boundary("store-denied44",44,Body(10319001,44),denied:true);await Boundary("store-denied507",507,Body(10319001,507),denied:true);
+    await Prepare(opcode:507);string beforeExternal=Physical();var fresh=store.FindCharacter(main.Id)!;var root=JsonNode.Parse(fresh.StateJson)!.AsObject();root["gold"]=CharStore.GetGold(fresh)+1;var changed=(CharRow?)commit.Invoke(store,[fresh,root.ToJsonString()])??throw new InvalidDataException("Original raw change");
+    await Boundary("stale-raw44",44,Body(10319001,44),beforeExternal:beforeExternal,externalSteps:[new{Row=changed}]);await Boundary("fresh-raw507",507,Body(10319001,507),true,10);
+    await Prepare(opcode:507);beforeExternal=Physical();var steps=new List<object>();
+    foreach(long count in new long[]{1,0}){fresh=store.FindCharacter(peer.Id)!;root=JsonNode.Parse(fresh.StateJson)!.AsObject();var items=CharStore.GetInventory(fresh).Where(item=>item.ItemId!=3033).ToList();if(count>0)items.Add((363,3033,count));root["inventory"]=new JsonArray(items.Select(item=>(JsonNode)new JsonArray(item.Slot,item.ItemId,item.Count)).ToArray());changed=(CharRow?)commit.Invoke(store,[fresh,root.ToJsonString()])??throw new InvalidDataException("Original shared hidden change");steps.Add(new{Row=changed});}
+    await Boundary("stale-hidden44",44,Body(10319001,44),beforeExternal:beforeExternal,externalSteps:steps.ToArray());await Boundary("fresh-hidden507",507,Body(10319001,507),true,10);
+    await Prepare();await Call(120,[]);if(session.Phase=="Town")throw new InvalidDataException("Original C120 non-Town prerequisite");await Boundary("non-town44",44,Body(10319001,44));await Boundary("non-town507",507,Body(10319001,507),expectedFrames:(bool)typeof(GameServer).GetMethod("CurrentPlayer",hidden)!.Invoke(game,[session])!?1:0);
+    await Call(7,[]);await Boundary("unselected44",44,Body(10319001,44));await Boundary("unselected507",507,Body(10319001,507),expectedFrames:0);
+    for(int fault=0;fault<10;fault++)
+    {
+     if(fault!=0){var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original IO reconnect");session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
+     await Prepare();await Boundary("send-failure-"+fault,44,Body(10319001,44),true,fault,fault);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
+    }
+   }
+   if(!edges)await Call(7,[]);
+   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,PassFlow=passFlow,Edges=edges,ActivityAfterEntry=activity,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Cases=cases,BoundaryCases=boundaries,AfterClose=Physical()}));
    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=main.AccountId,LoginPassword=secret,Mac=mac}));
-   Console.WriteLine(passFlow?"CSHARP_FD72_GROWTH_EQUIP_PASS_HOST_PASS cases=2 saves=2 repeats=2 opcodes=44,507 managed-after-entry=true":"CSHARP_FD72_GROWTH_EQUIP_TICKET_HOST_PASS rules=17 cases=34 saves=34 repeats=34 opcodes=44,507 original-entry=true");
+   Console.WriteLine(edges?"CSHARP_FD72_GROWTH_EQUIP_EDGES_PASS positive=1 boundary=35 io=10 fresh507=2 original-entry=true":passFlow?"CSHARP_FD72_GROWTH_EQUIP_PASS_HOST_PASS cases=2 saves=2 repeats=2 opcodes=44,507 managed-after-entry=true":"CSHARP_FD72_GROWTH_EQUIP_TICKET_HOST_PASS rules=17 cases=34 saves=34 repeats=34 opcodes=44,507 original-entry=true");
   }
   catch(Exception error){Console.Error.WriteLine($"GROWTH_EQUIP_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
  }

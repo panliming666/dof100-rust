@@ -14,6 +14,7 @@ try
  if(args.Length==2&&args[0]=="--pass"){NativeGrowthEquipPass.Read(args[1]);return;}
  if(args.Length==2&&args[0]=="--pass-store"){NativeGrowthEquipStore.Read(args[1],true);return;}
  if(args.Length==2&&args[0]=="--pass-host"){await NativeGrowthEquipHost.Read(args[1],true);return;}
+ if(args.Length==2&&args[0]=="--edges"){await NativeGrowthEquipHost.Read(args[1],false,true);return;}
  if(args.Length==2&&args[0]=="--metadata")
  {
   var rules=CompletionTickets.Active.Where(pair=>pair.Value.Stage==0&&pair.Value.SlotBit!=0).OrderBy(pair=>pair.Key).Select(pair=>new {
