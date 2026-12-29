@@ -2,7 +2,7 @@ name: Native character settings focused regression
 
 on:
   push:
-    branches: ['feat/prd-session-town', 'feat/prd-resume-session-20261229']
+    branches: ['feat/prd-session-town', 'feat/prd-resume-session-20261229', 'feat/prd-verified-settings-skills-20261229']
     paths:
       - 'apps/native-host/src/character_options.rs'
       - 'apps/native-host/src/client_view_settings.rs'

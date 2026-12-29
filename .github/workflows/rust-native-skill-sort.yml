@@ -2,7 +2,7 @@ name: Native C778 skill sort new dev parity
 
 on:
   push:
-    branches: ['feat/prd-resume-craft-20261229', 'integration/prd-resume-20261229']
+    branches: ['feat/prd-resume-craft-20261229', 'feat/prd-verified-settings-skills-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-auth-oracle/**'

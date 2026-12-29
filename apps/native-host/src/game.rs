@@ -11655,9 +11655,7 @@ fn save_story_level(session: &mut Session, services: &Services) -> io::Result<()
     Ok(())
 }
 
-/// Native settings are account-local preferences. Only the authenticated
-/// current owner may modify a selected character's settings, and the roster
-/// may save account-only options after its account profile has been sent.
+/// C778 replaces only the selected actor's complete shortcut permutation.
 fn sort_skill_hotkeys(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -11714,6 +11712,7 @@ fn sort_skill_hotkeys(
     )
 }
 
+/// Native settings retain their original account and character scope.
 fn save_native_settings(
     writer: &mut SharedWriter,
     session: &mut Session,
