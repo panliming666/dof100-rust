@@ -1,0 +1,25 @@
+# Windows 本地金币契约专项
+
+`gold-contract.ps1` 默认只列计划。显式 `-Execute` 才编译、创建本轮隔离数据库并执行。脚本从目标仓库专用 workflow 读取五个 exact target，并核对全部必选函数、固定源 pin 和通过标记。Source33、parser19、SQL33及并发胜者1、晚期通知前缀1、真实TCP9均须执行，缺任一项即结束失败。
+
+```powershell
+# 文件系统计划：不读管理员凭据，不连接数据库，也不构建 FreshRoot。
+./tools/local-parity/gold-contract.ps1 -RepoRoot D:/dnf/目标Rust树
+
+# 由主控在共享 FreshRoot 与 MySQL 空闲时执行。
+./tools/local-parity/gold-contract.ps1 -Execute `
+  -RepoRoot D:/dnf/目标Rust树 `
+  -ToolRoot D:/dnf/rust-parity-audit/local-env `
+  -MysqlBin D:/dnf/rust-parity-audit/local-env/mysql/mysql-8.4.13.1-winx64/bin `
+  -AdminDefaultsFile D:/dnf/独立五键管理员.cnf
+```
+
+目标 Rust 树须已包含金币契约实际宿主与 TCP 候选，并且 tracked/untracked 工作区干净。C# 固定 `c1a8d2be81b08db83ca07f8595bc9188253f1f09`，默认 checkout 为 `D:/dnf/rust-parity-audit/csharp-dev-20261229`。Rust 固定1.88.0 Windows；默认 `ToolRoot/cargo` 为完整离线 Cargo 缓存，输出独占 `ToolRoot/targets/gold-contract-parity`。可用 `CargoHome`、`CargoTargetDir` 显式指定其它项目内缓存和独立输出目录。
+
+默认公开 NuGet 目录是固定 C# 树的 `100CN/构建支持/离线包`。`-PublicNugetFeed`（别名 `-NugetFeed`）可另指定本地公开四包目录；全部 SHA512 逐项核对后复制进本轮私有 feed，restore/build/run 均全局固定 NuGet 配置及私有包缓存，始终离线。复用共享 `ToolRoot/locks/freshroot-c1-build.lock`，同时持有专属 `gold-contract-parity.lock`。每个子进程默认900秒上限；`MaxStageSeconds` 可指定30..3600秒，超时只终止该脚本亲自启动的进程树。
+
+管理员 defaults 仅允许 `[client]` 下 user/password/host/port/protocol 五键。数据库仅连接 `127.0.0.1:33360`，核对端口、loopback bind、本地文件导入关闭和实例UUID；本轮自建 `dnf100_gold_source_数字`、`dnf100_gold_rust_数字` 两库与随机隔离用户，SQL通过标准输入、密码通过私有defaults或子进程环境传入。清理前重新核同一实例UUID，仅清理内存及私有清单中已确认CREATE成功的本轮资源。
+
+公开输出限固定摘要、编译错误号和受限源码位置。原始日志、source.json、NuGet缓存与所有权清单保存在 `ToolRoot/private-gold-contract-runs/本轮目录`，DACL仅当前Windows用户和SYSTEM；私有摘要记录具体Rust提交、workflow摘要与清理结果。脚本不变更服务启动配置，不连接其它实例，也不输出密码、账号、UUID或原始状态。
+
+本脚本交付时仅执行PowerShell语法分析、默认Plan及显式Plan；Source、SQL和TCP实际运行交由主控统一安排。
