@@ -37,7 +37,7 @@ foreach ($helperName in $helperNames) {
 }
 $prefix = 'dark_remodel'
 $oracle = 'dark-remodel'
-$sourceMarker = 'CSHARP_FD72_DARK_REMODEL_HOST_PASS templates=35 cases=70 saved=70 frames=210 original-entry=true'
+$sourceMarker = 'CSHARP_FD72_DARK_REMODEL_HOST_PASS templates=35 cases=70 saved=70 frames=210 opcode=160 c44-rejected=1 original-entry=true'
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-dark-remodel-oracle/Program.cs'))

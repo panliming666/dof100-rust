@@ -52,22 +52,25 @@ internal static class NativeDarkRemodelHost
    if(session.Selected?.Id!=main.Id||session.Phase!="Town")throw new InvalidDataException("Actual current selected owner");
    var world=JsonSerializer.Deserialize<JsonElement>(afterEntry).GetProperty("World")[0].GetString()!;var campaign=JsonNode.Parse(JsonNode.Parse(world[(world.IndexOf(':')+1)..])!["AdventureAccounts"]![main.AccountId]!["AradState"]!.GetValue<string>())!["Campaign"]!;
    var entropy=new{LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
+   var c44Before=Physical();var c44Selected=session.Selected;var c44Frames=await Call(44,Body(490017043));var c44After=Physical();
+   if(c44Before!=c44After||c44Frames.Length!=1||c44Frames[0][16]!=0)throw new InvalidDataException("Actual C44 is not selection submission");
+   var c44Probe=new{Before=c44Before,After=c44After,SelectedBefore=c44Selected,Selected=session.Selected,Body=Body(490017043),Frames=c44Frames};
    var cases=new List<object>();
    foreach(long box in Enumerable.Range(0,35).Select(index=>490017043L+index))foreach(int profile in new[]{0,1})
    {
     checkpoint=$"request-{cases.Count}";string beforeArchive=Physical();CharRow? archive=null;
     if(cases.Count!=0){archive=Archive(box,profile);await Call(7,[]);await Call(8,[]);await Call(637,[]);await Call(4,[0,0]);await Call(637,[]);}
     var selected=session.Selected!;var cache=Cache();var before=Physical();long revision=Revision();long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var body=Body(box);
-    var frames=await Call(44,body);var after=Physical();var updated=session.Selected!;
-    if(Revision()-revision!=1||frames.Length!=3||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=44||frames[0][16]!=1){Console.WriteLine($"DARK_REMODEL_HOST_PROBE index={cases.Count} delta={Revision()-revision} frames={frames.Length} level={selected.Level} held={CharStore.GetInventory(selected).Count(item=>item.Slot==65&&item.ItemId==box)}");foreach(var frame in frames)Console.WriteLine($"DARK_REMODEL_HOST_FRAME class={frame[0]} op={BitConverter.ToUInt16(frame,1)} bytes={frame.Length-16} first={(frame.Length>16?frame[16]:0)}");throw new InvalidDataException("Actual remodel save and ACK prefix");}
+    var frames=await Call(160,body);var after=Physical();var updated=session.Selected!;
+    if(Revision()-revision!=1||frames.Length!=3||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=160||frames[0][16]!=1){Console.WriteLine($"DARK_REMODEL_HOST_PROBE index={cases.Count} delta={Revision()-revision} frames={frames.Length} level={selected.Level} held={CharStore.GetInventory(selected).Count(item=>item.Slot==65&&item.ItemId==box)}");foreach(var frame in frames)Console.WriteLine($"DARK_REMODEL_HOST_FRAME class={frame[0]} op={BitConverter.ToUInt16(frame,1)} bytes={frame.Length-16} first={(frame.Length>16?frame[16]:0)}");throw new InvalidDataException("Actual remodel save and ACK prefix");}
     int target=profile==0?9:10;var craft=CharStore.GetCraftState(updated);
     if(!craft.TryGetValue(target,out var current)||current.Item!=DarkDimensionCN.RemodelItem(box)||current.Upgrade!=DarkDimensionCN.RemodelStep(box)||profile==1&&craft[9].Upgrade!=2||CharStore.GetInventory(updated).Where(item=>item.Slot==65&&item.ItemId==box).Sum(item=>item.Count)!=profile)throw new InvalidDataException("Original independent new craft and one debit");
-    cases.Add(new{Box=box,Profile=profile,Body=body,BeforeArchive=beforeArchive,Archive=archive,Before=before,After=after,SelectedBefore=selected,Selected=updated,CacheBefore=cache,CacheAfter=Cache(),FixedRevision=fixedProperty.GetValue(selected),Frames=frames,NowMillis=now,Target=target});
+    cases.Add(new{Opcode=160,Box=box,Profile=profile,Body=body,BeforeArchive=beforeArchive,Archive=archive,Before=before,After=after,SelectedBefore=selected,Selected=updated,CacheBefore=cache,CacheAfter=Cache(),FixedRevision=fixedProperty.GetValue(selected),Frames=frames,NowMillis=now,Target=target});
     Console.WriteLine($"DARK_REMODEL_HOST_CASE index={cases.Count-1} saved=true frames={frames.Length}");
    }
-   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Cases=cases,AfterClose=Physical()}));
+   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,C44Probe=c44Probe,Cases=cases,AfterClose=Physical()}));
    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=main.AccountId,LoginPassword=secret,Mac=mac}));
-   Console.WriteLine("CSHARP_FD72_DARK_REMODEL_HOST_PASS templates=35 cases=70 saved=70 frames=210 original-entry=true");
+   Console.WriteLine("CSHARP_FD72_DARK_REMODEL_HOST_PASS templates=35 cases=70 saved=70 frames=210 opcode=160 c44-rejected=1 original-entry=true");
   }
   catch(Exception error){Console.Error.WriteLine($"DARK_REMODEL_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
  }
