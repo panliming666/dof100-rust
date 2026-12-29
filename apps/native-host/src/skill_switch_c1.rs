@@ -7,14 +7,42 @@ use crate::{
 
 /// Full N1361 always lists all 38 targets, including absent references.
 pub fn full_switch_body(view: &SwitchLoadout, clear_skill: bool) -> Vec<u8> {
-    let mut body = (if clear_skill { 0u16 } else { view.skill }).to_le_bytes().to_vec();
+    full_body(if clear_skill { 0u16 } else { view.skill }, |target| {
+        view.parts.iter().find(|part| part.target == target).map(|part| (part.list, part.slot))
+    })
+}
+
+fn full_body(skill: u16, reference: impl Fn(u8) -> Option<(u8, u16)>) -> Vec<u8> {
+    let mut body = skill.to_le_bytes().to_vec();
     body.push(38);
     for target in 0..38u8 {
-        let part = view.parts.iter().find(|part| part.target == target);
-        body.extend([u8::from(part.is_some()), target, part.map_or(49, |part| part.list)]);
-        body.extend(part.map_or(u16::MAX, |part| part.slot).to_le_bytes());
+        let part = reference(target);
+        body.extend([u8::from(part.is_some()), target, part.map_or(49, |part| part.0)]);
+        body.extend(part.map_or(u16::MAX, |part| part.1).to_le_bytes());
     }
     body
+}
+
+/// Opt-in c1 send-boundary projection for existing legacy full snapshots.
+/// This reads only already computed wire references, never store/actor state.
+/// An already complete c1 packet is retained so clear/replay is not doubled.
+pub fn upgrade_legacy_packet(packet: EntryPacket) -> Result<Vec<EntryPacket>, StoreError> {
+    if packet.class != 0 || packet.opcode != 1361 { return Ok(vec![packet]); }
+    let body = &packet.body;
+    if packet.compressed || body.len() < 3 || body.len() != 3 + usize::from(body[2]) * 5 {
+        return Err(StoreError::InvalidRecord);
+    }
+    let selectors = body[3..].chunks_exact(5).collect::<Vec<_>>();
+    if body[2] == 38 && selectors.iter().enumerate().all(|(target, part)| part[0] <= 1 && usize::from(part[1]) == target) {
+        return Ok(vec![packet]);
+    }
+    if selectors.iter().any(|part| part[0] != 1) { return Err(StoreError::InvalidRecord); }
+    let skill = u16::from_le_bytes([body[0], body[1]]);
+    let reference = |target| selectors.iter().find(|part| part[1] == target).map(|part| (part[2], u16::from_le_bytes([part[3], part[4]])));
+    let mut bodies = Vec::new();
+    if skill != 0 { bodies.push(full_body(0, reference)); }
+    bodies.push(full_body(skill, reference));
+    Ok(bodies.into_iter().map(|body| EntryPacket {class: 0, opcode: 1361, body, compressed: false}).collect())
 }
 
 fn full_packet(view: &SwitchLoadout, clear_skill: bool) -> EntryPacket {

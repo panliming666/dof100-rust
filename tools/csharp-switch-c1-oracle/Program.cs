@@ -34,7 +34,7 @@ byte[] Learn(bool refund=false)=>[0,1,38,0,refund?(byte)1:(byte)0,1,0];
 var dispatch=typeof(GameServer).GetMethod("DispatchAsync",hidden)!;
 var original=typeof(GameServer).GetMethod("SwitchPacket",BindingFlags.Static|BindingFlags.NonPublic)!;
 var full=new List<object>();
-void Full(string name,SkillSwitchCN.Loadout view)=>full.Add(new{Name=name,View=view,Body=(byte[])original.Invoke(null,[view,null])!});
+void Full(string name,SkillSwitchCN.Loadout view)=>full.Add(new{Name=name,View=view,Body=(byte[])original.Invoke(null,[view,null])!,ClearBody=(byte[])original.Invoke(null,[view with{Skill=0},null])!});
 Full("empty-zero",SkillSwitchCN.Empty);Full("empty-selected",new(38,[]));Full("empty-max",new(ushort.MaxValue,[]));
 for(byte target=0;target<38;target++)Full($"target-{target}",new(38,[new(target,(byte)(target%8),(ushort)(target+1),1000+target)]));
 Full("first-duplicate-wins",new(38,[new(12,3,12,123),new(12,0,9,456)]));

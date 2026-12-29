@@ -53,6 +53,14 @@ fn actual_csharp_c1_switch_full_and_change_sequences() {
         assert_eq!(body.len(), 193);
         assert_eq!(body[2], 38);
         for (target, selector) in body[3..].chunks_exact(5).enumerate() { assert_eq!(usize::from(selector[1]), target); }
+        let legacy = dof100_native_host::skill_switch_projection::inventory_body(&view).unwrap();
+        let upgraded = skill_switch_c1::upgrade_legacy_packet(EntryPacket {class: 0, opcode: 1361, body: legacy, compressed: false}).unwrap();
+        assert_eq!(upgraded.len(), if view.skill == 0 { 1 } else { 2 });
+        assert_eq!(upgraded.last().unwrap().body, decode(&case["Body"]));
+        if view.skill != 0 { assert_eq!(upgraded[0].body, decode(&case["ClearBody"])); }
+        let projected = skill_switch_c1::upgrade_legacy_packet(EntryPacket {class: 0, opcode: 1361, body, compressed: false}).unwrap();
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].body, decode(&case["Body"]));
     }
     let mut full = 0;
     let mut changed = 0;
