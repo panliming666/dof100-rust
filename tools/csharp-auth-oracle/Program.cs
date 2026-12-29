@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==1&&args[0]=="--premium-contract-expiry-pure"){NativePremiumMetadata.ContractExpiryPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-pet-evolution-catalog-pure"){NativeOrdinaryPetGrowthOracle.EvolutionCatalogPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-pet-evolution-boundary-pure"){NativeOrdinaryPetGrowthOracle.EvolutionBoundaryPure();return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-growth-pure"){NativeOrdinaryPetGrowthOracle.Pure(args[1]);return;}
