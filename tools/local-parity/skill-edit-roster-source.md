@@ -38,3 +38,11 @@ Rust目标skill_edit_roster的两个exact：
 
 完整runner skill-edit-roster.ps1默认Plan，可明确指定私有SourceFixture及精确SHA256复用
 已通过源12；否则保留Source实际执行。资源隔离及清理范围与CAS runner一致。
+
+2026-12-29 实际通过：Source12/5次提交/4次拒绝/2次ACK故障，含10次随后直接C4的新Name
+显示边界；生产候选421e50d0格式与严格Clippy通过，SQL exact12/5/4/2及TCP exact10/3/4
+均通过。runner退出0、清理成功。源夹具SHA256：
+`ded621d4ff3ec499aa3b0a7d63eb7dc7356f05d868234977ef2bd680ff107aad`。
+
+整合依赖CAS的生产变更5bbfae83（最终完整CAS分支另有72bd/01f运行记录）。本分支5bb之后
+为独立Roster增量；最终game差异严格只有C28|331一处九行，不包含C1421或其他producer变更。
