@@ -34,6 +34,7 @@ pub(crate) mod avatar_option_change;
 pub mod avatar_showcase;
 pub mod bag_cash_expansion;
 pub mod bag_delete;
+pub mod bag_protection;
 pub mod bag_protection_replay;
 mod branch_select;
 mod career_change;
