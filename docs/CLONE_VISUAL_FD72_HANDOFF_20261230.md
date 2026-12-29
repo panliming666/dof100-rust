@@ -30,3 +30,13 @@
 `tools/csharp-clone-visual-oracle/export-source.ps1` 默认 Plan。显式 `-Execute -VerifyNative` 执行固定 fd72 源、两个 Native exact 与严格 Clippy；离线四包 SHA512、专用私有构建目录和有界共享源锁，未使用 MySQL。`-OutputCatalog` 仅用于显式重新导出资源。
 
 后续生产接线复用 `clone_visual::{visual,exchange,overlay_summary}`，不复制 getter 或字符串编码器。编码复用 dev 已合入的唯一 `source_state_json::state`。C19 与 C4 仍应保留实际 raw/hidden authority、当前角色缓存、失败帧前缀和原独立保存边界；这些属于下一里程碑的实际验收。
+
+## 第二里程碑：C19 原存储与全部 core 包
+
+`avatar_moves` 已在染色后、切装引用前调用同一 exchange；Town/Dungeon mode-0 现有 writer 在 aura/pet/dye 之前调用 overlay。最终状态串复用唯一 Source encoder。没有新增穿戴资格、跳过期限、改属性或重建另一条穿脱服务。
+
+原 fd72 Source 31 命令实际通过：八部位直接继承→克隆链继承→脱下，共24条成功；另有错物品、错部位、多数量、真实世界 UPDATE trigger 回滚、合法重试、旧请求重复与普通装扮清表。成功26，完整 core 包135。Source 先经过真实 HTTP 登录、585、8、4，随后只调用原 DispatchCoreAsync 测 C19；它不是完整 outer wrapper 验收。
+
+Native 同31例在独立 MySQL 库全部通过。每条导入原物理角色/世界/账户/文档及当前正固定材料池；校验实际 current view 与隐藏版本，调用现有 avatar_moves::execute，强比每个完整包 body、所有角色状态及 metadata、世界全部字段与版本、全部账户/文档。world trigger 回滚后保留原失败包并能合法重试。Source fixture SHA256 `55fd449cf6cdd7f73a09e2b368764b6326607e8d35248791ad05f3ee20b48155`；Native 复验使用冻结 fixture，没有再构建 Source。
+
+精确入口 `--lib clone_visual::store_tests::actual_fd72_clone_visual_wear_sql_and_core_packets_match_source -- --ignored --exact --nocapture`；标记 `NATIVE_CLONE_VISUAL_FD72_SQL_PASS commands=31 saved=26 frames=135`。独立本地 runner 的 `clone-visual-fd72` suite 有明确的 core scope，不将它命名为完整宿主通过。实际 TCP、完整 C4/重选与 sibling 运行时缓存仍由下一里程碑验证。
