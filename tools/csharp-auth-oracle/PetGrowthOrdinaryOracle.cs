@@ -175,12 +175,13 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
-    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,string? evolutionBatch=null)
+    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null)
     {
         string phase="metadata";
         try{
         _=Metadata();
-        if(evolution63006&&(!evolutionPrior||evolutionNativeReceipt))throw new InvalidOperationException("Original ordinary boundary mode required");
+        if((evolution63006&&(!evolutionPrior||evolutionNativeReceipt!=evolution63006Native))||
+           (evolution63006Native&&!evolution63006))throw new InvalidOperationException("Original ordinary boundary mode required");
         // Three new independently fixed source-only cases. A test selector
         // cannot choose any other form, XP, threshold, native receipt or task.
         (uint Egg,uint Adult,uint Next,uint PriorExp,byte PriorLevel,byte TargetStart) batchShape=evolutionBatch switch{
@@ -191,7 +192,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             _=>throw new InvalidOperationException("Unknown original automatic source test case")
         };
         bool batch=evolutionBatch!=null;
-        if(batch&&(!evolutionPrior||evolutionNativeReceipt||evolution63006))
+        if(batch&&(!evolutionPrior||evolutionNativeReceipt||evolution63006||evolution63006Native))
             throw new InvalidOperationException("Original automatic source batch mode required");
         uint adultItem=batch?batchShape.Adult:evolutionPrior?(evolution63006?63000u:63036u):63008u;
         uint nextItem=batch?batchShape.Next:evolution63006?63001u:63037u;
@@ -356,12 +357,29 @@ internal static class NativeOrdinaryPetGrowthOracle
         var session=new GameSession{Authed=true,Account=owner,Roster=store.ListCharacters(owner),Phase="CharacterList",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
         var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
         var steps=new List<object>();
+        // Private, actual source-side wear proof for the single 63006 native
+        // case. All values are observed from this test owner's physical row.
+        // CombatWear draws independently for each of six entered rooms.
+        Dictionary<int,(int Actor,uint Item,int Max,int Current)> WearObservation(CharRow current){
+            var result=new Dictionary<int,(int Actor,uint Item,int Max,int Current)>();
+            var durability=CharStore.GetDurability(current);
+            foreach(var e in CharStore.EquipmentForClient(current).Where(e=>
+                (e.EquipSlot is 11 or 25 or >=12 and <=16)&&GiftCatalog.AvatarSlot(e.ItemId)<0)){
+                int max=RepairCatalog.MaxDurability((int)e.ItemId);
+                int observed=max<=0?0:durability.TryGetValue(65536+e.EquipSlot,out int value)?Math.Clamp(value,0,max):max;
+                if(!result.TryAdd(e.EquipSlot,(CharStore.ActorSlotForEquipSlot(e.EquipSlot),e.ItemId,Math.Max(0,max),observed)))
+                    throw new InvalidOperationException("Original current worn slot not unique");
+            }
+            return result;
+        }
+        Dictionary<int,(int Actor,uint Item,int Max,int Current)>? wearBefore=null;
         async Task<byte[][]> Step(string name,ushort op,byte[] body){
             phase=name+"-before";
             if(evolutionPrior)RequireExactEvolutionPet();
             if(evolutionNativeReceipt)RequireOtherUnchanged();
             if(zeroArtifact)RequireExactPetPair();
             var before=Owned();var artBefore=Artifact();int fatigue=CharStore.GetFatigue(Physical());
+            if(evolution63006Native&&name=="entry-1")wearBefore=WearObservation(Physical());
             stream.SetLength(0);stream.Position=0;
             phase=name+"-dispatch";
             await(Task)dispatch.Invoke(game,[stream,session,"ordinary-pet-growth-source",op,body])!;
@@ -379,6 +397,47 @@ internal static class NativeOrdinaryPetGrowthOracle
                 }else if(artBefore!=artAfter)
                     throw new InvalidOperationException("Unrelated ordinary step changed original artifact");
                 steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining,ArtifactBefore=artBefore,ArtifactAfter=artAfter});
+            }else if(evolution63006Native&&name=="settle-1"){
+                phase="evolution-worn-physical";
+                var current=Physical();
+                var wear=WearObservation(current);
+                var beforeWear=wearBefore??throw new InvalidOperationException("Original own worn observation missing");
+                if(beforeWear.Count!=wear.Count||wear.Count==0)
+                    throw new InvalidOperationException("Original own worn observation missing");
+                int growth=frames.FindIndex(f=>f.Length>=3&&f[0]==0&&BitConverter.ToUInt16(f,1)==102);
+                var projected=Packets.WornSnapshot13(current);
+                if(growth<0||growth+3>=frames.Count||!frames[growth+3].AsSpan(16).SequenceEqual(projected)||
+                   projected.Length<3||projected[0]!=3||projected.Length!=3+153*BitConverter.ToUInt16(projected,1))
+                    throw new InvalidOperationException("Original actual worn notification is not own physical projection");
+                var evidence=new List<object>();
+                foreach(var (part,v) in wear){
+                    if(!beforeWear.TryGetValue(part,out var prior)||prior.Actor!=v.Actor||prior.Item!=v.Item||prior.Max!=v.Max||
+                       v.Current>prior.Current||prior.Current-v.Current>6)
+                        throw new InvalidOperationException("Original own equipped wear bound mismatch");
+                    int matching=0;
+                    for(int pos=3;pos<projected.Length;pos+=153){
+                        if(BitConverter.ToUInt16(projected,pos)!=v.Actor)continue;
+                        matching++;
+                        if(BitConverter.ToUInt32(projected,pos+2)!=v.Item||BitConverter.ToUInt16(projected,pos+11)!=v.Current)
+                            throw new InvalidOperationException("Original own worn durability mismatch");
+                    }
+                    if(matching!=1)throw new InvalidOperationException("Original own worn row not unique");
+                    evidence.Add(new{Part=part,Slot=v.Actor,Item=v.Item,Max=v.Max,Before=prior.Current,After=v.Current});
+                }
+                steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining,WornDurability=evidence});
+                Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 wear_bound=1");
+                phase="evolution-weapon-physical";
+                // Original SendPetsAsync fourth inventory refresh: current
+                // own equipped weapon projection, using original source
+                // durability and seal helpers. No extra payload is exported.
+                var weapon=CharStore.GetEquipment(current).FirstOrDefault(e=>e.EquipSlot==11);
+                var projectedWeapon=Packets.WornUpdate14(12,11,weapon.ItemId,
+                    CharStore.GetUnsealed(current),CharStore.GetDurability(current));
+                if(growth+4>=frames.Count||frames[growth+4].Length<16||
+                   frames[growth+4][0]!=0||BitConverter.ToUInt16(frames[growth+4],1)!=14||
+                   !frames[growth+4].AsSpan(16).SequenceEqual(projectedWeapon))
+                    throw new InvalidOperationException("Original actual weapon notification is not own physical projection");
+                Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_WEAPON_PHYSICAL_PASS own_projection=1");
             }else steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining});
             return frames.ToArray();
         }
@@ -509,6 +568,12 @@ internal static class NativeOrdinaryPetGrowthOracle
                 // Same private runner-only fixture format as the previously
                 // verified native ordinary growth test. Never upload it.
                 using var finalEvolution=JsonDocument.Parse(JsonSerializer.Serialize(Snapshot()));
+                if(evolution63006Native)
+                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                        SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
+                        Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,
+                        ControlledEvolutionPrior=true,ControlledEvolution63006=true,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
+                else
                 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                     SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
                     Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,
@@ -534,7 +599,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult={adultItem} egg={eggItem}");
         }catch(Exception error){
             if(evolutionPrior){
-                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
+                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|evolution-worn-physical|evolution-weapon-physical|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
                 Console.WriteLine($"CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase={fixedPhase}");
                 Environment.ExitCode=1;
                 return;
