@@ -6,6 +6,8 @@ use crate::{
     store::{CharacterRecord, StoreError},
     tutorial_flags,
 };
+mod service;
+pub use service::{Context, Outcome, execute, publish_before_adventure};
 
 #[derive(Clone, Debug)]
 pub struct Request {
