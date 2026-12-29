@@ -45,7 +45,7 @@ jobs:
           trap 'rm -rf -- "$private"' EXIT
           {
             rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/bag_protection_replay.rs apps/native-host/src/unique_avatar.rs apps/native-host/src/unique_avatar/plan.rs apps/native-host/src/unique_avatar/service.rs apps/native-host/src/game_unique_avatar.rs apps/native-host/tests/unique_avatar.rs apps/native-host/tests/unique_avatar_transaction.rs apps/native-host/tests/unique_avatar_network.rs
+            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/lib.rs apps/native-host/src/game.rs apps/native-host/src/store/selection.rs apps/native-host/tests/bag_protection_replay.rs apps/native-host/tests/unique_avatar_publication.rs apps/native-host/src/bag_protection_replay.rs apps/native-host/src/unique_avatar.rs apps/native-host/src/unique_avatar/plan.rs apps/native-host/src/unique_avatar/service.rs apps/native-host/src/game_unique_avatar.rs apps/native-host/tests/unique_avatar.rs apps/native-host/tests/unique_avatar_transaction.rs apps/native-host/tests/unique_avatar_network.rs
             cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
             cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test unique_avatar --test unique_avatar_transaction --test unique_avatar_network --test unique_avatar_publication --test bag_protection_replay --locked --offline -- -D warnings
             git diff --check
