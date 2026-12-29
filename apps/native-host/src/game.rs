@@ -4867,6 +4867,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+            if packet.key.opcode == 102 {
+                hatch_creature(&mut writer, &mut session, services, &packet.body, now)?;
+                continue;
+            }
             if let Some(reply) = crate::activity_routes::unhandled_activity(
                 packet.key.opcode,
                 &packet.body,
@@ -11768,6 +11772,55 @@ fn sort_skill_hotkeys(
             roster: &mut session.roster,
             account: session.account.as_deref(),
             now: (now / 1000) as i64,
+        },
+        |class, opcode, body| send(writer, class, opcode, body),
+    )
+}
+
+fn hatch_creature(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    // Read the old session's logical fixed-material view without replacing
+    // its hidden revision with a fresh database token.
+    let selected = command_selected_view(session).map_err(db)?;
+    let result = crate::creature_hatch::execute(
+        &services.store,
+        crate::creature_hatch::HatchScope {
+            selected: selected.as_ref(),
+            current_owner: current_town_owner(session, services)?,
+            phase: &session.room_runtime.phase,
+            now: (now / 1000) as i64,
+            fixed_revision: session
+                .selected
+                .as_ref()
+                .and_then(|row| session.roster_authority.get(&row.id))
+                .and_then(|view| view.fixed_revision),
+        },
+        body,
+    )
+    .map_err(db)?;
+    if let Some(saved) = result.saved.as_ref() {
+        // ApplyTicketRow changes this actor only. A sibling's old fixed-pool
+        // authority must survive both this save and a failed/repeated hatch.
+        session.roster_authority.insert(
+            saved.character.id,
+            crate::selection_session::RequestedRoster::from_physical(
+                &saved.snapshot,
+                &saved.character,
+            )
+            .map_err(db)?,
+        );
+    }
+    result.publish_native(
+        crate::creature_hatch::HatchPublication {
+            selected: &mut session.selected,
+            owner_snapshot: &mut session.owner_snapshot,
+            roster: &mut session.roster,
+            accepted: &mut session.room_runtime.accepted_quests,
         },
         |class, opcode, body| send(writer, class, opcode, body),
     )

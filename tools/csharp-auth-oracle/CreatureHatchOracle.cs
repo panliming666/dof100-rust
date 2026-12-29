@@ -89,7 +89,8 @@ internal static class NativeCreatureHatchOracle
             new("worn-position", [7, 232, 3]), new("empty-cell", [7, 158, 0]), new("unresolved-egg", [7, 2, 0]),
             new("already-creature", [7, 3, 0]), new("save-failure", [7, 0, 0], Fault: true),
             new("null-pet-list", [7, 0, 0], 7), new("absent-pet-list", [7, 0, 0], 8),
-            new("trailing-byte", [7, 0, 0, 0]), new("food-count-is-not-instance-serial", [7, 0, 0], 9)
+            new("trailing-byte", [7, 0, 0, 0]), new("food-count-is-not-instance-serial", [7, 0, 0], 9),
+            new("positive-fixed-pool", [7, 0, 0], 10)
         };
         var core = typeof(GameServer).GetMethod("DispatchCoreAsync", Private)!;
         var register = typeof(GameServer).GetMethod("RegisterOnline", Private)!;
@@ -114,8 +115,12 @@ internal static class NativeCreatureHatchOracle
                     case 7: state["pet_inventory"] = null; break;
                     case 8: state.Remove("pet_inventory"); break;
                     case 9: pets.Add(JsonSerializer.SerializeToNode(new PetItem(217, 25, 5))); break;
+                    case 10: state["inventory"] = new JsonArray(new JsonArray(363, 3033, 23)); break;
                 }
                 row = (CharRow)commit.Invoke(fixture.Store, [row, state.ToJsonString()])!;
+                if (spec.Variant == 10 && (row.FixedMaterialRevision == null ||
+                    CharStore.GetInventory(row).Where(value => value.ItemId == 3033).Sum(value => value.Count) != 23))
+                    throw new InvalidDataException("Original positive fixed-material view was not established");
             }
             using var stream = new MemoryStream();
             var session = new GameSession { Authed = spec.Context != 7, Account = spec.Context == 6 ? "foreign-creature-owner" : row.AccountId,
@@ -131,6 +136,8 @@ internal static class NativeCreatureHatchOracle
             }
             if (spec.Context == 2) Replace(fixture.Store, row with { Name = "ChangedCreatureHeader" });
             var before = Rows(sql); var globals = Read(sql, "SELECT globals_json FROM cn100_world");
+            if (spec.Variant == 10 && before.Any(value => CharStore.GetInventory(JsonSerializer.Deserialize<CharRow>(value.GetRawText())!)
+                .Any(item => item.ItemId == 3033))) throw new InvalidDataException("Fixed materials leaked into physical source rows");
             long revision = Revision(sql); var rosterBefore = session.Roster.ToArray();
             async Task<string?> Dispatch()
             {
@@ -153,17 +160,32 @@ internal static class NativeCreatureHatchOracle
             }
             else if (error != null) throw new InvalidDataException("Unexpected source creature exception: " + spec.Name);
             object? repeated = null;
-            if (spec.Name == "plain")
+            object? followup = null;
+            if (spec.Name is "plain" or "positive-fixed-pool")
             {
                 if (frames.Length != 3 || frames[0][16] != 1) throw new InvalidDataException("Original C102 hatch not reached");
                 stream.SetLength(0); stream.Position = 0; if (await Dispatch() != null) throw new InvalidDataException("Original repeated hatch threw");
                 repeated = new { Frames = await Frames(stream), AfterRows = Rows(sql), AfterRevision = Revision(sql), SelectedAfter = session.Selected };
                 if (Revision(sql) != afterRevision) throw new InvalidDataException("Original C102 repeated hatch wrote again");
+                stream.SetLength(0); stream.Position = 0;
+                byte[] resetBody = [0, 0];
+                var arguments = new object?[core.GetParameters().Length]; arguments[0] = stream; arguments[1] = session;
+                arguments[2] = "creature-hatch-followup-reset"; arguments[3] = (ushort)483; arguments[4] = resetBody;
+                await (Task)core.Invoke(game, arguments)!;
+                var resetFrames = await Frames(stream);
+                if (resetFrames.Length != 2 || resetFrames[0][0] != 0 || BitConverter.ToUInt16(resetFrames[0], 1) != 19 ||
+                    resetFrames[1][0] != 1 || BitConverter.ToUInt16(resetFrames[1], 1) != 483 || resetFrames[1][16] != 1 ||
+                    Revision(sql) != afterRevision + 1)
+                    throw new InvalidDataException("Original C102 followup reset did not save and publish");
+                followup = new { Opcode = 483, Body = resetBody, Frames = resetFrames, BeforeRevision = afterRevision,
+                    AfterRevision = Revision(sql), AfterRows = Rows(sql), AfterGlobals = Read(sql, "SELECT globals_json FROM cn100_world"),
+                    SelectedAfter = session.Selected, RosterAfter = session.Roster.ToArray(), AcceptedAfter = session.AcceptedQuests.ToArray() };
             }
             cases.Add(new { spec.Name, Body = spec.Body, spec.Fault, Phase = session.Phase, CurrentOwner = current, Owner = session.Account,
-                SelectedBefore = spec.Context == 3 ? null : row, SelectedAfter = selectedAfter, BeforeRows = before, AfterRows = after,
+                SelectedBefore = spec.Context == 3 ? null : row, FixedRevision = row.FixedMaterialRevision,
+                SelectedAfter = selectedAfter, BeforeRows = before, AfterRows = after,
                 BeforeGlobals = globals, AfterGlobals = afterGlobals, BeforeRevision = revision, AfterRevision = afterRevision,
-                RosterBefore = rosterBefore, RosterAfter = rosterAfter, AcceptedAfter = acceptedAfter, Frames = frames, Error = error, Repeated = repeated,
+                RosterBefore = rosterBefore, RosterAfter = rosterAfter, AcceptedAfter = acceptedAfter, Frames = frames, Error = error, Repeated = repeated, Followup = followup,
                 Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
             session.Stream = null; unregister.Invoke(game, [session]);
         }

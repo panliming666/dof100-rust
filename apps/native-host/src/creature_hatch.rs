@@ -2,7 +2,9 @@
 //! own ACK/delta/feedback sequence; C102 emits ACK, complete bag, details.
 use crate::{
     pet_inventory::PetItem,
-    store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -67,22 +69,28 @@ fn valid(pets: &[StoredPet]) -> bool {
                 && matches!(pet.slot, 0..=271 | 1000 | 1001 | 1027..=1029)
         })
         && pets.iter().map(|pet| pet.slot).collect::<BTreeSet<_>>().len() == pets.len()
-        && pets.iter().filter(|pet| creature(pet.slot)).map(|pet| pet.serial)
-            .collect::<BTreeSet<_>>().len()
+        && pets
+            .iter()
+            .filter(|pet| creature(pet.slot))
+            .map(|pet| pet.serial)
+            .collect::<BTreeSet<_>>()
+            .len()
             == pets.iter().filter(|pet| creature(pet.slot)).count()
 }
 fn view(pets: &[StoredPet]) -> Vec<PetItem> {
-    pets.iter().map(|pet| PetItem {
-        slot: pet.slot,
-        item: pet.item,
-        serial: pet.serial,
-        name: pet.name.clone().unwrap_or_default(),
-        level: pet.level,
-        exp: pet.exp,
-        satiety: pet.satiety,
-        enchant_card: pet.enchant_card,
-        enchant_stage: pet.enchant_stage,
-    }).collect()
+    pets.iter()
+        .map(|pet| PetItem {
+            slot: pet.slot,
+            item: pet.item,
+            serial: pet.serial,
+            name: pet.name.clone().unwrap_or_default(),
+            level: pet.level,
+            exp: pet.exp,
+            satiety: pet.satiety,
+            enchant_card: pet.enchant_card,
+            enchant_stage: pet.enchant_stage,
+        })
+        .collect()
 }
 
 pub struct HatchScope<'a> {
@@ -102,10 +110,16 @@ pub fn execute(
     scope: HatchScope<'_>,
     body: &[u8],
 ) -> Result<HatchResult, StoreError> {
-    let reject = || HatchResult { saved: None, ack: vec![0, 0, 0] };
+    let reject = || HatchResult {
+        saved: None,
+        ack: vec![0, 0, 0],
+    };
     // DispatchCore's retired-owner gate precedes the C102 handler.
     if scope.selected.is_some() && !scope.current_owner {
-        return Ok(HatchResult { saved: None, ack: vec![0, 20, 0] });
+        return Ok(HatchResult {
+            saved: None,
+            ack: vec![0, 20, 0],
+        });
     }
     if body.len() != 3 || body[0] != 7 || !scope.current_owner || scope.phase != "Town" {
         return Ok(reject());
@@ -121,7 +135,9 @@ pub fn execute(
     if pets[index].serial == 0 {
         return Ok(reject());
     }
-    let Some((item, level, exp)) = crate::pet_hatch::resolved_form(pets[index].item, pets[index].level)? else {
+    let Some((item, level, exp)) =
+        crate::pet_hatch::resolved_form(pets[index].item, pets[index].level)?
+    else {
         return Ok(reject());
     };
     pets[index].item = item;
@@ -136,20 +152,33 @@ pub fn execute(
     next.state_json = state.to_string();
     let attempt = (|| {
         let snapshot = store.account_snapshot(&selected.account_id)?;
-        if crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)? != scope.fixed_revision {
+        if crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
+            != scope.fixed_revision
+        {
             return Err(StoreError::RevisionConflict);
         }
         let expected = crate::selection_switch::source_selected_physical(&snapshot, selected)?;
-        let before = snapshot.characters.iter().find(|row| {
-            row.id == selected.id && row.account_id == selected.account_id && row.state_json == expected.state_json
-        }).ok_or(StoreError::RevisionConflict)?;
+        let before = snapshot
+            .characters
+            .iter()
+            .find(|row| {
+                row.id == selected.id
+                    && row.account_id == selected.account_id
+                    && row.state_json == expected.state_json
+            })
+            .ok_or(StoreError::RevisionConflict)?;
         let next = crate::selection_switch::source_selected_physical(&snapshot, &next)?;
         let next = crate::selection_switch::commit_projection(&snapshot, before, &next, scope.now)?;
         store.save_native_character_no_cera_delta_stage(&snapshot, &next)
     })();
     match attempt {
-        Ok(saved) => Ok(HatchResult { saved: Some(saved), ack: vec![1] }),
-        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => Ok(reject()),
+        Ok(saved) => Ok(HatchResult {
+            saved: Some(saved),
+            ack: vec![1],
+        }),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            Ok(reject())
+        }
         Err(error) => Err(error),
     }
 }
@@ -161,21 +190,52 @@ pub struct HatchPublication<'a> {
     pub accepted: &'a mut Vec<u32>,
 }
 impl HatchResult {
+    /// Direct source sessions keep the transient fixed-material projection.
     pub fn publish(
         self,
         publication: HatchPublication<'_>,
+        send: impl FnMut(u8, u16, &[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        self.publish_with_selected(publication, false, send)
+    }
+
+    /// The native host keeps physical Selected/Roster rows and a separate
+    /// cached logical authority. Only packet rendering uses the returned view.
+    pub fn publish_native(
+        self,
+        publication: HatchPublication<'_>,
+        send: impl FnMut(u8, u16, &[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        self.publish_with_selected(publication, true, send)
+    }
+
+    fn publish_with_selected(
+        self,
+        publication: HatchPublication<'_>,
+        physical_selected: bool,
         mut send: impl FnMut(u8, u16, &[u8]) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         let mut applied = None;
         if let Some(saved) = self.saved {
-            let logical = crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)
-                .map_err(std::io::Error::other)?;
-            *publication.accepted = crate::quests::accepted_ids(&logical.state().map_err(std::io::Error::other)?)
-                .map_err(std::io::Error::other)?;
-            if let Some(cached) = publication.roster.iter_mut().find(|row| row.id == logical.id) {
-                *cached = logical.clone();
+            let logical =
+                crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)
+                    .map_err(std::io::Error::other)?;
+            *publication.accepted =
+                crate::quests::accepted_ids(&logical.state().map_err(std::io::Error::other)?)
+                    .map_err(std::io::Error::other)?;
+            let selected = if physical_selected {
+                saved.character
+            } else {
+                logical.clone()
+            };
+            if let Some(cached) = publication
+                .roster
+                .iter_mut()
+                .find(|row| row.id == logical.id)
+            {
+                *cached = selected.clone();
             }
-            *publication.selected = Some(logical.clone());
+            *publication.selected = Some(selected);
             *publication.owner_snapshot = Some(saved.snapshot);
             applied = Some(logical);
         }
