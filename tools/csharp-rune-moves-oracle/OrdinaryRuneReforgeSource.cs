@@ -19,13 +19,20 @@ internal static class OrdinaryRuneReforgeSource
         if(!condition)throw new InvalidOperationException("Original ordinary reforge assertion failed");
     }
     private sealed record Physical(string[] Accounts,string[] Characters,long Revision,string Globals,string[] Documents);
-    internal static async Task Run()
+    internal static async Task Run(string? privateReceipt=null)
     {
         string? temp=null;
         try
         {
             Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
             Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[a-f0-9]{40}$"));
+            if(privateReceipt!=null)
+            {
+                string root=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")!)+Path.DirectorySeparatorChar;
+                privateReceipt=Path.GetFullPath(privateReceipt);
+                Need(privateReceipt.StartsWith(root,StringComparison.Ordinal)&&!File.Exists(privateReceipt)&&
+                    Directory.Exists(Path.GetDirectoryName(privateReceipt)!));
+            }
             var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
             var options=new MySqlConnectionStringBuilder(connection);
             Need(options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID=="cn100_audit"&&
@@ -86,6 +93,29 @@ internal static class OrdinaryRuneReforgeSource
                     RuneBook.Find(OtherStone)!.CanWear(saved)&&!RuneBook.Find(WrongCareer)!.CanWear(saved));
             }
             Prior(first,100,true);Prior(sibling,90,false);
+
+            // Only synthetic controlled prior role fields, not account records,
+            // credentials or source SQL. Native creates and authorizes its own roles.
+            var primaryPrior=store.FindCharacter(first.Id)!;
+            var siblingPrior=store.FindCharacter(sibling.Id)!;
+            var nativeCases=new List<object>();
+            object Projection(CharRow row)
+            {
+                var state=JsonNode.Parse(row.StateJson)!.AsObject();
+                return new{Bag=state["inventory"]?.DeepClone(),Stones=state["talisman_inventory"]?.DeepClone(),
+                    Locks=state["inventory_locks"]?.DeepClone(),Worn=state["worn_talisman"]?.DeepClone(),
+                    Gold=CharStore.GetGold(row)};
+            }
+            object PriorReceipt(CharRow row)
+            {
+                // Explicitly only known source fixture fields; never an identity,
+                // role snapshot, account row, or qualification/session credential.
+                var original=JsonNode.Parse(row.StateJson)!.AsObject();
+                return new{row.Level,row.Job,Grow=original["grow_type"]?.DeepClone(),
+                    Tutorial=original["tutorial_finished"]?.DeepClone(),StoredLevel=original["level"]?.DeepClone(),
+                    Exp=original["exp"]?.DeepClone(),Held=Projection(row)};
+            }
+
 
             using var sql=new MySqlConnection(connection);sql.Open();
             string[] Rows(string command)
@@ -158,6 +188,9 @@ internal static class OrdinaryRuneReforgeSource
                 try{frames=await Request(1766,body);}
                 finally{if(fault)Sql("DROP TRIGGER reforge_source_fault");}
                 var after=Capture();cases++;
+                if(privateReceipt!=null)nativeCases.Add(new{Name=name,Slot=session.Selected!.Slot,Body=body,
+                    Success=success,Fault=fault,Before=Projection(Own(before,id)),After=Projection(Own(after,id)),
+                    Frames=frames.Select(f=>new{Class=f[0],Opcode=Op(f),Body=f[16..]}).ToArray()});
                 if(!success)
                 {
                     Need(frames.Length==3&&frames[0][0]==1&&Op(frames[0])==1766&&frames[0].AsSpan(16).SequenceEqual(Packets.Fail(20))&&
@@ -222,6 +255,15 @@ internal static class OrdinaryRuneReforgeSource
             Phase="reselect";
             await Select(0,first.Id);
             Need(store.FindCharacter(first.Id)!.StateJson==persisted&&cases==13&&successes==2&&rejected==11);
+            if(privateReceipt!=null)
+            {
+                Phase="receipt";
+                Need(nativeCases.Count==cases);
+                File.WriteAllBytes(privateReceipt,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Environment.GetEnvironmentVariable("SOURCE_COMMIT"),RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),
+                    OrdinaryRuneReforge=true,ControlledPrior=true,Complete=true,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    Primary=PriorReceipt(primaryPrior),Sibling=PriorReceipt(siblingPrior),Cases=nativeCases}));
+            }
             Console.WriteLine("CSHARP_ORDINARY_RUNE_REFORGE_SOURCE_PASS cases=13 success=2 rejected=11 consumed=4 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2");
         }
         catch
