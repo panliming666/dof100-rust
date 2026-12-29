@@ -1,0 +1,56 @@
+name: Native fd72 stored name display and creation boundary
+on:
+  push:
+    branches: ['feat/prd-stored-name-candidate-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-stored-name-oracle/**', '.github/workflows/rust-native-stored-name.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-stored-name-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  stored-name-pure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with: {dotnet-version: '10.0.x'}
+      - name: Original pure19 and actual native packet producers
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$(mktemp -d "$RUNNER_TEMP/native-stored-name-XXXXXX")"
+          chmod 700 "$private"
+          trap 'rm -rf -- "$private"' EXIT
+          fail() { echo "STORED_NAME_CI_FAIL category=$1"; exit 1; }
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/roster.rs apps/native-host/src/entry_actor.rs apps/native-host/tests/stored_name.rs || fail format
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1 || fail dependencies
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test stored_name --locked --offline -- -D warnings > "$private/clippy.log" 2>&1 || fail clippy
+          git diff --check
+          export SOURCE_COMMIT=fd72e69992bcdf9cf46257469944832420df8a28
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" > "$private/NuGet.Config"
+          dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" -p:NuGetAudit=false > "$private/original.log" 2>&1 || fail original-build
+          export CSHARP_STORED_NAME_JSON="$private/source.json"
+          dotnet run --project tools/csharp-stored-name-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" -p:NuGetAudit=false -- --pure "$CSHARP_STORED_NAME_JSON" > "$private/source.log" 2>&1 || fail source
+          grep -Fx 'CSHARP_STORED_NAME_PURE_PASS cases=19 source-roster=true actor-bound128=true write-admission12=true' "$private/source.log" || fail source-marker
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test stored_name --locked --offline actual_fd72_stored_name_display_and_write_admission -- --ignored --exact --nocapture --test-threads=1 > "$private/native.log" 2>&1 || fail native
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private/native.log" || fail native-count
+          grep -oE 'NATIVE_STORED_NAME_PURE_PASS source=19 scalar=17 invalid-utf16=2 roster=true actor-bound128=true write-admission12=true$' "$private/native.log" || fail native-marker
