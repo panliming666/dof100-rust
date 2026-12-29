@@ -40,6 +40,7 @@ pub mod career_preview;
 mod carve_ordinary;
 pub mod cera_package;
 pub mod challenges;
+pub mod classic_jar;
 pub mod character_options;
 pub(crate) mod character_order;
 pub(crate) mod character_rename;

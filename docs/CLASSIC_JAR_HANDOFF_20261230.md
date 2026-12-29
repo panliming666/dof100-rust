@@ -1,0 +1,23 @@
+# fd72 C1956 经典袖珍罐交付边界
+
+独立树resume-classic-jar-20261230，起点193c3a5（来自dev0c7004e的罐子原metadata首块），不夹四契约C44生产候选。源fd72e69992bcdf9cf46257469944832420df8a28，元数据jar-request-catalog原53奖励/17商品/grade b97500 a1500 s1000。经典C1956与活动615的A073商店为独立入口。
+
+## 已实现并实际验证的组件
+
+classic_jar::place_reward只接受原53奖励目录，保留原65/121范围、3档扩展、堆叠上限、旧stack优先、锁、重复格、整份放不下回退、一份新库存的属性清理与原receipt writer；没有拓展其它道具资格。原TryPlaceJarReward对53奖励×4阶段×12边界共2544例（1624接受）与Native完整CharacterRecord/StateJson精确一致。边界包括满主包时快捷栏回退/两者满、材料满、旧stack封顶、被锁stack、锁空格、重复旧行、坏属性容器、整份超cap。
+
+roll_with_random保留三个独立权重选择原顺序grade→goods→该grade-item，保留重复商品加权行，生产roll使用已有TrustedLootRandom（系统随机），不将客户端输入作为种子。普通纯用例穷举各目录条目的首末权重点、核3次读取与100000总权重、拒越界rng，176字节结果正文只从已提交draw记录生成，不二次抽取。
+
+实际.NET10原RollClassicJars随机取32份样本（单/十连各16），192种逐份分发（空包/主包满/主+材料+快捷满/重复格/全部锁/坏属性）与Native完整原StateJson、每封信顺序、BagRewards一致；每批严格BagRewards+letters=2×Draws。样本验证只说明原随机结果目录资格与分发，不宣称随机位序列一致，也不将这些组件算成完整C1956已路由。
+
+原Source工具tools/csharp-classic-jar-oracle引用冻结原fd72 DLL，SHA256 fd27c3c166af4068ee899009ab6e31ba0c367eacc70bfc1cdc70fa79e881e806，无DB、未重编FreshRoot。实际fixture D:/dnf/rust-parity-audit/local-env/private/classic-jar-placement/source.json，SHA256 a77ddaf84cfe51ac5bdc298f3d630f4213ce446d3aa463f941e4c09b6c554b80，2025246字节。Source markers CSHARP_FD72_CLASSIC_JAR_PLACEMENT_PASS cases=2544 rewards=53 no-mysql=true 与 CSHARP_FD72_CLASSIC_JAR_DISTRIBUTION_PASS cases=192 samples=32 no-mysql=true。
+
+Native env CSHARP_CLASSIC_PLACEMENT_JSON指向完整原fixture；test classic_jar 的exact actual_fd72_classic_jar_all_reward_partial_and_full_bag_placement（ignored）及普通 original_weighted_boundaries_preserve_duplicate_goods_and_three_draw_order 全部实际PASS，strict Clippy --lib --test classic_jar通过。独立target-classic-jar已热。
+
+## 后续真实入口与存储要求
+
+GameServer.DanjinExchange.cs55 CanUseDanjin：CurrentPlayer、Town、相同Account、SpecialRunKind/PartyId均0、VisibleTogether2636、非Postgres；C1956 body20，13字节prefix后mode0/1、slotU16、jar490711015。ClassicBeforeReply拒绝此前排队的请求，已发结果后相同body仍可再次购买。slot必须唯一且持有原jar，锁/AllowedBagPosition不放宽，mode1原FestivalExchange会从指定格优先、其它合法未锁旧stack按slot消费合计10个；mode0仅指定格1个。
+
+关键：AuctionSettlement.cs370 CommitAuctionChange不是world+doc一笔SQL。先SaveAuctionState含Pending，然后CommitAuctionEdits把角色和LatestAuctionChange同SaveFile，最后SaveAuctionState展开差量。角色保存失败仍尝试展平/清Pending，最后doc保存失败仅记录并仍可成功；重启EnsureAuctionState/RecoverAuctionChange凭原LatestAuctionChange恢复一次。因此后续需三个明确保存stage、原guid receipt、缓存与physical同revision差异、stage失败前缀，避免套单事务或在doc失败时回滚已付费角色。
+
+原FestivalOperation将BagRewards/MailIds保存在同一pending Added.Festivals owner；MailIds按本批Added.Mails实际分配顺序，严格letters+BagRewards=2×Draws。成果ACK1956发生在SendQuestInventoryChanges/邮件提醒之后，MarkClassicReply读取真实socket.Available。完整Source/SQL/TCP、支付/活动前置、三阶段故障与恢复、提醒只读、真实game接线仍为下一交付，不以本组件通过代替。
