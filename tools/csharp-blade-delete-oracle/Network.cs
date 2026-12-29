@@ -51,7 +51,10 @@ internal static class NativeBladeDeleteNetwork
             var root=JsonNode.Parse((string)growth.Invoke(null,[row.StateJson,total.Invoke(null,[input.Physical])!,input.Physical])!)!.AsObject();
             root["tutorial_finished"]=true;root["unknown_delete_state"]=new JsonObject{["keep+"]=new JsonArray("保留<&",7,true)};
             if(input.Blade!=null)root["blade_song"]=JsonNode.Parse(input.Blade);
-            if(input.Pool)root["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
+            // CreateCharacter may already return the current positive owner
+            // pool. Preserve that legitimate projection instead of adding a
+            // second fixed row to an existing canonical cell.
+            if(input.Pool&&!root["inventory"]!.AsArray().Any(v=>v is JsonArray a&&a[0]?.GetValue<int>()==363))root["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
             if(input.BadJob)root["job"]="old";
             targets.Add((CharRow?)commit.Invoke(store,[row,root.ToJsonString(),input.Header])??throw new InvalidOperationException("Original deletion input rejected"));variant++;
         }
