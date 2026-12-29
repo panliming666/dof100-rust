@@ -21,8 +21,9 @@ Source 精确标记：
 
 `CSHARP_SKILL_EDIT_CAS_PASS cases=12 writes=5 rejected=4 send-failures=2 original-c4=true name-only=true raw-conflict=true`
 
-当前是待执行源候选；生产 Rust 尚未放宽 C28/C331 的完整角色头比较。
-通过实际源后再独立提交生产修复及 Rust SQL/真实 Socket 验收。
+源候选 `4f27bf00` 已在准备环境实际执行，Source12全部通过，runner退出0且自建资源清理完成。
+随后生产候选将 C28/C331 对齐已证 C778 的 ID/Account/精确StateJson保存比较；
+固定材料authority、raw状态冲突、所有原命令资格仍保留。
 不包含相邻的全 roster 缓存采用问题，也不依赖 signed-key 旧档候选。
 
 后续 Rust 目标 `skill_edit_cas` 已提供两个 ignored exact：
@@ -38,5 +39,6 @@ Source 精确标记：
 `dnf100_skill_edit_cas_rust_`/`dnf100_skill_edit_cas_tcp_`，用户 `cn100_audit`，
 口令通过 `RUST_AUTH_TEST_PASSWORD` 传入。Source-only runner仍只运行源，不创建这两个库。
 
-两个测试已由Rust1.88离线严格Clippy检查，尚未执行业务。当前旧生产仍应拒绝Name-only
-保存案例；这组是待真实源确认后应用独立修复的验收合同，不将编译通过记为业务通过。
+两个测试已由Rust1.88离线严格Clippy检查。完整 `skill-edit-cas.ps1` 默认Plan，显式Execute
+运行Source12和两个Rust exact、使用独立三个随机schema，仍保留全部既有安全清理约定。
+原始源见证和业务回归结果分别记录，不将编译通过记为业务通过。

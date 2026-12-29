@@ -392,16 +392,13 @@ pub fn execute_scoped(
             .characters
             .iter()
             .find(|physical| {
-                if opcode == 778 {
-                    // Source CommitSkillPlan delegates to the exact StateJson
-                    // CAS; a header-only change does not reject C778. Retain
-                    // existing C28/C331 admission until independently audited.
-                    physical.id == expected_physical.id
-                        && physical.account_id == expected_physical.account_id
-                        && physical.state_json == expected_physical.state_json
-                } else {
-                    *physical == &expected_physical
-                }
+                // C28/778 CommitSkillPlan and C331 SaveSkillCommands share
+                // Source CommitCharacterState's exact StateJson CAS. A name
+                // metadata update alone leaves this cached Selected valid;
+                // successful persistence writes its original header back.
+                physical.id == expected_physical.id
+                    && physical.account_id == expected_physical.account_id
+                    && physical.state_json == expected_physical.state_json
             })
             .ok_or(StoreError::RevisionConflict)?;
         // Physical source rows must not carry transient account material
