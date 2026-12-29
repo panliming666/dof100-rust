@@ -11,6 +11,7 @@ param(
     [Alias('NugetFeed')][string]$PublicNugetFeed,
     [string]$CargoHome,
     [string]$CargoTargetDir,
+    [string]$ReuseSourceConfiguration,
     [ValidateRange(30,3600)][int]$MaxStageSeconds = 900,
     [switch]$Offline = $true,
     [switch]$Execute,
@@ -293,6 +294,18 @@ function RunSuite($Configuration, [int]$Index) {
     $sourceDb = "dnf100_${schemaKind}_source_$suffix"; $rustDb = "dnf100_${schemaKind}_rust_$suffix"
     $user = 'cn100_audit_' + (RandomHex 6); $password = RandomHex 24
     $account = $(switch($name){'gold-contract'{'contract_'}'bag-cash-expansion'{'bagcash_'}'coin-cash'{'coincash_'}'stack-cash'{'stackcash_'}'avatar-cash-expansion'{'avatarcash_'}'avatar-expansion-coupon'{'avatarcoupon_'}'personal-cargo-cash'{'personalcash_'}'account-cargo-box-fd72'{'boxfd72_'}'myth-light-fd72'{'mythfd72_'}}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
+    $reuse = $null
+    if($ReuseSourceConfiguration){
+        $reuse = Get-Content -LiteralPath (FullPath $ReuseSourceConfiguration) -Raw | ConvertFrom-Json -Depth 8
+        if($reuse.Schema -ne 1 -or $reuse.SourceCommit -cne $SourcePin -or $reuse.Suite -cne $name -or $reuse.Verified -ne $true -or $reuse.FixtureSha256 -notmatch '^[0-9a-f]{64}$'){Fail 'reuse-source-contract'}
+        $original=FullPath $reuse.Fixture
+        if((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash.ToLowerInvariant() -cne $reuse.FixtureSha256){Fail 'reuse-source-hash'}
+        if($reuse.Account -notmatch '^(contract|bagcash|coincash|stackcash|avatarcash|avatarcoupon|personalcash|boxfd72|mythfd72)_[0-9a-f]{8}$' -or $reuse.LoginPassword -notmatch '^[0-9a-f]{48}$' -or $reuse.Mac -notmatch '^[0-9a-f]{12}$'){Fail 'reuse-synthetic-identity'}
+        if(@($reuse.SourceMarkers).Count -ne @($Configuration.SourceMarkers).Count){Fail 'reuse-source-markers'}
+        foreach($marker in $Configuration.SourceMarkers){if(@($reuse.SourceMarkers) -cnotcontains $marker){Fail 'reuse-source-markers'}}
+        $account=[string]$reuse.Account;$loginPassword=[string]$reuse.LoginPassword;$mac=[string]$reuse.Mac
+        $script:Summary['SourceReused']=$true
+    }
     foreach ($secret in @($user, $password, $account, $loginPassword, $mac)) { $script:Secrets.Add($secret) }
     $resource = [pscustomobject]@{ Source = $sourceDb; Rust = $rustDb; User = $user; ServerUuid = $script:ServerUuid; CreatedSchemas = [System.Collections.Generic.List[string]]::new(); CreatedUser = $false }
     $environment = if($name -eq 'gold-contract'){@{
@@ -341,7 +354,7 @@ function RunSuite($Configuration, [int]$Index) {
         RUST_STACK_CASH_LOGIN_PASSWORD = $loginPassword; RUST_STACK_CASH_MAC = $mac
         RUST_STACK_CASH_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
     }}
-    $fixture = Join-Path $suiteDir 'source.json'
+    $fixture = if($reuse){FullPath $reuse.Fixture}else{Join-Path $suiteDir 'source.json'}
     $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}'avatar-expansion-coupon'{'CSHARP_AVATAR_COUPON_SOURCE_JSON'}'personal-cargo-cash'{'CSHARP_PERSONAL_CARGO_CASH_SOURCE_JSON'}'account-cargo-box-fd72'{'CSHARP_ACCOUNT_BOXES_FD72_SOURCE_JSON'}'myth-light-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}}
     $environment[$sourceVariable] = $fixture
     if($name -eq 'account-cargo-box-fd72'){$environment.CSHARP_ACCOUNT_BOXES_FD72_METADATA_JSON=$fixture}
@@ -376,6 +389,9 @@ function RunSuite($Configuration, [int]$Index) {
     $artifacts = Join-Path $suiteDir 'dotnet-artifacts'
     $sourceProperties = @("-p:CSharpSourceRoot=$script:SourceRoot", '-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$artifacts", '-p:NuGetAudit=false', "-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)", '-p:RestoreAdditionalProjectSources=', '-p:RestoreFallbackFolders=')
     $sourceLock = $null
+    if($reuse){
+        $source=[pscustomobject]@{Output=(@($reuse.SourceMarkers)-join "`n")};Write-Host "LOCAL_PARITY_SOURCE_REUSED suite=$name sha256=$($reuse.FixtureSha256)"
+    }else{
     try {
         $script:Stage = 'freshroot-build-lock'
         $lockWait = [System.Diagnostics.Stopwatch]::StartNew()
@@ -391,6 +407,7 @@ function RunSuite($Configuration, [int]$Index) {
         $null = InvokePrivate $script:Dotnet (@('build', $project, '--no-restore', '--nologo') + $sourceProperties) "source-build-$Index" -ExtraEnvironment $environment
         $source = InvokePrivate $script:Dotnet (@('run', '--project', $project, '--no-build', '--no-restore') + $sourceProperties + @('--', $fixture)) "source-$Index" -ExtraEnvironment $environment
     } finally { if ($sourceLock) { $sourceLock.Dispose() } }
+    }
     foreach ($marker in $Configuration.SourceMarkers) { RequirePass $source.Output ('^' + [regex]::Escape($marker) + '\r?$'); Write-Host $marker }
     # This file contains only this run's synthetic proof and stays beneath
     # the current-SID/SYSTEM private DACL. No database/admin credential is kept.
