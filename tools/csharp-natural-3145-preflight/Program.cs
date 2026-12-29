@@ -24,7 +24,8 @@ try
     bool nameDecoration=args.Length==2&&args[1]=="--controlled-name-decoration";
     bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
     bool storyHandInCompare=privateQuestCompare||nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
-    bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
+    bool storyReturnObserve=args.Length==2&&args[1]=="--story-return-observe";
+    bool storyCompare=storyReturnObserve||storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=privateQuestIsolation||storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
@@ -578,6 +579,26 @@ try
                 CharStore.GetCera(returnedRow)==CharStore.GetCera(settled)&&CharStore.GetGold(returnedRow)==CharStore.GetGold(settled)+cardGold&&
                 Held(returnedRow,cardItem)==Held(settled,cardItem)+1&&OtherAssets(returnedRow)==OtherAssets(settled)&&
                 returnedState[CharStore.StoryCards]?[cardKey]==null&&returnedState["dungeon_reward_receipts"]?[cardKey]!=null);
+            // Optional observation at the already verified C42 boundary. No
+            // new command, raw response, role identifier or position is emitted.
+            var storyReturnObservation=storyReturnObserve?new {
+                SameLiveSession=ReferenceEquals(home,current),
+                CurrentSelected=home.Selected?.Id==returnedRow.Id&&home.Account==account,
+                Town=home.Phase=="Town"&&home.Town==38&&home.Area==2,
+                Terminal=home.DungeonId==storyDungeon&&home.MapId==normalRooms[^1].Id,
+                Tutorial=TutorialCatalog.IsTutorial(home.DungeonId),
+                Forest=home.ForestRun!=null,
+                Growth=home.GrowthRun!=null,
+                Acceleration=home.AccelerationRun!=null,
+                Special=home.SpecialRunKind!=0,
+                ActiveRoute=home.ActiveDungeonRoute==null?"none":home.ActiveDungeonRoute.Quest==quest?"ordinary3145":"other",
+                Chain=home.SirocoChainQuest==0?"none":home.SirocoChainQuest==quest?"ordinary3145":"other",
+                PendingWalk=home.PendingStoryWalk!=null,
+                PendingObject=home.PendingStoryObject!=null,
+                SameEntry=home.DungeonEnteredAt==currentEntry,
+                CurrentCardConsumed=returnedState["dungeon_reward_receipts"]?[cardKey] is JsonValue v&&v.TryGetValue<bool>(out bool used)&&used,
+                CurrentCardPending=returnedState[CharStore.StoryCards]?[cardKey]!=null
+            }:null;
             var storyReturnLocation=storyCompare?new{Role=returnedRow.Id,home.Town,home.Area,home.X,home.Y,home.Dir}:null;
             Need((await Step("story-reselect-list",7,[])).Any(f=>f[0]==1&&Opcode(f)==7)&&Current(Capture())==null);
             Need(Reply(await Step("story-reselect-role",4,[0,0]),4));
@@ -687,7 +708,12 @@ try
                 return;
             }
             phase="story-private-summary";
-            if(storyCompare){
+            if(storyReturnObserve){
+                Need(storyReadiness.Count==cases.Count-46&&storyReturnObservation!=null);
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),Observation=storyReturnObservation,Complete=true}));
+                Console.WriteLine("CSHARP_NATURAL_3145_RETURN_OBSERVATION_PASS read-only=true new-command=false");
+            }else if(storyCompare){
                 Need(storyReadiness.Count==cases.Count-46);
                 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                     SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
