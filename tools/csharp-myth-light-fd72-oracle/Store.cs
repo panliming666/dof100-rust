@@ -98,8 +98,9 @@ internal static class NativeMythLightFd72Source
         }
         var repairs=repairOnly?await NativeMythLightFd72Repairs.Read(()=>Setup(item),()=>store,Checkpoint,commit,main.Id,sql):Array.Empty<object>();
         Close();
+        var profiles=repairOnly?NativeSelectedProfilesFd72.Read(store.FindCharacter(main.Id)!):Array.Empty<object>();
         var network=await NativeMythLightFd72Network.Read(config,store,log,connection,owner,password,mac,repairOnly);
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,RepairOnly=repairOnly,Metadata=metadata,Cases=cases,Repairs=repairs,Network=network}));
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,RepairOnly=repairOnly,Metadata=metadata,Cases=cases,Repairs=repairs,SelectedProfiles=profiles,Network=network}));
         if(!repairOnly)Console.WriteLine("CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1");
     }
 }

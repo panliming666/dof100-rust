@@ -745,7 +745,7 @@ where
         daily_suffix(result, &daily_before, context, clock(), publisher)?;
     }
     let mailbox = mailbox_snapshot(result, clock())?;
-    let packets = selection_packets::select_burst(
+    let packets = selection_packets::select_burst_c1(
         view(result, context)?,
         packet_context(context, clock()),
         &mailbox,

@@ -128,6 +128,14 @@ fn actor(
     context: SelectionPacketContext,
     detail: Option<bool>,
 ) -> Result<Vec<u8>, StoreError> {
+    actor_kind(view, context, detail, false)
+}
+fn actor_kind(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    detail: Option<bool>,
+    c1_selected: bool,
+) -> Result<Vec<u8>, StoreError> {
     let profile = NativeAdventureProfile::from_snapshot(view.snapshot, context.now)?;
     let premium = PremiumView::read(&view.snapshot.globals, &view.row.account_id)?;
     let guild = guild(view, context)?;
@@ -148,6 +156,9 @@ fn actor(
         guild_group: guild.scene_circle,
     };
     match detail {
+        Some(false) if c1_selected => {
+            crate::entry_actor::selected_equipment_actor(view.row, &facts, context.now)
+        }
         Some(town) => detailed_actor(view.row, &facts, town, context.now),
         None => scene_actor(view.row, &facts, context.now),
     }
@@ -172,6 +183,21 @@ pub fn select_burst(
     view: SelectionPacketView<'_>,
     context: SelectionPacketContext,
     mailbox: &TownMailbox,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    select_burst_kind(view, context, mailbox, false)
+}
+pub fn select_burst_c1(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    mailbox: &TownMailbox,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    select_burst_kind(view, context, mailbox, true)
+}
+fn select_burst_kind(
+    view: SelectionPacketView<'_>,
+    context: SelectionPacketContext,
+    mailbox: &TownMailbox,
+    c1_selected: bool,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     let (snapshot, row) = getter_view(view)?;
     let view = SelectionPacketView {
@@ -272,7 +298,7 @@ pub fn select_burst(
         packet(1, channel1_body(99, 14, context.now)?),
         packet(105, vec![0]),
         packet(2, actor(view, context, None)?),
-        packet(2, actor(view, context, Some(false))?),
+        packet(2, actor_kind(view, context, Some(false), c1_selected)?),
         packet(345, vec![0; 20]),
         packet(
             561,

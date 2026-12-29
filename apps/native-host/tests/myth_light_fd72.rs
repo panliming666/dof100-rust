@@ -465,3 +465,51 @@ fn actual_fd72_myth_light_repair_source_sql() {
         "RUST_MYTH_LIGHT_REPAIR_FD72_SQL_PASS cases=18 attempted=12 saved=10 concurrent_winners=1"
     );
 }
+#[test]
+#[ignore = "actual Source SelectedActorProfile for original, empty and nonstarter equipment; pure actor bytes only"]
+fn actual_fd72_selected_equipment_actor_source() {
+    let data = std::fs::read(std::env::var("CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON").unwrap()).unwrap();
+    assert!(data.len() <= 134_217_728);
+    let source: Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(source["RepairOnly"], true);
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    let profiles = source["SelectedProfiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 3);
+    for profile in profiles {
+        let row: CharacterRecord = serde_json::from_value(profile["Row"].clone()).unwrap();
+        let context = dof100_native_host::entry_actor::ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: profile["AdventureLevel"].as_u64().unwrap() as u8,
+            has_room: false,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        let now = source["Repairs"][0]["Now"].as_i64().unwrap();
+        let actual =
+            dof100_native_host::entry_actor::selected_equipment_actor(&row, &context, now).unwrap();
+        assert_eq!(
+            actual,
+            decode(&profile["Body"]),
+            "entire original selected equipment profile"
+        );
+        let old =
+            dof100_native_host::entry_actor::detailed_actor(&row, &context, false, now).unwrap();
+        if profile["Name"] == "empty-equipment" {
+            assert_eq!(actual, old);
+        } else {
+            assert_eq!(
+                actual.len() - old.len(),
+                row.state().unwrap()["equipment"].as_array().unwrap().len() * 115
+            );
+        }
+    }
+    println!("RUST_SELECTED_EQUIPMENT_FD72_PASS cases=3");
+}
