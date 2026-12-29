@@ -18,9 +18,9 @@ if(args.Length==2&&args[0]=="--model"&&Environment.Version.Major==10&&Environmen
     File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Mail=JsonSerializer.SerializeToElement(Activator.CreateInstance(type,true),type),Item=JsonSerializer.SerializeToElement(Activator.CreateInstance(item,true),item),Cases=modelCases}));
     Console.WriteLine($"CSHARP_FD72_MAIL_EXTRACT_MODEL_PASS cases={modelCases.Length} no-mysql=true");return;
 }
-if(args.Length!=2||args[0]!="--source"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Explicit original fd72 mailbox fixture");
+if(args.Length!=2||args[0] is not ("--source" or "--cold")||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Explicit original fd72 mailbox fixture");
 try{
-    var source=await NativeMailExtractOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+    var source=await NativeMailExtractOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,args[0]=="--cold");
     File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),MailExtract=source}));
 }catch(Exception e){
     Console.Error.WriteLine("Source stage: "+NativeMailExtractOracle.Stage);
@@ -32,7 +32,7 @@ internal static class NativeMailExtractOracle
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     internal static string Stage="preflight";
-    internal static async Task<object> Read(string directory)
+    internal static async Task<object> Read(string directory,bool cold=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";var options=new MySqlConnectionStringBuilder(connection);
@@ -61,6 +61,22 @@ internal static class NativeMailExtractOracle
         JsonElement? Cache()=>auction.GetValue(game) is {} value?JsonSerializer.SerializeToElement(value):null;
         object[] Pending()=>((IEnumerable)headers.GetValue(game)!).Cast<object>().Select(v=>{var p=(ITuple)v;return new{Character=(int)p[0]!,Account=(string)p[1]!};}).OrderBy(v=>v.Character).ThenBy(v=>v.Account).Cast<object>().ToArray();
         await Dispatch(4,[0,0]);await Dispatch(7,[]);
+        if(cold)
+        {
+            var template=JsonSerializer.SerializeToNode(auction.GetValue(game))!.AsObject();
+            JsonNode?[] samples=[JsonNode.Parse("[{\"Id\":11,\"ToCharId\":1,\"ToAccount\":\"mailextract_owner\",\"Items\":[{}]},{\"Id\":12,\"ToCharId\":3,\"ToAccount\":\"mailextract_foreign\"}]"),null,JsonNode.Parse("[null]"),JsonNode.Parse("[{\"Items\":null}]"),JsonNode.Parse("[{\"Items\":[null]}]"),JsonNode.Parse("[{\"Read\":null}]"),JsonNode.Parse("[{\"Items\":[{\"RawItem\":\"?\"}]}]"),JsonNode.Parse("[{\"Items\":[{\"RawItem\":\" AQI D \\r\\n\"}]}]")];
+            var reads=new List<object>();
+            foreach(var sample in samples)
+            {
+                Stage="mail-cold-"+reads.Count;var document=(JsonObject)template.DeepClone();document["Mails"]=sample?.DeepClone();
+                store.SaveNativeDocument("auction-mailbox",JsonSerializer.SerializeToUtf8Bytes(document));game=new GameServer(config,store,log,new AuthPending());
+                var before=Snapshot();string? error=null;
+                try{await(Task)ensure.Invoke(game,[])!;}catch(Exception e){error=e.GetBaseException().GetType().Name;}
+                var after=Snapshot();if(JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidDataException("Original mailbox cold read zero persistence");
+                reads.Add(new{Before=before,After=after,Cache=Cache(),Error=error});
+            }
+            Console.WriteLine("CSHARP_FD72_MAIL_EXTRACT_COLD_PASS cases=8 zero-writes=true");return new{Owner=owner,Cases=reads};
+        }
         JsonObject Mail(long id,long gold=0,long cera=0,long item=0,long count=0,bool expired=false,bool other=false){long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();return new JsonObject{["Id"]=id,["ToCharId"]=other?foreign.Id:created.Id,["ToAccount"]=other?foreign.AccountId:owner,["Sender"]="MailboxFixture",["Title"]="Mailbox claim",["Body"]="Synthetic source attachment",["Gold"]=gold,["Cera"]=cera,["CreatedAt"]=now-60,["ExpiresAt"]=expired?now-1:now+3600,["Items"]=item==0?new JsonArray():new JsonArray(new JsonObject{["ItemId"]=item,["Count"]=count,["Claimed"]=false})};}
         byte[] Body(params ulong[] ids){var bytes=new byte[4+ids.Length*8];BitConverter.TryWriteBytes(bytes.AsSpan(),(uint)ids.Length);for(int i=0;i<ids.Length;i++)BitConverter.TryWriteBytes(bytes.AsSpan(4+i*8),ids[i]);return bytes;}
         var cases=new List<object>();
