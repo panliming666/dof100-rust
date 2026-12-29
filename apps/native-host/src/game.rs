@@ -34,10 +34,14 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_classic_jar.rs"]
 mod classic_jar_delivery;
+#[path = "game_dark_remodel.rs"]
+mod dark_remodel_delivery;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
 mod forest_title_delivery;
+#[path = "game_golden_capsule.rs"]
+mod golden_capsule_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -599,6 +603,13 @@ fn observe_peer_rest_profile(session: &mut Session, services: &Services) -> io::
     let Some(row) = session.selected.as_ref() else {
         return Ok(());
     };
+    if let Some(group) = session
+        .endpoint
+        .take_adventure_group(&row.account_id, row.id)
+        .map_err(db)?
+    {
+        session.adventure_group = group;
+    }
     if current_town_owner(session, services)?
         && let Some(tick) = session
             .endpoint
@@ -4391,6 +4402,15 @@ fn sync_peer_binding(session: &mut Session, services: &Services) -> io::Result<(
         .map(|r| (r.account_id.as_str(), r.id));
     session.endpoint.bind(binding).map_err(db)?;
     drop(online);
+    let view = command_selected_view(session).map_err(db)?.map(|selected| {
+        crate::online_delivery::AdventureActorView {
+            selected,
+            phase: session.room_runtime.phase.clone(),
+            guild: (session.scene_guild, session.scene_circle),
+            group: session.adventure_group.clone(),
+        }
+    });
+    session.endpoint.publish_adventure_actor(view).map_err(db)?;
     session
         .endpoint
         .set_chat_ready(matches!(
@@ -4524,7 +4544,9 @@ fn share_account_profile(
         if binding.account != snapshot.account.id || binding.character != id {
             continue;
         }
-        if let Err(error) = endpoint.share_materials(&binding, snapshot, now) {
+        if let Err(error) =
+            endpoint.share_profile(&binding, snapshot, now, services.clock.monotonic_millis()?)
+        {
             // A failed target socket cannot unwind the origin's committed
             // wallet grant. Only that transport is closed; its own handler
             // still owns town/rest/festival cleanup and online removal.
@@ -5346,6 +5368,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             }
             if session.room_runtime.phase != "Town" {
                 session.purify_ready_at.clear();
+            }
+            if dark_remodel_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
             }
             match packet.key.opcode {
                 // The native activity profile does not offer level acceleration.
@@ -10874,6 +10905,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 44 => {
+                    if golden_capsule_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                    )? {
+                        continue;
+                    }
                     if jar_contract_delivery::apply(
                         &mut writer,
                         &mut session,
@@ -13550,3 +13589,7 @@ mod game_role_create_proof;
 #[cfg(test)]
 #[path = "game_privilege_view_proof.rs"]
 mod game_privilege_view_proof;
+
+#[cfg(test)]
+#[path = "game_golden_peer_send_proof.rs"]
+mod golden_peer_send_proof;

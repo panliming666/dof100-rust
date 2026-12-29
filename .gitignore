@@ -5,6 +5,8 @@
 /tools/csharp-wire-oracle/obj/
 /tools/csharp-auth-oracle/bin/
 /tools/csharp-auth-oracle/obj/
+/tools/csharp-*/bin/
+/tools/csharp-*/obj/
 /artifacts/
 .env
 .env.*
