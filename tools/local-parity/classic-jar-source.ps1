@@ -144,8 +144,8 @@ try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     if ($Plan -or -not $Execute) {
-        Write-Host "CLASSIC_LOCAL_PLAN source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360 source=17 recovery=1 reminder=1"
-        Write-Host 'CLASSIC_LOCAL_PLAN source=17 recovery=1 reminder=1 no-native-claim'
+        Write-Host "CLASSIC_LOCAL_PLAN source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360 source=18 recovery=2 reminder=1"
+        Write-Host 'CLASSIC_LOCAL_PLAN source=18 recovery=2 reminder=1 no-native-claim'
         Write-Host 'CLASSIC_LOCAL_PLAN no-processes-started no-schema-or-user-created'
         exit 0
     }
@@ -212,7 +212,7 @@ try {
     if(-not $CSharpReferenceAssembly -or -not (Test-Path -LiteralPath $CSharpReferenceAssembly -PathType Leaf)){Fail 'original-source-assembly-required'}
     $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
     if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
-    $formats=@('apps/native-host/src/classic_jar.rs','apps/native-host/src/classic_jar/journal.rs','apps/native-host/src/classic_jar/publication.rs','apps/native-host/src/classic_jar/session.rs','apps/native-host/src/classic_jar/transport.rs','apps/native-host/tests/classic_jar.rs','apps/native-host/tests/classic_jar_transaction.rs')
+    $formats=@('apps/native-host/src/classic_jar.rs','apps/native-host/src/game_classic_jar.rs','apps/native-host/src/classic_jar/journal.rs','apps/native-host/src/classic_jar/publication.rs','apps/native-host/src/classic_jar/session.rs','apps/native-host/src/classic_jar/transport.rs','apps/native-host/tests/classic_jar.rs','apps/native-host/tests/classic_jar_transaction.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
     $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','classic_jar','--test','classic_jar_transaction','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
@@ -248,15 +248,15 @@ try {
         $null = InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
         VerifyServer
         $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--source',$script:Environment.CSHARP_CLASSIC_SOURCE_JSON)) 'source-requests'
-        RequirePass $source.Output '^CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=17 recovery=1 reminder=1\r?$'
+        RequirePass $source.Output '^CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=18 recovery=2 reminder=1\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     VerifyServer
     if(-not $SourceOnly){
         $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
-        RequirePass $sql.Output '^NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=17 commits=5 recovery=1 zero-repeat=2\r?$'
+        RequirePass $sql.Output '^NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=18 commits=5 recovery=2 zero-repeat=3\r?$'
     }
     $script:Summary.Status='passed'; $exitCode=0
-    if($SourceOnly){Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=17 recovery=1 reminder=1 no-native-claim'}else{Write-Host 'CLASSIC_LOCAL_SQL_PASS source=17 sql=17 commits=5 recovery=1 no-tcp-claim'}
+    if($SourceOnly){Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'}else{Write-Host 'CLASSIC_LOCAL_SQL_PASS source=18 sql=18 commits=5 recovery=2 no-tcp-claim'}
 } catch {
     $category=if ($_.Exception.Message -match '^CLASSIC_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

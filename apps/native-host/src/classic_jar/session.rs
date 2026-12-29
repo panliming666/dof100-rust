@@ -18,6 +18,7 @@ pub struct State {
     pub reminder: i64,
     pub queued_bytes: i32,
     pub before_reply: bool,
+    pub clock_character: Option<u16>,
 }
 pub struct Context<'a> {
     pub current_owner: bool,
@@ -166,6 +167,13 @@ where
         .selected
         .clone()
         .ok_or_else(|| fault(Stage::Guard, StoreError::InvalidRecord))?;
+    if out.state.clock_character != Some(before.id) {
+        out.state.clock_character = Some(before.id);
+        out.state.reminder = 0;
+        out.state.queued_bytes = 0;
+        out.state.before_reply = false;
+    }
+    emit(out, Stage::Guard, &[], &mut callbacks.publish)?;
     if out.state.before_reply {
         return deny(
             out,

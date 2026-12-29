@@ -111,7 +111,7 @@ fn actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery() {
     )
     .unwrap();
     let cases = source["Classic"]["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 18);
     let settings: dof100_native_host::activity_control::ActivitySnapshot =
         serde_json::from_value(source["Classic"]["Settings"].clone()).unwrap();
     let mut commits = 0;
@@ -130,6 +130,7 @@ fn actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery() {
             reminder: case["ClockBefore"]["Reminder"].as_i64().unwrap(),
             queued_bytes: case["ClockBefore"]["QueuedBytes"].as_i64().unwrap() as i32,
             before_reply: case["BeforeReply"].as_bool().unwrap(),
+            clock_character: Some(case["ClockBefore"]["Character"].as_u64().unwrap() as u16),
         };
         let context = Context {
             current_owner: true,
@@ -144,6 +145,10 @@ fn actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery() {
             "document"=>sql.query_drop("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic document failure'").unwrap(),
             "role"=>sql.query_drop("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic role failure'").unwrap(),
             "flatten"=>sql.query_drop("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Pending') IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic flatten failure'; END IF; END").unwrap(),
+            "role+flatten"=>{
+                sql.query_drop("CREATE TRIGGER classic_fault_role BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic unpaid role failure'").unwrap();
+                sql.query_drop("CREATE TRIGGER classic_fault_flatten BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Pending') IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic unpaid cleanup failure'; END IF; END").unwrap();
+            },
             ""=>{},_=>panic!("unknown original fixture fault")
         }
         let trace = case["Trace"].as_array().unwrap();
@@ -219,7 +224,11 @@ fn actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery() {
             &mut random,
             receipt,
         );
-        if !fault.is_empty() {
+        if fault == "role+flatten" {
+            sql.query_drop("DROP TRIGGER classic_fault_role").unwrap();
+            sql.query_drop("DROP TRIGGER classic_fault_flatten")
+                .unwrap();
+        } else if !fault.is_empty() {
             sql.query_drop("DROP TRIGGER classic_fault").unwrap();
         }
         assert!(
@@ -289,5 +298,35 @@ fn actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery() {
         &recovery["After"],
         "second actual reopen no replay",
     );
-    println!("\nNATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=17 commits=5 recovery=1 zero-repeat=2");
+    drop(reopened);
+    let unpaid = &source["Classic"]["UnpaidRecovery"];
+    seed(&mut sql, &unpaid["Before"]);
+    let reopened = NativeMysqlStore::open(configuration()).unwrap();
+    let snapshot = reopened.account_snapshot("classic_owner").unwrap();
+    let mut unpaid_cache = None;
+    assert!(
+        session::initialize_auction_cache(&reopened, &snapshot, &mut unpaid_cache)
+            .unwrap()
+            .is_empty()
+    );
+    compare(
+        &mut sql,
+        &unpaid["After"],
+        "real reopen discards unpaid proposal without regrant or debit",
+    );
+    assert_eq!(
+        unpaid_cache.as_ref().unwrap().document.as_ref(),
+        Some(&unpaid["CacheAfter"])
+    );
+    assert!(
+        session::initialize_auction_cache(&reopened, &snapshot, &mut unpaid_cache)
+            .unwrap()
+            .is_empty()
+    );
+    compare(
+        &mut sql,
+        &unpaid["After"],
+        "unpaid recovery repeated zero write",
+    );
+    println!("\nNATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=18 commits=5 recovery=2 zero-repeat=3");
 }

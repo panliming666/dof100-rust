@@ -42,6 +42,8 @@ mod guild_application_delivery;
 mod guild_creation_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
+#[path = "game_classic_jar.rs"]
+mod classic_jar_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "ordinary_quality_window.rs"]
@@ -485,6 +487,7 @@ struct Session {
     terranium_window: Option<crate::terranium_sale::Window>,
     epic_catalog_receipts: crate::epic_catalog::Receipts,
     epic_liquid_receipts: crate::epic_catalog::Receipts,
+    classic_clock: crate::classic_jar::transport::Clock,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -846,6 +849,7 @@ fn complete_entry_quest_sync(
                 )?;
             }
         }
+        classic_jar_delivery::remind(writer,session,services)?;
     }
     Ok(())
 }
@@ -4739,6 +4743,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         terranium_window: None,
         epic_catalog_receipts: Default::default(),
         epic_liquid_receipts: Default::default(),
+        classic_clock: Default::default(),
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -4840,6 +4845,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             let Some(packet) = read_native_client_packet(&mut stream)? else {
                 break;
             };
+            if session.classic_clock.character.is_some() {
+                session.classic_clock.begin_frame(packet.key.opcode, 13 + packet.body.len())?;
+            }
             stream.set_read_timeout(Some(Duration::from_millis(500)))?;
             let now = services.clock.unix_millis()?;
             command_guard = Some(
@@ -10655,6 +10663,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             reply.compressed,
                         )?;
                     }
+                }
+                1956 => {
+                    classic_jar_delivery::apply(&mut writer,&mut session,services,&stream,&packet.body)?;
                 }
                 44 => {
                     if jar_contract_delivery::apply(

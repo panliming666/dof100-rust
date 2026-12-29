@@ -67,15 +67,19 @@ internal static class NativeClassicJarSourceOracle
             if(fault=="document")Sql("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic document failure'");
             if(fault=="role")Sql("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic role failure'");
             if(fault=="flatten")Sql("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Pending') IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic flatten failure'; END IF; END");
+            if(fault=="role+flatten"){
+                Sql("CREATE TRIGGER classic_fault_role BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic unpaid role failure'");
+                Sql("CREATE TRIGGER classic_fault_flatten BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Pending') IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic unpaid cleanup failure'; END IF; END");
+            }
             while(DateTimeOffset.UtcNow.Millisecond>100)await Task.Delay(2);long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();byte[][] frames=[];string? error=null;
-            try{frames=await Dispatch(1956,body);}catch(Exception failure){error=failure.GetType().Name;frames=await Frames();}finally{if(fault!="")Sql("DROP TRIGGER classic_fault");}
+            try{frames=await Dispatch(1956,body);}catch(Exception failure){error=failure.GetType().Name;frames=await Frames();}finally{if(fault=="role+flatten"){Sql("DROP TRIGGER classic_fault_role");Sql("DROP TRIGGER classic_fault_flatten");}else if(fault!="")Sql("DROP TRIGGER classic_fault");}
             long after=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(now!=after)throw new InvalidDataException("Original classic trusted second boundary");
             var checkpoint=Snapshot();var cacheAfter=Cache();
             var traces=Rows("SELECT JSON_OBJECT('Revision',revision,'Payload',CAST(payload AS JSON)) FROM classic_doc_trace ORDER BY ordinal_value");
             var result=frames.SingleOrDefault(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==1956);
             if(result==null||error!=null)throw new InvalidDataException("Classic actual source result");
             bool saved=result[16]==1;
-            if(fault=="flatten"&&!saved||fault is "document" or "role"&&saved||stale&&saved||beforeReply&&saved)throw new InvalidDataException("Classic failure committed prefix");
+            if(fault=="flatten"&&!saved||fault is "document" or "role" or "role+flatten"&&saved||stale&&saved||beforeReply&&saved)throw new InvalidDataException("Classic failure committed prefix");
             if(saved&&(result.Length!=192||cacheAfter==null))throw new InvalidDataException("Classic fixed native result body");
             cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=checkpoint,CacheBefore=cacheBefore,CacheAfter=cacheAfter,ClockBefore=clockBefore,ClockAfterCommand=ClockView(timer),Row=rowBefore,SelectedAfter=actor.Selected,FixedRevision=rowBefore.FixedMaterialRevision,Cost=cost,Fault=fault,Stale=stale,BeforeReply=beforeReply,Saved=saved,Trace=traces,Frames=frames,Error=error});
         }
@@ -99,9 +103,12 @@ internal static class NativeClassicJarSourceOracle
         wire.SetLength(0);wire.Position=0;await(Task)remind.Invoke(game,[wire,actor])!;var reminder=await Frames();var reminderAfter=Snapshot();
         wire.SetLength(0);wire.Position=0;await(Task)remind.Invoke(game,[wire,actor])!;var repeatReminder=await Frames();
         if(reminder.Length==0||repeatReminder.Length!=0||JsonSerializer.Serialize(reminderAfter)!=JsonSerializer.Serialize(Snapshot()))throw new InvalidDataException("Classic read-only reminder/repeat witness");
-        if(cases.Count!=17)throw new InvalidDataException("Classic source case accounting");
-        Console.WriteLine("CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=17 recovery=1 reminder=1");
+        await Step("unpaid-pending-cleanup-fault",Body(1),mutate:full,fault:"role+flatten");
+        var unpaidBefore=Snapshot();var unpaidCacheBefore=Cache();game=new GameServer(config,store,log,new AuthPending());
+        await(Task)ensure.Invoke(game,[])!;var unpaidAfter=Snapshot();var unpaidCacheAfter=Cache();
+        if(cases.Count!=18)throw new InvalidDataException("Classic source case accounting");
+        Console.WriteLine("CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=18 recovery=2 reminder=1");
         return new{Owner=owner,Peer=peer.Id,Settings=settings,Initial=initial,Entry=entry,Selected=selected,Cases=cases,
-            Recovery=new{Before=recoveryBefore,After=recoveryAfter,CacheBefore=recoveryCacheBefore,CacheAfter=recoveryCacheAfter},Reminder=new{Frames=reminder,RepeatedFrames=repeatReminder,After=reminderAfter}};
+            Recovery=new{Before=recoveryBefore,After=recoveryAfter,CacheBefore=recoveryCacheBefore,CacheAfter=recoveryCacheAfter},UnpaidRecovery=new{Before=unpaidBefore,After=unpaidAfter,CacheBefore=unpaidCacheBefore,CacheAfter=unpaidCacheAfter},Reminder=new{Frames=reminder,RepeatedFrames=repeatReminder,After=reminderAfter}};
     }
 }

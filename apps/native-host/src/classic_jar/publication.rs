@@ -25,6 +25,77 @@ pub fn text(message: &str, short: bool) -> Result<EntryPacket, StoreError> {
 pub fn feedback(message: &str) -> Result<Vec<EntryPacket>, StoreError> {
     Ok(vec![text(message, false)?, text(message, true)?])
 }
+/// Original ready-time reminder is read-only. It trusts no draw request and
+/// advances only a session cursor after finding still-pending original IDs.
+pub fn reminder(
+    document: &Value,
+    row: &CharacterRecord,
+    last: i64,
+    now: i64,
+) -> Result<Option<(i64, EntryPacket)>, StoreError> {
+    let festival =
+        crate::journey::NativeJourneyCatalog::pinned()?.festival(document, &row.account_id)?;
+    let Some(batch) = festival.get("LastClassic").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    if batch["Character"].as_i64() != Some(i64::from(row.id)) {
+        return Ok(None);
+    }
+    let revision = batch["Revision"].as_i64().ok_or_else(invalid)?;
+    let Some(draws) = batch["Draws"]
+        .as_array()
+        .filter(|r| matches!(r.len(), 1 | 10))
+    else {
+        return Ok(None);
+    };
+    if revision <= last || batch["MailIds"].is_null() {
+        return Ok(None);
+    }
+    let raw = batch["MailIds"].as_array().ok_or_else(invalid)?;
+    let bag = batch["BagRewards"].as_i64().ok_or_else(invalid)?;
+    if raw.len() as i64 + bag != draws.len() as i64 * 2 {
+        return Ok(None);
+    }
+    let ids = raw
+        .iter()
+        .map(|id| id.as_u64().ok_or_else(invalid))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if ids.len() != raw.len() {
+        return Ok(None);
+    }
+    let mut pending = 0;
+    for mail in document["Mails"].as_array().ok_or_else(invalid)? {
+        if !mail["Id"].as_u64().is_some_and(|id| ids.contains(&id)) {
+            continue;
+        }
+        let account = crate::mailbox::recipient_account(mail)?;
+        if mail["ToCharId"].as_i64() != Some(i64::from(row.id))
+            || !account.is_empty() && account != row.account_id
+            || mail["ExpiresAt"].as_i64().unwrap_or(0) <= now
+            || mail["Claimed"].as_bool() == Some(true)
+        {
+            continue;
+        }
+        if mail["Items"]
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .any(|item| item["Claimed"].as_bool() != Some(true))
+        {
+            pending += 1;
+        }
+    }
+    if pending == 0 {
+        return Ok(None);
+    }
+    let message = format!(
+        "土罐 · 上次开罐记录（第 {revision} 批）共 {} 罐，已寄给「{}」{} 封信，还有 {pending} 封待领。",
+        draws.len(),
+        row.name,
+        ids.len()
+    );
+    Ok(Some((revision, text(&message, false)?)))
+}
 fn name(item: i64) -> Result<&'static str, StoreError> {
     static NAMES: OnceLock<Result<Value, StoreError>> = OnceLock::new();
     let names = NAMES

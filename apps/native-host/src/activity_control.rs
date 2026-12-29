@@ -96,7 +96,7 @@ impl ActivitySnapshot {
         validate(&self.events)
     }
 
-    fn initial() -> Self {
+    pub(crate) fn initial() -> Self {
         let events = [
             (368, "升级加速作战", true),
             (389, "与土罐携手·阿拉德流浪之旅", false),

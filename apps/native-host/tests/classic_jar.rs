@@ -89,6 +89,28 @@ fn actual_fd72_classic_jar_ordered_inventory_mail_and_committed_result_bodies() 
         batches += 1;
     }
     assert_eq!(batches, 5);
+    let actor =
+        serde_json::from_value(source["Classic"]["Cases"][16]["SelectedAfter"].clone()).unwrap();
+    let document = &source["Classic"]["Recovery"]["CacheAfter"];
+    let now = source["Classic"]["Cases"][16]["Now"].as_i64().unwrap();
+    let (revision, reminder) = publication::reminder(document, &actor, 0, now)
+        .unwrap()
+        .unwrap();
+    let expected = STANDARD
+        .decode(source["Classic"]["Reminder"]["Frames"][0].as_str().unwrap())
+        .unwrap();
+    assert_eq!(reminder.body, expected[16..]);
+    assert!(
+        publication::reminder(document, &actor, revision, now)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        source["Classic"]["Reminder"]["RepeatedFrames"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     println!("\nNATIVE_FD72_CLASSIC_JAR_PUBLICATION_PASS batches=5 full-bodies=true");
 }
 
@@ -150,7 +172,7 @@ fn actual_fd72_classic_jar_pending_batch_and_recovery_source_boundaries() {
         );
         planned += 1;
     }
-    assert_eq!(planned, 7);
+    assert_eq!(planned, 8);
     let recovery = &source["Classic"]["Recovery"];
     let physical = recovery["Before"]["Documents"]
         .as_array()
@@ -167,7 +189,22 @@ fn actual_fd72_classic_jar_pending_batch_and_recovery_source_boundaries() {
     let (repeated, changed) = classic_jar::journal::recover(&recovered, latest).unwrap();
     assert!(!changed);
     assert_eq!(repeated, recovered);
-    println!("\nNATIVE_FD72_CLASSIC_JAR_JOURNAL_PASS batches=7 paid-recovery=1 repeat=1");
+    let unpaid = &source["Classic"]["UnpaidRecovery"];
+    let physical = unpaid["Before"]["Documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["Key"] == "auction-mailbox")
+        .unwrap();
+    let latest = unpaid["Before"]["Globals"]["LatestAuctionChange"]
+        .as_str()
+        .unwrap();
+    let (recovered, changed) = classic_jar::journal::recover(&physical["Payload"], latest).unwrap();
+    assert!(changed);
+    assert_eq!(recovered, unpaid["CacheAfter"]);
+    println!(
+        "\nNATIVE_FD72_CLASSIC_JAR_JOURNAL_PASS batches=8 paid-recovery=1 unpaid-recovery=1 repeat=1"
+    );
 }
 
 #[test]
@@ -181,7 +218,7 @@ fn actual_fd72_classic_jar_source_selected_stack_and_ten_spread_costs() {
         "fd72e69992bcdf9cf46257469944832420df8a28"
     );
     let cases = source["Classic"]["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 18);
     let mut qualified = 0;
     for case in cases {
         use base64::{Engine, engine::general_purpose::STANDARD};
@@ -201,8 +238,8 @@ fn actual_fd72_classic_jar_source_selected_stack_and_ten_spread_costs() {
         );
         qualified += usize::from(actual.is_some());
     }
-    assert!(qualified >= 8);
-    println!("\nNATIVE_FD72_CLASSIC_JAR_COST_PASS cases=17 qualified={qualified}");
+    assert_eq!(qualified, 10);
+    println!("\nNATIVE_FD72_CLASSIC_JAR_COST_PASS cases=18 qualified={qualified}");
 }
 
 #[test]
