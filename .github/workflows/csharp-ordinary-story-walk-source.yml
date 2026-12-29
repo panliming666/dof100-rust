@@ -76,6 +76,24 @@ jobs:
             if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$label" ]]; then
               docker rm -f "$cid" >/dev/null 2>&1 || status=1
             fi
+            if [[ "$status" != 0 ]]; then
+              receipt_phase=unclassified
+              case "$phase" in
+                isolated-db) receipt_phase=isolated-db ;;
+                source-controlled)
+                  receipt_phase=source-no-unique-stage
+                  if [[ -f "$evidence/source.log" ]]; then
+                    source_failure=$(grep -Ex 'CSHARP_CONTROLLED_STORY_WALK_FAIL phase=(isolated-setup|natural-login|fresh-create|controlled-walk-prior|controlled-walk-private-summary|walk-select|walk-real-inn-exit|walk-unaccepted|walk-accept|walk-without-encounter|walk-outside|walk-arm-same-area|walk-same-area-reset|walk-cleared-by-area|walk-before-abandon|walk-arm-abandon|walk-actual-abandon|walk-actual-reaccept|walk-cleared-by-abandon|walk-before-expiration|walk-arm-expiration|walk-expired|walk-before-retry|walk-arm-actual|walk-genuine-retry|walk-direct-duplicate|walk-ready-outside|walk-ready-cannot-arm|walk-ready-no-retry)' "$evidence/source.log" | tail -n 1 || true)
+                    candidate="${source_failure#CSHARP_CONTROLLED_STORY_WALK_FAIL phase=}"
+                    case "$candidate" in
+                      isolated-setup|natural-login|fresh-create|controlled-walk-prior|controlled-walk-private-summary|walk-select|walk-real-inn-exit|walk-unaccepted|walk-accept|walk-without-encounter|walk-outside|walk-arm-same-area|walk-same-area-reset|walk-cleared-by-area|walk-before-abandon|walk-arm-abandon|walk-actual-abandon|walk-actual-reaccept|walk-cleared-by-abandon|walk-before-expiration|walk-arm-expiration|walk-expired|walk-before-retry|walk-arm-actual|walk-genuine-retry|walk-direct-duplicate|walk-ready-outside|walk-ready-cannot-arm|walk-ready-no-retry) receipt_phase="$candidate" ;;
+                    esac
+                  fi
+                  ;;
+                complete) receipt_phase=cleanup ;;
+              esac
+              printf 'quest=%s phase=%s result=fail\n' "$WALK_QUEST" "$receipt_phase" > "$RUNNER_TEMP/ordinary-story-walk-diagnostic-$WALK_QUEST.txt" || true
+            fi
             rm -rf -- "$evidence" || status=1
             exit "$status"
           }
@@ -112,3 +130,22 @@ jobs:
           test "$(printf '%s\n' "$source_marker" | wc -l)" -eq 1
           test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
           phase=complete
+      - name: Preserve fixed failure receipt only
+        if: failure()
+        shell: bash
+        env:
+          WALK_QUEST: ${{ matrix.quest }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/ordinary-story-walk-diagnostic-$WALK_QUEST.txt"
+          if [[ ! -f "$receipt" ]]; then
+            printf 'quest=%s phase=unclassified result=fail\n' "$WALK_QUEST" > "$receipt"
+          fi
+      - name: Upload fixed failure receipt only
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ordinary-story-walk-diagnostic-${{ matrix.quest }}
+          path: ${{ runner.temp }}/ordinary-story-walk-diagnostic-${{ matrix.quest }}.txt
+          if-no-files-found: error
+          retention-days: 1
