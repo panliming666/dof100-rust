@@ -1,7 +1,7 @@
 name: Native gold contract purchase c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-gold-contract-20261229', 'feat/prd-resume-gold-contract-host-20261229']
+    branches: ['feat/prd-resume-gold-contract-20261229', 'feat/prd-resume-gold-contract-host-20261229', 'feat/prd-gold-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-gold-contract-oracle/**'
