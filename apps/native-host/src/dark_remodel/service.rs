@@ -1,0 +1,222 @@
+use super::{GiftPlan, opened, plan, received_candidate, template};
+use crate::{
+    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    town_entry::EntryPacket,
+};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+pub struct Context<'a> {
+    pub opcode: u16,
+    pub current_owner: bool,
+    pub phase: &'a str,
+    pub now: i64,
+    pub tick: i64,
+    pub ready_at: Option<i64>,
+    pub fixed_revision: Option<i64>,
+}
+pub struct Outcome {
+    pub prepared: Option<PreparedSessionCommand>,
+    opcode: u16,
+    plan: Option<GiftPlan>,
+    before: Vec<(i32, i64, i64)>,
+    after: Option<CharacterRecord>,
+}
+fn rejected(opcode: u16) -> Outcome {
+    Outcome {
+        prepared: None,
+        opcode,
+        plan: None,
+        before: Vec::new(),
+        after: None,
+    }
+}
+fn selected_product(body: &[u8]) -> Result<bool, StoreError> {
+    Ok(body.len() == 14
+        && super::templates()?.iter().any(|rule| {
+            rule.item == i64::from(u32::from_le_bytes(body[8..12].try_into().unwrap()))
+        }))
+}
+pub fn recognizes(selected: &CharacterRecord, body: &[u8]) -> Result<bool, StoreError> {
+    if body.len() < 2 {
+        return Ok(false);
+    }
+    let slot = i64::from(u16::from_le_bytes(body[..2].try_into().unwrap()));
+    let state = selected.state()?;
+    let held = state
+        .get("inventory")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter().find(|row| {
+                row.as_array()
+                    .is_some_and(|row| row.len() >= 3 && row[0].as_i64() == Some(slot))
+            })
+        });
+    if let Some(held) = held {
+        return Ok(template(held[1].as_i64().unwrap_or(0))?.is_some());
+    }
+    // A repeated already-spent choice has no source stack. Do not claim a
+    // different currently held box merely because it lists the same product.
+    selected_product(body)
+}
+
+/// Original C160 choice submission. C510 rejects this selection-only family.
+/// Pure rejections do not read SQL or replace the original hidden authority.
+pub fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: &Context<'_>,
+) -> Result<Option<Outcome>, StoreError> {
+    if !matches!(context.opcode, 160 | 510) {
+        return Ok(None);
+    }
+    let Some(selected) = selected else {
+        return Ok(selected_product(body)?.then(|| rejected(context.opcode)));
+    };
+    if !recognizes(selected, body)? {
+        return Ok(None);
+    }
+    if context.opcode == 510
+        || !context.current_owner
+        || context.phase != "Town"
+        || context.ready_at.is_some_and(|until| context.tick < until)
+    {
+        return Ok(Some(rejected(context.opcode)));
+    }
+    let before = crate::tutorial_flags::inventory(&selected.state()?, context.now);
+    let Some(plan) = plan(selected, body, context.now)? else {
+        return Ok(Some(rejected(context.opcode)));
+    };
+    // Receipt/typed getter exceptions are outside OpenGift's Build catch.
+    let Some(candidate) = received_candidate(selected, &plan, context.now)? else {
+        return Ok(Some(rejected(context.opcode)));
+    };
+    let saved = (|| {
+        let snapshot = store.account_snapshot(&selected.account_id)?;
+        if crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
+            != context.fixed_revision
+            || !crate::ordinary3_card_session::selected_matches_current(&snapshot, selected)?
+        {
+            return Err(StoreError::RevisionConflict);
+        }
+        let cached = snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+            .ok_or(StoreError::RevisionConflict)?;
+        let mut physical_before = selected.clone();
+        physical_before.state_json = cached.state_json.clone();
+        let physical = crate::selection_switch::source_selected_physical(&snapshot, &candidate)?;
+        let mut physical = crate::selection_switch::commit_projection(
+            &snapshot,
+            &physical_before,
+            &physical,
+            context.now,
+        )?;
+        physical.state_json = crate::source_state_json::state(&physical.state()?)?;
+        store.save_native_character_no_cera_delta_stage(&snapshot, &physical)
+    })();
+    match saved {
+        Ok(prepared) => {
+            let after = crate::selection_switch::source_selected_runtime(
+                &prepared.snapshot,
+                &prepared.character,
+            )?;
+            Ok(Some(Outcome {
+                prepared: Some(prepared),
+                opcode: context.opcode,
+                plan: Some(plan),
+                before,
+                after: Some(after),
+            }))
+        }
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            Ok(Some(rejected(context.opcode)))
+        }
+        Err(error) => Err(error),
+    }
+}
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn display_state(state: &Value) -> Result<Value, StoreError> {
+    let mut state = state.clone();
+    if let Some(map) = state
+        .get_mut("equipment_craft")
+        .and_then(Value::as_object_mut)
+    {
+        let keys = map
+            .iter()
+            .filter(|(_, value)| value.is_null())
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        for key in keys {
+            map.shift_remove(&key);
+        }
+        for value in map.values_mut() {
+            super::normalize_reference_strings(value)?;
+        }
+    }
+    Ok(state)
+}
+/// Adopt prepared's current-ID row/token before entering this publisher. An
+/// ACK write failure keeps the already committed stock and stops later reads.
+pub fn publish<E: From<StoreError>>(
+    outcome: Outcome,
+    mut clock: impl FnMut() -> Result<i64, E>,
+    mut send: impl FnMut(EntryPacket) -> Result<(), E>,
+) -> Result<(), E> {
+    let Some(plan) = outcome.plan else {
+        return send(packet(1, outcome.opcode, vec![0, 4, 0]));
+    };
+    send(packet(1, outcome.opcode, opened(&plan)))?;
+    let after = outcome.after.ok_or(StoreError::InvalidRecord)?;
+    let state = after.state()?;
+    let final_inventory = crate::tutorial_flags::inventory(&state, clock()?);
+    let display = display_state(&state)?;
+    for slot in outcome
+        .before
+        .iter()
+        .chain(&final_inventory)
+        .map(|item| item.0)
+        .collect::<BTreeSet<_>>()
+    {
+        let old = outcome
+            .before
+            .iter()
+            .filter(|item| item.0 == slot)
+            .collect::<Vec<_>>();
+        let next = final_inventory
+            .iter()
+            .filter(|item| item.0 == slot)
+            .collect::<Vec<_>>();
+        if old.len() > 1 || next.len() > 1 {
+            return Err(StoreError::InvalidRecord.into());
+        }
+        if old == next {
+            continue;
+        }
+        let (item, count) = next
+            .first()
+            .map_or((i64::from(u32::MAX), 0), |row| (row.1, row.2));
+        let maximum = if item == i64::from(u32::MAX) {
+            0
+        } else {
+            crate::repair_catalog::max_durability(
+                u32::try_from(item).map_err(|_| StoreError::InvalidRecord)?,
+            )?
+        };
+        send(packet(
+            0,
+            14,
+            crate::ordinary3_pickup::item_update(&display, slot, item, count, maximum)?,
+        ))?;
+    }
+    Ok(())
+}

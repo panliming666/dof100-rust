@@ -1,4 +1,6 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
+#[cfg(test)]
+extern crate self as dof100_native_host;
 pub(crate) mod absolute_avatar_four;
 pub mod account_cargo;
 pub mod account_cargo_moves;
@@ -43,6 +45,7 @@ mod career_change;
 pub mod career_preview;
 mod carve_ordinary;
 pub mod cera_package;
+pub mod dark_remodel;
 pub mod challenges;
 pub mod character_options;
 pub(crate) mod character_order;

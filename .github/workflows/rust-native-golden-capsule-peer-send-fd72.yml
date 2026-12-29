@@ -1,0 +1,85 @@
+name: Native fd72 recipient send failure prefixes
+on:
+  push:
+    branches: ['feat/prd-golden-capsule-peer-send-candidate-20261230']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-golden-growth-capsule-oracle/**'
+      - '.github/workflows/rust-native-golden-capsule-peer-send-fd72.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-golden-capsule-peer-send-fd72-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  shared-adventure-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check the affected host and codecs
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game_golden_capsule.rs apps/native-host/src/online_delivery.rs apps/native-host/src/online_delivery/adventure_share.rs apps/native-host/src/golden_growth_capsule/adventure.rs apps/native-host/src/ordinary3_entry.rs apps/native-host/src/selection_switch.rs apps/native-host/src/game.rs apps/native-host/src/game_golden_peer_send_proof.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib -- -D warnings
+          git diff --check
+      - name: Original two TCP recipient write failures with surviving origin
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_GOLDEN_CAPSULE_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export RUST_GOLDEN_CAPSULE_ACCOUNT="goldenfd72_$(openssl rand -hex 4)"
+          export RUST_GOLDEN_CAPSULE_LOGIN_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_GOLDEN_CAPSULE_MAC="$(openssl rand -hex 6)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$RUST_GOLDEN_CAPSULE_SQL_USER" "$RUST_GOLDEN_CAPSULE_ACCOUNT" "$RUST_GOLDEN_CAPSULE_LOGIN_PASSWORD" "$RUST_GOLDEN_CAPSULE_MAC"; do echo "::add-mask::$secret"; done
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-golden-capsule-peer-send-fd72-XXXXXX")"
+          chmod 700 "$fixture_dir"
+          label="native-golden-capsule-peer-send-fd72-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$fixture_dir"' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_GOLDEN_CAPSULE_SQL_USER" "$password"; for kind in source rust; do for part in 1331 1878 2 1337; do database="dnf100_golden_${kind}_${suffix}${part}"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_GOLDEN_CAPSULE_SQL_USER"; done; done; } | sql > "$fixture_dir/setup.log" 2>&1
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CSHARP_GOLDEN_CAPSULE_PEERS_JSON="$fixture_dir/core.json"
+          project=tools/csharp-golden-growth-capsule-oracle/Oracle.csproj
+          property="-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          dotnet build "$project" "$property" > "$fixture_dir/build.log" 2>&1 || { echo 'GOLDEN_PEERS_CI_FAIL category=source-build'; grep -oE 'error CS[0-9]{4}' "$fixture_dir/build.log" | sort -u || true; exit 1; }
+          for failed in 1331 1878 2 1337; do
+            export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_GOLDEN_CAPSULE_SQL_USER;Password=$password;Database=dnf100_golden_source_${suffix}${failed};SSL Mode=None;AllowPublicKeyRetrieval=true"
+            export CSHARP_GOLDEN_CAPSULE_PEERS_JSON="$fixture_dir/peer-${failed}.json"
+            dotnet run --project "$project" "$property" --no-build --no-restore -- "--peer-send-${failed}" "$CSHARP_GOLDEN_CAPSULE_PEERS_JSON" > "$fixture_dir/source-${failed}.log" 2>&1 || { echo "GOLDEN_PEER_SEND_CI_FAIL category=source-${failed}"; grep -E '^GOLDEN_CAPSULE_PEER_TCP_CASE [a-z0-9-]+$' "$fixture_dir/source-${failed}.log" | tail -1 || true; exit 1; }
+            grep -Fx "CSHARP_GOLDEN_CAPSULE_PEER_SEND_PASS connections=2 commands=4 opcode=${failed} retired=true originAlive=true" "$fixture_dir/source-${failed}.log"
+            export RUST_GOLDEN_CAPSULE_TEST_DATABASE="dnf100_golden_rust_${suffix}${failed}"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::golden_peer_send_proof::actual_fd72_golden_capsule_peer_send_failure_host_prefix -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-${failed}.log" 2>&1 || { echo "GOLDEN_PEER_SEND_CI_FAIL category=native-${failed}"; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/native-${failed}.log" 1; exit 1; }
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/native-${failed}.log"
+            grep -Eo "NATIVE_GOLDEN_CAPSULE_PEER_SEND_PASS connections=2 commands=4 opcode=${failed} retired=1 originAlive=1 frames=[0-9]+$" "$fixture_dir/native-${failed}.log"
+          done

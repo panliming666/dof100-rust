@@ -34,6 +34,8 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_classic_jar.rs"]
 mod classic_jar_delivery;
+#[path = "game_dark_remodel.rs"]
+mod dark_remodel_delivery;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
@@ -5353,6 +5355,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             }
             if session.room_runtime.phase != "Town" {
                 session.purify_ready_at.clear();
+            }
+            if dark_remodel_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
             }
             match packet.key.opcode {
                 // The native activity profile does not offer level acceleration.
@@ -13530,3 +13541,7 @@ mod game_role_create_proof;
 #[cfg(test)]
 #[path = "game_privilege_view_proof.rs"]
 mod game_privilege_view_proof;
+
+#[cfg(test)]
+#[path = "game_golden_peer_send_proof.rs"]
+mod golden_peer_send_proof;
