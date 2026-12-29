@@ -599,6 +599,13 @@ fn observe_peer_rest_profile(session: &mut Session, services: &Services) -> io::
     let Some(row) = session.selected.as_ref() else {
         return Ok(());
     };
+    if let Some(group) = session
+        .endpoint
+        .take_adventure_group(&row.account_id, row.id)
+        .map_err(db)?
+    {
+        session.adventure_group = group;
+    }
     if current_town_owner(session, services)?
         && let Some(tick) = session
             .endpoint
@@ -4391,6 +4398,15 @@ fn sync_peer_binding(session: &mut Session, services: &Services) -> io::Result<(
         .map(|r| (r.account_id.as_str(), r.id));
     session.endpoint.bind(binding).map_err(db)?;
     drop(online);
+    let view = command_selected_view(session).map_err(db)?.map(|selected| {
+        crate::online_delivery::AdventureActorView {
+            selected,
+            phase: session.room_runtime.phase.clone(),
+            guild: (session.scene_guild, session.scene_circle),
+            group: session.adventure_group.clone(),
+        }
+    });
+    session.endpoint.publish_adventure_actor(view).map_err(db)?;
     session
         .endpoint
         .set_chat_ready(matches!(
@@ -4524,7 +4540,9 @@ fn share_account_profile(
         if binding.account != snapshot.account.id || binding.character != id {
             continue;
         }
-        if let Err(error) = endpoint.share_materials(&binding, snapshot, now) {
+        if let Err(error) =
+            endpoint.share_profile(&binding, snapshot, now, services.clock.monotonic_millis()?)
+        {
             // A failed target socket cannot unwind the origin's committed
             // wallet grant. Only that transport is closed; its own handler
             // still owns town/rest/festival cleanup and online removal.
