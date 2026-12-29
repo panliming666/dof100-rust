@@ -1,5 +1,5 @@
 //! The two character profiles are separate from account N173.
-use crate::store::{CharacterRecord, NativeAccountSnapshot, StoreError};
+use crate::store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 fn profile_object(
@@ -42,6 +42,27 @@ pub fn project_story_packet(
         packet.body = story_level(globals, row, hide_story)?.to_le_bytes().to_vec();
     }
     Ok(())
+}
+
+/// Match the Source SendAsync boundary, including configuration changes made
+/// after C4. Read durable preferences here; the session's old account snapshot
+/// is neither the client-view document nor the current options store.
+pub fn project_stored_story_packet(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    packet: &mut crate::town_entry::EntryPacket,
+) -> Result<(), StoreError> {
+    if packet.class != 0 || packet.opcode != 1370 || selected.is_none() {
+        return Ok(());
+    }
+    let document = store.native_document("client-view-settings")?;
+    let hide = crate::client_view_settings::hide_story(document.as_ref())?;
+    if hide {
+        // StoryLevel does not consult NativeOptions on this branch.
+        project_story_packet(&serde_json::Value::Null, selected, true, packet)
+    } else {
+        project_story_packet(&store.world_globals()?, selected, false, packet)
+    }
 }
 
 pub fn character_options(

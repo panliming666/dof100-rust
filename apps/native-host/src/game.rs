@@ -758,7 +758,19 @@ fn complete_entry_quest_sync(
             true,
         )?;
         send(writer, 0, 21, view.available_quest21())?;
-        send(writer, 0, 1370, &u32::from(row.level).to_le_bytes())?;
+        let mut story = crate::town_entry::EntryPacket {
+            class: 0,
+            opcode: 1370,
+            body: u32::from(row.level).to_le_bytes().to_vec(),
+            compressed: false,
+        };
+        crate::character_options::project_stored_story_packet(
+            &services.store,
+            Some(row),
+            &mut story,
+        )
+        .map_err(db)?;
+        send(writer, 0, 1370, &story.body)?;
         session.entry_quest_pending = false;
         // Restore all twelve source views, selected theme last.
         if let Some(view) = crate::collect_box::BoxView::read(row, &snapshot.globals).map_err(db)? {
@@ -1809,6 +1821,11 @@ fn aura_travel(
             adopt_repeat_town(session, &publication.state)?;
             *auction = publication.state.auction;
             for mut packet in publication.packets {
+                crate::character_options::project_stored_story_packet(
+                    &services.store,
+                    session.selected.as_ref(),
+                    &mut packet,
+                )?;
                 if packet.class == 0
                     && packet.opcode == 1605
                     && services.journey_schedule.current().weekly_enabled
@@ -2044,6 +2061,11 @@ fn try_staged_selection(
                     .insert(target, session.peer);
             }
             for mut packet in publication.packets {
+                crate::character_options::project_stored_story_packet(
+                    &services.store,
+                    session.selected.as_ref(),
+                    &mut packet,
+                )?;
                 if packet.class == 0
                     && packet.opcode == 1605
                     && services.journey_schedule.current().weekly_enabled
@@ -7057,6 +7079,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.completion_projection_character = None;
                     let mut town_burst = false;
                     for mut packet in prepared.packets {
+                        crate::character_options::project_stored_story_packet(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &mut packet,
+                        )
+                        .map_err(db)?;
                         if packet.class == 0
                             && packet.opcode == 1605
                             && services.journey_schedule.current().weekly_enabled
