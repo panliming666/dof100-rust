@@ -28,7 +28,7 @@ string world=Path.Combine(directory,"custody-world");var store=new CharStore(cfg
 using var sql=new MySqlConnection(connection);sql.Open();
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",hidden,null,[typeof(CharRow),typeof(string)],null)!;
 var apply=typeof(GameServer).GetMethod("ApplyTicketRow",BindingFlags.Static|BindingFlags.NonPublic)!;
-var dispatch=typeof(GameServer).GetMethod("DispatchAsync",hidden)!;
+var dispatch=typeof(GameServer).GetMethod("DispatchTestSerializedAsync",hidden)!;
 JsonObject baseline=original["Network"]!["Initial"]!.DeepClone().AsObject();
 void Restore()
 {
@@ -65,7 +65,7 @@ foreach(var spec in specs)
     var initial=Snapshot();var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
     var login=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac}),null])!;if(login.Item1!=200)throw new InvalidDataException("Original HTTP qualification");
     var game=new GameServer(cfg,store,log,pending);using var stream=new FaultStream();var s=new GameSession{Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
-    async Task Call(ushort op,byte[] body){await(Task)dispatch.Invoke(game,[stream,s,"custody-replay",op,body])!;}
+    async Task Call(ushort op,byte[] body){var arguments=new object?[dispatch.GetParameters().Length];arguments[0]=stream;arguments[1]=s;arguments[2]="custody-replay";arguments[3]=op;arguments[4]=body;await(Task)dispatch.Invoke(game,arguments)!;}
     foreach(var step in new(ushort Op,byte[] Body)[]{(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray()),(8,[]),(637,[]),(4,[0,0]),(637,[])})await Call(step.Op,step.Body);
     if(s.Selected?.Id!=main.Id||s.Phase!="Town")throw new InvalidDataException("Original real C4 qualification");
     var afterEntry=Snapshot();var campaign=JsonNode.Parse(afterEntry["Globals"]!["AdventureAccounts"]![owner]!["AradState"]!.GetValue<string>())!["Campaign"]!;
@@ -77,6 +77,7 @@ foreach(var spec in specs)
     stream.Reset(spec.Stop);long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();string? error=null;
     try{await Call(19,request);}catch(Exception failure){error=failure.GetBaseException().GetType().Name;}
     var frames=await Frames(stream);var after=Snapshot();long delta=after["Revision"]!.GetValue<long>()-before["Revision"]!.GetValue<long>();
+    Console.WriteLine($"CUSTODY_SOURCE_CHECKPOINT case={spec.Name} delta={delta} frames={frames.Length} error={error??"none"}");
     if(spec.Getter){if(delta!=1||error!="JsonException"||frames.Length!=1||frames[0][16]!=1)throw new InvalidDataException("Original committed getter boundary");}
     else if(spec.Stop>=0){if(delta!=1||error!="IOException"||frames.Length!=spec.Stop)throw new InvalidDataException("Original send boundary");}
     else{
