@@ -216,11 +216,26 @@ mod tests {
         for edit in &c1_edits {
             let revision = reopened.world_revision().unwrap();
             for role in [None, Some(3)] {
-                assert!(reopened.save_native_options("settings-owner", role, edit).unwrap().is_none());
+                assert!(
+                    reopened
+                        .save_native_options("settings-owner", role, edit)
+                        .unwrap()
+                        .is_none()
+                );
             }
             assert_eq!(reopened.world_revision().unwrap(), revision);
-            assert!(reopened.save_native_options("settings-owner", Some(1), edit).unwrap().is_some());
-            assert!(reopened.save_native_options("settings-owner", Some(1), edit).unwrap().is_none());
+            assert!(
+                reopened
+                    .save_native_options("settings-owner", Some(1), edit)
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(
+                reopened
+                    .save_native_options("settings-owner", Some(1), edit)
+                    .unwrap()
+                    .is_none()
+            );
             assert_eq!(reopened.world_revision().unwrap(), revision + 1);
             let saved = reopened.world_globals().unwrap();
             sql.query_drop("CREATE TRIGGER reject_settings_c1_save BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI settings C1 save failure'").unwrap();
@@ -231,18 +246,24 @@ mod tests {
             assert_eq!(reopened.world_revision().unwrap(), revision + 1);
             assert_eq!(reopened.world_globals().unwrap(), saved);
             assert_eq!(physical(&mut sql), before);
-            sql.query_drop("DROP TRIGGER reject_settings_c1_save").unwrap();
+            sql.query_drop("DROP TRIGGER reject_settings_c1_save")
+                .unwrap();
         }
         let final_store = NativeMysqlStore::open(config()).unwrap();
         let c1_globals = final_store.world_globals().unwrap();
         let profile = &c1_globals["NativeOptions"]["settings-owner"]["Characters"]["1"];
         assert_eq!(profile["SkippedStories"], json!([65534]));
-        assert_eq!(profile["TrackedQuests"], json!([5936, 3145, 4_000_000_000u32]));
+        assert_eq!(
+            profile["TrackedQuests"],
+            json!([5936, 3145, 4_000_000_000u32])
+        );
         assert_eq!(profile["StoryLevel"], 100);
         assert!(c1_globals["NativeOptions"]["settings-owner"]["Characters"]["2"].is_null());
         println!(
             "NATIVE_SETTINGS_MYSQL_PASS owner-isolation=true persistence=true duplicate=true rollback=true"
         );
-        println!("NATIVE_SETTINGS_C1_MYSQL_PASS story=true tracking=true level=true isolation=true duplicate=true rollback=true reopen=true");
+        println!(
+            "NATIVE_SETTINGS_C1_MYSQL_PASS story=true tracking=true level=true isolation=true duplicate=true rollback=true reopen=true"
+        );
     }
 }

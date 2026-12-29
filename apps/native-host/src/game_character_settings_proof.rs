@@ -141,7 +141,11 @@ fn actual_native_settings_tcp_and_relogin() {
     let prior = store.world_globals().unwrap();
     let revision = store.world_revision().unwrap();
     let _ = exchange(&mut stream, &mut seq, 1438, &[99, 0, 0, 0]);
-    assert_eq!(store.world_revision().unwrap(), revision, "story hidden by default");
+    assert_eq!(
+        store.world_revision().unwrap(),
+        revision,
+        "story hidden by default"
+    );
     sql.exec_drop(
         "INSERT INTO cn100_documents(document_key,revision,payload) VALUES('client-view-settings',1,:payload)",
         mysql::params! {"payload"=>r#"{"Revision":0,"HideStory":false}"#},
@@ -154,7 +158,11 @@ fn actual_native_settings_tcp_and_relogin() {
     for (opcode, body) in &c1_requests {
         let revision = store.world_revision().unwrap();
         let frames = exchange(&mut stream, &mut seq, *opcode, body);
-        assert!(frames.iter().all(|frame| frame[0] != 1 || frame[1..3] != opcode.to_le_bytes()));
+        assert!(
+            frames
+                .iter()
+                .all(|frame| frame[0] != 1 || frame[1..3] != opcode.to_le_bytes())
+        );
         assert!(matching(&frames, 488).is_empty());
         assert_eq!(store.world_revision().unwrap(), revision + 1);
         let _ = exchange(&mut stream, &mut seq, *opcode, body);
@@ -165,9 +173,16 @@ fn actual_native_settings_tcp_and_relogin() {
     assert_eq!(profile["SkippedStories"], json!([0]));
     assert_eq!(profile["TrackedQuests"], json!([2, 1]));
     assert_eq!(profile["StoryLevel"], row.level);
-    assert_eq!(profile["Bindings"], prior["NativeOptions"][owner]["Characters"][role.as_str()]["Bindings"]);
+    assert_eq!(
+        profile["Bindings"],
+        prior["NativeOptions"][owner]["Characters"][role.as_str()]["Bindings"]
+    );
     let revision = store.world_revision().unwrap();
-    for (opcode, body) in [(1417, vec![255, 255]), (498, vec![2, 1, 0, 0, 0, 1, 0, 0, 0]), (1438, vec![0; 33])] {
+    for (opcode, body) in [
+        (1417, vec![255, 255]),
+        (498, vec![2, 1, 0, 0, 0, 1, 0, 0, 0]),
+        (1438, vec![0; 33]),
+    ] {
         let _ = exchange(&mut stream, &mut seq, opcode, &body);
         assert_eq!(store.world_revision().unwrap(), revision);
     }
@@ -215,5 +230,7 @@ fn actual_native_settings_tcp_and_relogin() {
     println!(
         "NATIVE_SETTINGS_TCP_PASS authenticated=true roster=true selected=true duplicate=true failure=true relogin=true"
     );
-    println!("NATIVE_SETTINGS_C1_TCP_PASS story=true tracking=true level=true hidden=true visible=true duplicate=true failure=true relogin=true");
+    println!(
+        "NATIVE_SETTINGS_C1_TCP_PASS story=true tracking=true level=true hidden=true visible=true duplicate=true failure=true relogin=true"
+    );
 }

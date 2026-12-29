@@ -41,7 +41,12 @@ fn move_attributes(next: &mut Value, mapping: &[(i32, i32)]) -> Result<bool, Sto
         if mapping.iter().any(|(source, _)| *source == target) {
             continue;
         }
-        for name in ["unsealed", "durability", "equipment_craft", "change_ability"] {
+        for name in [
+            "unsealed",
+            "durability",
+            "equipment_craft",
+            "change_ability",
+        ] {
             let Some(value) = next.get_mut(name).filter(|v| !v.is_null()) else {
                 continue;
             };
@@ -54,7 +59,12 @@ fn move_attributes(next: &mut Value, mapping: &[(i32, i32)]) -> Result<bool, Sto
             }
         }
     }
-    for name in ["unsealed", "durability", "equipment_craft", "change_ability"] {
+    for name in [
+        "unsealed",
+        "durability",
+        "equipment_craft",
+        "change_ability",
+    ] {
         let Some(value) = next.get_mut(name).filter(|v| !v.is_null()) else {
             continue;
         };
@@ -63,7 +73,11 @@ fn move_attributes(next: &mut Value, mapping: &[(i32, i32)]) -> Result<bool, Sto
         };
         let original: Vec<_> = mapping
             .iter()
-            .map(|(source, _)| map.get(&source.to_string()).filter(|v| !v.is_null()).cloned())
+            .map(|(source, _)| {
+                map.get(&source.to_string())
+                    .filter(|v| !v.is_null())
+                    .cloned()
+            })
             .collect();
         for (source, _) in mapping {
             map.shift_remove(&source.to_string());
@@ -77,7 +91,11 @@ fn move_attributes(next: &mut Value, mapping: &[(i32, i32)]) -> Result<bool, Sto
     Ok(true)
 }
 
-fn move_expiry(row: &CharacterRecord, next: &mut Value, mapping: &[(i32, i32)]) -> Result<(), StoreError> {
+fn move_expiry(
+    row: &CharacterRecord,
+    next: &mut Value,
+    mapping: &[(i32, i32)],
+) -> Result<(), StoreError> {
     const KEY: &str = "adventure_item_expiry";
     // The source checks the literal string before parsing the old document.
     if !row.state_json.contains(KEY) && !next.to_string().contains(KEY) {
@@ -106,19 +124,35 @@ fn move_expiry(row: &CharacterRecord, next: &mut Value, mapping: &[(i32, i32)]) 
 
 /// Source SwapCargoSlots uses the visible cargo rows and preserves their order.
 /// Expired rows are omitted by GetPersonalCargo; period stamps are not renewed.
-pub fn plan(row: &CharacterRecord, request: SwapRequest, now: i64) -> Result<Option<CharacterRecord>, StoreError> {
+pub fn plan(
+    row: &CharacterRecord,
+    request: SwapRequest,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
     let state = row.state()?;
     let capacity = cargo_capacity(&state);
-    if request.source == request.target || request.source >= capacity || request.target >= capacity {
+    if request.source == request.target || request.source >= capacity || request.target >= capacity
+    {
         return Ok(None);
     }
     let cargo = rows(&state, now)?;
     let mut used = BTreeSet::new();
-    if cargo.iter().any(|r| r.0 < 0 || r.0 >= i32::from(capacity) || r.2 <= 0 || !used.insert(r.0)) {
+    if cargo
+        .iter()
+        .any(|r| r.0 < 0 || r.0 >= i32::from(capacity) || r.2 <= 0 || !used.insert(r.0))
+    {
         return Ok(None);
     }
-    let source = cargo.iter().find(|r| r.0 == i32::from(request.source)).copied().unwrap_or_default();
-    let target = cargo.iter().find(|r| r.0 == i32::from(request.target)).copied().unwrap_or_default();
+    let source = cargo
+        .iter()
+        .find(|r| r.0 == i32::from(request.source))
+        .copied()
+        .unwrap_or_default();
+    let target = cargo
+        .iter()
+        .find(|r| r.0 == i32::from(request.target))
+        .copied()
+        .unwrap_or_default();
     let expected = |item| if item == u32::MAX { 0 } else { i64::from(item) };
     if source.1 != expected(request.item)
         || target.1 != expected(request.destination_item)
@@ -138,9 +172,17 @@ pub fn plan(row: &CharacterRecord, request: SwapRequest, now: i64) -> Result<Opt
             slot
         }
     };
-    let mapping: Vec<_> = cargo.iter().map(|r| (131072 + r.0, 131072 + swap(r.0))).collect();
+    let mapping: Vec<_> = cargo
+        .iter()
+        .map(|r| (131072 + r.0, 131072 + swap(r.0)))
+        .collect();
     let mut next = state;
-    next["personal_cargo_items"] = json!(cargo.iter().map(|r| (swap(r.0), r.1, r.2)).collect::<Vec<_>>());
+    next["personal_cargo_items"] = json!(
+        cargo
+            .iter()
+            .map(|r| (swap(r.0), r.1, r.2))
+            .collect::<Vec<_>>()
+    );
     if !move_attributes(&mut next, &mapping)? {
         return Ok(None);
     }
@@ -152,7 +194,12 @@ pub fn plan(row: &CharacterRecord, request: SwapRequest, now: i64) -> Result<Opt
 }
 
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
-    EntryPacket { class, opcode, body, compressed: false }
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
 }
 
 pub fn execute(
@@ -166,7 +213,10 @@ pub fn execute(
     let reject = || {
         let mut body = vec![0, 2, 0, 2, 2];
         body.extend(request.item.to_le_bytes());
-        PersonalMoveResult { prepared: None, packets: vec![packet(1, 19, body)] }
+        PersonalMoveResult {
+            prepared: None,
+            packets: vec![packet(1, 19, body)],
+        }
     };
     let Some(selected) = selected.filter(|_| phase == "Town" && current_owner) else {
         return Ok(reject());
@@ -183,17 +233,25 @@ pub fn execute(
         return Ok(reject());
     };
     let candidate = crate::selection_switch::source_selected_physical(&snapshot, &candidate)?;
-    let mut prepared = match store.save_native_character_no_cera_delta_stage(&snapshot, &candidate) {
+    let mut prepared = match store.save_native_character_no_cera_delta_stage(&snapshot, &candidate)
+    {
         Ok(saved) => saved,
         Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
         Err(_) => return Ok(reject()),
     };
-    prepared.character = crate::selection_switch::source_selected_runtime(&prepared.snapshot, &prepared.character)?;
+    prepared.character =
+        crate::selection_switch::source_selected_runtime(&prepared.snapshot, &prepared.character)?;
     let mut ack = vec![1, 2];
     ack.extend(request.source.to_le_bytes());
     ack.extend(request.count.to_le_bytes());
     ack.push(2);
     ack.extend(request.target.to_le_bytes());
-    let packets = vec![packet(1, 19, ack), packet(0, 13, personal_cargo_body(&prepared.character, now)?)];
-    Ok(PersonalMoveResult { prepared: Some(prepared), packets })
+    let packets = vec![
+        packet(1, 19, ack),
+        packet(0, 13, personal_cargo_body(&prepared.character, now)?),
+    ];
+    Ok(PersonalMoveResult {
+        prepared: Some(prepared),
+        packets,
+    })
 }

@@ -77,7 +77,11 @@ fn row(value: &Value) -> CharacterRecord {
     serde_json::from_value(value.clone()).unwrap()
 }
 fn same(actual: CharacterRecord, mut expected: CharacterRecord, label: &str) {
-    assert_eq!(actual.state().unwrap(), expected.state().unwrap(), "{label}");
+    assert_eq!(
+        actual.state().unwrap(),
+        expected.state().unwrap(),
+        "{label}"
+    );
     expected.state_json = actual.state_json.clone();
     assert_eq!(actual, expected, "all row headers {label}");
 }
@@ -86,7 +90,11 @@ fn seed(sql: &mut Conn, account: &AccountRecord, case: &Value) {
         sql.query_drop(format!("DELETE FROM {table}")).unwrap();
     }
     let physical = row(&case["PhysicalBefore"]);
-    sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:owner,0,:row)",params!{"owner"=>&account.id,"row"=>serde_json::to_string(account).unwrap()}).unwrap();
+    sql.exec_drop(
+        "INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:owner,0,:row)",
+        params! {"owner"=>&account.id,"row"=>serde_json::to_string(account).unwrap()},
+    )
+    .unwrap();
     sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,0,:row)",params!{"id"=>physical.id,"owner"=>&physical.account_id,"slot"=>physical.slot,"name"=>&physical.name,"row"=>serde_json::to_string(&physical).unwrap()}).unwrap();
     sql.exec_drop("UPDATE cn100_world SET revision=:revision,globals_json=:globals WHERE singleton=1",params!{"revision"=>case["BeforeRevision"].as_i64().unwrap(),"globals"=>case["BeforeGlobals"].to_string()}).unwrap();
 }
@@ -163,7 +171,10 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(source["Schema"], 1);
-    assert_eq!(source["SourceCommit"], "c1a8d2be81b08db83ca07f8595bc9188253f1f09");
+    assert_eq!(
+        source["SourceCommit"],
+        "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
+    );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     let cases = source["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 31);
@@ -199,8 +210,10 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
         let label = case["Name"].as_str().unwrap();
         seed(&mut sql, &account, case);
         let before = row(&case["PhysicalBefore"]);
-        let mut selected = (!case["SelectedBefore"].is_null()).then(|| row(&case["SelectedBefore"]));
-        let mut roster: Vec<CharacterRecord> = serde_json::from_value(case["RosterBefore"].clone()).unwrap();
+        let mut selected =
+            (!case["SelectedBefore"].is_null()).then(|| row(&case["SelectedBefore"]));
+        let mut roster: Vec<CharacterRecord> =
+            serde_json::from_value(case["RosterBefore"].clone()).unwrap();
         let mut snapshot = None;
         if case["Fault"] == true {
             sql.query_drop("CREATE TRIGGER skill_sort_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic Rust skill sort rejected'").unwrap();
@@ -237,14 +250,30 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
                 |class, opcode, body| {
                     let original = decode(&expected[frames.len()]);
                     let sequence = u16::from_le_bytes(original[11..13].try_into().unwrap());
-                    frames.push(encode_native_server_packet(MessageKey { class, opcode }, sequence, body, false).unwrap());
+                    frames.push(
+                        encode_native_server_packet(
+                            MessageKey { class, opcode },
+                            sequence,
+                            body,
+                            false,
+                        )
+                        .unwrap(),
+                    );
                     Ok(())
                 },
             )
             .unwrap();
         source_frames(&frames, &case["Frames"], label);
-        assert_eq!(store.world_revision().unwrap(), case["AfterRevision"].as_i64().unwrap(), "actual SQL writes {label}");
-        assert_eq!(store.world_globals().unwrap(), case["AfterGlobals"], "full globals {label}");
+        assert_eq!(
+            store.world_revision().unwrap(),
+            case["AfterRevision"].as_i64().unwrap(),
+            "actual SQL writes {label}"
+        );
+        assert_eq!(
+            store.world_globals().unwrap(),
+            case["AfterGlobals"],
+            "full globals {label}"
+        );
         let physical = store.characters(&account.id).unwrap().remove(0);
         same(physical.clone(), row(&case["PhysicalAfter"]), label);
         if case["BeforeRevision"] == case["AfterRevision"] {
@@ -258,7 +287,8 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
         } else {
             assert!(case["SelectedAfter"].is_null());
         }
-        let expected_roster: Vec<CharacterRecord> = serde_json::from_value(case["RosterAfter"].clone()).unwrap();
+        let expected_roster: Vec<CharacterRecord> =
+            serde_json::from_value(case["RosterAfter"].clone()).unwrap();
         assert_eq!(roster.len(), expected_roster.len());
         for (actual, expected) in roster.iter().zip(expected_roster) {
             same(actual.clone(), expected, label);
@@ -280,18 +310,46 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
             .unwrap();
             assert!(result.edit.saved.is_none(), "repeat remains a raw no-op");
             let mut repeated = Vec::new();
-            result.publish(TrainingPublication {
-                store: &store, selected: &mut selected, owner_snapshot: &mut snapshot,
-                roster: &mut roster, account: Some(&account.id), now: case["Now"].as_i64().unwrap(),
-            }, |class, opcode, body| {
-                let original = decode(&case["Repeated"]["Frames"][repeated.len()]);
-                let sequence = u16::from_le_bytes(original[11..13].try_into().unwrap());
-                repeated.push(encode_native_server_packet(MessageKey { class, opcode }, sequence, body, false).unwrap());
-                Ok(())
-            }).unwrap();
-            source_frames(&repeated, &case["Repeated"]["Frames"], "actual repeated command");
-            assert_eq!(store.world_revision().unwrap(), case["Repeated"]["AfterRevision"].as_i64().unwrap());
-            assert_eq!(store.characters(&account.id).unwrap()[0], physical, "repeat raw durable state");
+            result
+                .publish(
+                    TrainingPublication {
+                        store: &store,
+                        selected: &mut selected,
+                        owner_snapshot: &mut snapshot,
+                        roster: &mut roster,
+                        account: Some(&account.id),
+                        now: case["Now"].as_i64().unwrap(),
+                    },
+                    |class, opcode, body| {
+                        let original = decode(&case["Repeated"]["Frames"][repeated.len()]);
+                        let sequence = u16::from_le_bytes(original[11..13].try_into().unwrap());
+                        repeated.push(
+                            encode_native_server_packet(
+                                MessageKey { class, opcode },
+                                sequence,
+                                body,
+                                false,
+                            )
+                            .unwrap(),
+                        );
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            source_frames(
+                &repeated,
+                &case["Repeated"]["Frames"],
+                "actual repeated command",
+            );
+            assert_eq!(
+                store.world_revision().unwrap(),
+                case["Repeated"]["AfterRevision"].as_i64().unwrap()
+            );
+            assert_eq!(
+                store.characters(&account.id).unwrap()[0],
+                physical,
+                "repeat raw durable state"
+            );
         }
     }
     assert!(saves >= 8 && zero_writes >= 15);
@@ -305,22 +363,49 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     assert_eq!(auth.login(&serde_json::to_vec(&json!({"account":account.id,"password":synthetic_fixture::login_secret(),"mac":"aabbccddee77"})).unwrap(), now).unwrap().status, 200);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let game = NativeGameServer::start_with_clock(listener, store.clone(), pending, NativeGameConfig {
-        public_address: Ipv4Addr::LOCALHOST, relay_port: 20181, roster_slots: 50,
-    }, Arc::new(Clock(now))).unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        Arc::new(Clock(now)),
+    )
+    .unwrap();
     let mut stream = TcpStream::connect(address).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
     let _welcome = frame(&mut stream).unwrap();
     let mut sequence = 0;
-    request(&mut stream, &mut sequence, 585, &[&[0u8; 8][..], b"aabbccddee77"].concat());
+    request(
+        &mut stream,
+        &mut sequence,
+        585,
+        &[&[0u8; 8][..], b"aabbccddee77"].concat(),
+    );
     request(&mut stream, &mut sequence, 8, &[]);
-    assert!(drain(&mut stream).iter().any(|frame| frame[0] == 0 && opcode(frame) == 2));
+    assert!(
+        drain(&mut stream)
+            .iter()
+            .any(|frame| frame[0] == 0 && opcode(frame) == 2)
+    );
     request(&mut stream, &mut sequence, 778, &decode(&initial["Body"]));
     let frames = drain(&mut stream);
     assert_eq!(frames.len(), 1);
-    assert_eq!((frames[0][0], opcode(&frames[0]), &frames[0][16..]), (1, 778, &[0, 20, 0][..]));
+    assert_eq!(
+        (frames[0][0], opcode(&frames[0]), &frames[0][16..]),
+        (1, 778, &[0, 20, 0][..])
+    );
     request(&mut stream, &mut sequence, 4, &[0, 0]);
-    assert!(drain(&mut stream).iter().any(|frame| frame[0] == 1 && opcode(frame) == 4 && frame[16] == 1));
+    assert!(
+        drain(&mut stream)
+            .iter()
+            .any(|frame| frame[0] == 1 && opcode(frame) == 4 && frame[16] == 1)
+    );
     for attempt in 0..2 {
         let revision = store.world_revision().unwrap();
         request(&mut stream, &mut sequence, 778, &decode(&initial["Body"]));
@@ -346,7 +431,12 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     let saved = store.characters(&account.id).unwrap().remove(0);
     let revision = store.world_revision().unwrap();
     sql.query_drop("CREATE TRIGGER skill_sort_tcp_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic TCP skill sort rejected'").unwrap();
-    request(&mut stream, &mut sequence, 778, &body(&[(0, 5), (1, 46), (2, 169), (6, 190)]));
+    request(
+        &mut stream,
+        &mut sequence,
+        778,
+        &body(&[(0, 5), (1, 46), (2, 169), (6, 190)]),
+    );
     let frames = drain(&mut stream);
     sql.query_drop("DROP TRIGGER skill_sort_tcp_fault").unwrap();
     assert_eq!(frames.len(), 2);
@@ -355,13 +445,25 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     assert_eq!(store.world_revision().unwrap(), revision);
     assert_eq!(store.characters(&account.id).unwrap()[0], saved);
     request(&mut stream, &mut sequence, 7, &[]);
-    assert!(drain(&mut stream).iter().any(|frame| frame[0] == 1 && opcode(frame) == 7));
+    assert!(
+        drain(&mut stream)
+            .iter()
+            .any(|frame| frame[0] == 1 && opcode(frame) == 7)
+    );
     request(&mut stream, &mut sequence, 4, &[0, 0]);
     let reentry = drain(&mut stream);
-    let panel = reentry.iter().find(|frame| frame[0] == 0 && opcode(frame) == 19).unwrap();
+    let panel = reentry
+        .iter()
+        .find(|frame| frame[0] == 0 && opcode(frame) == 19)
+        .unwrap();
     assert_eq!(&panel[16..], &decode(&initial["Frames"][1])[16..]);
-    assert_eq!(store.characters(&account.id).unwrap()[0].state().unwrap()["skills"], saved.state().unwrap()["skills"]);
+    assert_eq!(
+        store.characters(&account.id).unwrap()[0].state().unwrap()["skills"],
+        saved.state().unwrap()["skills"]
+    );
     drop(stream);
     game.stop();
-    println!("NATIVE_SKILL_SORT_SOURCE_PASS cases=31 saves={saves} raw-zero-writes={zero_writes} opcode=778 tcp=success,repeat,reject,sql-failure,c7-reselect source=c1a8d2");
+    println!(
+        "NATIVE_SKILL_SORT_SOURCE_PASS cases=31 saves={saves} raw-zero-writes={zero_writes} opcode=778 tcp=success,repeat,reject,sql-failure,c7-reselect source=c1a8d2"
+    );
 }

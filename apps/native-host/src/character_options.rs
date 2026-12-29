@@ -248,12 +248,17 @@ pub(crate) fn with_edit(
                 SettingsEdit::Values(bytes) => set_bytes(saved, "Values", bytes)?,
                 SettingsEdit::Bindings(bytes) => set_bytes(saved, "Bindings", bytes)?,
                 SettingsEdit::SkippedStory(story) => {
-                    let previous = saved.get("SkippedStories").cloned().unwrap_or_else(|| json!([]));
+                    let previous = saved
+                        .get("SkippedStories")
+                        .cloned()
+                        .unwrap_or_else(|| json!([]));
                     let previous = previous.as_array().ok_or(StoreError::InvalidRecord)?;
                     let mut stories = previous
                         .iter()
                         .map(|value| {
-                            value.as_u64().and_then(|value| u16::try_from(value).ok())
+                            value
+                                .as_u64()
+                                .and_then(|value| u16::try_from(value).ok())
                                 .ok_or(StoreError::InvalidRecord)
                         })
                         .collect::<Result<Vec<_>, _>>()?;
@@ -266,12 +271,17 @@ pub(crate) fn with_edit(
                     }
                 }
                 SettingsEdit::TrackedQuests(quests) => {
-                    let previous = saved.get("TrackedQuests").cloned().unwrap_or_else(|| json!([]));
+                    let previous = saved
+                        .get("TrackedQuests")
+                        .cloned()
+                        .unwrap_or_else(|| json!([]));
                     let previous = previous.as_array().ok_or(StoreError::InvalidRecord)?;
                     let previous = previous
                         .iter()
                         .map(|value| {
-                            value.as_u64().and_then(|value| u32::try_from(value).ok())
+                            value
+                                .as_u64()
+                                .and_then(|value| u32::try_from(value).ok())
                                 .ok_or(StoreError::InvalidRecord)
                         })
                         .collect::<Result<Vec<_>, _>>()?;
@@ -283,7 +293,9 @@ pub(crate) fn with_edit(
                     }
                 }
                 SettingsEdit::StoryLevel(level) => {
-                    let previous = saved.get("StoryLevel").map_or(Some(0), Value::as_u64)
+                    let previous = saved
+                        .get("StoryLevel")
+                        .map_or(Some(0), Value::as_u64)
                         .and_then(|value| u32::try_from(value).ok())
                         .ok_or(StoreError::InvalidRecord)?;
                     if *level <= previous || *level > 100 {
@@ -479,21 +491,39 @@ mod c1_tests {
 
     #[test]
     fn story_and_tracking_are_character_local_and_idempotent() {
-        let initial = json!({"NativeOptions":{"owner":{"Characters":{"8":{"StoryLevel":90}}}},"Other":9});
+        let initial =
+            json!({"NativeOptions":{"owner":{"Characters":{"8":{"StoryLevel":90}}}},"Other":9});
         let skip = SettingsEdit::parse(1417, &[0, 0]).unwrap().unwrap();
         assert!(with_edit(&initial, "owner", None, &skip).unwrap().is_none());
-        let next = with_edit(&initial, "owner", Some(7), &skip).unwrap().unwrap();
-        assert_eq!(next["NativeOptions"]["owner"]["Characters"]["7"]["SkippedStories"], json!([0]));
-        assert_eq!(next["NativeOptions"]["owner"]["Characters"]["8"], initial["NativeOptions"]["owner"]["Characters"]["8"]);
+        let next = with_edit(&initial, "owner", Some(7), &skip)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["7"]["SkippedStories"],
+            json!([0])
+        );
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["8"],
+            initial["NativeOptions"]["owner"]["Characters"]["8"]
+        );
         assert_eq!(next["Other"], 9);
         assert!(with_edit(&next, "owner", Some(7), &skip).unwrap().is_none());
-        let edit = SettingsEdit::parse(498, &[2, 2, 0, 0, 0, 1, 0, 0, 0]).unwrap().unwrap();
+        let edit = SettingsEdit::parse(498, &[2, 2, 0, 0, 0, 1, 0, 0, 0])
+            .unwrap()
+            .unwrap();
         let next = with_edit(&next, "owner", Some(7), &edit).unwrap().unwrap();
-        assert_eq!(next["NativeOptions"]["owner"]["Characters"]["7"]["TrackedQuests"], json!([2, 1]));
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["7"]["TrackedQuests"],
+            json!([2, 1])
+        );
         assert!(with_edit(&next, "owner", Some(7), &edit).unwrap().is_none());
         let empty = SettingsEdit::parse(498, &[0]).unwrap().unwrap();
         let next = with_edit(&next, "owner", Some(7), &empty).unwrap().unwrap();
-        assert!(with_edit(&next, "owner", Some(7), &empty).unwrap().is_none());
+        assert!(
+            with_edit(&next, "owner", Some(7), &empty)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -513,15 +543,34 @@ mod c1_tests {
             assert!(SettingsEdit::parse(opcode, &body).unwrap().is_none());
         }
         let initial = json!({"NativeOptions":{"owner":{"Characters":{"7":{"StoryLevel":50,"SkippedStories":(0..4096).collect::<Vec<u16>>()}}}}});
-        let skip = SettingsEdit::parse(1417, &5000u16.to_le_bytes()).unwrap().unwrap();
-        assert!(with_edit(&initial, "owner", Some(7), &skip).unwrap().is_none());
+        let skip = SettingsEdit::parse(1417, &5000u16.to_le_bytes())
+            .unwrap()
+            .unwrap();
+        assert!(
+            with_edit(&initial, "owner", Some(7), &skip)
+                .unwrap()
+                .is_none()
+        );
         for level in [0u32, 50, 101, u32::MAX] {
-            let edit = SettingsEdit::parse(1438, &level.to_le_bytes()).unwrap().unwrap();
-            assert!(with_edit(&initial, "owner", Some(7), &edit).unwrap().is_none());
+            let edit = SettingsEdit::parse(1438, &level.to_le_bytes())
+                .unwrap()
+                .unwrap();
+            assert!(
+                with_edit(&initial, "owner", Some(7), &edit)
+                    .unwrap()
+                    .is_none()
+            );
         }
-        let edit = SettingsEdit::parse(1438, &100u32.to_le_bytes()).unwrap().unwrap();
-        let next = with_edit(&initial, "owner", Some(7), &edit).unwrap().unwrap();
-        assert_eq!(next["NativeOptions"]["owner"]["Characters"]["7"]["StoryLevel"], 100);
+        let edit = SettingsEdit::parse(1438, &100u32.to_le_bytes())
+            .unwrap()
+            .unwrap();
+        let next = with_edit(&initial, "owner", Some(7), &edit)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["7"]["StoryLevel"],
+            100
+        );
     }
 }
 
@@ -572,30 +621,53 @@ mod source_tests {
     fn native_settings_dispatch_source_parity() {
         let file = std::env::var("CSHARP_SETTINGS_DISPATCH_JSON").unwrap();
         let source: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-        assert_eq!(source["SourceCommit"], "c1a8d2be81b08db83ca07f8595bc9188253f1f09");
+        assert_eq!(
+            source["SourceCommit"],
+            "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
+        );
         let rows = source["Cases"].as_array().unwrap();
         assert_eq!(rows.len(), 16);
         let mut writes = 0;
         for case in rows {
             let opcode = u16::try_from(case["Opcode"].as_u64().unwrap()).unwrap();
-            let selected = case["Selected"].as_u64().map(|id| u16::try_from(id).unwrap());
+            let selected = case["Selected"]
+                .as_u64()
+                .map(|id| u16::try_from(id).unwrap());
             let before = &case["Before"]["Globals"];
             let after = &case["After"]["Globals"];
             let mut body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
             let allowed = selected.is_some()
                 && (opcode != 1438 || !case["HideStory"].as_bool().unwrap() && body.len() <= 32);
             if opcode == 1438 {
-                body = u32::try_from(case["Level"].as_u64().unwrap()).unwrap().to_le_bytes().to_vec();
+                body = u32::try_from(case["Level"].as_u64().unwrap())
+                    .unwrap()
+                    .to_le_bytes()
+                    .to_vec();
             }
-            let planned = allowed.then(|| {
-                SettingsEdit::parse(opcode, &body).unwrap().and_then(|edit| {
-                    with_edit(before, "settings_dispatch", selected, &edit).unwrap()
+            let planned = allowed
+                .then(|| {
+                    SettingsEdit::parse(opcode, &body)
+                        .unwrap()
+                        .and_then(|edit| {
+                            with_edit(before, "settings_dispatch", selected, &edit).unwrap()
+                        })
                 })
-            }).flatten();
+                .flatten();
             let fault = case["SaveFault"].as_bool().unwrap();
             let changed = planned.is_some() && !fault;
-            assert_eq!(after, planned.as_ref().filter(|_| !fault).unwrap_or(before), "{}", case["Name"]);
-            assert_eq!(case["After"]["Revision"].as_i64().unwrap() - case["Before"]["Revision"].as_i64().unwrap(), i64::from(changed), "{}", case["Name"]);
+            assert_eq!(
+                after,
+                planned.as_ref().filter(|_| !fault).unwrap_or(before),
+                "{}",
+                case["Name"]
+            );
+            assert_eq!(
+                case["After"]["Revision"].as_i64().unwrap()
+                    - case["Before"]["Revision"].as_i64().unwrap(),
+                i64::from(changed),
+                "{}",
+                case["Name"]
+            );
             assert_eq!(case["Before"]["Characters"], case["After"]["Characters"]);
             writes += usize::from(changed);
             let frames = case["Frames"].as_array().unwrap();
@@ -612,7 +684,9 @@ mod source_tests {
             }
         }
         assert_eq!(writes, 5);
-        println!("NATIVE_SETTINGS_DISPATCH_SOURCE_PASS cases=16 writes=5 hidden=true visible=true failure=true");
+        println!(
+            "NATIVE_SETTINGS_DISPATCH_SOURCE_PASS cases=16 writes=5 hidden=true visible=true failure=true"
+        );
     }
 
     fn compare_cases(rows: &[Value]) {
