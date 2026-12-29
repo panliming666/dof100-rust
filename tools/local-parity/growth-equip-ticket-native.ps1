@@ -10,11 +10,6 @@ param(
     [string]$SourceFixture,
     [string]$SourceFixtureSha256,
     [string]$TargetDir='D:/dnf/rust-parity-audit/local-env/target-unique-avatar',
-    [string]$LoginProof,
-    [string]$LoginProofSha256,
-    [string]$CategoryFixture,
-    [string]$CategoryFixtureSha256,
-    [switch]$IncludeTcp,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -46,7 +41,7 @@ $oracle = 'growth-equip-ticket'
 $sourceMarker = 'NATIVE_FD72_GROWTH_EQUIP_TICKET_SQL_PASS rules=17 saves=34 frames=340 repeats=34 raw-state=true'
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
-    $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'apps/native-host/tests/growth_equip_transaction.rs'))
+    $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'apps/native-host/tests/growth_equip_ticket_transaction.rs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
         Write-Host "LOCAL_DARK_REMODEL_PLAN source=$SourcePin cases=34 saves=34 native-sql=true"
@@ -122,7 +117,7 @@ try {
     $envs=@{RUSTC=(Join-Path $bin 'rustc.exe');RUSTDOC=(Join-Path $bin 'rustdoc.exe');RUSTUP_HOME=(Join-Path $ToolRoot 'rustup');RUSTUP_TOOLCHAIN='1.88.0-x86_64-pc-windows-msvc';CARGO_HOME=(Join-Path $ToolRoot 'cargo');CARGO_TARGET_DIR=(FullPath $TargetDir);CARGO_INCREMENTAL='0';CARGO_BUILD_JOBS='2';CARGO_PROFILE_DEV_DEBUG='0';CARGO_PROFILE_TEST_DEBUG='0';PATH=($bin+';'+$env:PATH);CSHARP_GROWTH_EQUIP_HOST_JSON=(FullPath $SourceFixture);RUST_GROWTH_EQUIP_DATABASE=$sourceDb;RUST_PROTECTION_AUTHORITY_SQL_USER=$auditUser;RUST_AUTH_TEST_PASSWORD=$password}
     $envs.RUST_BAG_PROTECTION_SQL_USER=$auditUser
     $envs.CSHARP_GROWTH_EQUIP_HOST_SHA256=$SourceFixtureSha256
-    $result=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','growth_equip_transaction','--locked','--offline','actual_fd72_growth_equip_atomic_store_and_publication','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql' -ExtraEnvironment $envs
+    $result=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','growth_equip_ticket_transaction','--locked','--offline','actual_fd72_equipment_slot_ticket_sql_and_projection','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql' -ExtraEnvironment $envs
     RequirePass $result.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $result.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
