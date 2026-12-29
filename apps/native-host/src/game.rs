@@ -5047,7 +5047,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     },
                 )
                 .map_err(db)?;
-                outcome.publish(
+                // Publication retains the Source logical view in its roster
+                // authority. The legacy host keeps Selected physical for its
+                // common rest suffix; recover only an exact retained physical
+                // row, never a fresh SQL projection or a refreshed stale token.
+                let physical_selected = outcome
+                    .saved
+                    .as_ref()
+                    .map(|saved| saved.character.clone())
+                    .or_else(|| {
+                        session
+                            .selected
+                            .as_ref()
+                            .filter(|selected| {
+                                session.owner_snapshot.as_ref().is_some_and(|snapshot| {
+                                    snapshot.characters.iter().any(|row| row == *selected)
+                                })
+                            })
+                            .cloned()
+                    });
+                let publication = outcome.publish(
                     crate::bag_protection::Publication {
                         selected: &mut session.selected,
                         cached: &mut session.owner_snapshot,
@@ -5056,7 +5075,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         accepted: &mut session.room_runtime.accepted_quests,
                     },
                     |packet| send(&mut writer, packet.class, packet.opcode, &packet.body),
-                )?;
+                );
+                if let Some(physical) = physical_selected {
+                    session.selected = Some(physical);
+                }
+                publication?;
                 continue;
             }
             if packet.key.opcode == 1438
@@ -10734,6 +10757,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &packet.body,
                         now,
                     )? {
+                        continue;
+                    }
+                    if let Some(packets) = crate::monthly_capsule_feedback::rejected(
+                        command_selected_view(&session).map_err(db)?.as_ref(),
+                        &packet.body,
+                        &crate::monthly_capsule_feedback::Context {
+                            current_owner: current_town_owner(&session, services)?,
+                            phase: &session.room_runtime.phase,
+                            town: session.room_runtime.town,
+                            area: session.room_runtime.area,
+                            now: (now / 1000) as i64,
+                        },
+                    )
+                    .map_err(db)?
+                    {
+                        for packet in packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
                         continue;
                     }
                     if let Some(request) = crate::avatar_expansion_coupon::recognize(

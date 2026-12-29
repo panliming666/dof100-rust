@@ -119,6 +119,7 @@ pub mod main_bag_sort;
 mod medal_gem_ordinary;
 mod medal_moves_ordinary;
 pub mod medal_rune;
+pub mod monthly_capsule_feedback;
 mod mood;
 pub mod native_payment;
 pub mod npc_favor;
