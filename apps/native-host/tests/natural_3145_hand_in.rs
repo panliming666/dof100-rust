@@ -53,7 +53,7 @@ fn hand_in_signal_labels(values: &[Value]) -> String {
         .join(",")
 }
 
-fn hand_in_fixture(cases: &[Value], facts: &[Value]) {
+fn hand_in_fixture(cases: &[Value], facts: &[Value], hand_in_only: bool) {
     let labels = [
         ("handin-3145", 34, 6, false),
         ("handin-3145-repeat", 34, 6, true),
@@ -70,9 +70,16 @@ fn hand_in_fixture(cases: &[Value], facts: &[Value]) {
         ("next-ready-reselect-list", 7, 0, false),
         ("next-ready-reselect-role", 4, 2, false),
     ];
+    let labels = if hand_in_only {
+        &labels[..4]
+    } else {
+        &labels[..]
+    };
     assert_eq!(cases.len(), labels.len());
     assert_eq!(facts.len(), labels.len());
-    for ((step, physical), (name, opcode, length, zero)) in cases.iter().zip(facts).zip(labels) {
+    for ((step, physical), (name, opcode, length, zero)) in
+        cases.iter().zip(facts).zip(labels.iter().copied())
+    {
         assert!(step["Name"] == name && physical["Name"] == name);
         assert!(step["Opcode"] == opcode && step["Zero"] == zero);
         assert_eq!(decode(&step["Body"]).len(), length);
@@ -288,11 +295,35 @@ fn hand_in_location(frames: &[Vec<u8>], facts: &Value, own_id: u16, expected_sig
 }
 
 fn actual_hand_in(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, source: &Value) {
-    assert!(source["HandInCaseCount"] == 14 && source["ArchivePreserved"] == true);
-    assert!(source["HandIn"]["NextReadyOnly"] == true && source["HandIn"]["NextReselect"] == 1);
+    assert!(actual_hand_in_mode(client, sql, clock, source, false).is_none());
+}
+
+fn actual_hand_in_mode(
+    client: &mut Client,
+    sql: &mut Conn,
+    clock: &SystemHostClock,
+    source: &Value,
+    hand_in_only: bool,
+) -> Option<dof100_native_host::town_movement::resume::Position> {
+    assert!(source["ArchivePreserved"] == true);
+    if hand_in_only {
+        assert!(
+            source["HandInCaseCount"] == 4
+                && source["HandIn"]["NextAccepted"] == 0
+                && source["HandIn"]["HandIn"] == 1
+                && source["HandIn"]["DuplicateHandIn"] == 1
+                && source["HandIn"]["Reselect"] == 1
+        );
+    } else {
+        assert!(
+            source["HandInCaseCount"] == 14
+                && source["HandIn"]["NextReadyOnly"] == true
+                && source["HandIn"]["NextReselect"] == 1
+        );
+    }
     let cases = source["HandInCases"].as_array().unwrap();
     let all_facts = source["HandInFacts"].as_array().unwrap();
-    hand_in_fixture(cases, all_facts);
+    hand_in_fixture(cases, all_facts, hand_in_only);
     let actual = story_role(&snapshot(sql));
     let own_id = actual.id;
     let own_account = actual.account_id.clone();
@@ -305,6 +336,7 @@ fn actual_hand_in(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, 
     let mut successful_hand_in = 0;
     let mut successful_meeting = 0;
     let mut checked = 0;
+    let mut position = None;
     for (step, facts) in cases.iter().zip(all_facts) {
         let name = step["Name"].as_str().unwrap();
         println!("NATURAL_3145_HAND_IN_CASE {name}");
@@ -351,6 +383,9 @@ fn actual_hand_in(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, 
             );
         }
         verify_map(&frames, step);
+        if hand_in_only && name == "handin-reselect-role" {
+            position = Some(private_quest_isolation::actual_position(&frames, own_id));
+        }
 
         println!("NATURAL_3145_HAND_IN_CHECK {name} after");
         let after = snapshot(sql);
@@ -468,8 +503,25 @@ fn actual_hand_in(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, 
         }
         checked += 1;
     }
-    assert_eq!(checked, 14);
     assert_eq!(successful_hand_in, 1);
+    if hand_in_only {
+        assert_eq!(checked, 4);
+        assert_eq!(successful_meeting, 0);
+        let last = story_role(&snapshot(sql));
+        let state = last.state().unwrap();
+        assert!(last.id == own_id && last.account_id == own_account);
+        assert!(
+            state["accepted_quests"] == json!([])
+                && state["completed_quests"] == json!([3145])
+                && state["wisdom_map_ready"] == json!({})
+        );
+        native_archive.check_native(&state);
+        println!(
+            "NATIVE_PRIVATE_QUEST_PREFIX_PASS cases=4 handin=1 duplicate=1 reselect=1 next-accepted=0"
+        );
+        return position;
+    }
+    assert_eq!(checked, 14);
     assert_eq!(successful_meeting, 1);
     let last = story_role(&snapshot(sql));
     let state = last.state().unwrap();
@@ -482,6 +534,7 @@ fn actual_hand_in(client: &mut Client, sql: &mut Conn, clock: &SystemHostClock, 
     println!(
         "NATIVE_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0"
     );
+    None
 }
 
 fn actual_story_and_hand_in(
@@ -498,4 +551,25 @@ fn actual_story_and_hand_in(
 #[ignore = "actual same-run fixed source and own native ordinary continuation only"]
 fn actual_source_natural_3145_hand_in_continuation() {
     run_precondition_with(false, Some(actual_story_and_hand_in));
+}
+
+#[path = "support/private_quest_isolation.rs"]
+mod private_quest_isolation;
+
+fn actual_private_quest_isolation(
+    client: &mut Client,
+    sql: &mut Conn,
+    clock: &SystemHostClock,
+    source: &Value,
+) {
+    actual_story(client, sql, clock, source);
+    let position = actual_hand_in_mode(client, sql, clock, source, true)
+        .expect("actual natural private-history location");
+    private_quest_isolation::run(client, sql, clock, source, position);
+}
+
+#[test]
+#[ignore = "actual fixed source and native same-owner private quest isolation only"]
+fn actual_source_private_quest_isolation() {
+    run_precondition_with(false, Some(actual_private_quest_isolation));
 }

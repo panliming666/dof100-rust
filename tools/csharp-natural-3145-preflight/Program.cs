@@ -14,6 +14,8 @@ string phase="isolated-setup";
 bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
+bool privateQuestCompare=args.Length==2&&args[1]=="--private-quest-isolation-compare";
+bool privateQuestIsolation=privateQuestCompare||args.Length==2&&args[1]=="--private-quest-isolation";
 try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
@@ -21,10 +23,10 @@ try
     bool controlled10100=args.Length==2&&args[1]=="--controlled-10100";
     bool nameDecoration=args.Length==2&&args[1]=="--controlled-name-decoration";
     bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
-    bool storyHandInCompare=nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
+    bool storyHandInCompare=privateQuestCompare||nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
-    bool storyHandIn=storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
+    bool storyHandIn=privateQuestIsolation||storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
     if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!nameDecoration)||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
@@ -587,7 +589,36 @@ try
             if(storyHandIn){
                 int handInStart=cases.Count;
                 var handIn=await Natural3145HandIn.ContinueAsync(
-                    store,game,Capture,Role,Current,Step,Quest,Area,label=>phase=label);
+                    store,game,Capture,Role,Current,Step,Quest,Area,label=>phase=label,handInOnly:privateQuestIsolation);
+                if(privateQuestIsolation){
+                    Need(handIn.HandIn==1&&handIn.DuplicateHandIn==1&&handIn.Reselect==1&&handIn.NextAccepted==0);
+                    var roleA=Role(Capture())??throw new InvalidDataException();
+                    var secondName=Encoding.GetEncoding(54936).GetBytes("自然支线九");
+                    Need(secondName.Length==name.Length);
+                    var secondCreate=(byte[])create.Clone();
+                    secondName.CopyTo(secondCreate,5);
+                    var result=await PrivateQuestIsolation.ObserveAsync(store,game,account,roleA,
+                        Capture,online,client,secondCreate,label=>phase=label);
+                    phase="private-quest-isolation-summary";
+                    if(privateQuestCompare){
+                        Need(handInStart==92&&cases.Count==96&&storyReadiness.Count==46&&handInFacts.Count==4);
+                        // Existing private same-run natural-prefix evidence only.
+                        // No new dual-role records, requests, or account data is exported.
+                        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                            SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
+                            InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
+                            StoryCases=cases.Skip(46).Take(handInStart-46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,
+                            Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                            ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
+                                .Where(e=>e.ItemId is >0 and <=int.MaxValue)
+                                .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)}),
+                            HandIn=handIn,HandInCaseCount=4,HandInCases=cases.Skip(handInStart),HandInFacts=handInFacts,
+                            ArchivePreserved=true,PrivateIsolation=result
+                        }));
+                    }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
+                    Console.WriteLine("CSHARP_PRIVATE_QUEST_ISOLATION_PASS roles=2 natural-handin=1 switches=4 private-history=true sync-no-write=true next-accepted=0");
+                    return;
+                }
                 phase="handin-private-summary";
                 Need(cases.Count-handInStart==14&&handIn.NextReadyOnly&&handIn.NextReselect==1);
                 if(nextEntrySource){
@@ -683,7 +714,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);

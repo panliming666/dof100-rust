@@ -10,6 +10,114 @@ const BindingFlags Private=BindingFlags.Static|BindingFlags.NonPublic;
 string phase="source-pin";
 void Need(bool ok){if(!ok)throw new InvalidDataException();}
 T Read<T>(Type type,string name,long item)=>(T)type.GetMethod(name,Private)!.Invoke(null,[item])!;
+// Entire already observed ordinary personal-cargo set, using two detached
+// stage-zero layouts. This observes the original sort components only.
+if(args.Length==1&&args[0]=="--all-known-mixed-sort-only"){
+  try{
+    Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
+    const long title=400330062,gold=68,silver=110;
+    long[] recoveries=[8,8474,1107,1113,2660671,1110,1111,1116,1117];
+    long[] templates=[title,gold,silver,..recoveries];
+    phase="all-known-mixed-metadata";
+    Need(templates.Distinct().Count()==12&&CharStore.CategoryRange(title)==(9,64)&&
+         CharStore.SeparateCopies(title)&&RepairCatalog.MaxDurability((int)title)==0&&
+         AccountCargoPolicy.Binding(title)=="[trade]");
+    foreach(long item in templates.Where(i=>i!=title)){
+        Need(CharStore.CategoryRange(item)==(65,120)&&!CharStore.SeparateCopies(item)&&
+             !CharStore.IsKnownEquipment(item)&&Read<long>(typeof(CharStore),"StackCapacity",item)==int.MaxValue);
+    }
+    foreach(long item in templates){
+        Need(CharStore.VoucherDays(item)==0&&!CharStore.IsPlainMoveMaterial(item)&&
+             !Read<bool>(typeof(CharStore),"PlainSortMaterial",item)&&
+             !Read<bool>(typeof(CharStore),"SharedStone",item)&&item!=CharStore.SpiritStone&&
+             !Read<bool>(typeof(CharStore),"RaidWeeklyItem",item)&&!CharStore.DailyShopItem(item)&&
+             !CharStore.SpecialWeekly(item)&&!CharStore.MondayCashItem(item)&&!CharStore.MonthlyCashItem(item));
+    }
+    Need(AccountCargoPolicy.Binding(gold)=="[trade]"&&AccountCargoPolicy.Binding(silver)=="[trade]");
+    foreach(long item in recoveries){
+        bool alchemy=item is 1110 or 1111 or 1116 or 1117;
+        var rule=alchemy?ExpertSupplies.Rule(item):RegularPotions.Items.GetValueOrDefault(item);
+        Need(rule!=null&&!rule.Keep&&rule.Title==0&&rule.Second==0&&!RegularPotions.RequiresSeparateAction(item));
+        if(alchemy)Need(AccountCargoPolicy.Binding(item)=="[free]");
+        if(item is 8 or 2660671)Need(AccountCargoPolicy.Binding(item)=="[account]");
+    }
+    var compact=typeof(CharStore).GetMethod("CoalescePlainSortRows",Private)!;
+    var attributes=typeof(CharStore).GetMethod("MoveSortedAttributes",Private)!;
+    var locked=typeof(CharStore).GetMethod("LockedForCraft",Private)!;
+    bool Locked(JsonObject state,int slot)=>(bool)locked.Invoke(null,[state,131072+slot])!;
+    int groups=0,rows=0,maps=0,repeats=0;
+    var seen=new HashSet<long>();
+    void Check((int Slot,long Item,long Count)[] input,int[] anchors,
+        (int Slot,long Item,long Count)[] expected,int[] destinationByOld){
+        phase="all-known-mixed-layout";
+        var raw=JsonNode.Parse(CharStore.NewState(0))!.AsObject();
+        raw["inventory"]=new JsonArray(new JsonArray(65,1107,1));
+        raw["personal_cargo_items"]=new JsonArray(input.Select(r=>(JsonNode)new JsonArray(r.Slot,r.Item,r.Count)).ToArray());
+        raw["inventory_locks"]=new JsonObject();
+        foreach(int slot in anchors)raw["inventory_locks"]![(131072+slot).ToString()]=true;
+        var row=new CharRow(1,"",0,"",1,0,raw.ToJsonString());
+        string original=row.StateJson;
+        int capacity=CharStore.GetCargoCapacity(row);
+        Need(capacity==8&&anchors.Length==2&&input.Length==8&&expected.Length==8&&destinationByOld.Length==8&&
+            input.All(r=>templates.Contains(r.Item)&&r.Count>0&&r.Count<=int.MaxValue&&
+                (r.Item!=title||r.Count==1)));
+        Need(Enumerable.Range(0,capacity).Where(slot=>Locked(raw,slot)).SequenceEqual(anchors));
+        var ordered=CharStore.GetPersonalCargo(row).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+        Need(ordered.SequenceEqual(input.OrderBy(r=>r.Item).ThenBy(r=>r.Slot)));
+        foreach(var r in ordered)seen.Add(r.ItemId);
+        object?[] compactArgs=[row,raw,ordered,true,0,capacity-1,false];
+        var unmerged=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,compactArgs)!;
+        Need(compactArgs[6] is false&&ReferenceEquals(unmerged,ordered)&&unmerged.SequenceEqual(ordered));
+        var available=new Queue<int>(Enumerable.Range(0,capacity).Where(slot=>!Locked(raw,slot)));
+        var map=ordered.ToDictionary(r=>131072+r.Slot,r=>Locked(raw,r.Slot)?131072+r.Slot:131072+available.Dequeue());
+        Need(map.Count==8&&map.All(kv=>kv.Value==131072+destinationByOld[kv.Key-131072])&&
+            anchors.All(slot=>map[131072+slot]==131072+slot));
+        phase="all-known-mixed-attributes";
+        var candidate=JsonNode.Parse(original)!.AsObject();
+        candidate["personal_cargo_items"]=new JsonArray(unmerged.Select(r=>(JsonNode)new JsonArray(map[131072+r.Slot]-131072,r.ItemId,r.Count)).ToArray());
+        Need((bool)attributes.Invoke(null,[row,candidate,map])!);
+        var next=row with{StateJson=candidate.ToJsonString()};
+        var actual=CharStore.GetPersonalCargo(next).OrderBy(r=>r.Slot).ToArray();
+        Need(actual.SequenceEqual(expected)&&
+             actual.GroupBy(r=>r.ItemId).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(r=>r.Key)
+                 .SequenceEqual(input.GroupBy(r=>r.Item).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(r=>r.Key))&&
+             Enumerable.Range(0,capacity).Where(slot=>Locked(candidate,slot)).SequenceEqual(anchors)&&
+             CharStore.GetInventory(next).SequenceEqual(CharStore.GetInventory(row))&&CharStore.GetCargoCapacity(next)==capacity);
+        var beforeRest=JsonNode.Parse(original)!.AsObject();
+        var afterRest=JsonNode.Parse(next.StateJson)!.AsObject();
+        beforeRest.Remove("personal_cargo_items");afterRest.Remove("personal_cargo_items");
+        Need(JsonNode.DeepEquals(beforeRest,afterRest)&&row.StateJson==original&&raw.ToJsonString()==original);
+        var body=Packets.PersonalCargo13(next);
+        Need(body.Length==5+8*153+1&&BitConverter.ToUInt16(body,1)==8&&BitConverter.ToUInt16(body,3)==8);
+        foreach(var (slot,item,count) in actual){
+            int at=5+slot*153;
+            Need(BitConverter.ToUInt16(body,at)==slot&&BitConverter.ToUInt32(body,at+2)==item&&
+                 BitConverter.ToUInt32(body,at+6)==count&&BitConverter.ToUInt16(body,at+11)==0);
+        }
+        phase="all-known-mixed-repeat";
+        var sorted=CharStore.GetPersonalCargo(next).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+        object?[] repeatArgs=[next,candidate,sorted,true,0,capacity-1,false];
+        var repeat=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,repeatArgs)!;
+        var remaining=new Queue<int>(Enumerable.Range(0,capacity).Where(slot=>!Locked(candidate,slot)));
+        var repeated=repeat.ToDictionary(r=>r.Slot,r=>Locked(candidate,r.Slot)?r.Slot:remaining.Dequeue());
+        Need(repeatArgs[6] is false&&ReferenceEquals(repeat,sorted)&&repeated.Count==8&&repeated.All(kv=>kv.Key==kv.Value));
+        groups++;rows+=actual.Length;maps+=map.Count;repeats++;
+    }
+    Check([(7,gold,3),(6,silver,4),(5,8,2),(4,1113,1),(3,2660671,5),(2,8474,3),(1,8474,2),(0,title,1)],
+          [0,4],[(0,title,1),(1,8,2),(2,gold,3),(3,silver,4),(4,1113,1),(5,8474,2),(6,8474,3),(7,2660671,5)],
+          [0,5,6,7,4,1,3,2]);
+    Check([(7,gold,3),(6,silver,4),(5,1110,2),(4,1111,1),(3,1116,5),(2,1117,3),(1,1107,2),(0,title,1)],
+          [0,6],[(0,title,1),(1,gold,3),(2,1107,2),(3,1110,2),(4,1111,1),(5,1116,5),(6,silver,4),(7,1117,3)],
+          [0,2,7,5,4,3,6,1]);
+    Need(seen.SetEquals(templates)&&groups==2&&rows==16&&maps==16&&repeats==2);
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_ALL_KNOWN_MIXED_SORT_RULES_PASS templates=12 groups=2 rows=16 locked=4 compaction=0 stable-map=16 repeat-identity=2 commits=0");
+    return 0;
+  }catch{
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_ALL_KNOWN_MIXED_SORT_RULES_FAIL phase="+phase);
+    return 1;
+  }
+}
+
 // Separate pure mixed existing-row observation, restricted to the same
 // already proven ordinary title, ordinary recovery and standalone tools.
 // No live SortPersonalCargo call, item creation, eligibility or persistence.

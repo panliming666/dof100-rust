@@ -175,26 +175,36 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
-    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false)
+    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null)
     {
         string phase="metadata";
         try{
         _=Metadata();
         if((evolution63006&&(!evolutionPrior||evolutionNativeReceipt!=evolution63006Native))||
            (evolution63006Native&&!evolution63006))throw new InvalidOperationException("Original ordinary boundary mode required");
-        // Two independently specified source-only automatic edges; no general
-        // user-provided form, XP, threshold, or task evolution selection.
-        uint adultItem=evolutionPrior?(evolution63006?63000u:63036u):63008u;
-        uint nextItem=evolution63006?63001u:63037u;
-        uint priorExp=evolution63006?314u:70u;
+        // Three new independently fixed source-only cases. A test selector
+        // cannot choose any other form, XP, threshold, native receipt or task.
+        (uint Egg,uint Adult,uint Next,uint PriorExp,byte PriorLevel,byte TargetStart) batchShape=evolutionBatch switch{
+            "63018"=>(63018,63019,63020,314,19,20),
+            "63031"=>(63031,63032,63033,314,19,20),
+            "63028"=>(63028,63027,63029,387,21,22),
+            null=>default,
+            _=>throw new InvalidOperationException("Unknown original automatic source test case")
+        };
+        bool batch=evolutionBatch!=null;
+        if(batch&&(!evolutionPrior||evolutionNativeReceipt||evolution63006||evolution63006Native))
+            throw new InvalidOperationException("Original automatic source batch mode required");
+        uint adultItem=batch?batchShape.Adult:evolutionPrior?(evolution63006?63000u:63036u):63008u;
+        uint nextItem=batch?batchShape.Next:evolution63006?63001u:63037u;
+        uint priorExp=batch?batchShape.PriorExp:evolution63006?314u:70u;
         uint crossedExp=priorExp+1;
-        byte priorLevel=evolution63006?(byte)19:(byte)9;
+        byte priorLevel=batch?batchShape.PriorLevel:evolution63006?(byte)19:(byte)9;
         byte crossedLevel=(byte)(priorLevel+1);
-        byte nextStart=evolution63006?(byte)20:(byte)1;
+        byte nextStart=batch?batchShape.TargetStart:evolution63006?(byte)20:(byte)1;
         if(Environment.GetEnvironmentVariable("ORDINARY_PET_GROWTH_ADULT") is {} requested&&
            (evolutionPrior||!uint.TryParse(requested,out adultItem)||!AllowedForms.Any(v=>v.Adult==adultItem)))
             throw new InvalidOperationException("Exact original ordinary form required");
-        uint eggItem=evolutionPrior?(evolution63006?63006u:63035u):AllowedForms.Single(v=>v.Adult==adultItem).Egg;
+        uint eggItem=batch?batchShape.Egg:evolutionPrior?(evolution63006?63006u:63035u):AllowedForms.Single(v=>v.Adult==adultItem).Egg;
         var artifactMode=Environment.GetEnvironmentVariable("ORDINARY_PET_GROWTH_ZERO_ARTIFACT");
         bool zeroArtifact=artifactMode=="2747170";
         if(artifactMode!=null&&(evolutionPrior||!zeroArtifact||adultItem!=63040||eggItem!=63039))
@@ -249,7 +259,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                ModCatalog.Data.Pets.ContainsKey(eggItem)||ModCatalog.Data.Pets.ContainsKey(adultItem)||
                FestivalSupplies.EventOf(eggItem)!=0||FestivalSupplies.EventOf(adultItem)!=0||
                CharStore.VoucherDays(eggItem)!=0||CharStore.VoucherDays(adultItem)!=0||
-               (evolution63006&&(ModCatalog.Data.Pets.ContainsKey(nextItem)||FestivalSupplies.EventOf(nextItem)!=0||
+               ((evolution63006||batch)&&(ModCatalog.Data.Pets.ContainsKey(nextItem)||FestivalSupplies.EventOf(nextItem)!=0||
                    CharStore.VoucherDays(nextItem)!=0)))
                 throw new InvalidOperationException("Original controlled prior form mismatch");
             var detachedPet=hatched with{Slot=1000};
@@ -570,7 +580,9 @@ internal static class NativeOrdinaryPetGrowthOracle
                     ControlledEvolutionPrior=true,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
                 Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_NATIVE_RECEIPT_PASS controlled_prior=1 other_unchanged=1");
             }
-            if(evolution63006)
+            if(batch)
+                Console.WriteLine($"CSHARP_ORDINARY_PET_EVOLUTION_BATCH_PASS egg={eggItem} adult={adultItem} target={nextItem} synthetic_prior=1 paid=1 kills=32 evolved=1 level={crossedLevel} exp={crossedExp} repeat_zero_write=1 reselect=1 same_serial=1");
+            else if(evolution63006)
                 Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 repeat_zero_write=1 reselect=1 same_serial=1");
             else Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1");
             Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0");
