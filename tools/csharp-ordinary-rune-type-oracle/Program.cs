@@ -7,6 +7,12 @@ using System.Text.Json;
 
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 void Need(bool condition){if(!condition)throw new InvalidDataException("Original ordinary rune type observation");}
+if(args.Length==2&&args[0]=="--reroll-shape")
+{
+    Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
+    RerollShapeObservation.Run(args[1],Pin);
+    return;
+}
 if(args.Length==2&&args[0]=="--upgrade")
 {
     Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
