@@ -365,16 +365,14 @@ fn plan_change(
             return Err(invalid());
         }
         if p.slot == 1000 {
-            // Fixed original source-controlled prior and real one-paid clear:
-            // only the ordinary 63036 edge before its automatic level-10 form
-            // change. Other evolving forms and subsequent quest forms stay closed.
-            let automatic_edge = p.item == 63036
-                && p.level == 9
-                && p.exp == 70
-                && p.satiety > 0
-                && verified_worn == 0
-                && typed.len() == 1
-                && !map.contains_key("ExpHundredths");
+            // Both independently proved original single-paid automatic edges.
+            // Other evolving forms and subsequent quest forms stay closed.
+            let automatic_edge =
+                matches!((p.item, p.level, p.exp), (63036, 9, 70) | (63000, 19, 314))
+                    && p.satiety > 0
+                    && verified_worn == 0
+                    && typed.len() == 1
+                    && !map.contains_key("ExpHundredths");
             if p.serial != serial
                 || (!automatic_edge && !catalog()?.forms.iter().any(|v| v[0] == p.item))
                 || !crate::pet_moves::known_adult(p.item)?
@@ -395,16 +393,21 @@ fn plan_change(
             .unwrap_or(0) as u8,
     };
     let new = grow(old, p.satiety)?;
-    let automatic_evolution = p.item == 63036;
-    let next_item = if automatic_evolution {
-        if new.level != 10
-            || new.exp != 71
+    let automatic_target = match p.item {
+        63036 => Some((63037, 10, 71)),
+        63000 => Some((63001, 20, 315)),
+        _ => None,
+    };
+    let automatic_evolution = automatic_target.is_some();
+    let next_item = if let Some((item, level, exp)) = automatic_target {
+        if new.level != level
+            || new.exp != exp
             || new.remainder != 0
-            || !crate::pet_moves::known_adult(63037)?
+            || !crate::pet_moves::known_adult(item)?
         {
             return Err(invalid());
         }
-        63037
+        item
     } else {
         p.item
     };
@@ -811,6 +814,75 @@ mod tests {
             ("Item", json!(63000)),
             ("Level", json!(8)),
             ("Exp", json!(69)),
+            ("Satiety", json!(0)),
+            ("ExpHundredths", json!(1)),
+        ] {
+            let mut bad = before.clone();
+            bad["pet_inventory"][0][key] = value;
+            let mut rejected = row.clone();
+            rejected.state_json = bad.to_string();
+            assert!(plan_change(&rejected, 101, 0).is_err());
+        }
+        let mut extra = before.clone();
+        extra["pet_inventory"].as_array_mut().unwrap().push(json!({
+            "Slot": 0, "Item": 63008, "Serial": 102, "Name": "",
+            "Level": 1, "Exp": 0, "Satiety": 100,
+            "EnchantCard": 0, "EnchantStage": 0
+        }));
+        let mut rejected = row;
+        rejected.state_json = extra.to_string();
+        assert!(plan_change(&rejected, 101, 0).is_err());
+    }
+
+    #[test]
+    fn exact_63006_automatic_edge_preserves_original_instance_and_closed_forms() {
+        // Detached mathematical prior, only the internal plan, no live
+        // role, store, settlement, actual EXP or granted form.
+        let before = json!({
+            "pet_inventory": [{
+                "Slot": 1000, "Item": 63000, "Serial": 101, "Name": "",
+                "Level": 19, "Exp": 314, "Satiety": 100,
+                "EnchantCard": 0, "EnchantStage": 0
+            }],
+            "pet_quest_serial": {},
+            "marker": 1
+        });
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 17,
+            job: 0,
+            state_json: before.to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let change = plan_change(&row, 101, 0).unwrap().unwrap();
+        assert!(change.automatic_evolution);
+        assert_eq!(
+            change.new,
+            Growth {
+                level: 20,
+                exp: 315,
+                remainder: 0
+            }
+        );
+        let mut expected = before.clone();
+        expected["pet_inventory"][0]["Item"] = json!(63001);
+        expected["pet_inventory"][0]["Level"] = json!(20);
+        expected["pet_inventory"][0]["Exp"] = json!(315);
+        assert_eq!(change.row.state().unwrap(), expected);
+        assert_eq!(row.state().unwrap(), before);
+        // Quest-tagged next form and all other original rejected paths remain
+        // closed; no second automatic evolution or stale serial can be used.
+        assert!(plan_change(&change.row, 101, 0).is_err());
+        assert!(plan_change(&row, 102, 0).is_err());
+        assert!(plan_change(&row, 101, 1).is_err());
+        for (key, value) in [
+            ("Item", json!(63019)),
+            ("Level", json!(18)),
+            ("Exp", json!(313)),
             ("Satiety", json!(0)),
             ("ExpHundredths", json!(1)),
         ] {

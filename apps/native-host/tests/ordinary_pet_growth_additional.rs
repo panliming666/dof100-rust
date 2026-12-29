@@ -149,16 +149,23 @@ fn connect_roster_peer(
 #[test]
 #[ignore = "actual pinned C# ordinary pet acquisition, natural paid clears and native host TCP; dedicated Actions database only"]
 fn actual_source_ordinary_additional_pet_growth_tcp() {
-    run_source_ordinary_pet_growth(false);
+    run_source_ordinary_pet_growth(false, false);
 }
 
 #[test]
 #[ignore = "actual original controlled-prior automatic evolution and normal native paid settlement; isolated database only"]
 fn actual_source_ordinary_controlled_pet_evolution_tcp() {
-    run_source_ordinary_pet_growth(true);
+    run_source_ordinary_pet_growth(true, false);
 }
 
-fn run_source_ordinary_pet_growth(evolution: bool) {
+#[test]
+#[ignore = "actual original 63006 controlled-prior automatic evolution and normal native paid settlement; isolated database only"]
+fn actual_source_ordinary_controlled_pet_evolution_63006_tcp() {
+    run_source_ordinary_pet_growth(true, true);
+}
+
+fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
+    assert!(!evolution63006 || evolution);
     if evolution {
         eprintln!("ordinary controlled pet evolution phase: source");
     }
@@ -183,7 +190,13 @@ fn run_source_ordinary_pet_growth(evolution: bool) {
     let adult = if evolution {
         assert!(std::env::var("ORDINARY_PET_GROWTH_ADULT").is_err());
         assert_eq!(source["ControlledEvolutionPrior"], true);
-        63036
+        if evolution63006 {
+            assert_eq!(source["ControlledEvolution63006"], true);
+            63000
+        } else {
+            assert!(source.get("ControlledEvolution63006").is_none());
+            63036
+        }
     } else {
         assert!(source.get("ControlledEvolutionPrior").is_none());
         std::env::var("ORDINARY_PET_GROWTH_ADULT")
@@ -309,7 +322,7 @@ fn run_source_ordinary_pet_growth(evolution: bool) {
         (63476, 63479),
     ];
     let expected_egg = if evolution {
-        63035
+        if evolution63006 { 63006 } else { 63035 }
     } else {
         EXACT_ADDITIONAL_FORMS
             .iter()
@@ -518,7 +531,11 @@ fn run_source_ordinary_pet_growth(evolution: bool) {
                 initial_pet["Level"].as_u64(),
                 initial_pet["Exp"].as_u64()
             ),
-            (Some(63036), Some(0), Some(9), Some(70))
+            if evolution63006 {
+                (Some(63000), Some(0), Some(19), Some(314))
+            } else {
+                (Some(63036), Some(0), Some(9), Some(70))
+            }
         );
     } else {
         db.query_drop(
@@ -769,7 +786,11 @@ fn run_source_ordinary_pet_growth(evolution: bool) {
             final_pet["Level"].as_u64()
         ),
         if evolution {
-            (Some(63037), Some(1000), Some(serial), Some(71), Some(10))
+            if evolution63006 {
+                (Some(63001), Some(1000), Some(serial), Some(315), Some(20))
+            } else {
+                (Some(63037), Some(1000), Some(serial), Some(71), Some(10))
+            }
         } else {
             (Some(adult), Some(1000), Some(serial), Some(2), Some(2))
         }
@@ -782,9 +803,15 @@ fn run_source_ordinary_pet_growth(evolution: bool) {
     host.stop();
     if evolution {
         check_foreign(&mut db);
-        println!(
-            "NATIVE_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1"
-        );
+        if evolution63006 {
+            println!(
+                "NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1"
+            );
+        } else {
+            println!(
+                "NATIVE_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1"
+            );
+        }
     } else {
         println!(
             "NATIVE_ORDINARY_ADDITIONAL_PET_GROWTH_TCP_PASS adult={adult} paid=3 kills=96 pet-exp=2 pet-level=2 rollback=1"

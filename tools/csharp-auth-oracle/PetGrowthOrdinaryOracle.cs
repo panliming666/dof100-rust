@@ -175,12 +175,13 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
-    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false)
+    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false)
     {
         string phase="metadata";
         try{
         _=Metadata();
-        if(evolution63006&&(!evolutionPrior||evolutionNativeReceipt))throw new InvalidOperationException("Original ordinary boundary mode required");
+        if((evolution63006&&(!evolutionPrior||evolutionNativeReceipt!=evolution63006Native))||
+           (evolution63006Native&&!evolution63006))throw new InvalidOperationException("Original ordinary boundary mode required");
         // Two independently specified source-only automatic edges; no general
         // user-provided form, XP, threshold, or task evolution selection.
         uint adultItem=evolutionPrior?(evolution63006?63000u:63036u):63008u;
@@ -499,6 +500,12 @@ internal static class NativeOrdinaryPetGrowthOracle
                 // Same private runner-only fixture format as the previously
                 // verified native ordinary growth test. Never upload it.
                 using var finalEvolution=JsonDocument.Parse(JsonSerializer.Serialize(Snapshot()));
+                if(evolution63006Native)
+                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                        SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
+                        Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,
+                        ControlledEvolutionPrior=true,ControlledEvolution63006=true,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
+                else
                 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                     SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
                     Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,

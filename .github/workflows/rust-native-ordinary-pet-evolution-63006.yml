@@ -1,0 +1,161 @@
+name: Native ordinary pet 63006 evolution from controlled prior
+
+on:
+  push:
+    branches: ['feat/prd-ordinary-pet-evolution-63006-native']
+    paths:
+      - 'apps/native-host/src/pet_growth_ordinary.rs'
+      - 'apps/native-host/src/ordinary3_settlement_session.rs'
+      - 'apps/native-host/tests/ordinary_pet_growth_additional.rs'
+      - 'tools/csharp-auth-oracle/**'
+      - '.github/workflows/rust-native-ordinary-pet-evolution-63006.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-pet-evolution-63006-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  ordinary-pet-evolution-63006-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Actual original source and native ordinary evolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="source-ordinary-pet-evolution-controlled-prior-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          set +x
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="pgr_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 16)"
+          game_other="pgr_$(openssl rand -hex 6)"
+          game_other_secret="$(openssl rand -hex 16)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          echo "::add-mask::$db_user"
+          echo "::add-mask::$game_owner"
+          echo "::add-mask::$game_password"
+          echo "::add-mask::$game_other"
+          echo "::add-mask::$game_other_secret"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export ORDINARY_PET_EVOLUTION_OTHER_OWNER="$game_other"
+          export ORDINARY_PET_EVOLUTION_OTHER_SECRET="$game_other_secret"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          export CN100_DB_USER="$db_user"
+          export ORDINARY_PET_GROWTH_TEST_OWNER="$game_owner"
+          export CN100_SYNTHETIC_LOGIN_SECRET="$game_password"
+          work="$(mktemp -d "$RUNNER_TEMP/ordinary-growth.XXXXXXXX")"
+          cid=''
+          phase=database-pull
+          diagnostic="$RUNNER_TEMP/pet-evolution-63006-native-diagnostic.txt"
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then
+              docker rm -f "$cid" >/dev/null
+            fi
+          }
+          finish() {
+            local status=$?
+            trap - EXIT
+            if [[ "$status" == 0 ]]; then
+              printf 'phase=%s pass=1 fail=0\n' "$phase" >> "$diagnostic"
+            else
+              printf 'phase=%s pass=0 fail=1\n' "$phase" >> "$diagnostic"
+            fi
+            if ! cleanup >/dev/null 2>&1; then
+              printf 'phase=database-cleanup pass=0 fail=1\n' >> "$diagnostic"
+              status=1
+            fi
+            rm -rf "$work"
+            exit "$status"
+          }
+          trap finish EXIT
+          docker pull "$image" > "$work/docker.log" 2>&1
+          phase=database-start
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$work/docker-start.log")"
+          phase=database-ready
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          phase=database-user
+          printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password" | sql > "$work/sql.log" 2>&1
+          phase=rust-toolchain
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$work/rust-tools.log" 2>&1
+          phase=csharp-build
+          dotnet build tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$work/csharp-build.log" 2>&1
+          phase=database-initialize
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          rust_db="dnf100_pet_growth_rust_$suffix"
+          {
+            for database in "$source_db" "$preview_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql > "$work/sql-source.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export RUST_PET_GROWTH_DATABASE="$rust_db"
+          export ORDINARY_PET_GROWTH_SOURCE_JSON="$work/private/source.json"
+          unset ORDINARY_PET_GROWTH_ADULT ORDINARY_PET_GROWTH_ZERO_ARTIFACT
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          phase=csharp-source
+          if ! dotnet run --no-build --project tools/csharp-auth-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --ordinary-pet-evolution-63006-native "$ORDINARY_PET_GROWTH_SOURCE_JSON" > "$work/source.log" 2>&1; then
+            grep -Ex 'CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase=(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify)|unknown)' "$work/source.log" >> "$diagnostic" || true
+            exit 1
+          fi
+          phase=source-marker
+          grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 repeat_zero_write=1 reselect=1 same_serial=1' "$work/source.log"
+          echo 'CSHARP_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 repeat_zero_write=1 reselect=1 same_serial=1'
+          grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0' "$work/source.log"
+          echo 'CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0'
+          grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_NATIVE_RECEIPT_PASS controlled_prior=1 other_unchanged=1' "$work/source.log"
+          test -s "$ORDINARY_PET_GROWTH_SOURCE_JSON"
+          echo 'CSHARP_ORDINARY_PET_EVOLUTION_NATIVE_RECEIPT_PASS controlled_prior=1 other_unchanged=1'
+          phase=native-run
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test ordinary_pet_growth_additional actual_source_ordinary_controlled_pet_evolution_63006_tcp -- --ignored --exact --nocapture --test-threads=1 > "$work/native.log" 2>&1; then
+            grep -Ex 'ordinary controlled pet evolution phase: (source|store|fixture|auth|current|final)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
+            grep -Ex 'ordinary additional pet growth stage: (select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)' "$work/native.log" | tail -n 1 >> "$diagnostic" || true
+            exit 1
+          fi
+          phase=native-marker
+          grep -q '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"
+          grep -qxF 'NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1' "$work/native.log"
+          echo 'NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1'
+          phase=complete
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pet-evolution-63006-native-diagnostic
+          path: ${{ runner.temp }}/pet-evolution-63006-native-diagnostic.txt
+          if-no-files-found: ignore
+          retention-days: 7

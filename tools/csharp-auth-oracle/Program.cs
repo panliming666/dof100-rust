@@ -11,6 +11,7 @@ if(args.Length==2&&args[0]=="--ordinary-pet-growth-pure"){NativeOrdinaryPetGrowt
 if(args.Length==2&&args[0]=="--ordinary-pet-growth"){await NativeOrdinaryPetGrowthOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-evolution-controlled-prior"){await NativeOrdinaryPetGrowthOracle.Run(args[1],evolutionPrior:true);return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-evolution-63006"){await NativeOrdinaryPetGrowthOracle.Run(args[1],evolutionPrior:true,evolution63006:true);return;}
+if(args.Length==2&&args[0]=="--ordinary-pet-evolution-63006-native"){await NativeOrdinaryPetGrowthOracle.Run(args[1],evolutionPrior:true,evolutionNativeReceipt:true,evolution63006:true,evolution63006Native:true);return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-evolution-controlled-prior-native"){await NativeOrdinaryPetGrowthOracle.Run(args[1],evolutionPrior:true,evolutionNativeReceipt:true);return;}
 if(args.Length==2&&args[0]=="--career-preview-fault"){await NativeCareerPreviewFaultOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--journey-grave-interop"){await NativeJourneyGraveInteropOracle.Run(args[1]);return;}
