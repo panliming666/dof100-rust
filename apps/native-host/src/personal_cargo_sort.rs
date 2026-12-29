@@ -1701,7 +1701,7 @@ mod ordinary_gear_sort_tests {
         let original = snapshot.clone();
         assert!(!redirect_material(title));
         assert!(supported(title));
-        assert!(!supported(400360007));
+        assert!(supported(400360007) && !supported(400360008));
         assert!(ordinary_cargo_tool_sort(110) && ordinary_cargo_tool_sort(68));
         let Plan::Save(sorted) = plan(&snapshot, &snapshot.characters[0], 0, now).unwrap() else {
             panic!("original stable title-only individual sort")
