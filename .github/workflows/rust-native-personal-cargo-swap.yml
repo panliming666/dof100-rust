@@ -1,7 +1,7 @@
 name: Native personal cargo swap c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-inventory-20261229']
+    branches: ['feat/prd-resume-inventory-20261229', 'feat/prd-resume-session-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-cargo-swap-oracle/**'
@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap_tcp.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap_tcp.rs apps/native-host/tests/support/observed_arad.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test personal_cargo_swap --test personal_cargo_swap_tcp --locked --offline -- -D warnings
           git diff --check
