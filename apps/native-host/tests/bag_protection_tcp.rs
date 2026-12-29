@@ -84,6 +84,28 @@ fn barrier(stream: &mut TcpStream, selected: bool, discard: bool) -> Vec<Vec<u8>
 }
 fn compare(actual: &[u8], original: &Value) {
     let expected = decode(original);
+    if expected[15] == 1 {
+        assert_eq!(&actual[..3], &expected[..3]);
+        assert_eq!(&actual[7..16], &expected[7..16]);
+        let unpack = |raw: &[u8]| {
+            let mut decoder = flate2::read::ZlibDecoder::new(&raw[16..]);
+            let mut plain = Vec::new();
+            decoder
+                .by_ref()
+                .take(1_048_577)
+                .read_to_end(&mut plain)
+                .unwrap();
+            assert!(plain.len() <= 1_048_576);
+            assert_eq!(decoder.total_in() as usize, raw.len() - 16);
+            plain
+        };
+        assert_eq!(
+            unpack(actual),
+            unpack(&expected),
+            "complete original inflated notification body"
+        );
+        return;
+    }
     assert_eq!(&actual[..7], &expected[..7]);
     assert_eq!(&actual[13..], &expected[13..]);
 }
@@ -169,8 +191,37 @@ fn actual_fd72_bag_protection_native_tcp() {
     client(&mut stream, 8, &[]);
     barrier(&mut stream, false, true);
     check_physical(&mut sql, &source["AfterRoster"]);
+    sql.query_drop("CREATE TABLE cn100_bag_c4_observer (ordinal BIGINT AUTO_INCREMENT PRIMARY KEY,world_revision BIGINT NOT NULL,wallet_present BOOL NOT NULL,login_recorded BOOL NOT NULL,challenge_recorded BOOL NOT NULL,arad_recorded BOOL NOT NULL) ENGINE=MEMORY").unwrap();
+    sql.query_drop("CREATE TRIGGER cn100_bag_c4_observe AFTER UPDATE ON cn100_world FOR EACH ROW INSERT INTO cn100_bag_c4_observer(world_revision,wallet_present,login_recorded,challenge_recorded,arad_recorded) VALUES (NEW.revision,JSON_EXTRACT(NEW.globals_json,'$.AccountCera.bag_protection') IS NOT NULL,COALESCE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.bag_protection.LoginDay')>=0,FALSE),COALESCE(LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.bag_protection.ChallengeState')))>0,FALSE),COALESCE(LENGTH(JSON_UNQUOTE(JSON_EXTRACT(NEW.globals_json,'$.AdventureAccounts.bag_protection.AradState')))>0,FALSE))").unwrap();
     client(&mut stream, 4, &[0, 0]);
-    barrier(&mut stream, true, true);
+    let initial_frames = barrier(&mut stream, true, true);
+    let originals = source["EntryFrames"].as_array().unwrap();
+    assert_eq!(originals.len(), 117);
+    assert_eq!(
+        initial_frames.len(),
+        originals.len(),
+        "complete first C4 frame count"
+    );
+    for (index, (actual, original)) in initial_frames.iter().zip(originals).enumerate() {
+        eprintln!(
+            "BAG_PROTECTION_INITIAL_C4_FRAME index={index} opcode={}",
+            u16::from_le_bytes(actual[1..3].try_into().unwrap())
+        );
+        compare(actual, original);
+    }
+    let writes:Vec<(i64,bool,bool,bool,bool)>=sql.query("SELECT world_revision,wallet_present,login_recorded,challenge_recorded,arad_recorded FROM cn100_bag_c4_observer ORDER BY ordinal").unwrap();
+    let original_writes = source["EntrySaveAudit"].as_array().unwrap();
+    assert_eq!(writes.len(), 3);
+    assert_eq!(original_writes.len(), 3);
+    for ((revision, wallet, login, challenge, arad), original) in writes.iter().zip(original_writes)
+    {
+        assert_eq!(*revision, original["Revision"].as_i64().unwrap());
+        assert_eq!(*wallet, original["WalletPresent"].as_bool().unwrap());
+        assert_eq!(*login, original["LoginRecorded"].as_bool().unwrap());
+        assert_eq!(*challenge, original["ChallengeRecorded"].as_bool().unwrap());
+        assert_eq!(*arad, original["AradRecorded"].as_bool().unwrap());
+    }
+    sql.query_drop("DROP TRIGGER cn100_bag_c4_observe").unwrap();
     check_physical(&mut sql, &source["AfterEntry"]);
     let setup = source["Setup"].as_array().unwrap();
     assert_eq!(setup.len(), 2);
