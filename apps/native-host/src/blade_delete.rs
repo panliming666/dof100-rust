@@ -1,6 +1,7 @@
-//! Read-only legacy BladeSong deletion restriction from original fd72.
-//! This never converts a role, grants an event enrollment or bypasses the
-//! separate account-growth registration, identity, online or guild guards.
+//! Original fd72 legacy BladeSong restriction and roster conversion stages.
+//! Deletion only reads conversion eligibility; the separate actual roster
+//! stage commits an already-capped role's conversion. Neither grants an event
+//! enrollment nor bypasses account-growth, identity, online or guild guards.
 use crate::store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError};
 use serde::Serialize;
 use serde_json::Value;
