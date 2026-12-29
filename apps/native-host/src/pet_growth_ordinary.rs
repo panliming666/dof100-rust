@@ -766,6 +766,73 @@ mod tests {
         own.characters[0] = locked.clone();
         assert!(plan_current_owned_change(&own, &locked, &locked, 101).is_err());
     }
+    // Fixed source-only F139 observation from the actual C# catalog probe.
+    // This never constructs a pet, grants EXP, evaluates quest eligibility,
+    // calls a growth planner, or admits another form to the ordinary catalog.
+    #[test]
+    fn original_evolution_catalog_boundaries_remain_observation_only() {
+        let c = catalog().unwrap();
+        let automatic = [
+            (63000, 63001, 20, 315),
+            (63019, 63020, 20, 315),
+            (63027, 63029, 22, 388),
+            (63032, 63033, 20, 315),
+            (63036, 63037, 10, 71),
+            (63188, 63189, 3, 5),
+        ];
+        let quest_forms = [
+            (63001, 32),
+            (63003, 15),
+            (63020, 35),
+            (63029, 36),
+            (63033, 35),
+            (63037, 30),
+            (63189, 10),
+            (63190, 15),
+        ];
+        // The source uses a positive transition in the quest Step table for
+        // Evolves; these IDs are metadata only, not completed or open quests.
+        let quest_steps = [
+            (2102, true),
+            (2104, true),
+            (2105, true),
+            (2108, true),
+            (2109, false),
+            (2110, false),
+            (2111, true),
+            (2112, true),
+            (20624, true),
+            (20625, true),
+            (20626, true),
+            (20627, true),
+            (20628, true),
+        ];
+        let ordinary: BTreeSet<_> = c.forms.iter().map(|f| f[0]).collect();
+        let auto_ids: BTreeSet<_> = automatic.iter().map(|v| v.0).collect();
+        let quest_ids: BTreeSet<_> = quest_forms.iter().map(|v| v.0).collect();
+        assert_eq!(ordinary.len(), 112);
+        assert_eq!(auto_ids.len(), 6);
+        assert_eq!(quest_ids.len(), 8);
+        assert!(ordinary.is_disjoint(&auto_ids));
+        assert!(ordinary.is_disjoint(&quest_ids));
+        assert!(auto_ids.is_disjoint(&quest_ids));
+        assert_eq!(c.thresholds.len(), 55);
+        for (_, next, at, threshold) in automatic {
+            assert!(quest_ids.contains(&next));
+            assert_eq!(c.thresholds[at - 2], threshold);
+            assert!(c.thresholds[at - 3] < threshold);
+        }
+        for (_, at) in quest_forms {
+            assert!(c.thresholds[at - 3] < c.thresholds[at - 2]);
+        }
+        assert_eq!(
+            quest_steps.iter().map(|v| v.0).collect::<BTreeSet<_>>().len(),
+            13
+        );
+        assert_eq!(quest_steps.iter().filter(|v| v.1).count(), 11);
+        assert_eq!(quest_steps.iter().filter(|v| !v.1).count(), 2);
+    }
+
     #[test]
     fn additional_ordinary_old_forms_keep_same_growth_and_rejections() {
         assert_eq!(catalog().unwrap().forms.len(), 112);
