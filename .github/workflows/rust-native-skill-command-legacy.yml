@@ -2,7 +2,7 @@ name: Native C331 signed legacy command replacement
 
 on:
   push:
-    branches: ['feat/prd-skill-command-legacy-20261229']
+    branches: ['feat/prd-skill-command-legacy-20261229', 'feat/prd-command-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-skill-command-legacy-oracle/**'
