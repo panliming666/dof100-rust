@@ -17,3 +17,6 @@ Source固定 `c1a8d2be81b08db83ca07f8595bc9188253f1f09`，读取原 `CashShopCat
 - `bag_cash_expansion_tcp::actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp`
 
 环境为 `CN100_MYSQL_CONNECTION`（dnf100_bagcash_source_数字）、`RUST_BAG_CASH_DATABASE`（dnf100_bagcash_rust_数字）、`RUST_BAG_CASH_SQL_USER`（cn100_audit_12hex）、`RUST_BAG_CASH_ACCOUNT`（bagcash_8hex）、`RUST_BAG_CASH_LOGIN_PASSWORD`（48hex）、`RUST_BAG_CASH_MAC`（12hex）、`RUST_AUTH_TEST_PASSWORD`（48hex）、`CSHARP_BAG_CASH_SOURCE_JSON`。仅隔离localhost33360和私有临时日志/证据。
+
+
+Source-only 未覆盖边界：此前原 Source full-normal-bag 的已 canonical 逻辑行把固定槽363放在普通行之前，原 ReplaceFixedRows 在数量未变时保留该顺序，Source 实际购买成功。Native 当前 fresh physical→runtime 投影总把固定行追加尾部，该特定旧逻辑原串顺序尚未接纳。本专项满包前置现改经原 WriteReceivedItems 建立正常返回顺序，保留33 case、79帧、并发及完整物理/逻辑断言；没有排序比较、没有修改原串CAS，SourceOnlyLimitations 同步输出此范围。

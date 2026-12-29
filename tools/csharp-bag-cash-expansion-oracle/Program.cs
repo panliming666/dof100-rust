@@ -34,7 +34,15 @@ var baseline=JsonNode.Parse(store.FindCharacter(main.Id)!.StateJson)!.AsObject()
 void Seed(JsonNode? stage,int balance=1000000,bool full=false,bool missingSwitch=false){
     var root=(JsonObject)baseline.DeepClone();root["inventory_expansion_stage"]=stage?.DeepClone();root["cera"]=balance;root.Remove("skill_switch_cn");
     root["inventory"]=new JsonArray(new JsonArray(363,3033,23));if(full)for(int slot=65;slot<=96;slot++)root["inventory"]!.AsArray().Add(new JsonArray(slot,8474,1));
-    var saved=Save(store.FindCharacter(main.Id)!,root);
+    var original=store.FindCharacter(main.Id)!;
+    if(full){
+        // Establish the bag through the original gameplay receipt writer.
+        // Its WithInventory ordering places fixed cells after ordinary slots.
+        var items=CharStore.GetInventory(original with{StateJson=root.ToJsonString()});
+        var written=(string?)typeof(CharStore).GetMethod("WriteReceivedItems",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[original,root.ToJsonString(),items])??throw new InvalidOperationException("Original full-bag receipt setup rejected");
+        root=JsonNode.Parse(written)!.AsObject();
+    }
+    var saved=Save(original,root);
     if(missingSwitch){
         // A persisted legacy switch reference uses the original SaveRosterRow,
         // before the consuming CommitCharacterState prunes that missing item.
@@ -78,7 +86,8 @@ JsonElement account;using(var q=new MySqlCommand("SELECT snapshot_json FROM cn10
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
 var offers=products.Select(product=>new{Product=product,Stage=CharStore.CashExpansion(product),Offer=CashShopCatalog.Offers[product]}).ToArray();
 var network=await NativeBagCashNetwork.Read(config,store,log,connection,owner,password,mac);
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.DispatchCoreAsync:64",Owner=owner,Account=account,Offers=offers,Cases=cases,Network=network}));
+var sourceOnlyLimitations=new[]{new{Feature="precanonical-fixed-prefix-logical-selected",Source="ReplaceFixedRows retains already canonical logical row order; prior Source full-bag fixture passed",Native="Not covered by fresh physical-to-runtime projection; no row sorting or raw-CAS relaxation applied"}};
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.DispatchCoreAsync:64",Owner=owner,Account=account,Offers=offers,Cases=cases,Network=network,SourceOnlyLimitations=sourceOnlyLimitations}));
 Console.WriteLine("CSHARP_BAG_CASH_SOURCE_PASS commands=33 offers=3");
 } catch(Exception failure) {
     // Oracle failures exit normally, so an unattended Windows error dialog
