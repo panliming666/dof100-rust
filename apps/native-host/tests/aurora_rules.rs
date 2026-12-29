@@ -394,5 +394,5 @@ fn actual_csharp_c1_aurora_moves_tcp() {
     }
     assert_eq!(commits, 160);
     assert_eq!(hero_commits, 20);
-    println!("NATIVE_C1_AURORA_MOVES_TCP_PASS families=16 steps=352 commits=160");
+    println!("\nNATIVE_C1_AURORA_MOVES_TCP_PASS families=16 steps=352 commits=160");
 }
