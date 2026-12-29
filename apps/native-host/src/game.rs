@@ -9641,6 +9641,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 44 => {
                     if let Some(request) =
                         ordinary_quality_window::recognize(session.selected.as_ref(), &packet.body)
+                            .or_else(|| {
+                                ordinary_quality_window::recognize_extractor(
+                                    session.selected.as_ref(),
+                                    &packet.body,
+                                )
+                            })
                     {
                         let context = ordinary_quality_window::Context {
                             current: story3147_current_town_owner(&session, services)?,
