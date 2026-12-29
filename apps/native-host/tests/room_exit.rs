@@ -105,7 +105,8 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
     .unwrap();
     let mut writes = 0;
     sql.query_drop("CREATE TABLE room_exit_trigger_hits(singleton TINYINT PRIMARY KEY,hits INT NOT NULL) ENGINE=MEMORY").unwrap();
-    sql.query_drop("INSERT INTO room_exit_trigger_hits VALUES(1,0)").unwrap();
+    sql.query_drop("INSERT INTO room_exit_trigger_hits VALUES(1,0)")
+        .unwrap();
     let mut sends = 0;
     let mut storage_failures = 0;
     let mut source_writes = 0;
@@ -154,7 +155,8 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
         };
         let mut published = Vec::new();
         let failure = case["FailAfter"].as_i64().unwrap();
-        sql.query_drop("UPDATE room_exit_trigger_hits SET hits=0 WHERE singleton=1").unwrap();
+        sql.query_drop("UPDATE room_exit_trigger_hits SET hits=0 WHERE singleton=1")
+            .unwrap();
         if case["SaveFault"] == true {
             sql.query_drop("CREATE TRIGGER room_exit_world_fault BEFORE UPDATE ON cn100_world FOR EACH ROW BEGIN UPDATE room_exit_trigger_hits SET hits=hits+1 WHERE singleton=1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='CI room exit save failure'; END").unwrap();
         }
@@ -195,8 +197,15 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
         source_writes += usize::from(source_delta == 1);
         let source_trigger_hits = case["TriggerHits"].as_i64().unwrap();
         assert!((0..=1).contains(&source_trigger_hits));
-        let trigger_hits: i64 = sql.query_first("SELECT hits FROM room_exit_trigger_hits WHERE singleton=1").unwrap().unwrap();
-        assert_eq!(trigger_hits, source_trigger_hits, "actual save attempt: {}", case["Name"]);
+        let trigger_hits: i64 = sql
+            .query_first("SELECT hits FROM room_exit_trigger_hits WHERE singleton=1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            trigger_hits, source_trigger_hits,
+            "actual save attempt: {}",
+            case["Name"]
+        );
         let storage_error = match execution.storage_error {
             None => "none",
             Some(StoreError::Unavailable) => "unavailable",
@@ -249,7 +258,10 @@ fn actual_csharp_room_exit_save_and_publication_boundaries() {
             assert!(public_archive && case["SaveFault"] == true);
             assert_eq!(source_delta, 0);
             assert!(case["Error"].is_null());
-            assert_eq!(execution.remember_outcome, Some(resume::RememberOutcome::WriteConflict));
+            assert_eq!(
+                execution.remember_outcome,
+                Some(resume::RememberOutcome::WriteConflict)
+            );
             storage_failures += 1;
         }
         let expected_selected: Option<CharacterRecord> =
