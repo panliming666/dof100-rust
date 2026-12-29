@@ -120,6 +120,11 @@ fn original_four_rules_positions_and_checked_extension_boundaries() {
 fn generic_reader_keeps_compact_lock_and_long_request_rejections_separate() {
     let item = 31;
     let original = row(item, 65, 2, 0);
+    let empty = row(item, 65, 0, 0);
+    assert!(matches!(
+        jar_contract::read(Some(&empty), &body(0, 65, true), true, 1_800_000_000).unwrap(),
+        Some(Read::Rejected)
+    ));
     for compact in [false, true] {
         let bytes = body(item as u32, 65, compact);
         assert!(matches!(

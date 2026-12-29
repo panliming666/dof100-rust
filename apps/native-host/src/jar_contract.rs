@@ -76,6 +76,11 @@ pub fn read(
     if list != 0 {
         return Ok(None);
     }
+    // HandleUseStackableAsync rejects a zero compact code before looking at
+    // the held item. This still applies after the prior use emptied its slot.
+    if compact && code == 0 {
+        return Ok(Some(Read::Rejected));
+    }
     if !current || row.is_none() {
         return Ok(rule(i64::from(code)).map(|_| Read::Rejected));
     }
