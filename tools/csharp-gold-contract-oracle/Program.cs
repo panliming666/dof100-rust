@@ -143,7 +143,7 @@ catch(Exception error){prefixError=(error is TargetInvocationException invocatio
 long prefixEnd=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var prefixAfter=Checkpoint();
 stream.Position=0;var prefixFrames=new List<byte[]>();while(stream.Position<stream.Length)prefixFrames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));
 Console.WriteLine("GOLD_CONTRACT_PREFIX_DIAGNOSTIC type="+(prefixError??"none")+" frames="+prefixFrames.Count+" ops="+string.Join(",",prefixFrames.Select(frame=>frame[0]+":"+BitConverter.ToUInt16(frame,1))));
-if(prefixError!="NullReferenceException"||prefixFrames.Count!=3||prefixFrames[0][0]!=1||BitConverter.ToUInt16(prefixFrames[0],1)!=64||prefixFrames[0][16]!=1||BitConverter.ToUInt16(prefixFrames[1],1)!=1755||BitConverter.ToUInt16(prefixFrames[2],1)!=66)
+if(prefixError!="ArgumentNullException"||prefixFrames.Count!=3||prefixFrames[0][0]!=1||BitConverter.ToUInt16(prefixFrames[0],1)!=64||prefixFrames[0][16]!=1||BitConverter.ToUInt16(prefixFrames[1],1)!=1755||BitConverter.ToUInt16(prefixFrames[2],1)!=66)
     throw new InvalidOperationException("Original late premium publication failure prefix changed");
 var prefixAfterView=JsonSerializer.SerializeToNode(prefixAfter)!;
 if(prefixAfterView["Revision"]!.GetValue<long>()!=JsonSerializer.SerializeToNode(prefixBefore)!["Revision"]!.GetValue<long>()+1||!prefixRawMatches)

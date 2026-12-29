@@ -431,7 +431,7 @@ fn actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp
         }
         if case["Late"].as_bool().unwrap() {
             assert!(case["Success"].as_bool().unwrap());
-            assert_eq!(case["Error"], "NullReferenceException");
+            assert_eq!(case["Error"], "ArgumentNullException");
             assert_eq!(case["Frames"].as_array().unwrap().len(), 5);
             let error = frame(&mut stream).unwrap_err();
             assert!(matches!(

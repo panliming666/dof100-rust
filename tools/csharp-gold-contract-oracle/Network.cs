@@ -66,7 +66,7 @@ internal static class NativeGoldContractNetwork
             if(external=="fixed"&&(!rawMatches||Equals(oldToken,freshToken)))throw new InvalidOperationException("Original hidden stale-token witness missing");
             if(external=="gold"&&rawMatches)throw new InvalidOperationException("Original stale raw wallet witness missing");
             var before=Checkpoint();long start=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var call=await Call(64,Body(product,quantity));long end=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var after=Checkpoint();
-            if(call.Error!=(late?"NullReferenceException":null))throw new InvalidOperationException("Original C64 dispatch error boundary changed");
+            if(call.Error!=(late?"ArgumentNullException":null))throw new InvalidOperationException("Original C64 dispatch error boundary changed");
             var acks=call.Frames.Where(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==64).ToArray();if(acks.Length!=(expected?quantity:1)||acks.Any(frame=>frame[16]!=(expected?1:0)))throw new InvalidOperationException("Original TCP purchase outcome changed");
             var beforeView=JsonSerializer.SerializeToNode(before)!;var afterView=JsonSerializer.SerializeToNode(after)!;
             if(afterView["Revision"]!.GetValue<long>()!=beforeView["Revision"]!.GetValue<long>()+(expected?1:0)||!expected&&!JsonNode.DeepEquals(beforeView,afterView))throw new InvalidOperationException("Original TCP purchase persistence changed");

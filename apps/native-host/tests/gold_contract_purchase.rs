@@ -404,7 +404,7 @@ fn actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase() {
 fn actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix() {
     let source = fixture();
     let case = &source["PublicationFault"];
-    assert_eq!(case["Error"], "NullReferenceException");
+    assert_eq!(case["Error"], "ArgumentNullException");
     assert!(case["RawMatchesCurrent"].as_bool().unwrap());
     assert!(case["Before"]["Globals"]["PcRoomClaims"].is_null());
     let database = std::env::var("RUST_GOLD_CONTRACT_DATABASE").unwrap();
