@@ -5021,6 +5021,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 )?;
                 continue;
             }
+            if matches!(packet.key.opcode, 267 | 268 | 705 | 706) {
+                let current_player = current_town_owner(&session, services)?;
+                let outcome = crate::bag_protection::execute(
+                    &services.store,
+                    crate::bag_protection::Scope {
+                        selected: session.selected.as_ref(),
+                        account: session.account.as_deref(),
+                        current_player,
+                        phase: &session.room_runtime.phase,
+                        opcode: packet.key.opcode,
+                        body: &packet.body,
+                        now: (now / 1000) as i64,
+                        cached: session.owner_snapshot.as_ref(),
+                    },
+                )
+                .map_err(db)?;
+                outcome.publish(
+                    crate::bag_protection::Publication {
+                        selected: &mut session.selected,
+                        cached: &mut session.owner_snapshot,
+                        roster: &mut session.roster,
+                        authority: &mut session.roster_authority,
+                        accepted: &mut session.room_runtime.accepted_quests,
+                    },
+                    |packet| send(&mut writer, packet.class, packet.opcode, &packet.body),
+                )?;
+                continue;
+            }
             if packet.key.opcode == 1438
                 && packet.body.len() <= 32
                 && current_town_owner(&session, services)?
