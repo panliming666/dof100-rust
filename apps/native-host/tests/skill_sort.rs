@@ -206,7 +206,8 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
     .unwrap();
     let mut saves = 0;
     let mut zero_writes = 0;
-    for case in cases {
+    for (index, case) in cases.iter().enumerate() {
+        println!("FIXTURE_CHECKPOINT skill_sort_case index={index}");
         let label = case["Name"].as_str().unwrap();
         seed(&mut sql, &account, case);
         let before = row(&case["PhysicalBefore"]);
@@ -353,6 +354,7 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
         }
     }
     assert!(saves >= 8 && zero_writes >= 15);
+    println!("FIXTURE_CHECKPOINT skill_sort_tcp index=0");
     // Actual listener route, authenticated request, no-selection rejection,
     // successful edit, exact repeat, failed SQL, and C7/reselect persistence.
     let initial = &cases[0];

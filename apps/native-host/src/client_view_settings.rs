@@ -27,9 +27,12 @@ impl Default for ClientViewSettings {
 pub(crate) fn hide_story(document: Option<&Value>) -> Result<bool, StoreError> {
     match document {
         None => Ok(true),
-        Some(document) => serde_json::from_value::<ClientViewSettings>(document.clone())
-            .map(|settings| settings.hide_story)
-            .map_err(|_| StoreError::InvalidRecord),
+        Some(document) if document.is_object() => {
+            serde_json::from_value::<ClientViewSettings>(document.clone())
+                .map(|settings| settings.hide_story)
+                .map_err(|_| StoreError::InvalidRecord)
+        }
+        Some(_) => Err(StoreError::InvalidRecord),
     }
 }
 
