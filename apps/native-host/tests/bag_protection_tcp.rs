@@ -83,6 +83,9 @@ fn barrier(stream: &mut TcpStream, selected: bool, discard: bool) -> Vec<Vec<u8>
     frames
 }
 fn compare(actual: &[u8], original: &Value) {
+    compare_with_clocks(actual, original, None);
+}
+fn compare_with_clocks(actual: &[u8], original: &Value, clocks: Option<(u64, u64)>) {
     let expected = decode(original);
     if expected[0] == 0 && expected[1..3] == 1u16.to_le_bytes() {
         assert_eq!(&actual[..7], &expected[..7]);
@@ -107,10 +110,23 @@ fn compare(actual: &[u8], original: &Value) {
                     value | u32::from(v & 0x7f) << (7 * index)
                 })
         };
-        assert!(
-            seconds(&a).abs_diff(seconds(&b)) <= 3,
-            "original live channel timestamp"
-        );
+        if let Some((native_millis, source_millis)) = clocks {
+            assert!(source_millis >= native_millis);
+            assert!(
+                u64::from(seconds(&a)).abs_diff(native_millis / 1000) <= 1,
+                "channel timestamp matches the injected native clock"
+            );
+            assert!(
+                u64::from(seconds(&b)).abs_diff(source_millis / 1000) <= 1,
+                "channel timestamp matches the observed original send clock"
+            );
+        } else {
+            // Immutable earlier fixtures retain their original assertion.
+            assert!(
+                seconds(&a).abs_diff(seconds(&b)) <= 3,
+                "original live channel timestamp"
+            );
+        }
         a[13..18].copy_from_slice(&b[13..18]);
         assert_eq!(a, b, "all channel fields, with bounded live timestamp");
         return;
@@ -238,7 +254,13 @@ fn actual_fd72_bag_protection_native_tcp() {
             "BAG_PROTECTION_INITIAL_C4_FRAME index={index} opcode={}",
             u16::from_le_bytes(actual[1..3].try_into().unwrap())
         );
-        compare(actual, original);
+        compare_with_clocks(
+            actual,
+            original,
+            source["EntryChannelMillis"]
+                .as_u64()
+                .map(|observed| (now, observed)),
+        );
     }
     let writes:Vec<(i64,bool,bool,bool,bool)>=sql.query("SELECT world_revision,wallet_present,login_recorded,challenge_recorded,arad_recorded FROM cn100_bag_c4_observer ORDER BY ordinal").unwrap();
     let original_writes = source["EntrySaveAudit"].as_array().unwrap();
@@ -318,10 +340,40 @@ fn actual_fd72_bag_protection_native_tcp() {
         compare(actual, original);
     }
     check_physical(&mut sql, &source["Reentry"]["After"]);
+    let consumer = source["Consumer"].as_array().unwrap();
+    assert_eq!(consumer.len(), 3);
+    for (index, step) in consumer.iter().enumerate() {
+        eprintln!("BAG_PROTECTION_ORDINARY_CONSUMER index={index}");
+        check_physical(&mut sql, &step["Before"]);
+        client(
+            &mut stream,
+            step["Opcode"].as_u64().unwrap() as u16,
+            &decode(&step["Body"]),
+        );
+        let actual = barrier(&mut stream, true, true);
+        let expected = step["Frames"].as_array().unwrap();
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "actual ordinary consumer complete source frame count"
+        );
+        for (a, b) in actual.iter().zip(expected) {
+            compare(a, b);
+        }
+        check_physical(&mut sql, &step["After"]);
+    }
+    assert_eq!(
+        consumer
+            .iter()
+            .map(|step| step["Frames"].as_array().unwrap().len())
+            .sum::<usize>(),
+        7
+    );
     drop(stream);
     server.stop();
-    check_physical(&mut sql, &source["Reentry"]["After"]);
+    check_physical(&mut sql, &consumer.last().unwrap()["After"]);
     println!(
         "\nNATIVE_BAG_PROTECTION_TCP_PASS auth=1 original-unequip=2 commands=15 frames=23 c7-c4-locks=4"
     );
+    println!("NATIVE_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 frames=7 replay=2");
 }
