@@ -6362,6 +6362,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             crate::personal_cargo_swap::execute(
                                 &services.store,
                                 session.selected.as_ref(),
+                                session
+                                    .selected
+                                    .as_ref()
+                                    .and_then(|row| session.roster_authority.get(&row.id)),
                                 &session.room_runtime.phase,
                                 current_town_owner(&session, services)?,
                                 request,
