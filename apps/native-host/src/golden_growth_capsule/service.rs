@@ -189,6 +189,153 @@ mod tests {
     use std::io::Read;
 
     #[test]
+    #[ignore = "actual fd72 original core success/fault inputs; role plans and lazy prefix only"]
+    fn actual_fd72_golden_capsule_source_roles_and_lazy_prefixes() {
+        let raw =
+            std::fs::read(std::env::var("CSHARP_GOLDEN_CAPSULE_SOURCE_JSON").unwrap()).unwrap();
+        assert!(raw.len() < 536_870_912);
+        let source: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        let cases = source["Cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 20);
+        let mut complete = 0;
+        let mut stopped = 0;
+        for case in cases {
+            let before: CharacterRecord =
+                serde_json::from_value(case["SessionBefore"]["Selected"].clone()).unwrap();
+            let now = case["Now"].as_i64().unwrap();
+            let owner = &before.account_id;
+            let accounts = case["Before"]["Accounts"].as_array().unwrap();
+            let account = accounts
+                .iter()
+                .map(|row| serde_json::from_value::<AccountRecord>(row.clone()).unwrap())
+                .find(|account| &account.id == owner)
+                .unwrap();
+            let mut snapshot = NativeAccountSnapshot {
+                revision: case["Before"]["Revision"].as_i64().unwrap(),
+                globals: case["Before"]["Globals"].clone(),
+                account,
+                characters: case["Before"]["Rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| serde_json::from_value::<CharacterRecord>(row.clone()).unwrap())
+                    .filter(|row| &row.account_id == owner)
+                    .collect(),
+            };
+            let request = recognize(
+                &before,
+                &STANDARD.decode(case["Body"].as_str().unwrap()).unwrap(),
+                now,
+            )
+            .unwrap()
+            .unwrap();
+            let next = consume(&before, &request, now).unwrap().unwrap();
+            let next = commit_candidate(&before, &next, now).unwrap();
+            let actual =
+                crate::selection_switch::source_selected_physical(&snapshot, &next).unwrap();
+            let expected = case["After"]["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| serde_json::from_value::<CharacterRecord>(row.clone()).unwrap())
+                .find(|row| row.id == before.id)
+                .unwrap();
+            assert_eq!(
+                actual.state().unwrap(),
+                expected.state().unwrap(),
+                "entire source role {}",
+                case["Name"]
+            );
+            assert_eq!(
+                actual, expected,
+                "raw state and every source metadata field {}",
+                case["Name"]
+            );
+            snapshot.revision += 1;
+            *snapshot
+                .characters
+                .iter_mut()
+                .find(|row| row.id == before.id)
+                .unwrap() = actual.clone();
+            let outcome = Outcome {
+                prepared: Some(PreparedSessionCommand {
+                    snapshot,
+                    character: actual,
+                    packets: vec![],
+                }),
+                before,
+                request,
+                rejection_message: None,
+            };
+            let fault = case["FaultOpcode"].as_u64().map(|op| op as u16);
+            let mut packets = vec![];
+            let result = publish_before_adventure::<StoreError>(
+                &outcome,
+                || Ok(now),
+                |packet| {
+                    if fault == Some(packet.opcode) {
+                        return Err(StoreError::Unavailable);
+                    }
+                    packets.push(packet);
+                    Ok(())
+                },
+            );
+            if matches!(fault, Some(44 | 14 | 37 | 19 | 561 | 342 | 21)) {
+                assert!(result.is_err());
+                stopped += 1;
+            } else {
+                assert!(result.unwrap());
+                complete += 1;
+            }
+            let expected = case["Frames"].as_array().unwrap();
+            assert!(expected.len() >= packets.len());
+            for (packet, frame) in packets.iter().zip(expected) {
+                let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                assert_eq!(packet.class, frame[0]);
+                assert_eq!(
+                    packet.opcode,
+                    u16::from_le_bytes(frame[1..3].try_into().unwrap())
+                );
+                if packet.compressed {
+                    let mut a = vec![];
+                    let mut b = vec![];
+                    flate2::read::ZlibDecoder::new(packet.body.as_slice())
+                        .read_to_end(&mut a)
+                        .unwrap();
+                    flate2::read::ZlibDecoder::new(&frame[16..])
+                        .read_to_end(&mut b)
+                        .unwrap();
+                    assert_eq!(a, b);
+                } else {
+                    assert_eq!(
+                        packet.body,
+                        frame[16..],
+                        "complete prefix {} opcode {}",
+                        case["Name"],
+                        packet.opcode
+                    );
+                }
+            }
+            if result.is_err() {
+                assert_eq!(
+                    packets.len(),
+                    expected.len(),
+                    "every retained source prefix frame"
+                );
+            }
+        }
+        assert_eq!(complete, 13);
+        assert_eq!(stopped, 7);
+        println!(
+            "NATIVE_GOLDEN_CAPSULE_ROLE_PREFIX_PASS cases=20 completePrefix=13 interruptedPrefix=7"
+        );
+    }
+
+    #[test]
     #[ignore = "immutable fd72 original successful capsule prefix; no SQL or source rebuild"]
     fn actual_fd72_existing_capsule_control_preserves_ack_craft_and_level_prefix() {
         let bytes =

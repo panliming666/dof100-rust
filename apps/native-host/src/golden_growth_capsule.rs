@@ -6,6 +6,7 @@ use crate::{
     store::{CharacterRecord, StoreError},
     tutorial_flags,
 };
+pub mod challenge_claims;
 mod service;
 pub use service::{Context, Outcome, execute, publish_before_adventure};
 

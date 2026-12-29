@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "dgSpecHash": "md+fbTAEREo=",
+  "success": true,
+  "projectFilePath": "D:\\dnf\\rust-parity-audit\\resume-golden-growth-capsule-fd72-20261230\\tools\\csharp-golden-growth-capsule-oracle\\Oracle.csproj",
+  "expectedPackageFiles": [
+    "D:\\dnf\\rust-parity-audit\\local-env\\private-golden-capsule-metadata\\9ac23c62d96842f4be7dbfdd02b2298e\\packages\\microsoft.extensions.dependencyinjection.abstractions\\10.0.15\\microsoft.extensions.dependencyinjection.abstractions.10.0.15.nupkg.sha512",
+    "D:\\dnf\\rust-parity-audit\\local-env\\private-golden-capsule-metadata\\9ac23c62d96842f4be7dbfdd02b2298e\\packages\\microsoft.extensions.logging.abstractions\\10.0.15\\microsoft.extensions.logging.abstractions.10.0.15.nupkg.sha512",
+    "D:\\dnf\\rust-parity-audit\\local-env\\private-golden-capsule-metadata\\9ac23c62d96842f4be7dbfdd02b2298e\\packages\\mysqlconnector\\3.0.0\\mysqlconnector.3.0.0.nupkg.sha512",
+    "D:\\dnf\\rust-parity-audit\\local-env\\private-golden-capsule-metadata\\9ac23c62d96842f4be7dbfdd02b2298e\\packages\\npgsql\\9.0.3\\npgsql.9.0.3.nupkg.sha512"
+  ],
+  "logs": []
+}
