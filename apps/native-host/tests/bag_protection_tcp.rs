@@ -36,7 +36,14 @@ fn frame(stream: &mut TcpStream) -> Vec<u8> {
     let mut out = vec![0; len];
     out[..16].copy_from_slice(&head);
     stream.read_exact(&mut out[16..]).unwrap();
-    assert_eq!(dof100_wire::checksum(&out[11..]).to_le_bytes(), out[7..11]);
+    if out[15] == 1 {
+        // Native compressed notifications use the original integrity sentinel.
+        assert_eq!(out[0], 0);
+        assert_eq!(&out[7..11], &1u32.to_le_bytes());
+        assert_eq!(&out[11..15], &[0; 4]);
+    } else {
+        assert_eq!(dof100_wire::checksum(&out[11..]).to_le_bytes(), out[7..11]);
+    }
     out
 }
 fn barrier(stream: &mut TcpStream, selected: bool, discard: bool) -> Vec<Vec<u8>> {
