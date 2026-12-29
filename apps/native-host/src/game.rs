@@ -11655,6 +11655,16 @@ fn sort_skill_hotkeys(
         current_town_owner(session, services)?,
     )
     .map_err(db)?;
+    if let Some(saved) = result.edit.saved.as_ref() {
+        session.roster_authority.insert(
+            saved.character.id,
+            crate::selection_session::RequestedRoster::from_physical(
+                &saved.snapshot,
+                &saved.character,
+            )
+            .map_err(db)?,
+        );
+    }
     if result.edit.ack == [1]
         && let Some(row) = result
             .edit
