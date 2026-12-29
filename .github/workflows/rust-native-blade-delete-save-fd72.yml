@@ -1,7 +1,7 @@
 name: Native fd72 independent roster conversion save failure
 on:
   push:
-    branches: ['feat/prd-blade-delete-save-candidate-20261230']
+    branches: ['feat/prd-blade-delete-save-candidate-20261230', 'feat/prd-blade-delete-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-blade-delete-oracle/**'

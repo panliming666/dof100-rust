@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "c8af96dde2a7667647816977e61b53252ca3cfa8",
+  "rust_dev": "6c25f75743464846437d74224ef8a60487ae6e7a",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; F-113 explicitly mapped fd72 narrow entry evidence; historic pins retained",
+  "counts_scope": "613 unique existing leaves; F-020 F-113 F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
   "additional_merged_prs": [
     371,
     372,
@@ -54,13 +54,15 @@
     425,
     427,
     429,
-    430
+    430,
+    434,
+    435
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 187,
-    "open": 358,
+    "narrow_evidence": 189,
+    "open": 356,
     "component_or_static": 49,
     "card_evidence": 16,
     "historical_failure": 3
@@ -86,6 +88,36 @@
       "to": "narrow_evidence",
       "from": "component_or_static",
       "scope": "four protection edits15/10 saves/23frames, originalHTTP C4117/3 saves/unequip2, lockedC19 reject, reselect4; unknown categories and other consumers open"
+    },
+    {
+      "id": "F-121",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 434,
+      "head": "2a4824e9e76083e8561809dbb2f43a958a928943",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "run": 52629177389,
+      "job": 162862886034,
+      "scope": "35 DarkDimension templates C160; pure70/12 nullable4 host70 SQL70 TCP70/69reselects; positive2 deny13 IO3 saves5; C510 network and other families open"
+    },
+    {
+      "id": "F-020",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 435,
+      "head": "18be2f42ec4b8606cc116d8b9eb6a1d61cbce3ff",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52635633384,
+        52635633475,
+        52635633438
+      ],
+      "jobs": [
+        162884577458,
+        162884577733,
+        162884577501
+      ],
+      "scope": "MasterOff no growth registration: 217 pure; actualC6 normal33/231frames conversionFailure5/35 storageFailure2/7; RootindependentLegacy guard; active enrollment and other combinations remain open"
     }
   ],
   "requirements": [
@@ -167,7 +199,7 @@
     },
     {
       "id": "F-020",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-021",
@@ -571,7 +603,7 @@
     },
     {
       "id": "F-121",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-122",
@@ -2614,6 +2646,24 @@
       "pr": 404,
       "run": 52590022415,
       "scope": "Classic typed24 bytecmp; existingbatchlevel100 Grave/read-only +C4 full134; Classic-only2636 N108"
+    },
+    {
+      "requirement": "F-121",
+      "pr": 434,
+      "run": 52629177389,
+      "job": 162862886034,
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "scope": "35 remodel boxes actual C160; Root pure3 SQL70 TCP70 plus positive2 deny13 IO3; C510 network remains open"
+    },
+    {
+      "requirement": "F-020",
+      "pr": 435,
+      "runs": [
+        52635633384,
+        52635633475,
+        52635633438
+      ],
+      "scope": "Legacy role C6 and original roster conversion; physical/header gates; actual SQL rollback EOF and reconnect; all raw/world/docs; factory-off no enrollment only"
     }
   ]
 }
