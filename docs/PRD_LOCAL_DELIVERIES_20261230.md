@@ -1,5 +1,13 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#427
+
+业务dev为1749805588113bf22a14aa7d08bc3fe67f135c10。黄金胶囊升级后的同户双角色共享进度及actor刷新已补齐真实双TCP：原GameServer.HandleAsync两个连接，经真实HTTP登录、585/C8/C4前置，城镇9组/527帧和副本12组/580帧均由主控独立完整复验通过。Source外部删除接收者SQL装备后，N2仍采用该会话原Selected装备；重复C44零重播，C7退出后零投递。只读投影绑定当前OwnerBinding代际，释放/重新绑定清空，不充当保存权威。主控另验共享序号、显示摘要及代际隔离3个单元测试。
+
+[#427](https://github.com/panliming666/dof100-rust/pull/427)最终head198e07e1b19408c31ae7dcc4ba8cba9e62fae8e6的[Actions52622579619](https://github.com/panliming666/dof100-rust/actions/runs/52622579619)/job162840591332通过，精确head合入并核实原远端分支已清理。两套主控本地运行均ResourcesCleaned=true。固定Source仍fd72；旧#425单会话证据保留。本项不外推全部发送故障、同等级1337变体或全部同户交互，613分类16/187/49/358/3保持不变。
+
+当前开发：黄金胶囊进一步发送故障边界、智慧柱实际宿主完整链、F-121改造礼包真实网络链。F-121原入口为C160/C510 OpenGiftAsync；纯GiftCatalog.Build传opcode44仅是API见证，真实C44保留零保存拒绝。F-020新增原删除限制217组只读API参考，尚无Native或C6闭环证明；两项均不预记完成。
+
 ## 最新增量：#422、#424、#425
 
 业务dev为3cb609f10a1423e4e87b0beede87373fe0cf627b，C#远端已再次核实仍为fd72。三个最终候选均主控独立本地及对应Actions通过，原远端分支已核实清理。
