@@ -133,6 +133,7 @@ pub mod period_inventory;
 pub mod personal_cargo;
 pub mod personal_cargo_expansion;
 pub mod personal_cargo_sort;
+pub mod personal_cargo_swap;
 mod pet_artifact_moves;
 pub mod title_bead;
 pub use pet_artifact_moves::{
