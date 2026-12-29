@@ -252,11 +252,12 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(positive==5&&rejected==22&&writerRejected==5);
         Console.WriteLine("CSHARP_ORDINARY_PET_TASK_EVOLUTION_BOUNDARY_PASS forms=5 positive=5 rejected=22 writer_rejected=5 no_evolve=2 detached=1 read_only=1");
     }
-    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null,bool evolutionBatchNative=false)
+    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null,bool evolutionBatchNative=false,bool avatarFallback=false)
     {
         string phase="metadata";
         try{
         _=Metadata();
+        if(avatarFallback&&(!evolutionPrior||!evolutionNativeReceipt||evolution63006||evolutionBatch!=null||evolutionBatchNative))throw new InvalidOperationException("Original ordinary avatar fallback mode required");
         if((evolution63006&&(!evolutionPrior||evolutionNativeReceipt!=evolution63006Native))||
            (evolution63006Native&&!evolution63006))throw new InvalidOperationException("Original ordinary boundary mode required");
         // Three new independently fixed source-only cases. A test selector
@@ -451,6 +452,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             return result;
         }
         Dictionary<int,(int Actor,uint Item,int Max,int Current)>? wearBefore=null;
+        bool avatarReadyPending=false;
         async Task<byte[][]> Step(string name,ushort op,byte[] body){
             phase=name+"-before";
             if(evolutionPrior)RequireExactEvolutionPet();
@@ -461,6 +463,8 @@ internal static class NativeOrdinaryPetGrowthOracle
             stream.SetLength(0);stream.Position=0;
             phase=name+"-dispatch";
             await(Task)dispatch.Invoke(game,[stream,session,"ordinary-pet-growth-source",op,body])!;
+            if(avatarReadyPending&&name=="town-ready")
+                await(Task)typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",Private)!.Invoke(game,[stream,session,op,body])!;
             using var capture=new MemoryStream(stream.ToArray(),writable:false);
             var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));
             phase=name+"-verify";
@@ -516,7 +520,9 @@ internal static class NativeOrdinaryPetGrowthOracle
                    !frames[growth+4].AsSpan(16).SequenceEqual(projectedWeapon))
                     throw new InvalidOperationException("Original actual weapon notification is not own physical projection");
                 Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_WEAPON_PHYSICAL_PASS own_projection=1");
-            }else steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining});
+            }else if(avatarFallback&&name.StartsWith("avatar-fallback-",StringComparison.Ordinal))
+                steps.Add(new{Name=name,Opcode=op,Body=body,Frames=Array.Empty<byte[]>(),Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining});
+            else steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining});
             return frames.ToArray();
         }
         byte[] Select()=>BitConverter.GetBytes(checked((ushort)session.Roster.FindIndex(r=>r.Id==role.Id)));
@@ -621,9 +627,41 @@ internal static class NativeOrdinaryPetGrowthOracle
                     if(repeatedFrames.Any(f=>f.Length>=3&&f[0]==0&&BitConverter.ToUInt16(f,1)==102))
                         throw new InvalidOperationException("Repeated settlement re-published original pet growth");
                 }
-                await Step("exit",42,[]);
+                var exitFrames=await Step("exit",42,[]);
                 if(session.Phase!="Town"||Owned()!=expected)throw new InvalidOperationException("Source ordinary natural exit rejected");
-                await Step("town-ready",1715,[]);
+                if(avatarFallback){
+                    phase="avatar-fallback-precondition";
+                    if(!session.NeedTownAvatarResend||!session.TownAvatarRefreshPending||
+                       session.Selected==null||session.Selected.Id!=role.Id||session.Selected.AccountId!=owner||
+                       session.AcceptedQuests.Contains(29999)||CharStore.GetAcceptedQuests(Physical()).Contains(29999)||
+                       CharStore.GetCompletedQuests(Physical()).Contains(29999))
+                        throw new InvalidOperationException("Original ordinary fallback precondition");
+                    bool Notice(byte[] f,byte mode)=>f.Length>16&&f[0]==0&&BitConverter.ToUInt16(f,1)==2&&f[16]==mode;
+                    bool Reply(byte[] f)=>f.Length>=16&&f[0]==1&&BitConverter.ToUInt16(f,1)==31&&f.AsSpan(16).SequenceEqual(Packets.Fail(20));
+                    var priorDetail=exitFrames.Single(f=>Notice(f,1));
+                    var physicalBefore=JsonSerializer.SerializeToNode(Snapshot());
+                    var first=await Step("avatar-fallback-first",31,NativeQuestAcceptProofOracle.KnownAbsentRequest());
+                    phase="avatar-fallback-first-verify";
+                    if(first.Length!=2||!Notice(first[0],1)||!Reply(first[1])||
+                       !first[0].AsSpan(16).SequenceEqual(priorDetail.AsSpan(16))||
+                       session.NeedTownAvatarResend||!session.TownAvatarRefreshPending||
+                       !JsonNode.DeepEquals(physicalBefore,JsonSerializer.SerializeToNode(Snapshot())))
+                        throw new InvalidOperationException("Original ordinary one-shot detail or physical state mismatch");
+                    var repeat=await Step("avatar-fallback-repeat",31,NativeQuestAcceptProofOracle.KnownAbsentRequest());
+                    phase="avatar-fallback-repeat-verify";
+                    if(repeat.Length!=1||!Reply(repeat[0])||session.NeedTownAvatarResend||!session.TownAvatarRefreshPending||
+                       !JsonNode.DeepEquals(physicalBefore,JsonSerializer.SerializeToNode(Snapshot())))
+                        throw new InvalidOperationException("Original ordinary repeat changed physical state");
+                    avatarReadyPending=true;
+                    var ready=await Step("town-ready",1715,[]);
+                    avatarReadyPending=false;
+                    phase="avatar-fallback-ready-verify";
+                    if(ready.Count(f=>Notice(f,0))!=1||ready.Count(f=>Notice(f,1))!=1||
+                       session.NeedTownAvatarResend||session.TownAvatarRefreshPending||
+                       !JsonNode.DeepEquals(physicalBefore,JsonSerializer.SerializeToNode(Snapshot())))
+                        throw new InvalidOperationException("Original ordinary independent readiness mismatch");
+                    Console.WriteLine("CSHARP_C31_AVATAR_FALLBACK_PASS exit=1 first-detail=1 repeat-detail=0 rejected=2 zero-write=2 later-ready=1 no-task-change=true");
+                }else await Step("town-ready",1715,[]);
             }
             if(!evolutionPrior&&long.Parse(Scalar("SELECT COUNT(*) FROM ordinary_pet_growth_attempts"))!=1)throw new InvalidOperationException("Source actual pet-only rollback not attempted exactly once");
             await Step("roster",7,[]);await Step("reselect",4,Select());await Step("town-ready",1715,[]);
@@ -651,6 +689,11 @@ internal static class NativeOrdinaryPetGrowthOracle
                         SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
                         Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,
                         ControlledEvolutionPrior=true,ControlledEvolutionBatch=eggItem,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
+                else if(avatarFallback)
+                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                        SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
+                        Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,
+                        ControlledEvolutionPrior=true,AvatarFallback=true,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
                 else if(evolution63006Native)
                     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                         SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
@@ -682,7 +725,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult={adultItem} egg={eggItem}");
         }catch(Exception error){
             if(evolutionPrior){
-                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|evolution-worn-physical|evolution-weapon-physical|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
+                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|evolution-worn-physical|evolution-weapon-physical|avatar-fallback-precondition|avatar-fallback-ready-verify|(avatar-fallback-first|avatar-fallback-repeat|select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
                 Console.WriteLine($"CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase={fixedPhase}");
                 Environment.ExitCode=1;
                 return;

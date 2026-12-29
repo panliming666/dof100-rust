@@ -480,6 +480,63 @@ fn plan_view(
         packets,
     })
 }
+
+/// Original C31 one-shot detail after a genuine ordinary return. The caller
+/// still runs the existing C31 handler; this never reads or changes a quest.
+/// Use the already adopted same-owner snapshot, without an additional SQL
+/// command or replacing the current row.
+pub(crate) fn take_quest_accept_avatar_fallback(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &mut crate::room_loading::RoomRuntime,
+    current_owner: bool,
+    request_len: usize,
+    now: i64,
+    guild: (u32, u32),
+) -> Result<Option<EntryPacket>, StoreError> {
+    if !current_owner
+        || request_len < 4
+        || runtime.phase != "Town"
+        || !runtime.need_town_avatar_resend
+        || snapshot.account.id != row.account_id
+        || snapshot.revision < 0
+    {
+        return Ok(None);
+    }
+    let physical = crate::selection_switch::source_selected_physical(snapshot, row)?;
+    if !snapshot.characters.contains(&physical) {
+        return Ok(None);
+    }
+    // The fixed source clears only this flag before building/sending N2.
+    // The independent full 143/1715 readiness refresh remains pending even
+    // if sending this detail fails.
+    runtime.need_town_avatar_resend = false;
+    let profile = crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now)?;
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)?;
+    let actor = ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &profile.name,
+        adventure_level: profile.level,
+        has_room: true,
+        black_diamond: false,
+        skill_contract: premium.skill_contract(now),
+        speech_standing: crate::social_state::standing(
+            &snapshot.globals,
+            &snapshot.account.id,
+            i32::from(row.id),
+        )?,
+        guild_id: guild.0,
+        guild_group: guild.1,
+    };
+    Ok(Some(packet(
+        0,
+        2,
+        detailed_actor(row, &actor, true, now)?,
+        false,
+    )))
+}
+
 /// Called after the ordinary command response, matching the source socket hook.
 pub fn appearance_after_readiness(
     row: &CharacterRecord,
@@ -528,4 +585,157 @@ pub fn appearance_after_readiness(
         runtime,
         packets,
     })
+}
+
+#[cfg(test)]
+mod quest_avatar_fallback_tests {
+    use super::*;
+    use crate::{room_loading::RoomRuntime, store::AccountRecord};
+
+    #[test]
+    fn original_c31_avatar_fallback_consumes_only_its_own_flag() {
+        // Detached internal display fixture, never an accepted task,
+        // new character, entry, item, or persisted state.
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "display-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level: 1,
+            job: 0,
+            state_json: json!({"equipment": [], "skills": [], "grow_type": 0}).to_string(),
+            other: BTreeMap::new(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({}),
+            account: AccountRecord {
+                id: row.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![row.clone()],
+        };
+        let before = row.clone();
+        let mut runtime = RoomRuntime {
+            phase: "Town".into(),
+            need_town_avatar_resend: true,
+            town_avatar_refresh_pending: true,
+            ..RoomRuntime::default()
+        };
+        let initial = runtime.clone();
+        let now = 1_800_000_000;
+        // The actual registered endpoint guard may fail even when the
+        // cached numeric role and owner match (a replaced endpoint).
+        let stale_same_numeric_endpoint_is_current = false;
+        assert!(
+            take_quest_accept_avatar_fallback(
+                &snapshot,
+                &row,
+                &mut runtime,
+                stale_same_numeric_endpoint_is_current,
+                4,
+                now,
+                (0, 0),
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(runtime, initial);
+        assert!(
+            take_quest_accept_avatar_fallback(&snapshot, &row, &mut runtime, true, 3, now, (0, 0))
+                .unwrap()
+                .is_none()
+        );
+        let mut foreign = snapshot.clone();
+        foreign.account.id = "different".into();
+        assert!(
+            take_quest_accept_avatar_fallback(&foreign, &row, &mut runtime, true, 4, now, (0, 0))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(runtime, initial);
+        let mut stale_row = row.clone();
+        stale_row.name = "Older".into();
+        assert!(
+            take_quest_accept_avatar_fallback(
+                &snapshot,
+                &stale_row,
+                &mut runtime,
+                true,
+                4,
+                now,
+                (0, 0),
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(runtime, initial);
+
+        let detail =
+            take_quest_accept_avatar_fallback(&snapshot, &row, &mut runtime, true, 4, now, (0, 0))
+                .unwrap()
+                .unwrap();
+        let actor = ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: 1,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        assert_eq!(
+            (detail.class, detail.opcode, detail.compressed),
+            (0, 2, false)
+        );
+        assert_eq!(
+            detail.body,
+            detailed_actor(&row, &actor, true, now).unwrap()
+        );
+        let mut expected = initial;
+        expected.need_town_avatar_resend = false;
+        assert_eq!(runtime, expected);
+        assert!(
+            take_quest_accept_avatar_fallback(&snapshot, &row, &mut runtime, true, 4, now, (0, 0))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(runtime, expected);
+        assert_eq!(row, before);
+        assert_eq!(snapshot.characters, vec![before]);
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.globals, json!({}));
+
+        let view = runtime.exit_view();
+        let ready = appearance_after_readiness(
+            &row,
+            143,
+            &[],
+            &TownExitContext {
+                selected: true,
+                current_owner: true,
+                now,
+                runtime: &view,
+                actor: &actor,
+            },
+        )
+        .unwrap();
+        assert!(!ready.runtime.need_town_avatar_resend);
+        assert!(!ready.runtime.town_avatar_refresh_pending);
+        assert_eq!(
+            ready
+                .packets
+                .iter()
+                .filter(|packet| packet.class == 0 && packet.opcode == 2)
+                .count(),
+            2
+        );
+        assert_eq!(ready.character, row);
+    }
 }
