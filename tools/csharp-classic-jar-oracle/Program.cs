@@ -5,6 +5,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--batch-read"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+{
+    var batch=typeof(GameServer).GetNestedType("ClassicBatch",BindingFlags.NonPublic)!;
+    string[] inputs=["null","{}","[]","0","{\"Character\":-1,\"Revision\":-2,\"Draws\":null,\"MailIds\":null,\"BagRewards\":-3}","{\"Character\":2147483648}","{\"Character\":null}","{\"Revision\":9223372036854775808}","{\"Revision\":null}","{\"MailIds\":[18446744073709551615]}","{\"MailIds\":[-1]}","{\"MailIds\":[null]}","{\"Draws\":[null]}","{\"Draws\":[{}]}","{\"Draws\":[{\"Grade\":null,\"Goods\":null,\"Item\":null}]}","{\"Draws\":[{\"Grade\":1}]}","{\"Draws\":[{\"Goods\":{\"Count\":2147483648}}]}","{\"Draws\":[{\"Goods\":{\"Item\":-9223372036854775808,\"Count\":-1,\"Weight\":-2,\"Flag\":-3}}]}","{\"Draws\":[{\"Goods\":{\"Item\":null}}]}","{\"Draws\":{}}","{\"MailIds\":{}}","{\"BagRewards\":2147483648}","{\"BagRewards\":null}","{\"ignored\":{\"x\":true}}"];
+    var cases=inputs.Select(raw=>{bool accepted=true;string? error=null;JsonElement? value=null;try{value=JsonSerializer.SerializeToElement(JsonSerializer.Deserialize(raw,batch),batch);}catch(Exception e){accepted=false;error=e.GetBaseException().GetType().Name;}return new{Raw=raw,Accepted=accepted,Error=error,Value=value};}).ToArray();
+    File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Cases=cases}));
+    Console.WriteLine($"CSHARP_FD72_CLASSIC_BATCH_READ_PASS cases={cases.Length} no-mysql=true");return;
+}
 if(args.Length==2&&args[0]=="--names"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
 {
     var name=typeof(GameServer).GetMethod("FestivalName",BindingFlags.Static|BindingFlags.NonPublic)!;

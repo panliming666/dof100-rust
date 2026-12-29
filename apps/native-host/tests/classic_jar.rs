@@ -396,3 +396,26 @@ fn original_weighted_boundaries_preserve_duplicate_goods_and_three_draw_order() 
     );
     assert_eq!(untouched.used, 0);
 }
+#[test]
+#[ignore = "actual original private ClassicBatch typed reader including incomplete and stale records"]
+fn actual_fd72_classic_jar_batch_readability_is_independent_of_reminder_eligibility() {
+    let path = std::env::var("CSHARP_CLASSIC_BATCH_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 24);
+    for case in cases {
+        let value: Value = serde_json::from_str(case["Raw"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            dof100_native_host::classic_jar::readable_batch(&value).is_ok(),
+            case["Accepted"].as_bool().unwrap(),
+            "original typed read {}",
+            case["Raw"]
+        );
+    }
+    println!("\nNATIVE_FD72_CLASSIC_BATCH_READ_PASS cases=24");
+}

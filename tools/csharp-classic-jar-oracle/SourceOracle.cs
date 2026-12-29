@@ -110,6 +110,8 @@ internal static class NativeClassicJarSourceOracle
             await(Task)publish.Invoke(game,[wire,actor,true])!;
             var graveFrames=await Frames();var graveAfter=Snapshot();var graveCache=Cache();
             if(graveFrames.Length!=1||BitConverter.ToUInt16(graveFrames[0],1)!=2052||JsonSerializer.Serialize(input)!=JsonSerializer.Serialize(graveAfter))throw new InvalidDataException("Original high-level independent Grave read");
+            await Dispatch(7,[]);actor=Session();
+            if(JsonSerializer.Serialize(input)!=JsonSerializer.Serialize(Snapshot()))throw new InvalidDataException("Original high-level return roster read-only");
             wire.SetLength(0);wire.Position=0;var selectFrames=await Dispatch(4,[0,0]);
             if(!selectFrames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidDataException("Original high-level existing classic C4");
             Console.WriteLine("CSHARP_FD72_CLASSIC_JAR_LEGACY_PASS grave=1 c4=1 prior-classic=true");
