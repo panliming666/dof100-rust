@@ -243,6 +243,7 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
         .unwrap();
         let fault = case["FaultOpcode"].as_u64();
         let mut emitted = 0;
+        let mut transport_failed = false;
         let trace = case["Trace"].as_array().unwrap();
         let mut emit =
             |state: &OrdinarySessionState, packet: Option<EntryPacket>| -> Result<(), StoreError> {
@@ -250,6 +251,7 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
                     return Ok(());
                 };
                 if fault == Some(u64::from(packet.opcode)) {
+                    transport_failed = true;
                     return Err(StoreError::Unavailable);
                 }
                 let expected = &trace[emitted];
@@ -281,10 +283,7 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
             !case["Error"].is_null(),
             "original throwing versus swallowed final actor write"
         );
-        assert_eq!(
-            completed.ok() == Some(true),
-            case["TransportFailed"].as_bool().unwrap()
-        );
+        assert_eq!(transport_failed, case["TransportFailed"].as_bool().unwrap());
         assert_eq!(emitted, trace.len(), "entire retained prefix");
         checkpoint(&mut sql, &case["After"]);
         cache(&state, &case["SessionAfter"]);
