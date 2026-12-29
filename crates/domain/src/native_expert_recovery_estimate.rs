@@ -56,6 +56,57 @@ pub fn observe_existing_machine_base_count(facts: ExistingMachineRecoveryFacts) 
     u32::try_from(count).ok()
 }
 
+/// Independently observed current-owner facts for the known ordinary extractor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExistingAlchemyExtractorRecoveryFacts {
+    pub current_owner: Option<bool>,
+    pub ordinary_held_item_verified: Option<bool>,
+    pub ordinary_held_tool_verified: Option<bool>,
+    pub profession: u8,
+    pub profession_rank: u8,
+    pub character_level: u8,
+    pub tool: u32,
+    pub rarity: i32,
+    pub worn_slot: i32,
+    pub sale_price: i32,
+    pub original_price: i32,
+}
+
+/// Deterministic count only; does not perform an extraction or establish eligibility.
+pub fn observe_existing_alchemy_extractor_base_count(
+    facts: ExistingAlchemyExtractorRecoveryFacts,
+) -> Option<u32> {
+    use crate::native_extractor_metadata::{original_extractor_rate, original_extractor_tool};
+    if facts.current_owner != Some(true)
+        || facts.ordinary_held_item_verified != Some(true)
+        || facts.ordinary_held_tool_verified != Some(true)
+        || facts.tool != 2600463
+        || facts.profession != 2
+        || facts.profession_rank != 1
+        || !(1..=100).contains(&facts.character_level)
+        || !(0..=7).contains(&facts.rarity)
+        || facts.worn_slot < 0
+    {
+        return None;
+    }
+    let tool = original_extractor_tool(facts.tool)?;
+    if tool.profession != u32::from(facts.profession)
+        || tool.rank != u32::from(facts.profession_rank)
+        || u32::from(facts.character_level) < tool.min_level
+    {
+        return None;
+    }
+    let rate = original_extractor_rate(facts.tool, u32::try_from(facts.rarity).ok()?)?;
+    let price = if facts.sale_price >= 0 {
+        facts.sale_price
+    } else {
+        facts.original_price.max(0)
+    };
+    // The original decimal rate's denominator is 10000 and Recover divides by 150.
+    let count = (u64::try_from(price).ok()? * u64::from(rate.scale_per_10000) / 1_500_000).max(1);
+    u32::try_from(count).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +236,151 @@ mod tests {
         ] {
             assert_eq!(observe_existing_machine_base_count(facts), None);
         }
+    }
+
+    fn extractor() -> ExistingAlchemyExtractorRecoveryFacts {
+        ExistingAlchemyExtractorRecoveryFacts {
+            current_owner: Some(true),
+            ordinary_held_item_verified: Some(true),
+            ordinary_held_tool_verified: Some(true),
+            profession: 2,
+            profession_rank: 1,
+            character_level: 30,
+            tool: 2600463,
+            rarity: 0,
+            worn_slot: 14,
+            sale_price: 1_500_000,
+            original_price: 0,
+        }
+    }
+
+    #[test]
+    fn original_alchemy_extractor_decimal_counts_and_boundaries() {
+        let base = extractor();
+        for (rarity, scale) in [
+            (0, 110u32),
+            (1, 220),
+            (2, 330),
+            (3, 440),
+            (5, 400),
+            (6, 440),
+        ] {
+            let facts = ExistingAlchemyExtractorRecoveryFacts { rarity, ..base };
+            assert_eq!(
+                observe_existing_alchemy_extractor_base_count(facts),
+                Some(scale)
+            );
+            let threshold = 3_000_000_u32.div_ceil(scale) as i32;
+            for (sale_price, expected) in [(0, 1), (threshold - 1, 1), (threshold, 2)] {
+                assert_eq!(
+                    observe_existing_alchemy_extractor_base_count(
+                        ExistingAlchemyExtractorRecoveryFacts {
+                            sale_price,
+                            original_price: i32::MAX,
+                            ..facts
+                        }
+                    ),
+                    Some(expected)
+                );
+            }
+            for (sale_price, original_price, expected) in [
+                (-1, 1_500_000, scale),
+                (-1, -1, 1),
+                (-1, 0, 1),
+                (
+                    i32::MAX,
+                    0,
+                    ((i32::MAX as u64 * u64::from(scale)) / 1_500_000) as u32,
+                ),
+            ] {
+                assert_eq!(
+                    observe_existing_alchemy_extractor_base_count(
+                        ExistingAlchemyExtractorRecoveryFacts {
+                            sale_price,
+                            original_price,
+                            ..facts
+                        }
+                    ),
+                    Some(expected)
+                );
+            }
+        }
+        assert_eq!(
+            observe_existing_alchemy_extractor_base_count(ExistingAlchemyExtractorRecoveryFacts {
+                rarity: 3,
+                sale_price: i32::MAX,
+                ..base
+            }),
+            Some(629_928)
+        );
+    }
+
+    #[test]
+    fn original_alchemy_extractor_no_unknown_or_unverified_existing_rows() {
+        let base = extractor();
+        for invalid in [
+            ExistingAlchemyExtractorRecoveryFacts { rarity: 4, ..base },
+            ExistingAlchemyExtractorRecoveryFacts { rarity: 7, ..base },
+            ExistingAlchemyExtractorRecoveryFacts { rarity: -1, ..base },
+            ExistingAlchemyExtractorRecoveryFacts { rarity: 8, ..base },
+            ExistingAlchemyExtractorRecoveryFacts {
+                worn_slot: -1,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                current_owner: None,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                current_owner: Some(false),
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                ordinary_held_item_verified: None,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                ordinary_held_item_verified: Some(false),
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                ordinary_held_tool_verified: None,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                ordinary_held_tool_verified: Some(false),
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                profession: 1,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                profession_rank: 0,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                profession_rank: 2,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                character_level: 0,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                character_level: 101,
+                ..base
+            },
+            ExistingAlchemyExtractorRecoveryFacts {
+                tool: 2600464,
+                ..base
+            },
+        ] {
+            assert_eq!(observe_existing_alchemy_extractor_base_count(invalid), None);
+        }
+        assert_eq!(
+            observe_existing_alchemy_extractor_base_count(base),
+            Some(110)
+        );
     }
 }
