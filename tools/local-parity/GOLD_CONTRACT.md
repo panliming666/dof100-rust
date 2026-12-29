@@ -46,3 +46,7 @@
 `-Suite stack-cash` 强制Source76/八商品、SQL76/741帧/并发胜者1以及完整Dispatch/NativeTCP10（6成功4拒绝）三项exact和两个Source标记。使用默认严格收货接口，保留快捷栏优先、getter原顺序合并、锁位、满堆另开、满包与非法重复槽拒绝、正材料池与旧凭据全部断言。
 
 独立资源为 `dnf100_stackcash_source_数字` / `dnf100_stackcash_rust_数字`、`targets/stack-cash-parity`、`stack-cash-parity.lock`、`private-stack-cash-runs`。默认Plan，显式Execute，共享FreshRoot锁与同一离线包完整性和实例身份校验；既有Gold/背包/coin必选合同保持。新增阶段实际是否通过以对应执行摘要为准。
+
+## 时装背包45档扩容
+
+`-Suite avatar-cash-expansion` 强制固定c1 Source114/45商品、SQL114/166帧/并发胜者1和完整Dispatch/NativeTCP10（5成功5拒绝）三项exact。资源前缀 `dnf100_avatarcash_*`，其余私有日志、独立target、默认Plan和实例清理保持同一规则。覆盖单次购买成功无C64 ACK、拒绝无钱包通知、旧时装容量推导、损坏档位、当前ID缓存和正池凭据；不把普通背包扩容的回包合同套用于时装购买。
