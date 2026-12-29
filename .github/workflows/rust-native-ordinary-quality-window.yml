@@ -1,0 +1,147 @@
+name: Native original ordinary quality tool window
+
+on:
+  push:
+    branches: ['feat/prd-ordinary-quality-window']
+    paths:
+      - 'tools/csharp-ordinary-recovery-oracle/**'
+      - 'apps/native-host/src/ordinary_quality_window.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/tests/ordinary_quality_window.rs'
+      - '.github/workflows/rust-native-ordinary-quality-window.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-quality-window-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  ordinary-quality-window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Actual original source and native non-consuming quality tool window
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-ordinary-quality-window-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          work="$(mktemp -d "$RUNNER_TEMP/ordinary-quality-window.XXXXXXXX")"
+          cid=''
+          phase=pin
+          finish() {
+            local status=$?
+            trap - EXIT
+            if [[ -n "$cid" ]]; then
+              if ! [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$label" ]] ||
+                 ! docker rm -f "$cid" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'
+                status=1
+              fi
+            fi
+            rm -rf "$work"
+            if [[ "$status" == 0 ]]; then
+              printf 'phase=%s pass=1 fail=0\n' "$phase"
+            else
+              printf 'phase=%s pass=0 fail=1\n' "$phase"
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          phase=rust-toolchain
+          rustup toolchain install 1.88.0 --profile minimal --component clippy > "$work/rustup.log" 2>&1
+          phase=rust-fetch
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$work/rust-fetch.log" 2>&1
+          phase=rust-clippy
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --test ordinary_quality_window -- -D warnings > "$work/rust-clippy.log" 2>&1
+          phase=csharp-build
+          dotnet build tools/csharp-ordinary-recovery-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$work/csharp-build.log" 2>&1
+          phase=database-pull
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$work/docker.log" 2>&1
+          phase=database-start
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$work/docker-start.log")"
+          phase=database-ready
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          phase=database-initialize
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          rust_db="dnf100_quality_window_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$preview_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql > "$work/sql-source.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export CSHARP_ORDINARY_QUALITY_WINDOW_JSON="$work/source.json"
+          export RUST_ORDINARY_QUALITY_WINDOW_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="fixture_$(openssl rand -hex 6)"
+          export CN100_TEST_GAME_OTHER_OWNER="fixture_$(openssl rand -hex 6)"
+          export CN100_TEST_GAME_PASSWORD="$(openssl rand -hex 24)"
+          export CN100_TEST_GAME_OTHER_PASSWORD="$(openssl rand -hex 24)"
+          export CN100_TEST_GAME_MAC="$(openssl rand -hex 6)"
+          for secret in "$CN100_TEST_GAME_OWNER" "$CN100_TEST_GAME_OTHER_OWNER" "$CN100_TEST_GAME_PASSWORD" "$CN100_TEST_GAME_OTHER_PASSWORD" "$CN100_TEST_GAME_MAC"; do
+            echo "::add-mask::$secret"
+          done
+          phase=csharp-source
+          if ! dotnet run --no-build --project tools/csharp-ordinary-recovery-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --ordinary-quality-window-native "$CSHARP_ORDINARY_QUALITY_WINDOW_JSON" > "$work/source.log" 2>&1; then
+            grep -Ex 'CSHARP_ORDINARY_QUALITY_WINDOW_SOURCE_FAIL phase=(configuration|metadata|fixture|selection|open|repeat|locked|empty|wrong-code|zero-code|sibling-empty|reselect|reselect-open|receipt|cleanup)' "$work/source.log" || true
+            exit 1
+          fi
+          phase=source-marker
+          marker='CSHARP_ORDINARY_QUALITY_WINDOW_SOURCE_PASS tool=15 cases=8 success=3 rejected=5 consumed=0 writes=0 reselect=1 controlled_prior=1'
+          grep -qxF "$marker" "$work/source.log"
+          echo "$marker"
+          test -s "$CSHARP_ORDINARY_QUALITY_WINDOW_JSON"
+          phase=native-pure
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::ordinary_quality_window::tests > "$work/native-pure.log" 2>&1
+          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$work/native-pure.log"
+          phase=native-run
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_quality_window actual_source_ordinary_quality_window_tcp -- --ignored --exact --nocapture --test-threads=1 > "$work/native.log" 2>&1; then
+            grep -Ex 'NATIVE_ORDINARY_QUALITY_WINDOW_FAIL phase=(receipt|database|register|create|prior|host|auth|select|before|exchange|physical|frames)' "$work/native.log" || true
+            exit 1
+          fi
+          phase=native-marker
+          marker='NATIVE_ORDINARY_QUALITY_WINDOW_PASS tool=15 cases=8 success=3 rejected=5 consumed=0 writes=0 reselect=1 controlled_prior=1'
+          grep -qxF -e "$marker" -e "test actual_source_ordinary_quality_window_tcp ... $marker" "$work/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"
+          echo "$marker"
+          phase=complete

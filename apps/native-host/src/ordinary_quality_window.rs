@@ -1,0 +1,317 @@
+//! Original ordinary C44 non-consuming quality box window only. The
+//! confirmation, grade draw, acquisition and all other tools remain closed.
+use crate::{
+    store::{CharacterRecord, NativeMysqlStore, StoreError},
+    town_entry::EntryPacket,
+};
+use dof100_wire::InventoryRow153;
+use serde_json::Value;
+
+const TOOL: u32 = 15;
+
+#[derive(Clone, Copy)]
+pub(super) struct Request {
+    slot: u16,
+    instance: u32,
+    code: u32,
+}
+pub(super) struct Context {
+    pub current: bool,
+    pub ordinary: bool,
+    pub now: i64,
+    pub fixed_revision: Option<i64>,
+}
+
+// Match only the source-proven compact ordinary tool. If a wrong item code
+// arrives for that same existing own slot, route it to the original deny.
+// Every unrelated C44, including all other tools, keeps the existing path.
+pub(super) fn recognize(selected: Option<&CharacterRecord>, body: &[u8]) -> Option<Request> {
+    if body.len() != 10 {
+        return None;
+    }
+    let req = Request {
+        slot: u16::from_le_bytes(body[..2].try_into().ok()?),
+        instance: u32::from_le_bytes(body[2..6].try_into().ok()?),
+        code: u32::from_le_bytes(body[6..10].try_into().ok()?),
+    };
+    let own_slot = selected.and_then(|r| r.state().ok()).is_some_and(|s| {
+        s.get("inventory")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|raw| {
+                    raw[0].as_i64() == Some(i64::from(req.slot))
+                        && raw[1].as_u64() == Some(u64::from(TOOL))
+                })
+            })
+    });
+    (req.code == TOOL || own_slot).then_some(req)
+}
+
+fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
+    EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed: false,
+    }
+}
+fn failure(body: &[u8]) -> Vec<EntryPacket> {
+    vec![packet(1, 44, crate::pet_rename::item_use_rejection(body))]
+}
+
+// Verify only the actual permanent ordinary held item. In this first
+// scope base consumable slots 65..96 are admitted, not quickbar or unknown
+// expansion, and no malformed/extra attributes are interpreted as a tool.
+fn replies(
+    row: &CharacterRecord,
+    request: Request,
+    now: i64,
+) -> Result<Option<Vec<EntryPacket>>, StoreError> {
+    if request.code != TOOL || !(65..=96).contains(&request.slot) || row.level == 0 {
+        return Ok(None);
+    }
+    let state = row.state()?;
+    let slot = i32::from(request.slot);
+    if crate::tutorial_flags::locked(&state, slot)
+        || crate::period_inventory::voucher_days(i64::from(TOOL)) != 0
+        || crate::period_inventory::classify(i64::from(TOOL)) != 0
+        || crate::repair_catalog::max_durability(TOOL)? != 0
+        || [
+            "unsealed",
+            "durability",
+            "equipment_craft",
+            "change_ability",
+            "adventure_item_expiry",
+        ]
+        .iter()
+        .any(|name| {
+            state.get(*name).is_some_and(|v| {
+                !v.is_null()
+                    && v.as_object().is_none_or(|m| {
+                        m.keys().any(|key| {
+                            key.trim().parse::<i32>().ok() == Some(slot)
+                                || crate::personal_cargo::display_slot(key) == Some(slot)
+                        })
+                    })
+            })
+        })
+    {
+        return Ok(None);
+    }
+    let Some(raw) = state.get("inventory").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let mut rows = raw
+        .iter()
+        .filter(|r| r[0].as_i64() == Some(i64::from(slot)));
+    let Some(held) = rows
+        .next()
+        .and_then(Value::as_array)
+        .filter(|r| r.len() == 3)
+    else {
+        return Ok(None);
+    };
+    if rows.next().is_some() || held[1].as_u64() != Some(u64::from(TOOL)) {
+        return Ok(None);
+    }
+    let Some(count) = held[2]
+        .as_i64()
+        .filter(|&n| (1..=i64::from(i32::MAX)).contains(&n))
+    else {
+        return Ok(None);
+    };
+    let bag = crate::tutorial_flags::inventory(&state, now);
+    if bag.iter().filter(|v| v.0 == slot).count() != 1
+        || !bag.contains(&(slot, i64::from(TOOL), count))
+    {
+        return Ok(None);
+    }
+    let mut ack = vec![1];
+    ack.extend(request.slot.to_le_bytes());
+    ack.push(0);
+    ack.extend(request.instance.to_le_bytes());
+    ack.extend(TOOL.to_le_bytes());
+    // Source UpdateItem14 uses the same unchanged quantity. This is a
+    // verified non-equipment slot with no seal, durability or craft metadata.
+    let mut update = vec![0, 1, 0];
+    update.extend(
+        InventoryRow153 {
+            slot: request.slot,
+            template: TOOL,
+            quantity: count as u32,
+            attributes: [0; 143],
+        }
+        .encode(),
+    );
+    Ok(Some(vec![packet(1, 44, ack), packet(0, 14, update)]))
+}
+
+pub(super) fn execute(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    request: Request,
+    body: &[u8],
+    context: Context,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let deny = || Ok(failure(body));
+    let Some(selected) = selected.filter(|_| context.current && context.ordinary) else {
+        return deny();
+    };
+    let snapshot = match store.account_snapshot(&selected.account_id) {
+        Ok(v) => v,
+        Err(StoreError::InvalidRecord | StoreError::RevisionConflict | StoreError::Unavailable) => {
+            return deny();
+        }
+        Err(err) => return Err(err),
+    };
+    let owner = &selected.account_id;
+    if snapshot
+        .globals
+        .get("AccountFixedMaterials")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(owner))
+        .is_none()
+        || crate::legacy_fixed::blocked(&snapshot.globals, owner)
+        || snapshot
+            .globals
+            .get("AccountFixedMaterialBlocks")
+            .is_some_and(|v| !v.is_null() && !v.is_object())
+        || crate::selection_session::fixed_view_revision(&snapshot, owner).ok()
+            != Some(context.fixed_revision)
+    {
+        return deny();
+    }
+    let mut rows = snapshot
+        .characters
+        .iter()
+        .filter(|r| r.id == selected.id && r.account_id == *owner);
+    let Some(physical) = rows.next() else {
+        return deny();
+    };
+    if rows.next().is_some() {
+        return deny();
+    }
+    let runtime = if selected.state_json == physical.state_json {
+        match crate::selection_switch::source_selected_runtime(&snapshot, selected) {
+            Ok(row) => row,
+            Err(_) => return deny(),
+        }
+    } else {
+        selected.clone()
+    };
+    if crate::selection_switch::source_selected_physical(&snapshot, &runtime)
+        .as_ref()
+        .ok()
+        != Some(physical)
+    {
+        return deny();
+    }
+    // The observed ordinary tool is on the actual physical row, not a
+    // projected account pool row. No save API or timer is called.
+    match replies(physical, request, context.now) {
+        Ok(Some(packets)) => Ok(packets),
+        _ => deny(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const NOW: i64 = 1798300000;
+    fn fixture() -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "detached-window".into(),
+            slot: 0,
+            name: "detached".into(),
+            job: 0,
+            level: 1,
+            state_json:
+                json!({"inventory":[[65,15,2],[66,15,1]],"inventory_locks":{"66":true},"gold":0})
+                    .to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        }
+    }
+    fn body(slot: u16, instance: u32, code: u32) -> Vec<u8> {
+        let mut out = slot.to_le_bytes().to_vec();
+        out.extend(instance.to_le_bytes());
+        out.extend(code.to_le_bytes());
+        out
+    }
+    #[test]
+    fn original_quality_tool_unchanged_count_and_no_consuming_path() {
+        let row = fixture();
+        for instance in [42, 43, 49] {
+            let request = body(65, instance, TOOL);
+            let req = recognize(Some(&row), &request).unwrap();
+            let packets = replies(&row, req, NOW).unwrap().unwrap();
+            let mut expected = vec![1, 65, 0, 0];
+            expected.extend(instance.to_le_bytes());
+            expected.extend(TOOL.to_le_bytes());
+            assert_eq!(
+                packets
+                    .iter()
+                    .map(|f| (f.class, f.opcode))
+                    .collect::<Vec<_>>(),
+                [(1, 44), (0, 14)]
+            );
+            assert_eq!(packets[0].body, expected);
+            assert_eq!(
+                packets[1].body[..13],
+                [0, 1, 0, 65, 0, 15, 0, 0, 0, 2, 0, 0, 0]
+            );
+            assert_eq!(packets[1].body.len(), 156);
+            assert!(packets[1].body[13..].iter().all(|&v| v == 0));
+        }
+        assert_eq!(row, fixture());
+    }
+    #[test]
+    fn original_quality_tool_denials_echo_compact_fields_without_state_changes() {
+        let row = fixture();
+        for (slot, instance, code) in [
+            (66, 44, 15),
+            (67, 45, 15),
+            (65, 46, 16),
+            (65, 47, 0),
+            (3, 48, 15),
+            (97, 49, 15),
+        ] {
+            let req = body(slot, instance, code);
+            let parsed = recognize(Some(&row), &req).unwrap();
+            assert!(replies(&row, parsed, NOW).unwrap().is_none());
+            let packets = failure(&req);
+            let mut expected = vec![0, 20, 0, 0];
+            expected.extend(instance.to_le_bytes());
+            expected.extend(code.to_le_bytes());
+            assert_eq!(packets.len(), 1);
+            assert_eq!((packets[0].class, packets[0].opcode), (1, 44));
+            assert_eq!(packets[0].body, expected);
+        }
+        assert!(recognize(Some(&row), &body(69, 1, 897)).is_none());
+        assert!(recognize(Some(&row), &[0; 15]).is_none());
+        assert!(recognize(None, &body(65, 1, TOOL)).is_some());
+        for mutation in ["duplicate", "raw", "expiry", "seal", "nul-seal", "count"] {
+            let mut altered = row.clone();
+            let mut state = altered.state().unwrap();
+            match mutation {
+                "duplicate" => state["inventory"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!([65, 15, 1])),
+                "raw" => state["inventory"][0] = json!([65, 15, 2, 99]),
+                "expiry" => state["adventure_item_expiry"] = json!({"65":[15,NOW+1]}),
+                "seal" => state["unsealed"] = json!({"65":{}}),
+                "nul-seal" => state["unsealed"] = json!({"65\u{0000}":{}}),
+                "count" => state["inventory"][0][2] = json!(0),
+                _ => unreachable!(),
+            }
+            altered.state_json = state.to_string();
+            let request = recognize(Some(&altered), &body(65, 42, TOOL)).unwrap();
+            assert!(replies(&altered, request, NOW).unwrap().is_none());
+        }
+        assert_eq!(row, fixture());
+    }
+}
