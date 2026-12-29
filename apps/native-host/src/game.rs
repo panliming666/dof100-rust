@@ -5047,7 +5047,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     },
                 )
                 .map_err(db)?;
-                outcome.publish(
+                // Publication retains the Source logical view in its roster
+                // authority. The legacy host keeps Selected physical for its
+                // common rest suffix; recover only an exact retained physical
+                // row, never a fresh SQL projection or a refreshed stale token.
+                let physical_selected = outcome
+                    .saved
+                    .as_ref()
+                    .map(|saved| saved.character.clone())
+                    .or_else(|| {
+                        session
+                            .selected
+                            .as_ref()
+                            .filter(|selected| {
+                                session.owner_snapshot.as_ref().is_some_and(|snapshot| {
+                                    snapshot.characters.iter().any(|row| row == *selected)
+                                })
+                            })
+                            .cloned()
+                    });
+                let publication = outcome.publish(
                     crate::bag_protection::Publication {
                         selected: &mut session.selected,
                         cached: &mut session.owner_snapshot,
@@ -5056,7 +5075,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         accepted: &mut session.room_runtime.accepted_quests,
                     },
                     |packet| send(&mut writer, packet.class, packet.opcode, &packet.body),
-                )?;
+                );
+                if let Some(physical) = physical_selected {
+                    session.selected = Some(physical);
+                }
+                publication?;
                 continue;
             }
             if packet.key.opcode == 1438
