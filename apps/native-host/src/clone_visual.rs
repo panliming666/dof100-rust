@@ -10,6 +10,10 @@ const KEY: &str = "worn_clone_visuals";
 const SOURCE: &str = "fd72e69992bcdf9cf46257469944832420df8a28";
 const HASH: &str = "7564124edef16c51392f036d2fbad294b2adeb03cb541718d785ff74c771ac39";
 
+#[cfg(test)]
+#[path = "clone_visual/store_tests.rs"]
+mod store_tests;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Clone {

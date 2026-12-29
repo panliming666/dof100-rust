@@ -8,8 +8,9 @@ using System.Text.Json.Nodes;
 try
 {
     Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-    if(args.Length!=2||args[0]!="--source")throw new ArgumentException("Explicit component output required");
+    if(args.Length!=2||args[0] is not ("--source" or "--store"))throw new ArgumentException("Explicit component/store output required");
     string output=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+    if(args[0]=="--store"){await NativeCloneVisualStore.Read(output);return;}
     var evidence=NativeCloneVisualOracle.Read(Path.GetDirectoryName(output)!);
     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(evidence));
     Console.WriteLine($"CSHARP_CLONE_VISUAL_FD72_PASS getters={NativeCloneVisualOracle.Getters} exchanges={NativeCloneVisualOracle.Exchanges} scenes={NativeCloneVisualOracle.Scenes} mysql=false tcp=false");
