@@ -5,13 +5,13 @@ This Node 20+ tool reads one explicit generated `Cargo.lock` and seeds only the 
 For the current local native-host runner, use PowerShell:
 
 ```powershell
-node D:/dnf/rust-parity-audit/cargo-cache-seed-20261229/tools/ci/seed-cargo-public-cache.mjs --lock D:/dnf/rust-parity-audit/local-inventory-runners-20261229/apps/native-host/Cargo.lock --cargo-home D:/dnf/rust-parity-audit/local-env/cargo --concurrency 4
+node ./tools/ci/seed-cargo-public-cache.mjs --lock ./apps/native-host/Cargo.lock --cargo-home D:/dnf/rust-parity-audit/local-env/cargo --concurrency 4
 ```
 
 Then independently verify without downloading or creating files:
 
 ```powershell
-node D:/dnf/rust-parity-audit/cargo-cache-seed-20261229/tools/ci/seed-cargo-public-cache.mjs --lock D:/dnf/rust-parity-audit/local-inventory-runners-20261229/apps/native-host/Cargo.lock --cargo-home D:/dnf/rust-parity-audit/local-env/cargo --verify-only
+node ./tools/ci/seed-cargo-public-cache.mjs --lock ./apps/native-host/Cargo.lock --cargo-home D:/dnf/rust-parity-audit/local-env/cargo --verify-only
 ```
 
 The runner lock SHA256 at inspection was `b83fee0db388c910c426294a6591720f64dd713f322da80051ae1305d9013936`: 118 archives and 117 crate-name indexes. Read-only validation found 42 valid archives, 116 valid cached indexes and valid registry configuration. Missing inputs were 76 archives and the `3/f/fs2` sparse index. The maintenance checkout's different native-host lock has 117 archives and excludes fs2; select the runner lock explicitly.
@@ -23,7 +23,9 @@ The sparse encoding matches the inspected Cargo 1.88 cache: byte 3, little-endia
 Tests use temporary directories and a mock of Node's HTTPS transport, without network or builds:
 
 ```powershell
-node --test D:/dnf/rust-parity-audit/cargo-cache-seed-20261229/tools/ci/seed-cargo-public-cache.test.mjs
+node --test ./tools/ci/seed-cargo-public-cache.test.mjs
 ```
 
 All six tests passed on Node `v24.24.0`, including checksum/format rejection, preservation of bad existing files, read-only complete-cache verification and a measured maximum of four concurrent download tasks. Real downloading remains the main operator's explicit command above.
+
+The coordinator subsequently ran the real seed against the stated 118-package lock and independently obtained a fully verified cache: 118 archives and 117 crate-name indexes. Local Rust 1.88 offline builds then succeeded. Cache availability is environment evidence, not application parity evidence. Select the lock of the candidate being tested; package counts can change across branches.
