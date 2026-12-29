@@ -6,14 +6,14 @@ using FreshRoot;
 // acceptance, item acquisition, drop, completion, payment or transaction.
 internal static class CollectionObservedProgress
 {
-    internal static void Run()
+    internal static void Run(bool trigger = false)
     {
         static void Need(bool ok, string phase)
         {
             if (!ok) throw new InvalidDataException("Original ordinary collection observation: " + phase);
         }
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        int cases = 0;
+        int cases = 0, rejects = 0;
         // 3229 reuses the known ordinary collection-view source definition;
         // the second ordinary definition was verified by the existing rules
         // suite. Only the new observed quantity/lock boundaries are exercised.
@@ -28,6 +28,7 @@ internal static class CollectionObservedProgress
             Need(requirement.Count == 1 && requirement.GetValueOrDefault(item) == required &&
                 CharStore.VoucherDays(item) == 0 && item != CharStore.SharedGuidanceStone &&
                 item != CharStore.DestinyStone, "ordinary requirement");
+            CharRow? last = null;
             foreach (var (first, second, locked, held, remaining) in new (long,long,bool,long,uint)[] {
                 (required-1,1,false,required,0),
                 (required-1,1,true,required-1,1),
@@ -43,6 +44,7 @@ internal static class CollectionObservedProgress
                         inventory=new long[][]{[177,item,first],[178,item,second]},
                         inventory_locks=locks}));
                 string original = row.StateJson;
+                last = row;
                 Need(QuestCatalog.CharacterEligible(row,quest) && QuestCatalog.RequirementsMet(row,quest),
                     "original ordinary observed context");
                 var active = QuestCatalog.EffectiveAccepted(row,CharStore.GetAcceptedQuests(row));
@@ -58,12 +60,41 @@ internal static class CollectionObservedProgress
                 Need(QuestCollectionDrops.Remaining(row,quest)==remaining &&
                     CharStore.TryQuestRemainingWire(row,quest,out uint wireRemaining) && wireRemaining==remaining,
                     "original actual remaining");
-                digest.AppendData(Packets.ActiveQuestList(active,row));
+                if (trigger)
+                {
+                    // Actual original C33 ordinary objective response function.
+                    var response = Packets.QuestTriggerProgress(row, checked((ushort)quest));
+                    Need(response != null, "original progress query response");
+                    digest.AppendData(response!);
+                }
+                else digest.AppendData(Packets.ActiveQuestList(active,row));
                 Need(row.StateJson==original, "original display read only");
                 cases++;
             }
+            if (trigger)
+            {
+                // The original C33 guard rejects an unaccepted objective
+                // before invoking the response serializer. This is a second
+                // detached observation, not an abandon or acceptance.
+                var observed = last ?? throw new InvalidDataException("Previous ordinary observation absent");
+                var state = System.Text.Json.Nodes.JsonNode.Parse(observed.StateJson)!.AsObject();
+                state["accepted_quests"] = new System.Text.Json.Nodes.JsonArray();
+                var absent = observed with { StateJson = state.ToJsonString() };
+                string original = absent.StateJson;
+                Need(CharStore.GetAcceptedQuests(absent).Count == 0 &&
+                    QuestCatalog.EffectiveAccepted(absent,CharStore.GetAcceptedQuests(absent)).Count == 0,
+                    "original unaccepted rejection");
+                digest.AppendData(Packets.Fail(7));
+                Need(absent.StateJson == original, "read-only rejection");
+                rejects++;
+            }
         }
         Need(cases==6,"observed matrix count");
-        Console.WriteLine($"CSHARP_ORDINARY_COLLECTION_OBSERVED_PROGRESS_PASS cases={cases} quests=2 locks=4 sha256={Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()} read-only=true no-db=true no-drop=true");
+        if (trigger)
+        {
+            Need(rejects==2,"observed reject count");
+            Console.WriteLine($"CSHARP_ORDINARY_COLLECTION_TRIGGER_PROGRESS_PASS cases={cases} rejects={rejects} sha256={Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()} read-only=true no-db=true no-drop=true");
+        }
+        else Console.WriteLine($"CSHARP_ORDINARY_COLLECTION_OBSERVED_PROGRESS_PASS cases={cases} quests=2 locks=4 sha256={Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()} read-only=true no-db=true no-drop=true");
     }
 }

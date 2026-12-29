@@ -8086,6 +8086,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 33, &[0, 7, 0])?;
                     }
                 }
+                33 if crate::quest_arrival::collection_progress_target(&packet.body).is_some() => {
+                    let quest = crate::quest_arrival::collection_progress_target(&packet.body)
+                        .expect("scoped ordinary collection progress");
+                    let current = session.room_runtime.phase == "Town"
+                        && story3147_current_town_owner(&session, services)?;
+                    let response = if current {
+                        let row = session.selected.as_ref().expect("current collection owner");
+                        let snapshot = services
+                            .store
+                            .account_snapshot(&row.account_id)
+                            .map_err(db)?;
+                        crate::quest_arrival::collection_progress_response(
+                            &snapshot,
+                            row,
+                            &session.room_runtime,
+                            current,
+                            quest,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    } else {
+                        crate::quest_arrival::collection_progress_rejected()
+                    };
+                    send(&mut writer, 1, 33, &response)?;
+                }
                 31 => {
                     let current = if let Some(row) = session.selected.as_ref() {
                         services
