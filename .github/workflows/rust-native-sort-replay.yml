@@ -1,7 +1,7 @@
 name: Native fd72 main sort lock replay
 on:
   push:
-    branches: ['integration/prd-bag-sort-replay-20261230']
+    branches: ['feat/prd-sort-replay-integration-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-sort-replay-oracle/**', '.github/workflows/rust-native-sort-replay.yml']
   workflow_dispatch:
 permissions:
