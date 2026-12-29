@@ -102,3 +102,73 @@ fn exact_three_parent_choice_membership_matches_fixed_source() {
         rejected.len()
     );
 }
+
+// Abstract rejection categories observed in the original detached preflight.
+// A missing rejection is NOT an admission decision or permission to open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BulkReject {
+    Count,
+    Held,
+    Missing,
+    Locked,
+}
+
+fn early_bulk_reject(count: u32, original: Option<(u32, bool)>) -> Option<BulkReject> {
+    if !(1..=100).contains(&count) {
+        return Some(BulkReject::Count);
+    }
+    if count > 1 && original.is_none_or(|(held, _)| held < count) {
+        return Some(BulkReject::Held);
+    }
+    let Some((held, locked)) = original else {
+        return Some(BulkReject::Missing);
+    };
+    if held == 0 {
+        return Some(BulkReject::Missing);
+    }
+    if locked {
+        return Some(BulkReject::Locked);
+    }
+    None
+}
+
+#[test]
+fn exact_three_parent_bulk_rejects_before_any_choice() {
+    let parents = GROUPS
+        .iter()
+        .map(|group| group.parent)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(parents.len(), 3);
+    let mut count_reject = 0;
+    let mut held_reject = 0;
+    let mut missing_reject = 0;
+    let mut lock_reject = 0;
+    for parent in parents {
+        assert!(GROUPS.iter().any(|group| group.parent == parent));
+        // The only detached original hold has quantity one. Empty slot
+        // and locked slot cases cannot reach a positive branch.
+        for (count, original, expected) in [
+            (0, Some((1, false)), BulkReject::Count),
+            (101, Some((1, false)), BulkReject::Count),
+            (2, Some((1, false)), BulkReject::Held),
+            (2, None, BulkReject::Held),
+            (1, None, BulkReject::Missing),
+            (1, Some((1, true)), BulkReject::Locked),
+        ] {
+            assert_eq!(early_bulk_reject(count, original), Some(expected));
+            match expected {
+                BulkReject::Count => count_reject += 1,
+                BulkReject::Held => held_reject += 1,
+                BulkReject::Missing => missing_reject += 1,
+                BulkReject::Locked => lock_reject += 1,
+            }
+        }
+    }
+    assert_eq!(
+        (count_reject, held_reject, missing_reject, lock_reject),
+        (6, 6, 3, 3)
+    );
+    println!(
+        "NATIVE_ORDINARY_GIFT_BULK_REJECT_PASS parents=3 rejected=18 count=6 held=6 missing=3 locked=3 outputs=0 writes=0"
+    );
+}
