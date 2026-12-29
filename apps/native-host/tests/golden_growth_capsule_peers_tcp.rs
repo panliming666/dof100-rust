@@ -192,7 +192,7 @@ fn actual_fd72_golden_capsule_two_connections_share_skills_and_cached_actor() {
     );
     assert_eq!(source["Connections"].as_array().unwrap().len(), 2);
     let dungeon = source["RecipientDungeon"].as_bool().unwrap();
-    let commands = if dungeon { 11 } else { 9 };
+    let commands = if dungeon { 12 } else { 9 };
     assert_eq!(source["Steps"].as_array().unwrap().len(), commands);
     let owner = std::env::var("RUST_GOLDEN_CAPSULE_ACCOUNT").unwrap() + "_peers";
     assert_eq!(source["Owner"], owner);
@@ -378,7 +378,7 @@ fn actual_fd72_golden_capsule_two_connections_share_skills_and_cached_actor() {
     checkpoint(&mut sql, &source["AfterClose"]);
     if dungeon {
         println!(
-            "NATIVE_GOLDEN_CAPSULE_DUNGEON_PEERS_PASS connections=2 commands=11 staleActor=1 skills=1 retired=1 frames={total}"
+            "NATIVE_GOLDEN_CAPSULE_DUNGEON_PEERS_PASS connections=2 commands=12 staleActor=1 skills=1 retired=1 frames={total}"
         );
     } else {
         println!(
