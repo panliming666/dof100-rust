@@ -153,6 +153,11 @@ pub fn execute_factory_core(
         },
     )?;
     for mut packet in plan.packets {
+        // The old tutorial publisher includes legacy ExitOp345. The pinned
+        // fd72 C42 sends its active/completed snapshot directly, without it.
+        if packet.opcode == 345 {
+            continue;
+        }
         if packet.opcode == 1734 {
             if let Some(physical) = state
                 .snapshot
