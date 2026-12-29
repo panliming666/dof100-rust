@@ -286,6 +286,14 @@ fn actual_fd72_bag_protection_native_tcp() {
         check_physical(&mut sql, &case["After"]);
     }
     assert_eq!(frames, 23);
+    check_physical(&mut sql, &source["Blocked"]["Before"]);
+    client(&mut stream, 19, &decode(&source["Blocked"]["Body"]));
+    for expected in source["Blocked"]["Frames"].as_array().unwrap() {
+        compare(&frame(&mut stream), expected);
+    }
+    barrier(&mut stream, true, false);
+    assert_eq!(source["Blocked"]["Before"], source["Blocked"]["After"]);
+    check_physical(&mut sql, &source["Blocked"]["After"]);
     check_physical(&mut sql, &source["Reentry"]["Before"]);
     client(&mut stream, 7, &[]);
     barrier(&mut stream, false, true);

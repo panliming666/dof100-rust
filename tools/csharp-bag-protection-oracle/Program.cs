@@ -78,6 +78,12 @@ foreach(var step in new(ushort Op,ushort Slot,bool Write)[]{(267,9,true),(267,9,
     if(delta!=(step.Write?1:0)||frames.Length!=(success&&step.Op is 267 or 268?2:1)||frames[0][16]!=(success?1:0))throw new InvalidDataException("Source protection storage/ACK");
     cases.Add(new{Opcode=step.Op,Slot=step.Slot,Body=body,Before=before,After=Physical(),SelectedBefore=selected,Selected=s.Selected,Frames=frames,Write=step.Write,Success=success,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
 }
+checkpoint="locked-move";
+var protectedItem=CharStore.GetInventory(s.Selected!).Single(value=>value.Slot==9);
+byte[] blockedBody=new byte[28];BitConverter.GetBytes((ushort)9).CopyTo(blockedBody,1);BitConverter.GetBytes((uint)protectedItem.ItemId).CopyTo(blockedBody,3);BitConverter.GetBytes(1u).CopyTo(blockedBody,7);BitConverter.GetBytes((ushort)11).CopyTo(blockedBody,12);
+string blockedBefore=Physical();stream.Reset(-1);await Call(19,blockedBody);var blockedFrames=await Frames(stream);string blockedAfter=Physical();
+if(blockedBefore!=blockedAfter||blockedFrames.Length==0||blockedFrames[0][0]!=1||BitConverter.ToUInt16(blockedFrames[0],1)!=19||blockedFrames[0][16]!=0)throw new InvalidDataException("Original protected gear movement must be rejected without save");
+var blocked=new{Body=blockedBody,Before=blockedBefore,After=blockedAfter,Frames=blockedFrames};
 checkpoint="replay";
 var replay=typeof(GameServer).GetMethod("ReplayBagProtectionAsync",hidden)!;
 long beforeReplay=Revision();stream.Reset(-1);await(Task)replay.Invoke(game,[stream,s])!;
@@ -101,10 +107,11 @@ for(int failAt=0;failAt<4;failAt++){
     if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeFaults)throw new InvalidDataException("Source replay send-failure prefix");
     replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryFrames=entryFrames,EntryStorageWrites=entryWrites,EntrySaveAudit=entrySaveAudit,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryFrames=entryFrames,EntryStorageWrites=entryWrites,EntrySaveAudit=entrySaveAudit,EntryEntropy=entropy,Setup=setup,Cases=cases,Blocked=blocked,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
 File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=created.AccountId,LoginPassword=secret,Mac=mac}));
 Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true");
 Console.WriteLine("CSHARP_BAG_PROTECTION_HTTP_PASS auth=1 original-unequip=2 commands=15 c7-c4-locks=4");
+Console.WriteLine("CSHARP_BAG_PROTECTION_LOCKED_MOVE_PASS attempts=1 saved=0");
 }
 catch(Exception failure){Console.Error.WriteLine($"CSHARP_BAG_PROTECTION_SOURCE_FAIL checkpoint={checkpoint} type={failure.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
 
