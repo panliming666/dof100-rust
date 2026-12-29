@@ -76,6 +76,15 @@ internal static class NativePersonalCargoSwapNetwork
         // the complete world, including this field, rather than normalizing it.
         if(JsonSerializer.SerializeToNode(afterEntry)!["Globals"]!["AdventureAccounts"]![owner]!["UniqueGauge"]!.GetValue<int>()!=0)
             throw new InvalidOperationException("Original C4 AdventureAccount default gauge changed");
+        var beforeArad=JsonSerializer.SerializeToNode(afterRoster)!["Globals"]!["AdventureAccounts"]?[owner]?["AradState"]?.GetValue<string>();
+        var beforeCampaign=string.IsNullOrEmpty(beforeArad)?new AradAccount().Campaign:JsonSerializer.Deserialize<AradAccount>(beforeArad)!.Campaign;
+        var afterArad=JsonSerializer.SerializeToNode(afterEntry)!["Globals"]!["AdventureAccounts"]![owner]!["AradState"]!.GetValue<string>();
+        var campaign=JsonNode.Parse(afterArad)!["Campaign"]!;
+        bool newDay=campaign["Day"]!.GetValue<int>()>beforeCampaign.Day,newWeek=campaign["Week"]!.GetValue<int>()>beforeCampaign.Week;
+        if(!newDay||!newWeek)throw new InvalidOperationException("Original fresh-account C4 random rollover witness required");
+        // Only the original random choices cross into the comparison harness;
+        // no campaign/hero state, receipts or authorization are substituted.
+        var entryEntropy=new{NewDay=newDay,NewWeek=newWeek,LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
         var commands=new List<object>();
         var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
         async Task Check(string name,ushort opcode,byte[] body,bool success,bool reselect=false,bool external=false){
@@ -110,6 +119,6 @@ internal static class NativePersonalCargoSwapNetwork
         await Check("reselect-fresh-fixed-version",19,swap,true,true);
         typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
         Console.WriteLine("CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6");
-        return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,Commands=commands};
+        return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entryEntropy,Commands=commands};
     }
 }
