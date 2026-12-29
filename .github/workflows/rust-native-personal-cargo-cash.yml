@@ -1,7 +1,7 @@
 name: Native personal cargo cash expansion c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-personal-cash-20261229']
+    branches: ['feat/prd-resume-personal-cash-20261229', 'feat/prd-personal-cash-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-personal-cargo-cash-oracle/**'

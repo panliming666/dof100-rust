@@ -351,7 +351,15 @@ function RunSuite($Configuration, [int]$Index) {
     $sourceLock = $null
     try {
         $script:Stage = 'freshroot-build-lock'
-        $sourceLock = [System.IO.File]::Open($script:FreshRootLock, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $lockWait = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($null -eq $sourceLock) {
+            try {
+                $sourceLock = [System.IO.File]::Open($script:FreshRootLock, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            } catch [System.IO.IOException] {
+                if ($lockWait.Elapsed.TotalSeconds -ge $MaxStageSeconds) { Fail 'freshroot-build-lock-timeout' }
+                Start-Sleep -Milliseconds 500
+            }
+        }
         $null = InvokePrivate $script:Dotnet (@('restore', $project, '--configfile', $script:NugetConfig, '--packages', $script:Environment.NUGET_PACKAGES, '--disable-parallel') + $sourceProperties) "source-restore-$Index" -ExtraEnvironment $environment
         $null = InvokePrivate $script:Dotnet (@('build', $project, '--no-restore', '--nologo') + $sourceProperties) "source-build-$Index" -ExtraEnvironment $environment
         $source = InvokePrivate $script:Dotnet (@('run', '--project', $project, '--no-build', '--no-restore') + $sourceProperties + @('--', $fixture)) "source-$Index" -ExtraEnvironment $environment
