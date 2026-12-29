@@ -78,7 +78,7 @@ foreach(var spec in specs)
     try{await Call(19,request);}catch(Exception failure){error=failure.GetBaseException().GetType().Name;}
     var frames=await Frames(stream);var after=Snapshot();long delta=after["Revision"]!.GetValue<long>()-before["Revision"]!.GetValue<long>();
     Console.WriteLine($"CUSTODY_SOURCE_CHECKPOINT case={spec.Name} delta={delta} frames={frames.Length} error={error??"none"}");
-    if(spec.Getter){if(delta!=1||error!="JsonException"||frames.Length!=1||frames[0][16]!=1)throw new InvalidDataException("Original committed getter boundary");}
+    if(spec.Getter){if(delta!=1||error!="InvalidOperationException"||frames.Length!=1||frames[0][16]!=1)throw new InvalidDataException("Original committed getter boundary");}
     else if(spec.Stop>=0){if(delta!=1||error!="IOException"||frames.Length!=spec.Stop)throw new InvalidDataException("Original send boundary");}
     else{
         bool rejected=spec.Oversized||spec.Name=="main-stale-codes";
