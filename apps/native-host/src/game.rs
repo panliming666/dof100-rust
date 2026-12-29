@@ -12579,7 +12579,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         window: session.terranium_window.as_ref(),
                         now: (now / 1000) as i64,
                     };
-                    let outcome = crate::sale::execute_with_terranium(
+                    let outcome = crate::sale::execute_fd72_with_terranium(
                         &services.store,
                         session.selected.as_ref(),
                         owner,
@@ -12615,7 +12615,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             );
                         }
                     }
-                    crate::sale::publish(outcome, (now / 1000) as i64, |packet| {
+                    crate::sale::publish_fd72(outcome, (now / 1000) as i64, |packet| {
                         writer
                             .write_packet(
                                 MessageKey {
