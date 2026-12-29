@@ -50,7 +50,7 @@ fn tints(state: &Value) -> Result<Vec<(i32, Option<Tint>)>, StoreError> {
     };
     let mut out: Vec<(i32, Option<Tint>)> = Vec::new();
     for (key, value) in value.as_object().ok_or_else(invalid)? {
-        let key = key.trim().parse::<i32>().map_err(|_| invalid())?;
+        let key = key.parse::<i32>().map_err(|_| invalid())?;
         let value = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
         if let Some(prior) = out.iter_mut().find(|entry| entry.0 == key) {
             prior.1 = value;
@@ -59,6 +59,50 @@ fn tints(state: &Value) -> Result<Vec<(i32, Option<Tint>)>, StoreError> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod source_tint_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual NET10 fd72 AvatarTints reader, no database"]
+    fn actual_fd72_avatar_tint_dictionary_keys_and_defaults() {
+        let bytes =
+            std::fs::read(std::env::var("CSHARP_UNIQUE_TINT_SOURCE_JSON").unwrap()).unwrap();
+        assert!(bytes.len() < 536_870_912);
+        let source: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        assert!(source["Framework"].as_str().unwrap().starts_with("10."));
+        let cases = source["Cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 39);
+        for case in cases {
+            let state: Value = serde_json::from_str(case["Raw"].as_str().unwrap()).unwrap();
+            let actual = tints(&state);
+            if case["Error"].is_null() {
+                let mut result = serde_json::Map::new();
+                for (key, value) in actual.unwrap() {
+                    result.insert(key.to_string(), serde_json::to_value(value).unwrap());
+                }
+                assert_eq!(
+                    Value::Object(result).to_string(),
+                    case["Result"].to_string(),
+                    "all typed values and canonical dictionary insertion order {}",
+                    case["Name"]
+                );
+            } else {
+                assert_eq!(case["Error"], "JsonException");
+                assert!(
+                    matches!(actual, Err(StoreError::InvalidRecord)),
+                    "{}",
+                    case["Name"]
+                );
+            }
+        }
+        println!("\nNATIVE_FD72_UNIQUE_TINT_PURE_PASS cases=39 keys=29 no-mysql=true");
+    }
 }
 fn panda(item: i64) -> bool {
     // MayRewardsCN.Pvf.cs PandaJobs, unchanged between c1 and fd72.
