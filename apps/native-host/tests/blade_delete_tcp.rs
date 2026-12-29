@@ -226,7 +226,30 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         "GameServer.HandleAsync actual loopback TCP"
     );
     assert_eq!(source["Activity"], "factory-master-off");
-    assert_eq!(source["AccountGrowthRegistration"], "absent");
+    let registered_closed = source
+        .get("RegisteredClosed")
+        .is_some_and(|v| v.as_bool().unwrap());
+    assert_eq!(
+        source["AccountGrowthRegistration"],
+        if registered_closed {
+            "original-enrolled-then-master-off"
+        } else {
+            "absent"
+        }
+    );
+    if registered_closed {
+        assert_eq!(source["Preparation"]["EnrollmentAcknowledged"], true);
+        assert_eq!(source["Preparation"]["OpenDeleteRejected"], true);
+        assert_eq!(source["Preparation"]["EnrollmentOpcode"], 681);
+        assert_eq!(source["Preparation"]["ClosedMaster"], false);
+        assert_eq!(
+            bytes(&source["Preparation"]["EnrollmentBody"]),
+            [368u32, 1, 0, 0]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+    }
     let failure = source
         .get("ConversionFailure")
         .is_some_and(|v| v.as_bool().unwrap());
@@ -236,7 +259,9 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     let steps = source["Steps"].as_array().unwrap();
     assert_eq!(
         steps.len(),
-        if delete_failure {
+        if registered_closed {
+            3
+        } else if delete_failure {
             2
         } else if failure {
             5
@@ -246,6 +271,13 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     );
     let owner = std::env::var("RUST_GOLDEN_CAPSULE_ACCOUNT").unwrap() + "_delete";
     assert_eq!(source["Owner"], owner);
+    if registered_closed {
+        assert_eq!(
+            source["Initial"]["Globals"]["BladeSong"][&owner]["CharId"],
+            steps[0]["Id"]
+        );
+        assert!(!source["Initial"]["Globals"]["BladeSong"][&owner].is_null());
+    }
     let db = std::env::var("RUST_GOLDEN_CAPSULE_TEST_DATABASE").unwrap();
     assert!(
         db.strip_prefix("dnf100_golden_rust_")
@@ -460,6 +492,12 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         let actual = until_barrier(&mut stream, false);
         compare_frames(&actual, &step["Frames"], label);
         checkpoint(&mut sql, &step["After"]);
+        if registered_closed {
+            assert_eq!(
+                step["After"]["Globals"]["BladeSong"], source["Initial"]["Globals"]["BladeSong"],
+                "original closed deletion retains the historical enrollment record"
+            );
+        }
         if step["Allowed"].as_bool().unwrap() {
             saved += 1;
         }
@@ -467,7 +505,7 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     }
     assert_eq!(
         saved,
-        if delete_failure {
+        if registered_closed || delete_failure {
             1
         } else if failure {
             2
@@ -478,7 +516,11 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     drop(stream);
     server.stop();
     checkpoint(&mut sql, &source["AfterClose"]);
-    if delete_failure {
+    if registered_closed {
+        println!(
+            "NATIVE_FD72_BLADE_DELETE_REGISTERED_OFF_PASS commands=3 enrollment=source681 closedSaved=1 frames={frames} fullPhysical=true"
+        );
+    } else if delete_failure {
         println!(
             "NATIVE_FD72_BLADE_DELETE_STORAGE_PASS commands=2 rollback=1 noAck=1 reconnect=1 saved=1 frames={frames} fullPhysical=true"
         );
