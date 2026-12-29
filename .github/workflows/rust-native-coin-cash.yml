@@ -1,7 +1,7 @@
 name: Native revival coin cash purchase c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-coin-cash-20261229', 'feat/prd-resume-coin-cash-host-20261229']
+    branches: ['feat/prd-resume-coin-cash-20261229', 'feat/prd-resume-coin-cash-host-20261229', 'feat/prd-coin-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-coin-cash-oracle/**'
