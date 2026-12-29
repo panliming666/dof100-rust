@@ -158,14 +158,8 @@ fn original_weighted_boundaries_preserve_duplicate_goods_and_three_draw_order() 
                     let draws = classic_jar::roll_with_random(1, &mut random).unwrap();
                     assert_eq!(random.used, 3);
                     assert_eq!(draws[0].grade, grade["Name"].as_str().unwrap());
-                    assert_eq!(
-                        serde_json::to_value(&draws[0].goods).unwrap(),
-                        serde_json::json!({"Item":goods["Item"],"Count":goods["Count"]})
-                    );
-                    assert_eq!(
-                        serde_json::to_value(&draws[0].item).unwrap(),
-                        serde_json::json!({"Item":item["Item"],"Count":item["Count"]})
-                    );
+                    assert_eq!(serde_json::to_value(&draws[0].goods).unwrap(), *goods);
+                    assert_eq!(serde_json::to_value(&draws[0].item).unwrap(), *item);
                     let body = classic_jar::reply(0, &draws).unwrap();
                     assert_eq!(body.len(), 176);
                     assert_eq!(body[0..2], [1, 0]);

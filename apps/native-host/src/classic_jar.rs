@@ -135,10 +135,18 @@ pub struct Reward {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
+pub struct Loot {
+    pub item: i64,
+    pub count: i32,
+    pub weight: i32,
+    pub flag: i32,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct Draw {
     pub grade: String,
-    pub goods: Reward,
-    pub item: Reward,
+    pub goods: Loot,
+    pub item: Loot,
 }
 fn weight_pick<'a>(
     entries: &'a [Value],
@@ -198,11 +206,13 @@ fn grade_code(grade: &str) -> Result<u8, StoreError> {
         _ => Err(invalid()),
     }
 }
-fn matches_reward(pool: &Value, reward: &Reward) -> bool {
+fn matches_reward(pool: &Value, reward: &Loot) -> bool {
     pool.as_array().is_some_and(|entries| {
         entries.iter().any(|entry| {
             entry["Item"].as_i64() == Some(reward.item)
                 && entry["Count"].as_i64() == Some(i64::from(reward.count))
+                && entry["Weight"].as_i64() == Some(i64::from(reward.weight))
+                && entry["Flag"].as_i64() == Some(i64::from(reward.flag))
         })
     })
 }
@@ -277,7 +287,10 @@ pub fn distribute(
                 result.character = after;
                 result.bag_rewards += 1;
             } else {
-                result.letters.push(gift.clone());
+                result.letters.push(Reward {
+                    item: gift.item,
+                    count: gift.count,
+                });
             }
         }
     }
