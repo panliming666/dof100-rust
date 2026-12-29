@@ -196,6 +196,10 @@ internal static class OrdinaryRuneAlternatingSource
                 Phase=name;
                 var frames=await Request(op,body);
                 long ended=Environment.TickCount64;
+                Phase="timing";
+                if(crossActive)Need(otherBefore.HasValue&&otherBefore.Value>ended);
+                if(ownActive)Need(ownBefore.HasValue&&ownBefore.Value>ended);
+                Phase=name;
                 var ownAfter=Timer(op);var otherAfter=Timer(otherOp);
                 Need(otherAfter==otherBefore&&
                     (success?ownAfter.HasValue&&ownAfter.Value>ended:ownAfter==ownBefore));

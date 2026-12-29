@@ -660,6 +660,15 @@ fn actual_source_ordinary_rune_alternating_tcp() {
         }
         phase("exchange");
         let frames = client.exchange(opcode, &request);
+        let ended = Instant::now();
+        phase("timing");
+        if cross_active {
+            assert!(other.is_some_and(|t| ended.duration_since(t) < Duration::from_millis(1000)));
+        }
+        if own_active {
+            assert!(own.is_some_and(|t| ended.duration_since(t) < Duration::from_millis(1000)));
+        }
+        phase("exchange");
         if succeeded {
             if opcode == RETUNE {
                 last_retune = Some(start);
