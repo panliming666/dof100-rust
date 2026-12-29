@@ -47,16 +47,30 @@ function Redact([string]$Text) {
 }
 function PrivateDirectory([string]$Path) {
     $null = [System.IO.Directory]::CreateDirectory($Path)
-    $acl = [System.Security.AccessControl.DirectorySecurity]::new()
-    $acl.SetAccessRuleProtection($true, $false)
+    $directory = [System.IO.DirectoryInfo]::new($Path)
+    # Read and persist only DACL access information. Constructing a new
+    # multi-section descriptor can request SeSecurityPrivilege on re-entry.
+    $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl($directory, [System.Security.AccessControl.AccessControlSections]::Access)
     $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
     $propagate = [System.Security.AccessControl.PropagationFlags]::None
     $allow = [System.Security.AccessControl.AccessControlType]::Allow
-    foreach ($sid in @([System.Security.Principal.WindowsIdentity]::GetCurrent().User, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+    $rights = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $sids = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
+    $wanted = @($sids | ForEach-Object Value | Select-Object -Unique)
+    $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+    $present = @($rules | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)
+    $exact = $acl.AreAccessRulesProtected -and $rules.Count -eq $wanted.Count -and $present.Count -eq $wanted.Count
+    foreach ($rule in $rules) {
+        if ($rule.IsInherited -or $rule.IdentityReference.Value -notin $wanted -or $rule.AccessControlType -ne $allow -or $rule.FileSystemRights -ne $rights -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne $propagate) { $exact = $false }
+    }
+    if ($exact) { return }
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($rule in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) { $acl.RemoveAccessRuleSpecific($rule) }
+    foreach ($sid in $sids) {
         $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', $inherit, $propagate, $allow)
         $acl.AddAccessRule($rule)
     }
-    Set-Acl -LiteralPath $Path -AclObject $acl
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($directory, $acl)
 }
 function SafeDetails([string]$Text) {
     $codes = [regex]::Matches($Text, '\berror(?:\[(E[0-9]{4})\]| (CS[0-9]{4})):?') |
