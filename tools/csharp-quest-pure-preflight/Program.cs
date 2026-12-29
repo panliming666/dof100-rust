@@ -38,6 +38,13 @@ if (args.Length == 1 && args[0] == "--ordinary-hunt-observed-trigger")
     HuntObservedTriggerProgress.Run();
     return;
 }
+if (args.Length == 1 && args[0] == "--ordinary-known-collection-trigger-batch")
+{
+    if (Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
+        throw new InvalidDataException("Fixed source commitment required");
+    OrdinaryKnownCollectionTriggerBatch.Run();
+    return;
+}
 if (args.Length != 0 || Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
     throw new InvalidDataException("Fixed source commitment required");
 string directory = Path.Combine(Path.GetTempPath(), "cn100-quest-pure-" + Guid.NewGuid().ToString("N"));
