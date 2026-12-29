@@ -312,7 +312,15 @@ fn execute(
 #[ignore = "actual fd72 repair saves, rollback, restart and concurrency after custody SQL initialization"]
 fn actual_fd72_myth_light_repair_source_sql() {
     use dof100_native_host::selection_switch::{SelectionStage, plan_stage};
-    let source = full_fixture();
+    let data = std::fs::read(std::env::var("CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON").unwrap()).unwrap();
+    assert!(data.len() <= 134_217_728);
+    let source: Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    assert_eq!(source["RepairOnly"], true);
+    assert!(source["Cases"].as_array().unwrap().is_empty());
     let cases = source["Repairs"].as_array().unwrap();
     assert_eq!(cases.len(), 18);
     let database = std::env::var("RUST_MYTH_LIGHT_FD72_DATABASE").unwrap();
@@ -333,7 +341,7 @@ fn actual_fd72_myth_light_repair_source_sql() {
         )
         .unwrap()
     };
-    let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config()).unwrap());
     let mut sql = Conn::new(
         OptsBuilder::new()
             .ip_or_hostname(Some("127.0.0.1"))

@@ -8,7 +8,7 @@ using MySqlConnector;
 internal static class NativeMythLightFd72Network
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-    internal static async Task<object> Read(AppConfig config,CharStore store,FileLog log,string connection,string owner,string password,string mac)
+    internal static async Task<object> Read(AppConfig config,CharStore store,FileLog log,string connection,string owner,string password,string mac,bool repairOnly=false)
     {
         owner+="_tcp";
         if(!store.CreateAccount(owner,password))throw new InvalidOperationException("Fresh isolated TCP account required");
@@ -16,7 +16,7 @@ internal static class NativeMythLightFd72Network
         var sibling=store.CreateCharacter(owner,"光网副角",0,1,0)??throw new InvalidOperationException("Unique TCP sibling required");
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
         CharRow Save(CharRow row,Action<JsonObject> change,int level){var state=JsonNode.Parse(row.StateJson)!.AsObject();change(state);return (CharRow?)commit.Invoke(store,[row,state.ToJsonString(),level])??throw new InvalidOperationException("Original TCP setup commit rejected");}
-        Save(main,state=>{state["gold"]=3_000_000;state["cera"]=50000;state["tutorial_finished"]=true;state["inventory"]=new JsonArray(new JsonArray(65,490023249,3),new JsonArray(121,490023249,8),new JsonArray(122,490023249,4),new JsonArray(363,3033,23));state["personal_cargo_items"]=new JsonArray(new JsonArray(0,6002,7));},60);
+        Save(main,state=>{state["gold"]=3_000_000;state["cera"]=50000;state["tutorial_finished"]=true;state["inventory"]=new JsonArray(new JsonArray(121,490023249,8),new JsonArray(122,490023249,4),new JsonArray(363,3033,23));state["personal_cargo_items"]=new JsonArray(new JsonArray(0,6002,7));if(repairOnly){state["inventory"]!.AsArray().Insert(0,new JsonArray(65,490023249,3));state["inventory"]!.AsArray().Insert(1,new JsonArray(73,6002,7));state["sort_lock"]=new JsonObject{["73"]=6002};}},60);
         var created=store.CreateAccountCargo(store.FindCharacter(main.Id)!)??throw new InvalidOperationException("Original TCP warehouse creation required");
         var upgraded=store.UpgradeAccountCargo(created)??throw new InvalidOperationException("Original TCP warehouse upgrade required");
         if(store.AccountCargoCapacity(owner)!=8||CharStore.GetGold(upgraded)!=900000)throw new InvalidOperationException("Original TCP paid warehouse qualification required");
@@ -50,6 +50,13 @@ internal static class NativeMythLightFd72Network
         var entry=await Call(4,[0,0]);if(entry.Error!=null||session.Phase!="Town"||session.Selected?.Id!=main.Id)throw new InvalidOperationException("Original C4 failed");await Barrier(true);var afterEntry=Checkpoint();
         var aradText=JsonSerializer.SerializeToNode(afterEntry)!["Globals"]!["AdventureAccounts"]![owner]!["AradState"]!.GetValue<string>();var campaign=JsonNode.Parse(aradText)!["Campaign"]!;
         var entryEntropy=new{LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
+        if(repairOnly){
+            long deselectNow=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var deselect=await Call(7,[]);if(deselect.Error!=null)throw new InvalidOperationException("Original repair C7 failed");await Barrier(false);var afterDeselect=Checkpoint();
+            long reselectNow=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var reselect=await Call(4,[0,0]);if(reselect.Error!=null)throw new InvalidOperationException("Original repair reselect failed");await Barrier(true);var afterReselect=Checkpoint();
+            typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);var afterClose=Checkpoint();
+            Console.WriteLine("CSHARP_MYTH_LIGHT_REPAIR_FD72_TCP_SOURCE_PASS selections=2");
+            return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entryEntropy,EntryFrames=entry.Frames,DeselectNowMillis=deselectNow,DeselectFrames=deselect.Frames,AfterDeselect=afterDeselect,ReselectNowMillis=reselectNow,ReselectFrames=reselect.Frames,AfterReselect=afterReselect,AfterClose=afterClose};
+        }
         var cases=new List<object>();
         byte[] Body(long item,bool deposit,int count,int from,int target,int custody=12,uint second=0){var body=new byte[28];body[0]=(byte)(deposit?0:custody);BitConverter.GetBytes((ushort)from).CopyTo(body,1);BitConverter.GetBytes((uint)item).CopyTo(body,3);BitConverter.GetBytes((uint)count).CopyTo(body,7);body[11]=(byte)(deposit?custody:0);BitConverter.GetBytes((ushort)target).CopyTo(body,12);BitConverter.GetBytes(second).CopyTo(body,14);return body;}
         async Task Check(string name,long item,bool deposit,int quantity,bool expected,int from=121,int target=0,bool resync=false,string? external=null,bool reselect=false,int? selection=null,int custody=12,uint second=0){

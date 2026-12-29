@@ -73,16 +73,14 @@ jobs:
           export CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON="$fixture_dir/source.json"
           export CSHARP_MYTH_LIGHT_FD72_METADATA_JSON="$fixture_dir/source.json"
           dotnet run --project tools/csharp-myth-light-fd72-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo 'Original MythLight custody oracle failed (private fixture log withheld)'; grep -E '^MYTH_LIGHT_FD72_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
-          grep -q '^CSHARP_MYTH_LIGHT_REPAIR_FD72_PASS cases=18$' "$fixture_dir/source.log"
-          echo 'CSHARP_MYTH_LIGHT_REPAIR_FD72_PASS cases=18'
           grep -q '^CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1$' "$fixture_dir/source.log"
-          echo 'CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=60 boxes=3'
+          echo 'CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1'
           grep -q '^CSHARP_MYTH_LIGHT_FD72_TCP_SOURCE_PASS commands=12$' "$fixture_dir/source.log"
           echo 'CSHARP_MYTH_LIGHT_FD72_TCP_SOURCE_PASS commands=12'
-          for target in actual_fd72_myth_light_material_classification actual_fd72_myth_light_custody_source_sql actual_fd72_myth_light_repair_source_sql; do
+          for target in actual_fd72_myth_light_material_classification actual_fd72_myth_light_custody_source_sql; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test myth_light_fd72 "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo 'Rust MythLight custody parity failed (private fixture log withheld)'; grep -E '^MYTH_LIGHT_FD72_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
-            grep -E '^RUST_MYTH_LIGHT(_REPAIR)?_FD72_(METADATA|SQL)_PASS ' "$fixture_dir/$target.log"
+            grep -E '^RUST_MYTH_LIGHT_FD72_(METADATA|SQL)_PASS ' "$fixture_dir/$target.log"
           done
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test myth_light_fd72_tcp actual_fd72_myth_light_custody_native_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo 'Rust MythLight custody TCP failed (private fixture log withheld)'; grep -E '^MYTH_LIGHT_FD72_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
           grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"

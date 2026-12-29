@@ -8,7 +8,7 @@ using MySqlConnector;
 internal static class NativeMythLightFd72Source
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-    internal static async Task Read(string output)
+    internal static async Task Read(string output,bool repairOnly=false)
     {
         string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Explicit isolated environment required");
         bool Hex(string value,string prefix,int count)=>value.StartsWith(prefix)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -73,6 +73,7 @@ internal static class NativeMythLightFd72Source
             cases.Add(new{Name=name,Item=item,Body=body,Now=now,Selected=selected,CurrentBefore=current,SelectedFixedRevision=token,CurrentFixedRevision=currentToken,RawMatchesCurrent=raw,Before=before,After=after,FinalSelected=JsonSerializer.SerializeToElement(session.Selected),Success=success,Resync=resync,FaultTable=fault,Frames=frames});
         }
         const long item=490023249;
+        if(!repairOnly){
         foreach(int custody in new[]{12,2}){
             string suffix=custody==12?"-account":"-personal";int cargoSlot=custody==12?0:1;
             await Setup(item);await Case("deposit"+suffix,item,true,1,true,target:cargoSlot,custody:custody);await Case("repeat-deposit"+suffix,item,true,1,true,target:cargoSlot,custody:custody);
@@ -94,10 +95,11 @@ internal static class NativeMythLightFd72Source
         }
         foreach(int custody in new[]{12,2}){await Setup(item);await Case(custody==12?"count-resync-account":"count-resync-personal",item,true,4,false,resync:true,target:custody==2?1:0,custody:custody);}
         if(cases.Count!=43)throw new InvalidOperationException("All original MythLight custody cases required");Close();
-        var repairs=await NativeMythLightFd72Repairs.Read(()=>Setup(item),()=>store,Checkpoint,commit,main.Id,sql);
+        }
+        var repairs=repairOnly?await NativeMythLightFd72Repairs.Read(()=>Setup(item),()=>store,Checkpoint,commit,main.Id,sql):Array.Empty<object>();
         Close();
-        var network=await NativeMythLightFd72Network.Read(config,store,log,connection,owner,password,mac);
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,Metadata=metadata,Cases=cases,Repairs=repairs,Network=network}));
-        Console.WriteLine("CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1");
+        var network=await NativeMythLightFd72Network.Read(config,store,log,connection,owner,password,mac,repairOnly);
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,RepairOnly=repairOnly,Metadata=metadata,Cases=cases,Repairs=repairs,Network=network}));
+        if(!repairOnly)Console.WriteLine("CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1");
     }
 }
