@@ -85,7 +85,7 @@ pub fn source_selected_physical(
         }
     }
     let mut row = runtime.clone();
-    row.state_json = crate::source_state_json::state(&state)?;
+    row.state_json = state.to_string();
     Ok(row)
 }
 
@@ -504,7 +504,10 @@ pub fn plan_stage_with_perks(
             let mut next = row.clone();
             if attempted {
                 state["level100_highest_mail_sent"] = Value::Bool(true);
-                next.state_json = state.to_string();
+                // MarkLevel100HighestMailSent commits JsonNode.ToJsonString.
+                // Preserve its default escaping even when no switch pruning
+                // changes the candidate before the physical save.
+                next.state_json = crate::source_state_json::state(&state)?;
             }
             (next, attempted, false)
         }
