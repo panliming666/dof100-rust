@@ -29,7 +29,6 @@ internal static class OrdinaryRuneRetuneSource
         {
             Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
             Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[a-f0-9]{40}$"));
-            Need(!secondTemplate||privateReceipt==null);
             if(privateReceipt!=null)
             {
                 string root=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")!)+Path.DirectorySeparatorChar;
@@ -247,7 +246,11 @@ internal static class OrdinaryRuneRetuneSource
             {
                 Phase="receipt";
                 Need(nativeCases.Count==cases);
-                File.WriteAllBytes(privateReceipt,JsonSerializer.SerializeToUtf8Bytes(new{
+                if(secondTemplate)File.WriteAllBytes(privateReceipt,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Environment.GetEnvironmentVariable("SOURCE_COMMIT"),RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),
+                    OrdinaryRuneRetune=true,Target=100400003,ControlledPrior=true,Complete=true,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    Primary=PriorReceipt(primaryPrior),Sibling=PriorReceipt(siblingPrior),Cases=nativeCases}));
+                else File.WriteAllBytes(privateReceipt,JsonSerializer.SerializeToUtf8Bytes(new{
                     SourceCommit=Environment.GetEnvironmentVariable("SOURCE_COMMIT"),RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),
                     OrdinaryRuneRetune=true,ControlledPrior=true,Complete=true,Now=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     Primary=PriorReceipt(primaryPrior),Sibling=PriorReceipt(siblingPrior),Cases=nativeCases}));

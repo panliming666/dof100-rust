@@ -9,6 +9,7 @@ if(args.Length==1&&args[0]=="--ordinary-rune-retune-source"){await OrdinaryRuneR
 if(args.Length==1&&args[0]=="--ordinary-rune-reforge-source"){await OrdinaryRuneReforgeSource.Run();return;}
 if(args.Length==1&&args[0]=="--ordinary-rune-retune-second-source"){await OrdinaryRuneRetuneSource.Run(secondTemplate:true);return;}
 if(args.Length==2&&args[0]=="--ordinary-rune-retune-native"){await OrdinaryRuneRetuneSource.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--ordinary-rune-retune-second-native"){await OrdinaryRuneRetuneSource.Run(args[1],secondTemplate:true);return;}
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
