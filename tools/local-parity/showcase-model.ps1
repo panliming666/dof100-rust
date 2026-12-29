@@ -26,7 +26,7 @@ foreach($name in @('Fail','FullPath','RandomHex','Redact','PrivateDirectory','Sa
 }
 try{
     if($Plan -or -not $Execute){
-        Write-Host "LOCAL_SHOWCASE_MODEL_PLAN source=$pin cases=35 no-asset-operations=true no-mysql=true"
+        Write-Host "LOCAL_SHOWCASE_MODEL_PLAN source=$pin cases=35 observations=96 no-asset-operations=true no-mysql=true"
         Write-Host 'LOCAL_SHOWCASE_MODEL_PLAN no-processes-started no-credentials-read'
         exit 0
     }
@@ -90,7 +90,7 @@ try{
     if($metadata.SourceCommit -cne $pin -or $metadata.Cases.Count -ne 35){Fail 'source-metadata-contract'}
     $script:Summary['OutputSha256']=(Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
     $script:Environment.CSHARP_SHOWCASE_MODEL_JSON=$output
-    $null=InvokePrivate $script:Rustfmt @('--edition','2024','--config','skip_children=true','--check','apps/native-host/src/avatar_showcase.rs','apps/native-host/src/lib.rs','apps/native-host/tests/avatar_showcase_model.rs') 'format'
+    $null=InvokePrivate $script:Rustfmt @('--edition','2024','--config','skip_children=true','--check','apps/native-host/src/avatar_showcase.rs','apps/native-host/src/skill_switch_projection.rs','apps/native-host/src/lib.rs','apps/native-host/tests/avatar_showcase_model.rs') 'format'
     $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--locked','--offline','--lib','--test','avatar_showcase_model','--','-D','warnings') 'clippy'
     $native=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','avatar_showcase_model','--locked','--offline','actual_csharp_fd72_showcase_read_project_and_metadata_plan','--','--ignored','--exact','--nocapture') 'native'
     RequirePass $native.Output '^test result: ok\. 1 passed; 0 failed;'

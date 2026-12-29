@@ -41,7 +41,7 @@ jobs:
           trap 'rm -rf -- "$fixture"' EXIT
           export CSHARP_SHOWCASE_MODEL_JSON="$fixture/source.json"
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/avatar_showcase.rs apps/native-host/src/lib.rs apps/native-host/tests/avatar_showcase_model.rs
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/avatar_showcase.rs apps/native-host/src/skill_switch_projection.rs apps/native-host/src/lib.rs apps/native-host/tests/avatar_showcase_model.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test avatar_showcase_model --locked --offline -- -D warnings
           dotnet run --project tools/csharp-avatar-showcase-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_SHOWCASE_MODEL_JSON" > "$fixture/source.log" 2>&1
