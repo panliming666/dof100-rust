@@ -203,9 +203,11 @@ impl NativeMysqlStore {
             return Err(invalid());
         }
         let globals = serde_json::from_str(&raw).map_err(|_| invalid())?;
-        let characters = roles::read_roles(&mut tx)?
-            .into_iter()
+        let all_characters = roles::read_roles(&mut tx)?;
+        let characters = all_characters
+            .iter()
             .filter(|r| r.account_id == owner)
+            .cloned()
             .collect();
         let snapshot = NativeAccountSnapshot {
             revision,
@@ -213,9 +215,14 @@ impl NativeMysqlStore {
             account,
             characters,
         };
-        let Some(globals) = plan_removal(&snapshot, request, expected, now)? else {
+        let Some(mut globals) = plan_removal(&snapshot, request, expected, now)? else {
             return Ok(false);
         };
+        // Source SaveFile carries every baseline owner's established wallet
+        // across deletion, including a foreign role created since its last
+        // wallet-creating save. This shares the existing no-delta preparation
+        // without introducing a debit, credit or extra transaction.
+        super::selection::prepare_missing_account_cera(&mut globals, &all_characters)?;
         tx.exec_drop("DELETE FROM cn100_characters WHERE character_id=:id AND BINARY account_id=BINARY :owner AND BINARY character_name=BINARY :name",
             params!{"id"=>request.id,"owner"=>owner,"name"=>&request.name}).map_err(|_|StoreError::Unavailable)?;
         if tx.affected_rows() != 1 {

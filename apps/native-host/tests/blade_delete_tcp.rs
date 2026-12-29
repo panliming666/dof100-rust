@@ -227,8 +227,23 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     );
     assert_eq!(source["Activity"], "factory-master-off");
     assert_eq!(source["AccountGrowthRegistration"], "absent");
+    let failure = source
+        .get("ConversionFailure")
+        .is_some_and(|v| v.as_bool().unwrap());
+    let delete_failure = source
+        .get("DeleteFailure")
+        .is_some_and(|v| v.as_bool().unwrap());
     let steps = source["Steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 33);
+    assert_eq!(
+        steps.len(),
+        if delete_failure {
+            2
+        } else if failure {
+            5
+        } else {
+            33
+        }
+    );
     let owner = std::env::var("RUST_GOLDEN_CAPSULE_ACCOUNT").unwrap() + "_delete";
     assert_eq!(source["Owner"], owner);
     let db = std::env::var("RUST_GOLDEN_CAPSULE_TEST_DATABASE").unwrap();
@@ -296,6 +311,14 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         200
     );
     checkpoint(&mut sql, &setup["AfterLogin"]);
+    if failure {
+        let id = u16::try_from(source["ConversionFailureId"].as_u64().unwrap()).unwrap();
+        sql.query_drop("CREATE TABLE blade_delete_save_audit(n INT NOT NULL) ENGINE=MEMORY")
+            .unwrap();
+        sql.query_drop("INSERT INTO blade_delete_save_audit VALUES(0)")
+            .unwrap();
+        sql.query_drop(format!("CREATE TRIGGER blade_delete_save_guard BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF OLD.character_id={id} THEN UPDATE blade_delete_save_audit SET n=n+1;SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated conversion';END IF;END")).unwrap();
+    }
     let mut stream = TcpStream::connect(address).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(20)))
@@ -331,11 +354,68 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         "original deletion roster",
     );
     checkpoint(&mut sql, &setup["After"]);
+    if failure {
+        let hits: Option<u32> = sql
+            .query_first("SELECT n FROM blade_delete_save_audit")
+            .unwrap();
+        assert_eq!(hits, Some(1));
+        assert_eq!(setup["ConversionFailureHits"], 1);
+        sql.query_drop("DROP TRIGGER blade_delete_save_guard")
+            .unwrap();
+        sql.query_drop("DROP TABLE blade_delete_save_audit")
+            .unwrap();
+    }
     let mut frames = 0;
     let mut saved = 0;
-    for step in steps {
+    for (index, step) in steps.iter().enumerate() {
         let label = step["Name"].as_str().unwrap();
         println!("BLADE_DELETE_TCP_CASE {label}");
+        if delete_failure && index == 1 {
+            let next = &source["Reconnect"];
+            checkpoint(&mut sql, &next["Before"]);
+            clock
+                .now
+                .store(next["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
+            assert_eq!(
+                auth.login(
+                    &serde_json::to_vec(
+                        &serde_json::json!({"account":owner,"password":login,"mac":next["Mac"]})
+                    )
+                    .unwrap(),
+                    next["NowMillis"].as_u64().unwrap()
+                )
+                .unwrap()
+                .status,
+                200
+            );
+            checkpoint(&mut sql, &next["AfterLogin"]);
+            stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            entry_frame::compare_entry_frame(
+                frame(&mut stream).unwrap(),
+                bytes(&next["Welcome"]),
+                "delete reconnect welcome",
+            );
+            client(
+                &mut stream,
+                585,
+                &[
+                    vec![0; 8],
+                    next["Mac"].as_str().unwrap().as_bytes().to_vec(),
+                ]
+                .concat(),
+            );
+            client(&mut stream, 8, &[]);
+            client(&mut stream, 637, &[]);
+            compare_frames(
+                &until_barrier(&mut stream, false),
+                &next["Frames"],
+                "original delete reconnect roster",
+            );
+            checkpoint(&mut sql, &next["After"]);
+        }
         clock.now.store(
             conversion_clock(
                 &step["CommandBefore"],
@@ -350,6 +430,31 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
             install(&mut sql, &step["CommandBefore"]);
         }
         checkpoint(&mut sql, &step["CommandBefore"]);
+        if delete_failure && step.get("Closed").is_some_and(|v| v.as_bool().unwrap()) {
+            sql.query_drop("CREATE TRIGGER blade_delete_world_guard BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated delete rollback'").unwrap();
+            client(&mut stream, 6, &bytes(&step["Body"]));
+            match frame(&mut stream) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::ConnectionAborted
+                    ) => {}
+                Ok(packet) => panic!(
+                    "original deletion SQL failure closes without ACK: class={} opcode={} length={}",
+                    packet[0],
+                    u16::from_le_bytes(packet[1..3].try_into().unwrap()),
+                    packet.len()
+                ),
+                Err(error) => panic!("original deletion storage close: {:?}", error.kind()),
+            }
+            assert!(step["Frames"].as_array().unwrap().is_empty());
+            checkpoint(&mut sql, &step["After"]);
+            sql.query_drop("DROP TRIGGER blade_delete_world_guard")
+                .unwrap();
+            continue;
+        }
         client(&mut stream, 6, &bytes(&step["Body"]));
         client(&mut stream, 637, &[]);
         let actual = until_barrier(&mut stream, false);
@@ -360,11 +465,30 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         }
         frames += actual.len();
     }
-    assert_eq!(saved, 10);
+    assert_eq!(
+        saved,
+        if delete_failure {
+            1
+        } else if failure {
+            2
+        } else {
+            10
+        }
+    );
     drop(stream);
     server.stop();
     checkpoint(&mut sql, &source["AfterClose"]);
-    println!(
-        "NATIVE_FD72_BLADE_DELETE_TCP_PASS variants=16 commands=33 saved=10 conversions=5 frames={frames} fullPhysical=true"
-    );
+    if delete_failure {
+        println!(
+            "NATIVE_FD72_BLADE_DELETE_STORAGE_PASS commands=2 rollback=1 noAck=1 reconnect=1 saved=1 frames={frames} fullPhysical=true"
+        );
+    } else if failure {
+        println!(
+            "NATIVE_FD72_BLADE_DELETE_SAVE_FAILURE_PASS variants=2 commands=5 saved=2 conversions=2 faultHits=1 frames={frames} fullPhysical=true"
+        );
+    } else {
+        println!(
+            "NATIVE_FD72_BLADE_DELETE_TCP_PASS variants=16 commands=33 saved=10 conversions=5 frames={frames} fullPhysical=true"
+        );
+    }
 }
