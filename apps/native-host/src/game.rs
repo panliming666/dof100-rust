@@ -7021,6 +7021,74 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if crate::account_cargo_moves::confirmed_box_request(&packet.body) {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let request = crate::account_cargo_moves::parse_request(&packet.body)
+                            .expect("confirmed box request");
+                        let outcome = crate::account_cargo_moves::execute_confirmed_boxes(
+                            &services.store,
+                            logical.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                        .expect("confirmed box scope");
+                        let committed = outcome.packets.first().is_some_and(|packet| {
+                            packet.class == 1
+                                && packet.opcode == 19
+                                && packet.body.first() == Some(&1)
+                        });
+                        let mut shared = None;
+                        if let Some(saved) = outcome.prepared {
+                            if committed {
+                                shared = Some(saved.snapshot.clone());
+                            }
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for response in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )?;
+                            if response.class == 0
+                                && response.opcode == 13
+                                && response.body.first() == Some(&12)
+                                && let Some(snapshot) = shared.take()
+                            {
+                                account_cargo_delivery::publish(
+                                    &session,
+                                    services,
+                                    &snapshot,
+                                    (now / 1000) as i64,
+                                )?;
+                            }
+                        }
+                        if let Some(error) = outcome.publication_failure {
+                            return Err(db(error));
+                        }
+                        continue;
+                    }
                     let account_request = crate::account_cargo_moves::parse_request(&packet.body);
                     let account_route = account_request.is_some();
                     let swap_request = crate::personal_cargo_swap::parse_request(&packet.body);

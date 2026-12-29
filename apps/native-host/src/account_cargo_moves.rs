@@ -13,9 +13,108 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 const PROTOTYPE: i64 = 10302653;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
+}
+/// The fd72 exception is restricted to its three audited templates. An
+/// explicit attachment policy is interpreted before granting permission.
+pub fn confirmed_box_policy(item: i64, binding: Option<&str>, unsealed: bool) -> bool {
+    if !matches!(item, 490710858 | 490711115 | 490711030) {
+        return false;
+    }
+    if binding.is_none_or(|value| value.trim().is_empty()) {
+        return true;
+    }
+    matches!(binding, Some("[free]" | "[account]"))
+        || !unsealed && matches!(binding, Some("[sealing]" | "[sealing trade]"))
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ConfirmedBox {
+    item: i64,
+    binding: Option<String>,
+    start: i32,
+    end: i32,
+    capacity: i64,
+    separate: bool,
+    voucher_days: i32,
+    durability: i32,
+    shared_stone: bool,
+    raid: bool,
+    daily: bool,
+    special: bool,
+    monday: bool,
+    monthly: bool,
+    adventure: bool,
+    gift: bool,
+    sealed_allowed: bool,
+    unsealed_allowed: bool,
+}
+pub fn confirmed_box_metadata() -> Result<Value, StoreError> {
+    serde_json::from_str(include_str!(
+        "../resources/native-entry/account-cargo-boxes-fd72.json"
+    ))
+    .map_err(|_| invalid())
+}
+fn confirmed_box(item: i64) -> Option<&'static ConfirmedBox> {
+    static DATA: OnceLock<Option<Vec<ConfirmedBox>>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let source = confirmed_box_metadata().ok()?;
+        if source["Schema"] != 1
+            || source["SourceCommit"] != "fd72e69992bcdf9cf46257469944832420df8a28"
+            || source["Profile"] != "isolated-original-factory-no-mod-overrides"
+            || source["FactoryBindings"] != 0
+        {
+            return None;
+        }
+        let rows: Vec<ConfirmedBox> = serde_json::from_value(source["Items"].clone()).ok()?;
+        if rows.iter().map(|row| row.item).collect::<Vec<_>>() != [490710858, 490711030, 490711115]
+            || rows.iter().any(|row| {
+                row.start != 65
+                    || row.end != 120
+                    || !(1..=i64::from(i32::MAX)).contains(&row.capacity)
+                    || row.voucher_days != 0
+                    || row.durability != 0
+                    || row.shared_stone
+                    || row.raid
+                    || row.daily
+                    || row.special
+                    || row.monday
+                    || row.monthly
+                    || row.adventure
+                    || !row.gift
+                    || row.separate
+                    || row.sealed_allowed
+                        != confirmed_box_policy(row.item, row.binding.as_deref(), false)
+                    || row.unsealed_allowed
+                        != confirmed_box_policy(row.item, row.binding.as_deref(), true)
+            })
+        {
+            return None;
+        }
+        Some(rows)
+    })
+    .as_ref()?
+    .iter()
+    .find(|row| row.item == item)
+}
+pub fn confirmed_box_request(body: &[u8]) -> bool {
+    parse_request(body)
+        .is_some_and(|request| confirmed_box(i64::from(request.route.item)).is_some())
+}
+pub fn confirmed_box_plan(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    request: AccountRequest,
+    now: i64,
+) -> Result<Option<(CharacterRecord, Value, i32)>, StoreError> {
+    if confirmed_box(i64::from(request.route.item)).is_none() {
+        return Ok(None);
+    }
+    plan(snapshot, row, request.route, now)
+        .map(|value| value.map(|value| (value.character, value.globals, value.target)))
 }
 fn ordinary_gear(item: i64) -> bool {
     crate::ordinary_armor_catalog::lookup(item).is_some()
@@ -28,6 +127,10 @@ fn shared_recovery(item: i64) -> bool {
 fn deposit_binding(item: i64) -> bool {
     ordinary_gear(item)
         || shared_recovery(item)
+        || confirmed_box(item).is_some_and(|row| {
+            confirmed_box_policy(item, row.binding.as_deref(), false)
+                && confirmed_box_policy(item, row.binding.as_deref(), true)
+        })
         || matches!(
             item,
             1065 | 6002 | 6004 | 3027 | 3028 | 3030 | 3142 | 3151 | 3156
@@ -36,6 +139,9 @@ fn deposit_binding(item: i64) -> bool {
 }
 
 fn plain_range(item: i64) -> Option<i32> {
+    if let Some(row) = confirmed_box(item) {
+        return Some(row.start);
+    }
     if ordinary_gear(item) {
         return Some(9);
     }
@@ -444,6 +550,8 @@ fn plan(
     let count = i64::from(request.count);
     let cap = if voucher || gear {
         1
+    } else if let Some(row) = confirmed_box(item) {
+        row.capacity
     } else if matches!(item, 10002610 | 10002617) {
         // Trade-bound source materials may be withdrawn from a legacy account
         // warehouse, but deposit_binding remains false for these templates.
@@ -492,6 +600,7 @@ fn plan(
     };
     let recovery = shared_recovery(item);
     let newly_cataloged = recovery
+        || confirmed_box(item).is_some()
         || (crate::plain_material_catalog::lookup(item).is_some()
             && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156));
     if recovery
@@ -688,6 +797,167 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         body,
         compressed: false,
     }
+}
+pub struct ConfirmedBoxOutcome {
+    pub prepared: Option<PreparedSessionCommand>,
+    pub packets: Vec<EntryPacket>,
+    pub publication_failure: Option<StoreError>,
+}
+/// The three fd72 boxes reuse the original warehouse planner, with explicit
+/// old logical/raw/hidden authority and source partial-publication boundaries.
+pub fn execute_confirmed_boxes(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested: Option<&crate::selection_session::RequestedRoster>,
+    current_owner: bool,
+    phase: &str,
+    req: AccountRequest,
+    now: i64,
+) -> Result<Option<ConfirmedBoxOutcome>, StoreError> {
+    let request = req.route;
+    let item = i64::from(request.item);
+    if confirmed_box(item).is_none() {
+        return Ok(None);
+    }
+    let mut fail = vec![0];
+    fail.extend(2u16.to_le_bytes());
+    fail.push(if selected.is_some() {
+        request.source
+    } else {
+        req.original_source
+    });
+    fail.push(if selected.is_some() {
+        request.destination
+    } else {
+        req.original_destination
+    });
+    fail.extend(request.item.to_le_bytes());
+    let reject = || ConfirmedBoxOutcome {
+        prepared: None,
+        packets: vec![packet(1, 19, fail.clone())],
+        publication_failure: None,
+    };
+    let Some(selected) = selected.filter(|_| {
+        current_owner
+            && phase == "Town"
+            && matches!((request.source, request.destination), (0, 12) | (12, 0))
+    }) else {
+        return Ok(Some(reject()));
+    };
+    let snapshot = match store.account_snapshot(&selected.account_id) {
+        Ok(v) => v,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => return Ok(Some(reject())),
+        Err(e) => return Err(e),
+    };
+    let fresh = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == selected.id)
+        .ok_or_else(invalid)?;
+    let authorized = crate::ordinary3_card_session::selected_matches_current(&snapshot, selected)?
+        && requested.is_some_and(|old| {
+            old.row.id == selected.id
+                && old.row.account_id == selected.account_id
+                && crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)
+                    .ok()
+                    == Some(old.fixed_revision)
+        });
+    let planned = if authorized {
+        let physical = crate::selection_switch::source_selected_physical(&snapshot, selected)?;
+        plan(&snapshot, &physical, request, now)?
+    } else {
+        None
+    };
+    let Some(planned) = planned else {
+        let mut rejected = reject();
+        // Original failure resync explicitly reads a fresh role and may adopt
+        // it even when the rejected Selected was stale. This never commits.
+        if request.source == 0
+            && request.destination == 12
+            && request.count > 0
+            && deposit_binding(item)
+        {
+            let state = fresh.state()?;
+            let slot = i32::from(request.source_slot);
+            let bag = crate::tutorial_flags::inventory(&state, now);
+            if (3..=288).contains(&slot)
+                && allowed_bag(&state, item, slot)
+                && bag.iter().filter(|row| row.0 == slot).count() == 1
+                && let Some(row) = bag.iter().find(|row| {
+                    row.0 == slot
+                        && row.1 == item
+                        && (1..=i64::from(u32::MAX)).contains(&row.2)
+                        && row.2 < i64::from(request.count)
+                })
+                && plan(
+                    &snapshot,
+                    fresh,
+                    PersonalRequest {
+                        count: row.2 as u32,
+                        ..request
+                    },
+                    now,
+                )?
+                .is_some()
+            {
+                rejected.prepared = Some(PreparedSessionCommand {
+                    snapshot: snapshot.clone(),
+                    character: fresh.clone(),
+                    packets: Vec::new(),
+                });
+                rejected.publication_failure = (|| {
+                    rejected.packets.push(packet(
+                        0,
+                        13,
+                        crate::inventory::main_bag_body(&snapshot, fresh, now)?,
+                    ));
+                    rejected.packets.push(packet(
+                        0,
+                        13,
+                        account_cargo::account_cargo_body(&snapshot, fresh, now)?,
+                    ));
+                    Ok::<(), StoreError>(())
+                })()
+                .err();
+            }
+        }
+        return Ok(Some(rejected));
+    };
+    let saved = match store.save_native_world_stage(
+        &snapshot,
+        &planned.character,
+        &planned.globals,
+        true,
+    ) {
+        Ok(v) => v,
+        Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
+        Err(_) => return Ok(Some(reject())),
+    };
+    let mut ack = vec![1, request.source];
+    ack.extend(request.source_slot.to_le_bytes());
+    ack.extend(request.count.to_le_bytes());
+    ack.push(request.destination);
+    ack.extend((planned.target as u16).to_le_bytes());
+    let mut packets = vec![packet(1, 19, ack)];
+    let publication_failure = (|| {
+        packets.push(packet(
+            0,
+            13,
+            crate::inventory::main_bag_body(&saved.snapshot, &saved.character, now)?,
+        ));
+        packets.push(packet(
+            0,
+            13,
+            account_cargo::account_cargo_body(&saved.snapshot, &saved.character, now)?,
+        ));
+        Ok::<(), StoreError>(())
+    })()
+    .err();
+    Ok(Some(ConfirmedBoxOutcome {
+        prepared: Some(saved),
+        packets,
+        publication_failure,
+    }))
 }
 pub fn execute(
     store: &NativeMysqlStore,
