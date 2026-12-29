@@ -52,6 +52,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          git diff --exit-code
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test skill_sort --locked --offline -- -D warnings
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test skill_sort --locked --offline
       - name: Actual source skill-sort and Rust SQL/TCP parity

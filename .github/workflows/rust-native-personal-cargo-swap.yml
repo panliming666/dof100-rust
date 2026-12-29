@@ -35,10 +35,12 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 apps/native-host/src/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap.rs
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test personal_cargo_swap --locked --offline -- -D warnings
           git diff --check
+          git diff --exit-code
       - name: Actual CSharp dispatch and Rust SQL cargo swap against separate schemas
         shell: bash
         run: |
