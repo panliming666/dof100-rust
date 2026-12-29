@@ -318,9 +318,31 @@ fn actual_fd72_bag_protection_native_tcp() {
         compare(actual, original);
     }
     check_physical(&mut sql, &source["Reentry"]["After"]);
+    let consumer = source["Consumer"].as_array().unwrap();
+    assert_eq!(consumer.len(), 3);
+    for (index, step) in consumer.iter().enumerate() {
+        eprintln!("BAG_PROTECTION_ORDINARY_CONSUMER index={index}");
+        check_physical(&mut sql, &step["Before"]);
+        client(
+            &mut stream,
+            step["Opcode"].as_u64().unwrap() as u16,
+            &decode(&step["Body"]),
+        );
+        let actual = barrier(&mut stream, true, true);
+        let expected = step["Frames"].as_array().unwrap();
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "actual ordinary consumer complete source frame count"
+        );
+        for (a, b) in actual.iter().zip(expected) {
+            compare(a, b);
+        }
+        check_physical(&mut sql, &step["After"]);
+    }
     drop(stream);
     server.stop();
-    check_physical(&mut sql, &source["Reentry"]["After"]);
+    check_physical(&mut sql, &consumer.last().unwrap()["After"]);
     println!(
         "\nNATIVE_BAG_PROTECTION_TCP_PASS auth=1 original-unequip=2 commands=15 frames=23 c7-c4-locks=4"
     );
