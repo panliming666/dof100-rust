@@ -415,3 +415,212 @@ pub(super) fn combat(
     }
     Ok(true)
 }
+
+pub(super) fn settle(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    if session.room_runtime.dungeon_id != wisdom_pillar::DUNGEON || session.selected.is_none() {
+        return Ok(false);
+    }
+    let current = current_town_owner(session, services)?;
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let state = ordinary_card_state(session, services, auction.clone())?;
+    let context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+        46,
+        body,
+        current,
+        &services.pickup_rules,
+        (session.scene_guild, session.scene_circle),
+        session.arad_refresh_at,
+    );
+    let now = (now_ms / 1000) as i64;
+    let mut io_error = None;
+    let result = wisdom_pillar::dispatch::execute_factory46(
+        &services.store,
+        state,
+        &context,
+        &mut crate::ordinary3_combat::TrustedLootRandom,
+        || {
+            let ms = services.clock.unix_millis().unwrap_or(now_ms);
+            crate::ordinary3_settlement_session::SettlementClock {
+                now: (ms / 1000) as i64,
+                ticks: crate::room_session::entered_at_ticks(ms).unwrap_or_default(),
+            }
+        },
+        |publication| {
+            let publication_state = &publication.ordinary.state;
+            adopt_combat(session, publication_state, publication.read_current)?;
+            if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) =
+                publication.ordinary.stage
+            {
+                share_adventure_day_stage(
+                    session,
+                    services,
+                    stage,
+                    &publication_state.snapshot,
+                    &publication_state.adventure,
+                    now,
+                )
+                .map_err(|_| StoreError::Unavailable)?;
+            }
+            *auction = publication_state.auction.clone();
+            for packet in publication.ordinary.packets {
+                observe_full_rest_profile(session, services, &packet)
+                    .and_then(|()| {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                    })
+                    .map_err(|error| {
+                        io_error = Some(error);
+                        StoreError::Unavailable
+                    })?;
+            }
+            Ok(())
+        },
+    );
+    adopt_combat(session, &result.ordinary.state, result.read_current).map_err(db)?;
+    *auction = result.ordinary.state.auction;
+    if let Some(error) = io_error {
+        return Err(error);
+    }
+    if result.ordinary.close_transport {
+        return Err(db(result
+            .ordinary
+            .failure
+            .map_or(StoreError::Unavailable, |f| f.error)));
+    }
+    Ok(true)
+}
+
+pub(super) fn return_to_town(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    if session.room_runtime.dungeon_id != wisdom_pillar::DUNGEON || session.selected.is_none() {
+        return Ok(false);
+    }
+    let _ = body; // Source C42 accepts the body without interpreting it.
+    let current = current_town_owner(session, services)?;
+    let logical = command_selected_view(session)
+        .map_err(db)?
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let mut state = State {
+        snapshot: services
+            .store
+            .account_snapshot(&logical.account_id)
+            .map_err(db)?,
+        selected: logical,
+        runtime: session.room_runtime.clone(),
+    };
+    let now = (now_ms / 1000) as i64;
+    let profile = NativeAdventureProfile::from_snapshot(&state.snapshot, now).map_err(db)?;
+    let premium = crate::premium_state::PremiumView::read(
+        &state.snapshot.globals,
+        &state.selected.account_id,
+    )
+    .map_err(db)?;
+    let actor = crate::entry_actor::ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &profile.name,
+        adventure_level: profile.level,
+        has_room: true,
+        black_diamond: false,
+        skill_contract: premium.skill_contract(now),
+        speech_standing: crate::social_state::standing(
+            &state.snapshot.globals,
+            &state.selected.account_id,
+            i32::from(state.selected.id),
+        )
+        .map_err(db)?,
+        guild_id: session.scene_guild,
+        guild_group: session.scene_circle,
+    };
+    let authority = town_resume_authority(services);
+    let mut io_error = None;
+    let mut adopted = false;
+    let result = wisdom_pillar::exit::execute_factory_core(
+        &services.store,
+        &mut state,
+        &wisdom_pillar::exit::Context {
+            current_owner: current,
+            now,
+            actor: &actor,
+            resume_policy: authority.policy,
+        },
+        |publication| {
+            session.room_runtime = publication.state.runtime.clone();
+            if publication.read_current {
+                let physical = crate::selection_switch::source_selected_physical(
+                    &publication.state.snapshot,
+                    &publication.state.selected,
+                )?;
+                session.selected = Some(physical.clone());
+                session.owner_snapshot = Some(publication.state.snapshot.clone());
+                crate::gold_contract_purchase::adopt_current_cache(
+                    &publication.state.snapshot,
+                    &physical,
+                    &mut session.roster,
+                    &mut session.roster_authority,
+                )?;
+                cache_selected_resume_view(session, &publication.state.snapshot);
+                adopted = true;
+            }
+            if let Some(packet) = publication.packet {
+                observe_full_rest_profile(session, services, &packet)
+                    .and_then(|()| {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )
+                    })
+                    .map_err(|error| {
+                        io_error = Some(error);
+                        StoreError::Unavailable
+                    })?;
+            }
+            Ok(())
+        },
+    );
+    session.room_runtime = state.runtime;
+    if result.is_ok() && result.as_ref().is_ok_and(|saved| *saved) && !adopted {
+        let physical =
+            crate::selection_switch::source_selected_physical(&state.snapshot, &state.selected)
+                .map_err(db)?;
+        session.selected = Some(physical.clone());
+        session.owner_snapshot = Some(state.snapshot.clone());
+        crate::gold_contract_purchase::adopt_current_cache(
+            &state.snapshot,
+            &physical,
+            &mut session.roster,
+            &mut session.roster_authority,
+        )
+        .map_err(db)?;
+        cache_selected_resume_view(session, &state.snapshot);
+    }
+    if let Some(error) = io_error {
+        return Err(error);
+    }
+    result.map_err(db)?;
+    Ok(true)
+}

@@ -151,6 +151,7 @@ pub fn execute_factory_core(
             }
             Err(e) => return Err(fault(Stage::PieceSave, e)),
         }
+        emit(Stage::PieceSave, state, progress, None)?;
         let packet = settlement::piece_packet(&state.snapshot.globals, &state.selected.account_id)
             .map_err(|e| fault(Stage::Piece1140, e))?;
         emit(Stage::Piece1140, state, progress, Some(packet))?;
@@ -213,6 +214,7 @@ pub fn execute_factory_core(
         }
     }
     if changed_quest {
+        emit(Stage::QuestSave, state, progress, None)?;
         for packet in quests(state, at.now).map_err(|e| fault(Stage::Quest561, e))? {
             emit(Stage::Quest561, state, progress, Some(packet))?;
         }

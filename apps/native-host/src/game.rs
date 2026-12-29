@@ -8399,6 +8399,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 46 | 117 => {
+                    if packet.key.opcode == 46
+                        && wisdom_delivery::settle(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
                     let tutorial = crate::tutorial_flags::TUTORIAL_DUNGEONS
                         .contains(&session.room_runtime.dungeon_id);
                     if session.selected.is_none() || !tutorial {
@@ -8434,6 +8447,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    if packet.key.opcode == 42
+                        && wisdom_delivery::return_to_town(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        continue;
+                    }
                     if wisdom_delivery::room_command(
                         &mut writer,
                         &mut session,

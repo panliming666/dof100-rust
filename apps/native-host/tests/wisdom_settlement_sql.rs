@@ -107,12 +107,110 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|c| c["Opcode"] == 46)
+            .filter(|c| c["Opcode"] == 46 || c["Opcode"] == 42)
         {
             seed(&mut sql, &case["Before"]);
             let selected = row(&case["Row"]);
             let snapshot = store.account_snapshot(&selected.account_id).unwrap();
             let now = case["Now"].as_i64().unwrap();
+            if case["Opcode"] == 42 {
+                let mut state = dof100_native_host::wisdom_pillar::session::State {
+                    snapshot,
+                    selected: selected.clone(),
+                    runtime: wisdom_runtime::read(&case["RuntimeBefore"]),
+                };
+                let profile = dof100_native_host::adventure::NativeAdventureProfile::from_snapshot(
+                    &state.snapshot,
+                    now,
+                )
+                .unwrap();
+                let actor = dof100_native_host::entry_actor::ActorContext {
+                    region: 99,
+                    channel: 14,
+                    adventure_name: &profile.name,
+                    adventure_level: profile.level,
+                    has_room: true,
+                    black_diamond: false,
+                    skill_contract: false,
+                    speech_standing: 0,
+                    guild_id: 0,
+                    guild_group: 0,
+                };
+                let expected = case["Published"].as_array().unwrap();
+                let mut delivered = 0;
+                dof100_native_host::wisdom_pillar::exit::execute_factory_core(
+                    &store,
+                    &mut state,
+                    &dof100_native_host::wisdom_pillar::exit::Context {
+                        current_owner: true,
+                        now,
+                        actor: &actor,
+                        resume_policy: dof100_native_host::town_movement::resume::Policy {
+                            channel_type: 22,
+                            special_run_kind: 0,
+                            blade_restricted: false,
+                        },
+                    },
+                    |publication| {
+                        if let Some(packet) = publication.packet {
+                            let expected = expected
+                                .get(delivered)
+                                .expect("unexpected direct C42 packet");
+                            let raw = decode(&expected["Frame"]);
+                            assert_eq!(
+                                (packet.class, packet.opcode),
+                                (raw[0], u16::from_le_bytes(raw[1..3].try_into().unwrap()))
+                            );
+                            let mut body = raw[16..].to_vec();
+                            if packet.compressed {
+                                let mut inflated = Vec::new();
+                                flate2::read::ZlibDecoder::new(body.as_slice())
+                                    .read_to_end(&mut inflated)
+                                    .unwrap();
+                                body = inflated;
+                            }
+                            assert_eq!(
+                                packet.body, body,
+                                "direct C42 original body index={delivered}"
+                            );
+                            compare(
+                                &mut sql,
+                                &expected["State"]["Sql"],
+                                "direct C42 publication SQL",
+                            );
+                            assert_eq!(
+                                publication.state.selected,
+                                row(&expected["State"]["Selected"])
+                            );
+                            wisdom_runtime::compare(
+                                &publication.state.runtime,
+                                &expected["State"]["Runtime"],
+                            );
+                            assert_eq!(
+                                publication.state.runtime.need_town_avatar_resend,
+                                expected["State"]["Runtime"]["NeedTownAvatarResend"]
+                            );
+                            assert_eq!(
+                                publication.state.runtime.town_avatar_refresh_pending,
+                                expected["State"]["Runtime"]["TownAvatarRefreshPending"]
+                            );
+                            delivered += 1;
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(delivered, expected.len());
+                compare(&mut sql, &case["After"], "direct C42 final SQL");
+                assert_eq!(case["Before"]["Revision"], case["After"]["Revision"]);
+                assert!(!expected.iter().any(|p| u16::from_le_bytes(
+                    decode(&p["Frame"])[1..3].try_into().unwrap()
+                ) == 1140));
+                assert_eq!(state.selected, row(&case["SelectedAfter"]));
+                wisdom_runtime::compare(&state.runtime, &case["RuntimeAfter"]);
+                cases += 1;
+                continue;
+            }
             let before = &case["AdventureBefore"];
             let mut adventure =
                 AdventureSession::from_snapshot(&snapshot, selected.id, now).unwrap();
@@ -252,7 +350,7 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
     } else if source["WisdomFlow"]["Families"].as_array().unwrap().len() == 3 {
         6
     } else {
-        2
+        4
     };
     assert_eq!(cases, expected);
     println!(

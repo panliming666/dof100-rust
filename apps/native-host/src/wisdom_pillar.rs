@@ -9,6 +9,7 @@ pub mod battle;
 pub mod combat;
 pub mod dispatch;
 pub mod entry;
+pub mod exit;
 pub mod loading;
 pub mod movement;
 pub mod rewards;
