@@ -92,7 +92,9 @@ pub fn execute(
     let Some(candidate) = received_candidate(selected, &plan, context.now)? else {
         return Ok(Some(rejected(context.opcode)));
     };
-    Ok(Some(commit_received(store, selected, plan, candidate, before, context)?))
+    Ok(Some(commit_received(
+        store, selected, plan, candidate, before, context,
+    )?))
 }
 
 /// Shared ordinary CommitGift raw/hidden authority and single-save boundary.
@@ -102,7 +104,7 @@ pub(crate) fn commit_received(
     selected: &CharacterRecord,
     plan: GiftPlan,
     candidate: CharacterRecord,
-    before: Vec<(i32,i64,i64)>,
+    before: Vec<(i32, i64, i64)>,
     context: &Context<'_>,
 ) -> Result<Outcome, StoreError> {
     let saved = (|| {
@@ -142,7 +144,7 @@ pub(crate) fn commit_received(
                 plan: Some(plan),
                 before,
                 after: Some(after),
-            }))
+            })
         }
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
             Ok(rejected(context.opcode))
