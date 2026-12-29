@@ -10219,7 +10219,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                     }
                     if let Some(first) = committed_tick {
-                        let stamp = services.clock.monotonic_millis().unwrap_or(first).max(first);
+                        let stamp = services
+                            .clock
+                            .monotonic_millis()
+                            .unwrap_or(first)
+                            .max(first);
                         crate::rune_moves::mark_retune_ready(
                             &mut session.ordinary_recovery_ready,
                             stamp,
