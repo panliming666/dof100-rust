@@ -1,0 +1,28 @@
+name: Socket Available Platform Parity
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/prd-classic-jar-20261230
+      - feat/prd-classic-jar-candidate-20261230
+      - feat/prd-socket-available-candidate-20261230
+    paths:
+      - crates/socket-available/**
+      - .github/workflows/socket-available.yml
+permissions:
+  contents: read
+jobs:
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path crates/socket-available/Cargo.toml --check
+      - run: cargo test --manifest-path crates/socket-available/Cargo.toml --locked --offline
+      - run: cargo clippy --manifest-path crates/socket-available/Cargo.toml --all-targets --locked --offline -- -D warnings
