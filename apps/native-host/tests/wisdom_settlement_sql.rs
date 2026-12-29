@@ -382,7 +382,7 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
         }
     }
     let expected = if source["GuildFaults"] == true {
-        6
+        5
     } else if source["GuildFlow"] == true {
         9
     } else if source["PetFlow"] == true && source["PublicationKind"] == "settlement-io" {

@@ -170,7 +170,7 @@ internal static class WisdomFlow
                     if(a.GetProperty("Revision").GetInt64()-b.GetProperty("Revision").GetInt64()!=(failed?3:4)||gain!=(failed?0:scenario.Stop>0?15:10)||(!failed&&afterMember.GetProperty("LastClear").GetInt64()!=actor.DungeonEnteredAt.UtcTicks))throw new InvalidDataException("Original independent guild clear ledger");
                     if(guildFaults){
                         if((observed.GetProperty("Error").ValueKind!=JsonValueKind.Null)!=(scenario.Stop==2))throw new InvalidDataException("Original guild feedback failure boundary");
-                        await Step("settle-retry",46,[]);
+                        if(scenario.Stop<2)await Step("settle-retry",46,[]);
                         families.Add(new{Difficulty=difficulty,GuildFault=scenario.Stop,Owner=owner,Created=created,Seed=staged,Commands=steps});continue;
                     }
                 }
