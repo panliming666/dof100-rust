@@ -1,19 +1,19 @@
 name: Native fd72 MythLight material custody source parity
 on:
   push:
-    branches: ['feat/prd-resume-myth-light-fd72-20261229']
+    branches: ['feat/prd-myth-light-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-myth-light-fd72-oracle/**'
-      - '.github/workflows/rust-native-myth-light-fd72-fd72.yml'
+      - '.github/workflows/rust-native-myth-light-fd72.yml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: native-myth-light-fd72-fd72-${{ github.ref }}
+  group: native-myth-light-fd72-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  myth-light-fd72-fd72-source:
+  myth-light-fd72-source:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/myth_light_fd72.rs apps/native-host/src/plain_material_catalog.rs apps/native-host/src/main_bag_moves.rs apps/native-host/src/account_cargo_moves.rs apps/native-host/src/personal_cargo.rs apps/native-host/tests/myth_light_fd72.rs apps/native-host/tests/myth_light_fd72_tcp.rs apps/native-host/tests/support/observed_arad.rs
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/myth_light_fd72.rs apps/native-host/src/plain_material_catalog.rs apps/native-host/src/main_bag_moves.rs apps/native-host/src/account_cargo_moves.rs apps/native-host/src/personal_cargo.rs apps/native-host/tests/myth_light_fd72.rs apps/native-host/tests/myth_light_fd72_tcp.rs apps/native-host/tests/support/observed_arad.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test myth_light_fd72 --test myth_light_fd72_tcp --locked --offline -- -D warnings
           git diff --check
