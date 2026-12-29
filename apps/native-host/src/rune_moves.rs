@@ -1007,3 +1007,39 @@ mod source_type_tests {
         assert_eq!(format!("{digest:016x}"), "f4abe56f49e31cb6");
     }
 }
+
+#[cfg(test)]
+mod upgrade_observation_tests {
+    use super::*;
+    use dof100_domain::native_rune_upgrade_observation::observe_upgrade_target;
+
+    #[test]
+    fn original_rune_upgrade_mapping_matrix() {
+        let (entries, _) = metadata().unwrap();
+        assert_eq!(entries.len(), 17_972);
+        let by_id = entries
+            .iter()
+            .map(|row| (row[0], row))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(by_id.len(), entries.len());
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let (mut stones, mut runes, mut absent) = (0, 0, 0);
+        for (id, row) in by_id {
+            let target = observe_upgrade_target(row, entries);
+            match (row[1], row[2], target) {
+                (1, 3, Some(_)) => stones += 1,
+                (0, 2, Some(_)) => runes += 1,
+                (1, 3, None) | (0, 2, None) => panic!("source upgrade missing"),
+                (_, _, None) => absent += 1,
+                _ => panic!("unsupported source family or rarity"),
+            }
+            for value in [id, target.map_or(0, |item| item[0])] {
+                for byte in value.to_le_bytes() {
+                    digest = (digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+                }
+            }
+        }
+        assert_eq!((stones, runes, absent), (315, 4115, 13_542));
+        assert_eq!(format!("{digest:016x}"), "51e301483dfdf8f2");
+    }
+}

@@ -7,6 +7,12 @@ using System.Text.Json;
 
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 void Need(bool condition){if(!condition)throw new InvalidDataException("Original ordinary rune type observation");}
+if(args.Length==2&&args[0]=="--upgrade")
+{
+    Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
+    UpgradeObservation.Run(args[1],Pin);
+    return;
+}
 Need(args.Length==2&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
 using var sourceResource=typeof(RuneBook).Assembly.GetManifestResourceStream("FreshRoot.rune-book.json.gz")!;
 using var sourceStream=new GZipStream(sourceResource,CompressionMode.Decompress);
