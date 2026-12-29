@@ -1,0 +1,251 @@
+//! fd72's four ordinary C44 contract items. Classic C1956 draws and the
+//! activity-615 jar shop have separate authorization and persistence paths.
+mod service;
+use crate::{
+    period_inventory,
+    premium_state::PremiumView,
+    store::{CharacterRecord, StoreError},
+    tutorial_flags,
+};
+use serde_json::{Value, json};
+pub use service::{Context, Outcome, execute, publish};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub item: i64,
+    pub kind: u8,
+    pub seconds: i64,
+}
+pub fn rule(item: i64) -> Option<Rule> {
+    let kind = match item {
+        31 => 22,
+        44 => 27,
+        2660409 => 84,
+        10000388 => 97,
+        _ => return None,
+    };
+    Some(Rule {
+        item,
+        kind,
+        seconds: 259_200,
+    })
+}
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub slot: i32,
+    pub instance: u32,
+    pub item: i64,
+    pub compact: bool,
+    pub original: Vec<u8>,
+}
+pub enum Read {
+    Request(Request),
+    /// Rejection by the original generic/compact reader precedes the
+    /// dedicated jar handler and therefore has no activity feedback.
+    Rejected,
+}
+/// Returns None for other item families/lists, preserving their routing.
+pub fn read(
+    row: Option<&CharacterRecord>,
+    body: &[u8],
+    current: bool,
+    now: i64,
+) -> Result<Option<Read>, StoreError> {
+    let compact = body.len() == 10;
+    if !compact && body.len() < 11 {
+        return Ok(None);
+    }
+    let slot = i32::from(u16::from_le_bytes(
+        body[..2]
+            .try_into()
+            .map_err(|_| StoreError::InvalidRecord)?,
+    ));
+    let (list, instance, code) = if compact {
+        (
+            0,
+            u32::from_le_bytes(body[2..6].try_into().unwrap()),
+            u32::from_le_bytes(body[6..10].try_into().unwrap()),
+        )
+    } else {
+        (
+            body[2],
+            u32::from_le_bytes(body[3..7].try_into().unwrap()),
+            u32::from_le_bytes(body[7..11].try_into().unwrap()),
+        )
+    };
+    if list != 0 {
+        return Ok(None);
+    }
+    // HandleUseStackableAsync rejects a zero compact code before looking at
+    // the held item. This still applies after the prior use emptied its slot.
+    if compact && code == 0 {
+        return Ok(Some(Read::Rejected));
+    }
+    if !current || row.is_none() {
+        return Ok(rule(i64::from(code)).map(|_| Read::Rejected));
+    }
+    let row = row.expect("selected source reader");
+    let state = row.state()?;
+    let inventory = period_inventory::effective_inventory(&state, now);
+    let held = inventory.iter().find(|item| item.0 == slot && item.2 > 0);
+    if rule(i64::from(code)).is_none() && held.is_none_or(|held| rule(held.1).is_none()) {
+        return Ok(None);
+    }
+    if compact && (code == 0 || tutorial_flags::locked(&state, slot)) || !compact && body.len() < 15
+    {
+        return Ok(Some(Read::Rejected));
+    }
+    let Some(held) = held else {
+        return Ok(Some(Read::Rejected));
+    };
+    if rule(held.1).is_none()
+        || code != 0 && i64::from(code) != held.1
+        || inventory.iter().filter(|item| item.0 == slot).count() != 1
+    {
+        return Ok(Some(Read::Rejected));
+    }
+    // Original PetProgress.Definition is absent for all four actual IDs, so
+    // compact normalization cannot redirect this family to pet list seven.
+    Ok(Some(Read::Request(Request {
+        slot,
+        instance,
+        item: held.1,
+        compact,
+        original: body.to_vec(),
+    })))
+}
+pub struct Plan {
+    pub character: CharacterRecord,
+    pub globals: Value,
+}
+fn extension(
+    globals: &Value,
+    owner: &str,
+    rule: Rule,
+    now: i64,
+) -> Result<Option<Value>, StoreError> {
+    // Source clones its byte-key dictionary, retaining insertion order while
+    // canonicalizing old numeric aliases. byte JSON keys reject signs/spaces.
+    let source = globals
+        .get("PremiumExpirations")
+        .and_then(|book| book.get(owner))
+        .filter(|v| !v.is_null());
+    let mut entries: Vec<(u8, i64)> = Vec::new();
+    if let Some(source) = source {
+        for (key, value) in source.as_object().ok_or(StoreError::InvalidRecord)? {
+            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(StoreError::InvalidRecord);
+            }
+            let key = key.parse::<u8>().map_err(|_| StoreError::InvalidRecord)?;
+            let value = value.as_i64().ok_or(StoreError::InvalidRecord)?;
+            if let Some(prior) = entries.iter_mut().find(|entry| entry.0 == key) {
+                prior.1 = value;
+            } else {
+                entries.push((key, value));
+            }
+        }
+    }
+    let previous = entries
+        .iter()
+        .find(|entry| entry.0 == rule.kind)
+        .map_or(0, |entry| entry.1);
+    let Some(next) = previous.max(now).checked_add(rule.seconds) else {
+        return Ok(None);
+    };
+    if let Some(prior) = entries.iter_mut().find(|entry| entry.0 == rule.kind) {
+        prior.1 = next;
+    } else {
+        entries.push((rule.kind, next));
+    }
+    let mut result = serde_json::Map::new();
+    for (key, value) in entries {
+        result.insert(key.to_string(), json!(value));
+    }
+    Ok(Some(Value::Object(result)))
+}
+/// Source PrepareBagRemoval -> WithInventory -> CommitPremiumGift candidate.
+/// No DropMissingSwitchItems and no receipt-writer uniqueness constraint.
+pub fn plan(
+    globals: &Value,
+    row: &CharacterRecord,
+    request: &Request,
+    now: i64,
+) -> Result<Option<Plan>, StoreError> {
+    let Some(character) = consume(row, request, now)? else {
+        return Ok(None);
+    };
+    finish(globals, row, request, now, character)
+}
+fn consume(
+    row: &CharacterRecord,
+    request: &Request,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    if rule(request.item).is_none() {
+        return Ok(None);
+    }
+    let state = row.state()?;
+    let extra = tutorial_flags::expansion(&state);
+    if !((3..=8).contains(&request.slot) || (65..=96 + extra).contains(&request.slot))
+        || tutorial_flags::locked(&state, request.slot)
+    {
+        return Ok(None);
+    }
+    let mut inventory = period_inventory::effective_inventory(&state, now);
+    if inventory
+        .iter()
+        .filter(|item| item.0 == request.slot)
+        .count()
+        != 1
+    {
+        return Ok(None);
+    }
+    let Some(at) = inventory
+        .iter()
+        .position(|item| item.0 == request.slot && item.1 == request.item && item.2 >= 1)
+    else {
+        return Ok(None);
+    };
+    let mut next = state.clone();
+    inventory[at].2 -= 1;
+    if inventory[at].2 == 0 {
+        inventory.remove(at);
+        if !tutorial_flags::clear_position(&mut next, &state, request.slot, false, now) {
+            return Ok(None);
+        }
+    }
+    let next = period_inventory::write_effective_inventory(&next, &inventory, now)?;
+    let mut character = row.clone();
+    character.state_json = next.to_string();
+    if character.state_json == row.state_json {
+        return Ok(None);
+    }
+    Ok(Some(character))
+}
+fn finish(
+    globals: &Value,
+    row: &CharacterRecord,
+    request: &Request,
+    now: i64,
+    character: CharacterRecord,
+) -> Result<Option<Plan>, StoreError> {
+    let Some(rule) = rule(request.item) else {
+        return Ok(None);
+    };
+    let Some(expires) = extension(globals, &row.account_id, rule, now)? else {
+        return Ok(None);
+    };
+    let mut globals = globals.clone();
+    let owners = globals
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?
+        .entry("PremiumExpirations")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?;
+    owners.insert(row.account_id.clone(), expires);
+    // Read through the existing presenter as a consistency check only; it
+    // never grants services and does not change source dictionary ordering.
+    PremiumView::read(&globals, &row.account_id)?;
+    Ok(Some(Plan { character, globals }))
+}
