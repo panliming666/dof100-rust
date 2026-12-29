@@ -637,7 +637,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                        CharStore.GetCompletedQuests(Physical()).Contains(29999))
                         throw new InvalidOperationException("Original ordinary fallback precondition");
                     bool Notice(byte[] f,byte mode)=>f.Length>16&&f[0]==0&&BitConverter.ToUInt16(f,1)==2&&f[16]==mode;
-                    bool Reply(byte[] f)=>f.Length>16&&f[0]==1&&BitConverter.ToUInt16(f,1)==31&&f[16]==0;
+                    bool Reply(byte[] f)=>f.Length>=16&&f[0]==1&&BitConverter.ToUInt16(f,1)==31&&f.AsSpan(16).SequenceEqual(Packets.Fail(20));
                     var priorDetail=exitFrames.Single(f=>Notice(f,1));
                     var physicalBefore=JsonSerializer.SerializeToNode(Snapshot());
                     var first=await Step("avatar-fallback-first",31,NativeQuestAcceptProofOracle.KnownAbsentRequest());

@@ -998,13 +998,19 @@ fn run_source_ordinary_pet_growth_variant(
                             .expect("own returned detail")
                 );
                 assert_eq!(packet_key(&frames[1]), (1, 31));
-                assert_eq!(frames[1].get(16), Some(&0));
+                assert!(
+                    frames[1][16..] == [0, 20, 0],
+                    "original absent quest refusal"
+                );
                 assert!(step["Frames"].as_array().is_some_and(Vec::is_empty));
             } else if name == "avatar-fallback-repeat" {
                 assert_eq!(avatar_stage, 1);
                 assert_eq!(frames.len(), 1);
                 assert_eq!(packet_key(&frames[0]), (1, 31));
-                assert_eq!(frames[0].get(16), Some(&0));
+                assert!(
+                    frames[0][16..] == [0, 20, 0],
+                    "original absent quest refusal"
+                );
                 assert!(step["Frames"].as_array().is_some_and(Vec::is_empty));
             } else {
                 assert_eq!(avatar_stage, 2);
