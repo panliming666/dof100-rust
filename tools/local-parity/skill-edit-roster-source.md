@@ -18,4 +18,23 @@
 
 `CSHARP_SKILL_EDIT_ROSTER_PASS cases=12 writes=5 rejected=4 send-failures=2 original-c4=true cached-peer=true raw-conflict=true`
 
-此提交仅为待实际执行源候选，尚未修复Rust整份Roster采用行为。
+Source12及后续直接选角见证已经实际通过。直接C4先用旧Roster定位，再经原
+EnsureStarterEquipment(account,id)读取当前物理角色，所以N2中的名称为物理新Name；
+此后续显示边界独立保留，不用旧缓存的名称推测最终显示。
+
+生产候选仅调整SkillEditResult.publish和game的C28|331分支：保存成功只更新当前ID的
+Roster与RequestedRoster authority，保留其他角色原缓存；最新owner_snapshot仍采用保存结果。
+不更改命令资格、owner/raw/隐藏材料fence、物理未选角色或C1421/C778路径。
+
+Rust目标skill_edit_roster的两个exact：
+
+- actual_csharp_skill_edit_cached_roster_sql_and_ack_failure：Source12完整物理、Roster逐行、
+  Selected、N19、ACK及发送故障；未选peer保持原StateJson原文及所有header。
+- actual_native_skill_edit_cached_roster_tcp：Auth/C4后只更新未选peer合法Name，10次技能命令
+  完整ACK/N19、保存和守恒；随后直接C4核对真实源的名称字段和物理新Name边界。
+
+后续C4只验本项明确名称字段与正常ACK，不将此窄断言称为整段C4全部包对齐，
+也不声称TCP能够直接读取隐藏的Roster缓存。隐藏缓存由实际Source与SQL publisher强比。
+
+完整runner skill-edit-roster.ps1默认Plan，可明确指定私有SourceFixture及精确SHA256复用
+已通过源12；否则保留Source实际执行。资源隔离及清理范围与CAS runner一致。

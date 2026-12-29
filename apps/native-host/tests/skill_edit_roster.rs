@@ -227,6 +227,8 @@ fn actual_csharp_skill_edit_cached_roster_sql_and_ack_failure() {
         for (actual, expected) in roster.iter().zip(&expected_roster) {
             same_row(actual, expected);
         }
+        let peer = row(&case["PeerBefore"]);
+        assert_eq!(roster.iter().find(|value| value.id == peer.id), Some(&peer));
         let expected: Option<CharacterRecord> =
             serde_json::from_value(case["Selected"].clone()).unwrap();
         match (&selected, &expected) {
