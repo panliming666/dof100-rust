@@ -35,7 +35,13 @@ internal static class PickupReceiptCases
             string? after=CharStore.WriteReceivedItems(row,input,bag);
             string? myth=kind=="new"&&EquipmentMetadata.Rarity(item)==7&&after!=null?JsonNode.Parse(after)!["equipment_craft"]![slot.ToString()]!["Myth"]!.GetValue<string>():null;
             if((after==null)!=(kind is "duplicate" or "bad-count")||kind=="new"&&EquipmentMetadata.Rarity(item)==7&&(myth==null||myth.Length!=10))throw new InvalidDataException("Original Wisdom receipt writer branch");
-            cases.Add(new{Item=item,Kind=kind,Now=now,Row=row,Items=bag.Select(i=>new long[]{i.Slot,i.ItemId,i.Count}).ToArray(),After=after,ObservedMyth=myth});
+            byte[]? body14=null;
+            if(kind=="new"&&after!=null){
+                var returned=row with{StateJson=after};
+                body14=Packets.UpdateItem14(slot,item,1,CharStore.GetUnsealed(returned),CharStore.GetDurability(returned));
+                Packets.ApplyCraftAttributes(body14,3,slot,CharStore.GetCraftState(returned),CharStore.GetChangeAbility(returned));
+            }
+            cases.Add(new{Item=item,Kind=kind,Now=now,Row=row,Items=bag.Select(i=>new long[]{i.Slot,i.ItemId,i.Count}).ToArray(),After=after,ObservedMyth=myth,Body14=body14});
         }
         if(cases.Count!=773)throw new InvalidDataException("Original Wisdom receipt case matrix");
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Cases=cases}));

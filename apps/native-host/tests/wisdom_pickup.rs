@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use dof100_native_host::{
     ordinary3_combat::{DrawKind, LootRandom},
     store::{CharacterRecord, StoreError},
@@ -46,6 +47,39 @@ fn actual_fd72_wisdom_received_copy_and_retained_metadata() {
             case["Kind"]
         );
         assert_eq!(calls, usize::from(!case["ObservedMyth"].is_null()));
+        if case["Kind"] == "new" {
+            let rule = pickup::metadata().unwrap()["Items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["Item"] == case["Item"])
+                .unwrap();
+            let (slot, item, count) = items[0];
+            let mut attributes = [0; 143];
+            attributes[1..3]
+                .copy_from_slice(&(rule["Durability"].as_u64().unwrap() as u16).to_le_bytes());
+            let mut body = vec![0, 1, 0];
+            body.extend(
+                dof100_wire::InventoryRow153 {
+                    slot: slot as u16,
+                    template: item as u32,
+                    quantity: count as u32,
+                    attributes,
+                }
+                .encode(),
+            );
+            dof100_native_host::craft::NativeCraftView::read(
+                &written.as_ref().unwrap().state().unwrap(),
+            )
+            .unwrap()
+            .project_packet(0, 14, &mut body)
+            .unwrap();
+            assert_eq!(
+                body,
+                STANDARD.decode(case["Body14"].as_str().unwrap()).unwrap(),
+                "all original new-copy N14 bytes item={item}"
+            );
+        }
         new_myth += calls;
     }
     assert_eq!(new_myth, 35);
