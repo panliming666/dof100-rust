@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "175a492889a89d45f275615d63ea6a502c25b3db",
+  "rust_dev": "8c1ff678fb2ebca99e278070cc865335401cf762",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
   "counts_scope": "legacy 613 leaves; new fd72 model and route mapping pending; no automatic evidence repinning",
@@ -24,9 +24,12 @@
     388,
     389,
     390,
-    392
+    391,
+    392,
+    394,
+    395
   ],
-  "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; scope extensions do not add requirement leaves",
+  "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
     "narrow_evidence": 186,
@@ -2520,6 +2523,24 @@
       "scope": "F-144 added C1787 ordinary-town three modes, Source121/40/7 NativeSQL121/490 TCP40 Replay30 Tint39",
       "run": 52560924317,
       "pr": 392
+    },
+    {
+      "pr": 391,
+      "scope": "Myth43/TCP12 repair18/profile3/full249 custody17/TCP13; freshC4zeroWallet separate pending",
+      "runs": [
+        52574334677,
+        52573184178
+      ]
+    },
+    {
+      "pr": 394,
+      "scope": "F-116 fourC44 Source64/32 Native64/32",
+      "run": 52570538634
+    },
+    {
+      "pr": 395,
+      "scope": "isolatedsafeSocketAvailable Windows/Linux tests2, noC1956handler",
+      "run": 52576230754
     }
   ]
 }
