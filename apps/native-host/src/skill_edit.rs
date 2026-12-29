@@ -233,7 +233,7 @@ pub fn plan(
     opcode: u16,
     body: &[u8],
 ) -> Result<SkillEditPlan, StoreError> {
-    if !matches!(opcode, 28 | 331) {
+    if !matches!(opcode, 28 | 331 | 778) {
         return Err(StoreError::InvalidRecord);
     }
     let Some(row) = row.filter(|row| account == Some(row.account_id.as_str())) else {
@@ -243,6 +243,8 @@ pub fn plan(
         28 => move_slot(row, body),
         331 if matches!(phase, "Town" | "Dungeon") => commands(row, body),
         331 => Ok(failure(331)),
+        778 if phase == "Town" => crate::skill_sort::plan(row, body),
+        778 => Ok(failure(778)),
         _ => unreachable!(),
     }
 }
@@ -389,7 +391,18 @@ pub fn execute_scoped(
         let before = snapshot
             .characters
             .iter()
-            .find(|physical| *physical == &expected_physical)
+            .find(|physical| {
+                if opcode == 778 {
+                    // Source CommitSkillPlan delegates to the exact StateJson
+                    // CAS; a header-only change does not reject C778. Retain
+                    // existing C28/C331 admission until independently audited.
+                    physical.id == expected_physical.id
+                        && physical.account_id == expected_physical.account_id
+                        && physical.state_json == expected_physical.state_json
+                } else {
+                    *physical == &expected_physical
+                }
+            })
             .ok_or(StoreError::RevisionConflict)?;
         // Physical source rows must not carry transient account material
         // copies. Only strip the verified unchanged cached view.

@@ -58,6 +58,9 @@ pub(crate) enum SettingsEdit {
     Flag { choice: u8, enabled: bool },
     Values(Vec<u8>),
     Bindings(Vec<u8>),
+    SkippedStory(u16),
+    TrackedQuests(Vec<u32>),
+    StoryLevel(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +68,38 @@ pub(crate) struct IncompleteBindings;
 
 impl SettingsEdit {
     pub(crate) fn parse(opcode: u16, body: &[u8]) -> Result<Option<Self>, IncompleteBindings> {
+        if opcode == 1417 {
+            return Ok(match body {
+                [low, high] => {
+                    let story = u16::from_le_bytes([*low, *high]);
+                    (story != u16::MAX).then_some(Self::SkippedStory(story))
+                }
+                _ => None,
+            });
+        }
+        if opcode == 498 {
+            let Some((&count, data)) = body.split_first() else {
+                return Ok(None);
+            };
+            if count > 32 || data.len() != usize::from(count) * 4 {
+                return Ok(None);
+            }
+            let mut quests = Vec::with_capacity(usize::from(count));
+            for bytes in data.chunks_exact(4) {
+                let quest = u32::from_le_bytes(bytes.try_into().expect("four-byte quest"));
+                if matches!(quest, 0 | u32::MAX) || quests.contains(&quest) {
+                    return Ok(None);
+                }
+                quests.push(quest);
+            }
+            return Ok(Some(Self::TrackedQuests(quests)));
+        }
+        if opcode == 1438 {
+            return Ok(<[u8; 4]>::try_from(body)
+                .ok()
+                .map(u32::from_le_bytes)
+                .map(Self::StoryLevel));
+        }
         if opcode == 1932 {
             return Ok(match body {
                 [choice @ 0..=1, enabled @ 0..=1] => Some(Self::Flag {
@@ -117,7 +152,14 @@ impl SettingsEdit {
     }
 
     pub(crate) fn character_only(&self) -> bool {
-        matches!(self, Self::Values(_) | Self::Bindings(_))
+        matches!(
+            self,
+            Self::Values(_)
+                | Self::Bindings(_)
+                | Self::SkippedStory(_)
+                | Self::TrackedQuests(_)
+                | Self::StoryLevel(_)
+        )
     }
 
     pub(crate) fn binding_update(&self) -> bool {
@@ -187,7 +229,11 @@ pub(crate) fn with_edit(
                 true
             }
         }
-        SettingsEdit::Values(bytes) | SettingsEdit::Bindings(bytes) => {
+        SettingsEdit::Values(_)
+        | SettingsEdit::Bindings(_)
+        | SettingsEdit::SkippedStory(_)
+        | SettingsEdit::TrackedQuests(_)
+        | SettingsEdit::StoryLevel(_) => {
             let roles = profile.entry("Characters").or_insert(Value::Null);
             if roles.is_null() {
                 *roles = json!({});
@@ -196,16 +242,71 @@ pub(crate) fn with_edit(
             let key = role.ok_or(StoreError::InvalidRecord)?.to_string();
             let saved = slots
                 .entry(key)
-                .or_insert_with(|| json!({"Values":null,"Bindings":null,"StoryLevel":0}));
-            set_bytes(
-                saved.as_object_mut().ok_or(StoreError::InvalidRecord)?,
-                if edit.binding_update() {
-                    "Bindings"
-                } else {
-                    "Values"
-                },
-                bytes,
-            )?
+                .or_insert_with(|| json!({"Values":null,"Bindings":null,"StoryLevel":0,"SkippedStories":[],"TrackedQuests":[]}));
+            let saved = saved.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+            match edit {
+                SettingsEdit::Values(bytes) => set_bytes(saved, "Values", bytes)?,
+                SettingsEdit::Bindings(bytes) => set_bytes(saved, "Bindings", bytes)?,
+                SettingsEdit::SkippedStory(story) => {
+                    let previous = saved
+                        .get("SkippedStories")
+                        .cloned()
+                        .unwrap_or_else(|| json!([]));
+                    let previous = previous.as_array().ok_or(StoreError::InvalidRecord)?;
+                    let mut stories = previous
+                        .iter()
+                        .map(|value| {
+                            value
+                                .as_u64()
+                                .and_then(|value| u16::try_from(value).ok())
+                                .ok_or(StoreError::InvalidRecord)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if stories.len() >= 4096 || stories.contains(story) {
+                        false
+                    } else {
+                        stories.push(*story);
+                        saved.insert("SkippedStories".to_owned(), json!(stories));
+                        true
+                    }
+                }
+                SettingsEdit::TrackedQuests(quests) => {
+                    let previous = saved
+                        .get("TrackedQuests")
+                        .cloned()
+                        .unwrap_or_else(|| json!([]));
+                    let previous = previous.as_array().ok_or(StoreError::InvalidRecord)?;
+                    let previous = previous
+                        .iter()
+                        .map(|value| {
+                            value
+                                .as_u64()
+                                .and_then(|value| u32::try_from(value).ok())
+                                .ok_or(StoreError::InvalidRecord)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if previous == *quests {
+                        false
+                    } else {
+                        saved.insert("TrackedQuests".to_owned(), json!(quests));
+                        true
+                    }
+                }
+                SettingsEdit::StoryLevel(level) => {
+                    let previous = saved
+                        .get("StoryLevel")
+                        .map_or(Some(0), Value::as_u64)
+                        .and_then(|value| u32::try_from(value).ok())
+                        .ok_or(StoreError::InvalidRecord)?;
+                    if *level <= previous || *level > 100 {
+                        false
+                    } else {
+                        saved.insert("StoryLevel".to_owned(), json!(level));
+                        true
+                    }
+                }
+                _ => unreachable!("character edit"),
+            }
         }
     };
     if !changed {
@@ -384,22 +485,211 @@ mod tests {
 }
 
 #[cfg(test)]
+mod c1_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn story_and_tracking_are_character_local_and_idempotent() {
+        let initial =
+            json!({"NativeOptions":{"owner":{"Characters":{"8":{"StoryLevel":90}}}},"Other":9});
+        let skip = SettingsEdit::parse(1417, &[0, 0]).unwrap().unwrap();
+        assert!(with_edit(&initial, "owner", None, &skip).unwrap().is_none());
+        let next = with_edit(&initial, "owner", Some(7), &skip)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["7"]["SkippedStories"],
+            json!([0])
+        );
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["8"],
+            initial["NativeOptions"]["owner"]["Characters"]["8"]
+        );
+        assert_eq!(next["Other"], 9);
+        assert!(with_edit(&next, "owner", Some(7), &skip).unwrap().is_none());
+        let edit = SettingsEdit::parse(498, &[2, 2, 0, 0, 0, 1, 0, 0, 0])
+            .unwrap()
+            .unwrap();
+        let next = with_edit(&next, "owner", Some(7), &edit).unwrap().unwrap();
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["7"]["TrackedQuests"],
+            json!([2, 1])
+        );
+        assert!(with_edit(&next, "owner", Some(7), &edit).unwrap().is_none());
+        let empty = SettingsEdit::parse(498, &[0]).unwrap().unwrap();
+        let next = with_edit(&next, "owner", Some(7), &empty).unwrap().unwrap();
+        assert!(
+            with_edit(&next, "owner", Some(7), &empty)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_story_and_tracking_inputs_are_silent() {
+        for (opcode, body) in [
+            (1417, vec![]),
+            (1417, vec![1]),
+            (1417, vec![255, 255]),
+            (1417, vec![1, 0, 0]),
+            (498, vec![]),
+            (498, vec![0, 0]),
+            (498, vec![33]),
+            (498, vec![1, 0, 0, 0, 0]),
+            (498, vec![1, 255, 255, 255, 255]),
+            (498, vec![2, 1, 0, 0, 0, 1, 0, 0, 0]),
+        ] {
+            assert!(SettingsEdit::parse(opcode, &body).unwrap().is_none());
+        }
+        let initial = json!({"NativeOptions":{"owner":{"Characters":{"7":{"StoryLevel":50,"SkippedStories":(0..4096).collect::<Vec<u16>>()}}}}});
+        let skip = SettingsEdit::parse(1417, &5000u16.to_le_bytes())
+            .unwrap()
+            .unwrap();
+        assert!(
+            with_edit(&initial, "owner", Some(7), &skip)
+                .unwrap()
+                .is_none()
+        );
+        for level in [0u32, 50, 101, u32::MAX] {
+            let edit = SettingsEdit::parse(1438, &level.to_le_bytes())
+                .unwrap()
+                .unwrap();
+            assert!(
+                with_edit(&initial, "owner", Some(7), &edit)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let edit = SettingsEdit::parse(1438, &100u32.to_le_bytes())
+            .unwrap()
+            .unwrap();
+        let next = with_edit(&initial, "owner", Some(7), &edit)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            next["NativeOptions"]["owner"]["Characters"]["7"]["StoryLevel"],
+            100
+        );
+    }
+}
+
+#[cfg(test)]
 mod source_tests {
     use super::*;
     use crate::store::AccountRecord;
     use serde_json::{Value, json};
 
-    #[test]
-    #[ignore = "requires actual pinned C# settings planner output from Actions"]
-    fn native_settings_source_parity() {
+    fn source() -> Value {
         let file = std::env::var("CSHARP_SETTINGS_JSON").unwrap();
         let source: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         assert_eq!(
             source["SourceCommit"],
-            "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
         );
+        source
+    }
+
+    #[test]
+    #[ignore = "requires actual pinned C# settings planner output from Actions"]
+    fn native_settings_source_parity() {
+        let source = source();
         let rows = source["Cases"].as_array().unwrap();
         assert_eq!(rows.len(), 28);
+        compare_cases(rows);
+        println!(
+            "NATIVE_SETTINGS_SOURCE_PASS cases={} account-and-character-displays=true",
+            rows.len()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires actual c1 C# settings planner output from Actions"]
+    fn native_settings_c1_source_parity() {
+        let source = source();
+        let rows = source["ExtendedCases"].as_array().unwrap();
+        assert_eq!(rows.len(), 32);
+        compare_cases(rows);
+        let limits = source["LimitCases"].as_array().unwrap();
+        assert_eq!(limits.len(), 2);
+        compare_cases(limits);
+        println!("NATIVE_SETTINGS_C1_SOURCE_PASS cases=32 limits=2");
+    }
+
+    #[test]
+    #[ignore = "requires actual C# DispatchCore and isolated MySQL output from Actions"]
+    fn native_settings_dispatch_source_parity() {
+        let file = std::env::var("CSHARP_SETTINGS_DISPATCH_JSON").unwrap();
+        let source: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
+        );
+        let rows = source["Cases"].as_array().unwrap();
+        assert_eq!(rows.len(), 16);
+        let mut writes = 0;
+        for case in rows {
+            let opcode = u16::try_from(case["Opcode"].as_u64().unwrap()).unwrap();
+            let selected = case["Selected"]
+                .as_u64()
+                .map(|id| u16::try_from(id).unwrap());
+            let before = &case["Before"]["Globals"];
+            let after = &case["After"]["Globals"];
+            let mut body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+            let allowed = selected.is_some()
+                && (opcode != 1438 || !case["HideStory"].as_bool().unwrap() && body.len() <= 32);
+            if opcode == 1438 {
+                body = u32::try_from(case["Level"].as_u64().unwrap())
+                    .unwrap()
+                    .to_le_bytes()
+                    .to_vec();
+            }
+            let planned = allowed
+                .then(|| {
+                    SettingsEdit::parse(opcode, &body)
+                        .unwrap()
+                        .and_then(|edit| {
+                            with_edit(before, "settings_dispatch", selected, &edit).unwrap()
+                        })
+                })
+                .flatten();
+            let fault = case["SaveFault"].as_bool().unwrap();
+            let changed = planned.is_some() && !fault;
+            assert_eq!(
+                after,
+                planned.as_ref().filter(|_| !fault).unwrap_or(before),
+                "{}",
+                case["Name"]
+            );
+            assert_eq!(
+                case["After"]["Revision"].as_i64().unwrap()
+                    - case["Before"]["Revision"].as_i64().unwrap(),
+                i64::from(changed),
+                "{}",
+                case["Name"]
+            );
+            assert_eq!(case["Before"]["Characters"], case["After"]["Characters"]);
+            writes += usize::from(changed);
+            let frames = case["Frames"].as_array().unwrap();
+            if fault && opcode != 1438 {
+                assert_eq!(frames.len(), 2, "{}", case["Name"]);
+                assert!(case["Error"].is_null());
+                for frame in frames {
+                    let frame = STANDARD.decode(frame.as_str().unwrap()).unwrap();
+                    assert_eq!(&frame[..3], &[0, 232, 1]);
+                }
+            } else {
+                assert!(frames.is_empty(), "{}", case["Name"]);
+                assert_eq!(!case["Error"].is_null(), fault, "{}", case["Name"]);
+            }
+        }
+        assert_eq!(writes, 5);
+        println!(
+            "NATIVE_SETTINGS_DISPATCH_SOURCE_PASS cases=16 writes=5 hidden=true visible=true failure=true"
+        );
+    }
+
+    fn compare_cases(rows: &[Value]) {
         let raw = |v: &Value| STANDARD.decode(v.as_str().unwrap()).unwrap();
         for case in rows {
             let before = json!({"NativeOptions":{"owner":case["Before"].clone()}});
@@ -462,9 +752,5 @@ mod source_tests {
                 );
             }
         }
-        println!(
-            "NATIVE_SETTINGS_SOURCE_PASS cases={} account-and-character-displays=true",
-            rows.len()
-        );
     }
 }
