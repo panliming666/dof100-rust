@@ -32,16 +32,18 @@ fn actual_fd72_mail_extract_all_denied_partial_and_warm_retry_tcp() {
             .is_some_and(|v| v.len() == 12 && v.bytes().all(|b| b.is_ascii_hexdigit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
-    let cfg = NativeMysqlConfig::local(
-        "127.0.0.1:33360".parse().unwrap(),
-        &database,
-        &user,
-        password.clone(),
-    )
-    .unwrap();
-    let store = Arc::new(match NativeMysqlStore::initialize_empty(cfg.clone()) {
+    let cfg = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            &user,
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = Arc::new(match NativeMysqlStore::initialize_empty(cfg()) {
         Ok(store) => store,
-        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(cfg).unwrap(),
+        Err(StoreError::AlreadyInitialized) => NativeMysqlStore::open(cfg()).unwrap(),
         Err(e) => panic!("isolated initialize {e:?}"),
     });
     let mut sql = Conn::new(
