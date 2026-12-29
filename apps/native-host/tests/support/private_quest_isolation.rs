@@ -229,10 +229,7 @@ fn select(
     let position = actual_position(&frames, id);
     let selected = snapshot(sql);
     let now = (clock.unix_millis().unwrap() / 1000) as i64;
-    println!(
-        "NATIVE_PRIVATE_QUEST_CASE switch-{}-selection-physical",
-        index
-    );
+    println!("NATIVE_PRIVATE_QUEST_CASE switch-{index}-selection-physical");
     if first {
         first_roster_display(&before, &selected, owner, a, b, now);
     } else {
@@ -243,7 +240,7 @@ fn select(
     }
     guard_two(&selected, owner, a, b);
 
-    println!("NATIVE_PRIVATE_QUEST_CASE switch-{}-ready", index);
+    println!("NATIVE_PRIVATE_QUEST_CASE switch-{index}-ready");
     let frames = client.exchange(63, &[]);
     success(&frames, 63);
     let after = snapshot(sql);
