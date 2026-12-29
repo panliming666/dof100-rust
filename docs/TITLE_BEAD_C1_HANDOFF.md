@@ -11,7 +11,7 @@ The candidate targets `FreshRoot` dev `c1a8d2be81b08db83ca07f8595bc9188253f1f09`
 
 ## Host integration contract
 
-Register `pub mod title_bead;`. The implementation deliberately leaves shared `game.rs` and `lib.rs` to the main integration owner.
+The independent integration branch is based on dev `86a3c9e1ef80b085cbf05a3d88651b8094186c9d`. It registers `pub mod title_bead;` and connects only the C44 window and C272 branch through `game_title_bead.rs`. Other pet handling remains the existing fallback. The original component branch and the main owner's worktree remain untouched.
 
 For C272, derive the held material from the cached logical Selected view using the original effective inventory. Supply `Context` with the current-owner check, phase, trusted Unix seconds, trusted monotonic tick captured for this request, `PotionReadyAt[-item]`, and trusted supply availability. All 32 pinned materials have original Event 0. Pass the cached hidden fixed-material revision to `execute`; it checks raw physical and hidden authority after the draw. `None` means continue the original pet handler. A handled rejection is published through the returned outcome.
 
@@ -33,4 +33,4 @@ The dedicated `rust-native-title-bead.yml` pins C1 independently and executes on
 
 For SQL comparison, a representative roll inside the original observed option band reconstructs the source outcome. It does not recover or claim the original hidden random value. The original same-option craft-change predicate is separately checked without altering Source RNG. The dedicated public artifact contains only metadata; synthetic accounts, SQL snapshots, secrets, packet fixtures and raw logs remain temporary and private.
 
-All local verification for these commits is static reading and `git diff --check`. Compilation, formatting, Clippy, original execution, SQL and native TCP remain pending the main owner's Actions run and production wiring.
+The user subsequently authorized local verification. The component branch received an isolated Rust 1.88 formatting commit and its two ordinary Core tests passed. The new independent integration tree uses `local-env/target-title-native`, jobs 2 and DEV/TEST debug 0; offline `cargo check`, strict Clippy for `title_craft`/`title_bead` and ordinary tests passed (3 passed, 3 ignored). Clippy's one nested-else warning was fixed without changing the consume/clear branch behavior, and the pure tests passed again afterward. These results compile the production module and host routes and check pure projections/weight domains. No DB or FreshRoot process was started for this preflight; the 79 source requests, 18 publication cases and real native TCP still require their dedicated execution.

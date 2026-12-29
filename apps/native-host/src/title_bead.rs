@@ -393,10 +393,9 @@ fn plan(
     let consumed = bag.remove(source_at);
     if consumed.2 > 1 {
         bag.push((consumed.0, consumed.1, consumed.2 - 1));
-    } else {
-        if !crate::tutorial_flags::clear_position(&mut next, &state, request.source, false, now) {
-            return Ok(None);
-        }
+    } else if !crate::tutorial_flags::clear_position(&mut next, &state, request.source, false, now)
+    {
+        return Ok(None);
     }
     if next.get("equipment_craft").is_none_or(Value::is_null) {
         next["equipment_craft"] = json!({});
