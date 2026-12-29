@@ -323,6 +323,13 @@ fn prepare_mail_inner(
                 support["Journey"] = defaults["Journey"].clone();
             }
         }
+        // ClassicBatch is another independent typed read. Grave recovery
+        // neither consumes it nor tests reminder eligibility or loot weights.
+        // Keep its actual persisted value in festival for any later save.
+        if let Some(raw) = saved_festival.and_then(|saved| saved.get("LastClassic")) {
+            crate::classic_jar::readable_batch(raw)?;
+            support["LastClassic"] = catalog.normalize_account(None)?["LastClassic"].clone();
+        }
         // Retain the prior unsupported-activity gate for every other field.
         catalog.require_supported(&support)?;
     }

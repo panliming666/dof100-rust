@@ -49,3 +49,13 @@ Source fixture D:/dnf/rust-parity-audit/local-env/private-classic-runs/202612291
 Native exact actual_fd72_classic_jar_source_io_committed_prefixes（tests/classic_jar_publication.rs）使用合法原抽样作为可信观测输入，逐write强比原完整正文及顺序、实际已提交SQLimage、Selected原串、同revision缓存和Clock，模拟同一个发布边缘返回实际IO失败类别；最后完整SQL和reminder严格一致。marker NATIVE_FD72_CLASSIC_JAR_PUBLICATION_PASS cases=6 source-io=5 commits=6，实际exit0。summary local-env/private-classic-runs/20261229182146013-0c5d70e6，RepoCommit211c9ebd3da4c13acfb1584e4e871dbd2a5f6c6d，passed/cleaned=true。runner -Publication可执行此独立6例，支持同样SHA/producer复用。
 
 同head补全普通与全部ignored组件5项实际PASS：原权重边界；成本18/合格10；2544入包/1624接受；192分发/32原随机；5已提交批次完整发布及原ready提醒正文；8proposals及paid/unpaid恢复。没有将随机目录合法性外推为相同随机序列。尚未覆盖的高等级mailbox支持门/泛型畸形Pending读仍保留后续核查。
+
+## 已开罐满级角色追加（最新dev f166组合）
+
+原Source满级独立PublishGrave(recover:true)1例为只读，已有LastClassic不导致资格失败；随后原C7→新Session欢迎→C8账户设置/名单→C637屏障→C4成功。Source fixture local-env/private-classic-runs/20261229183658032-051cfec0/source.json，SHA256 a7560c285b22e55b0eca03175ed12450465088fd432caf592836d852b484e18a，producer41892eaf379761da7cf90470aa21c9cda134433d。Source前置欢迎和屏障采用原SendAsync/Dispatch生成，使完整序列头同Native真实连接上下文对齐，没有改写原期望帧。原直接C4会额外发N173而成为135帧；真实C8先发账户设置后C4为134帧，完整134帧均保留对比。
+
+仅两项实际生产差异：mailbox独立Grave支持检查允许可按原类型解码的LastClassic，实际字段始终保留；Classic-only活动profile独立显示原2636入口。没有扩大其他活动、Grave资格或日期前置。原私有ClassicBatch/LuckyResult/Loot类型读24边界实际Source/Native完全一致，包含缺省/null/越界/负数/空数组/旧无意义批次；类型读不强加抽样目录或提醒资格。元数据classic-batch-read.json SHA256 d3776458afbe06d7d1b50b49d60454280e45d3d855b0edb0a2360888fefc273c来自实际.NET10原类型，不是手写期望。
+
+Native exact actual_fd72_classic_jar_existing_batch_level100_grave_and_c4_tcp 已实际通过：独立塔243字节正文和原缓存只读、真实认证/C8/C4全134帧顺序与全部SQLimage。N108、N342均严格比较压缩标志/协议头及完整解压正文；N108还核zlib消费完整输入。两端DEFLATE实现的压缩字节/长度可能不同，原正文/入口列表完整相等；其余帧逐字节，复用已有受限时钟/角色外观比较规则。game.rs发布限定与原dev完全相同；一度怀疑缺N1361，经实际包种类核实为夹具C8前置差异后已全部还原，没有业务hook补丁遗留。
+
+runner新增-Legacy模式支持严格Source SHA/producer复用，默认18例/Publication6模式不减少断言。最终最新dev组合复验见后续冻结记录。

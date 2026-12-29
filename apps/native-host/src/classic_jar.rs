@@ -4,6 +4,60 @@ pub mod journal;
 pub mod publication;
 pub mod session;
 pub mod transport;
+
+/// Typed ClassicBatch/LuckyResult/Loot read only. A stale or empty batch is
+/// still readable; reminder eligibility is a separate source predicate.
+pub fn readable_batch(value: &Value) -> Result<(), StoreError> {
+    fn integer(
+        map: &serde_json::Map<String, Value>,
+        key: &str,
+        narrow: bool,
+    ) -> Result<(), StoreError> {
+        if let Some(value) = map.get(key) {
+            let number = value.as_i64().ok_or_else(invalid)?;
+            if narrow && i32::try_from(number).is_err() {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+    if value.is_null() {
+        return Ok(());
+    }
+    let map = value.as_object().ok_or_else(invalid)?;
+    integer(map, "Character", true)?;
+    integer(map, "Revision", false)?;
+    integer(map, "BagRewards", true)?;
+    if let Some(ids) = map.get("MailIds").filter(|v| !v.is_null()) {
+        for id in ids.as_array().ok_or_else(invalid)? {
+            id.as_u64().ok_or_else(invalid)?;
+        }
+    }
+    if let Some(draws) = map.get("Draws").filter(|v| !v.is_null()) {
+        for draw in draws.as_array().ok_or_else(invalid)? {
+            if draw.is_null() {
+                continue;
+            }
+            let row = draw.as_object().ok_or_else(invalid)?;
+            if row
+                .get("Grade")
+                .is_some_and(|v| !v.is_null() && !v.is_string())
+            {
+                return Err(invalid());
+            }
+            for key in ["Goods", "Item"] {
+                if let Some(loot) = row.get(key).filter(|v| !v.is_null()) {
+                    let loot = loot.as_object().ok_or_else(invalid)?;
+                    integer(loot, "Item", false)?;
+                    for key in ["Count", "Weight", "Flag"] {
+                        integer(loot, key, true)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
 use crate::{
     period_inventory,
     store::{CharacterRecord, StoreError},
