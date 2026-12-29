@@ -196,6 +196,9 @@ fn actual_fd72_golden_capsule_two_connections_share_skills_and_cached_actor() {
     let dungeon = source
         .get("RecipientDungeon")
         .is_some_and(|value| value.as_bool().unwrap());
+    let progress_only = source
+        .get("ProgressOnly")
+        .is_some_and(|value| value.as_bool().unwrap());
     let commands = if dungeon { 12 } else { 9 };
     assert_eq!(source["Steps"].as_array().unwrap().len(), commands);
     let owner = std::env::var("RUST_GOLDEN_CAPSULE_ACCOUNT").unwrap() + "_peers";
@@ -366,6 +369,24 @@ fn actual_fd72_golden_capsule_two_connections_share_skills_and_cached_actor() {
                 "source actor witness actually differs from durable current equipment"
             );
         }
+        if name == "capsule-shares-only-progress-at-cap" {
+            assert!(progress_only);
+            assert_eq!(shared.len(), 1);
+            assert_eq!(
+                u16::from_le_bytes(shared[0][1..3].try_into().unwrap()),
+                1337
+            );
+            assert_eq!(step["ViewsBefore"][1]["Adventure"]["Level"], 40);
+            assert_eq!(step["ViewsAfter"][1]["Adventure"]["Level"], 40);
+            assert_ne!(
+                step["ViewsBefore"][1]["Adventure"]["PointUnits"],
+                step["ViewsAfter"][1]["Adventure"]["PointUnits"]
+            );
+            assert_eq!(
+                step["ViewsBefore"][1]["Selected"],
+                step["ViewsAfter"][1]["Selected"]
+            );
+        }
         if name == "retired-recipient-receives-nothing" {
             assert!(
                 shared.is_empty(),
@@ -375,12 +396,16 @@ fn actual_fd72_golden_capsule_two_connections_share_skills_and_cached_actor() {
         total += own.len() + shared.len();
         checkpoint(&mut sql, &step["After"]);
     }
-    assert_eq!(shared_actor, 1);
-    assert_eq!(shared_skills, 1);
+    assert_eq!(shared_actor, usize::from(!progress_only));
+    assert_eq!(shared_skills, usize::from(!progress_only));
     drop(clients);
     server.stop();
     checkpoint(&mut sql, &source["AfterClose"]);
-    if dungeon {
+    if progress_only {
+        println!(
+            "NATIVE_GOLDEN_CAPSULE_PROGRESS_PEERS_PASS connections=2 commands=9 only1337=1 noActor=1 retired=1 frames={total}"
+        );
+    } else if dungeon {
         println!(
             "NATIVE_GOLDEN_CAPSULE_DUNGEON_PEERS_PASS connections=2 commands=12 staleActor=1 skills=1 retired=1 frames={total}"
         );

@@ -11,7 +11,7 @@ using System.Text.Json.Nodes;
 internal static class NativeGoldenCapsulePeers
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-    internal static async Task Read(string output,bool dungeonRecipient=false)
+    internal static async Task Read(string output,bool dungeonRecipient=false,bool progressOnly=false)
     {
         string Required(string name)=>Environment.GetEnvironmentVariable(name)??throw new InvalidDataException("Explicit peer environment required");
         bool Hex(string value,string prefix,int length)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+length&&value[prefix.Length..].All(char.IsAsciiHexDigitLower);
@@ -27,10 +27,19 @@ internal static class NativeGoldenCapsulePeers
         var total=typeof(CharStore).GetMethod("TotalExpForLevel",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!;
         var rows=new List<CharRow>();
         for(int slot=0;slot<3;slot++){
-            var row=store.CreateCharacter(owner,"双连接成长"+slot,0,slot,0)??throw new InvalidOperationException("Unique peer role required");int level=slot==1?1:85;
+            var row=store.CreateCharacter(owner,"双连接成长"+slot,0,slot,0)??throw new InvalidOperationException("Unique peer role required");int level=slot==1?(progressOnly?100:1):85;
             var root=JsonNode.Parse((string)growth.Invoke(null,[row.StateJson,total.Invoke(null,[level])!,level])!)!.AsObject();root["tutorial_finished"]=true;root["inventory"]=new JsonArray(new JsonArray(65,490710140,3),new JsonArray(70,6002,4),new JsonArray(363,3033,23));
             root["unknown_golden_peer"]=new JsonObject{["keep+"]=new JsonArray("旧视图<&",7,true)};
             rows.Add((CharRow?)commit.Invoke(store,[row,root.ToJsonString(),level])??throw new InvalidOperationException("Original peer seed rejected"));
+        }
+        if(progressOnly){
+            // Existing capped-role quest XP is booked by the original public
+            // store authority. Each event remains within the original U32
+            // quest-XP range; no adventure points/ledger flags are injected.
+            var credit=typeof(CharStore).GetMethod("CreditMaxLevelAdventure",Private)!;
+            for(int award=0;award<250;award++)credit.Invoke(store,[store.FindCharacter(rows[1].Id)!, (ulong)uint.MaxValue]);
+            var progress=store.AdventureFor(owner);
+            if(progress.Level!=40||progress.Points!=AdventureRules.PointsLimit)throw new InvalidOperationException("Original earned team cap required");
         }
         using var sql=new MySqlConnection(connection);sql.Open();
         object Checkpoint(){
@@ -78,16 +87,17 @@ internal static class NativeGoldenCapsulePeers
                 if(!online.Values.Any(s=>s.Selected?.Id==rows[1].Id&&s.Phase=="Dungeon"&&s.DungeonId==3&&s.MapId!=0))throw new InvalidOperationException("Original recipient dungeon path required");
             }
             void ExternalEquipment(){var row=store.FindCharacter(rows[1].Id)!;var root=JsonNode.Parse(row.StateJson)!.AsObject();root["equipment"]=new JsonArray();root["unknown_external_peer"]=true;if(commit.Invoke(store,[row,root.ToJsonString(),row.Level]) is not CharRow)throw new InvalidOperationException("Original external actor change failed");}
-            await Step("capsule-shares-level-using-old-recipient",0,44,Body(),ExternalEquipment);
+            await Step(progressOnly?"capsule-shares-only-progress-at-cap":"capsule-shares-level-using-old-recipient",0,44,Body(),ExternalEquipment);
             await Step("repeat-origin-no-double-share",0,44,Body());
             await Step("recipient-deselect",1,7,[]);await Step("origin-deselect",0,7,[]);await Step("origin-next-role",0,4,[2,0]);
             await Step("retired-recipient-receives-nothing",0,44,Body());
             await Step("recipient-reselect",1,4,[1,0]);
             if(steps.Count!=(dungeonRecipient?12:9))throw new InvalidOperationException("Original peer cycle changed");
             var grant=JsonSerializer.SerializeToElement(steps[dungeonRecipient?5:2]);var otherFrames=grant.GetProperty("Frames")[1].EnumerateArray().Select(frame=>Convert.FromBase64String(frame.GetString()!)).ToArray();
-            if(!otherFrames.Any(frame=>BitConverter.ToUInt16(frame,1)==1878)||!otherFrames.Any(frame=>BitConverter.ToUInt16(frame,1)==2&&frame[16]==1))throw new InvalidOperationException("Original peer skill and actor refresh absent");
+            if(progressOnly){if(otherFrames.Length!=1||BitConverter.ToUInt16(otherFrames[0],1)!=1337)throw new InvalidOperationException("Original capped team must share only progress");}
+            else if(!otherFrames.Any(frame=>BitConverter.ToUInt16(frame,1)==1878)||!otherFrames.Any(frame=>BitConverter.ToUInt16(frame,1)==2&&frame[16]==1))throw new InvalidOperationException("Original peer skill and actor refresh absent");
         }finally{foreach(var client in clients)client.Dispose();cancel.Cancel();listener.Stop();await Task.WhenAll(handlers).WaitAsync(TimeSpan.FromSeconds(20));}
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Owner=owner,Initial=initial,Connections=connections,EntryEntropy=entropy,Steps=steps,AfterClose=Checkpoint(),RecipientDungeon=dungeonRecipient,SourceTransport="GameServer.HandleAsync actual loopback TCP"}));
-        Console.WriteLine(dungeonRecipient?"CSHARP_GOLDEN_CAPSULE_DUNGEON_PEERS_PASS connections=2 commands=12 actualSocket=true staleActor=true retired=true":"CSHARP_GOLDEN_CAPSULE_PEERS_PASS connections=2 commands=9 actualSocket=true staleActor=true retired=true");
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Owner=owner,Initial=initial,Connections=connections,EntryEntropy=entropy,Steps=steps,AfterClose=Checkpoint(),RecipientDungeon=dungeonRecipient,ProgressOnly=progressOnly,SourceTransport="GameServer.HandleAsync actual loopback TCP"}));
+        Console.WriteLine(progressOnly?"CSHARP_GOLDEN_CAPSULE_PROGRESS_PEERS_PASS connections=2 commands=9 actualSocket=true only1337=true retired=true":dungeonRecipient?"CSHARP_GOLDEN_CAPSULE_DUNGEON_PEERS_PASS connections=2 commands=12 actualSocket=true staleActor=true retired=true":"CSHARP_GOLDEN_CAPSULE_PEERS_PASS connections=2 commands=9 actualSocket=true staleActor=true retired=true");
     }
 }
