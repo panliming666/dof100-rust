@@ -8,6 +8,28 @@ using MySqlConnector;
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 const string pin="c1a8d2be81b08db83ca07f8595bc9188253f1f09";
 const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+List<object> FullCases()
+{
+    var encode=typeof(GameServer).GetMethod("SwitchPacket",BindingFlags.Static|BindingFlags.NonPublic)!;
+    var values=new List<object>();
+    void Full(string name,SkillSwitchCN.Loadout view)=>values.Add(new{Name=name,View=view,
+        Body=(byte[])encode.Invoke(null,[view,null])!,ClearBody=(byte[])encode.Invoke(null,[view with{Skill=0},null])!,
+        DeltaFromEmpty=(byte[])encode.Invoke(null,[view,new SkillSwitchCN.Loadout(view.Skill,[])])!,
+        DeltaToEmpty=(byte[])encode.Invoke(null,[new SkillSwitchCN.Loadout(view.Skill,[]),view])!});
+    Full("empty-zero",SkillSwitchCN.Empty);Full("empty-selected",new(38,[]));Full("empty-max",new(ushort.MaxValue,[]));
+    for(byte target=0;target<38;target++)Full($"target-{target}",new(38,[new(target,(byte)(target%8),(ushort)(target+1),1000+target)]));
+    Full("first-duplicate-wins",new(38,[new(12,3,12,123),new(12,0,9,456)]));
+    Full("unlisted-target-ignored",new(38,[new(255,255,ushort.MaxValue,789)]));
+    if(values.Count!=43)throw new InvalidDataException("Original pure switch coverage");
+    return values;
+}
+if(args is ["--pure",var pureOutput])
+{
+    var values=FullCases();var path=Path.GetFullPath(pureOutput);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,Pure=true,Full=values}));
+    Console.WriteLine("CSHARP_SWITCH_C1_PURE_PASS full=43 targets=38 original-switch-packet=true mysql=false");
+    return;
+}
 if(args.Length!=1)throw new ArgumentException("Explicit output path required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated source connection required");
 string secret=Environment.GetEnvironmentVariable("CN100_SYNTHETIC_LOGIN_SECRET")??throw new InvalidDataException("Temporary fixture secret required");
@@ -33,12 +55,7 @@ byte[] Binding(ushort skill,byte target,byte list,ushort slot)=>[..BitConverter.
 byte[] Learn(bool refund=false)=>[0,1,38,0,refund?(byte)1:(byte)0,1,0];
 var dispatch=typeof(GameServer).GetMethod("DispatchAsync",hidden)!;
 var original=typeof(GameServer).GetMethod("SwitchPacket",BindingFlags.Static|BindingFlags.NonPublic)!;
-var full=new List<object>();
-void Full(string name,SkillSwitchCN.Loadout view)=>full.Add(new{Name=name,View=view,Body=(byte[])original.Invoke(null,[view,null])!,ClearBody=(byte[])original.Invoke(null,[view with{Skill=0},null])!});
-Full("empty-zero",SkillSwitchCN.Empty);Full("empty-selected",new(38,[]));Full("empty-max",new(ushort.MaxValue,[]));
-for(byte target=0;target<38;target++)Full($"target-{target}",new(38,[new(target,(byte)(target%8),(ushort)(target+1),1000+target)]));
-Full("first-duplicate-wins",new(38,[new(12,3,12,123),new(12,0,9,456)]));
-Full("unlisted-target-ignored",new(38,[new(255,255,ushort.MaxValue,789)]));
+var full=FullCases();
 var game=new GameServer(config,store,log,new AuthPending());using var stream=new MemoryStream();
 var s=new GameSession{Authed=true,Account=row.AccountId,Roster=store.ListCharacters(row.AccountId),Phase="CharacterList",NativeOptionsAccount=row.AccountId,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
 var steps=new List<object>();var deltas=new List<object>();
