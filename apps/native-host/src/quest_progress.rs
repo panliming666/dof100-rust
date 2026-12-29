@@ -1046,6 +1046,7 @@ mod collection_catalog_labels_tests {
 #[cfg(test)]
 mod ordinary_collection_observed_progress_tests {
     use super::*;
+    use serde_json::json;
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
 
