@@ -169,7 +169,8 @@ try {
     $privateRoot = Join-Path $ToolRoot 'private-unique-runs'; PrivateDirectory $privateRoot
     $script:LogRoot = Join-Path $privateRoot ([DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + '-' + (RandomHex 4)); PrivateDirectory $script:LogRoot
     $null = [IO.Directory]::CreateDirectory((Join-Path $ToolRoot 'locks'))
-    $suiteLock = [IO.File]::Open((Join-Path $ToolRoot 'locks/unique-avatar-parity.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $suiteLockName=if($PublicationOnly){'locks/unique-avatar-publication-parity.lock'}else{'locks/unique-avatar-parity.lock'}
+    $suiteLock = [IO.File]::Open((Join-Path $ToolRoot $suiteLockName), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $freshRootLock = Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'
     if (-not $CargoTargetDir) { $CargoTargetDir = Join-Path $ToolRoot 'target-unique-avatar' }
     $bin = Join-Path $ToolRoot 'rustup/toolchains/1.88.0-x86_64-pc-windows-msvc/bin'
