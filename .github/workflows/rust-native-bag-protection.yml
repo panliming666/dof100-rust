@@ -1,7 +1,7 @@
 name: Native fd72 bag protection parity
 on:
   push:
-    branches: ['feat/prd-bag-protection-edits-20261230']
+    branches: ['feat/prd-bag-protection-candidate-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-bag-protection-oracle/**', '.github/workflows/rust-native-bag-protection.yml']
   workflow_dispatch:
 permissions:
