@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
+if(args.Length==1&&args[0]=="--ordinary-ticket-storage-observation-pure"){NativeOrdinaryTicketStorageObservation.Pure();return;}
 if(args.Length==1&&args[0]=="--ordinary-gift-bulk-reject-pure"){NativeOrdinaryGiftChoiceObservation.BulkRejectPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-gift-choice-observation-pure"){NativeOrdinaryGiftChoiceObservation.Pure();return;}
 if(args.Length==1&&args[0]=="--premium-contract-expiry-pure"){NativePremiumMetadata.ContractExpiryPure();return;}
