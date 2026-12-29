@@ -5,12 +5,12 @@ on:
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-unique-avatar-oracle/**'
-      - '.github/workflows/rust-native-unique-avatar-rules.yml'
+      - '.github/workflows/rust-native-unique-avatar.yml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: native-unique-avatar-rules-${{ github.ref }}
+  group: native-unique-avatar-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   unique-avatar-source-sql-tcp:
@@ -44,7 +44,7 @@ jobs:
           trap 'rm -rf -- "$private"' EXIT
           {
             rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/unique_avatar.rs apps/native-host/src/unique_avatar/plan.rs apps/native-host/src/unique_avatar/service.rs apps/native-host/src/game_unique_avatar.rs apps/native-host/tests/unique_avatar.rs apps/native-host/tests/unique_avatar_transaction.rs apps/native-host/tests/unique_avatar_network.rs
+            rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/bag_protection_replay.rs apps/native-host/src/unique_avatar.rs apps/native-host/src/unique_avatar/plan.rs apps/native-host/src/unique_avatar/service.rs apps/native-host/src/game_unique_avatar.rs apps/native-host/tests/unique_avatar.rs apps/native-host/tests/unique_avatar_transaction.rs apps/native-host/tests/unique_avatar_network.rs
             cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
             cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test unique_avatar --test unique_avatar_transaction --test unique_avatar_network --locked --offline -- -D warnings
             git diff --check
