@@ -743,7 +743,7 @@ mod npc_tests {
                 ..RoomRuntime::default()
             };
             let mut row = character(quest);
-            row.level = level;
+            row.level = u8::try_from(level).unwrap();
             row.job = 9;
             let mut final_snapshot = None;
             for &(cube, token, token_locked, expected) in inputs {
