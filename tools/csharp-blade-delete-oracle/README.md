@@ -1,0 +1,7 @@
+# F-020 原角色删除限制组件参考
+
+固定原fd72、.NET10，`CSharpReferenceAssembly`指向已核该源程序集，SOURCE_COMMIT环境变量相同。仅运行原BladeSongRestrictions.Parse/IsRestricted/CanDelete，对18种原始状态、6个角色记录等级、两种活动结束输入及null行调用217次，保留原完整Parsed与判断结果。
+
+这不是整条C6删除资格：原GameServer还检查活动开放时该账号已指定角色，CharStore另外有GrowthRegistrationBlocksDelete和从物理StateJson读等级的兜底，名单/稳定ID/在线身份/原串/隐藏令牌/公会等仍由各自真实入口约束。此组件不得替换这些校验，不执行SQL、实际删除、角色注册、转换、结束活动或授权操作。
+
+以后若对齐已存在且Source允许删除的特殊活动角色，应独立跑同输入Source/Native、真实身份与原档及重登结果。原本不允许删除的范围保持原限制；18种合成读取输入不表示已获得注册、转换或其它历史资格。

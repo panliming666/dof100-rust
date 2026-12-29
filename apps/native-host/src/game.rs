@@ -42,6 +42,8 @@ mod expert_shop_delivery;
 mod forest_title_delivery;
 #[path = "game_golden_capsule.rs"]
 mod golden_capsule_delivery;
+#[path = "game_growth_equip_ticket.rs"]
+mod growth_equip_ticket_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -492,6 +494,9 @@ struct Session {
     epic_catalog_receipts: crate::epic_catalog::Receipts,
     epic_liquid_receipts: crate::epic_catalog::Receipts,
     classic_clock: crate::classic_jar::transport::Clock,
+    last_ticket_use_millis: Option<i64>,
+    growth_ticket_post: Option<(CharacterRecord, u16)>,
+    battle_pass_view: Option<crate::growth_equip_ticket::pass::ViewMarker>,
 }
 impl Session {
     /// Retain the source's logical fixed-material view alongside the physical
@@ -4767,6 +4772,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         epic_catalog_receipts: Default::default(),
         epic_liquid_receipts: Default::default(),
         classic_clock: Default::default(),
+        last_ticket_use_millis: None,
+        growth_ticket_post: None,
+        battle_pass_view: None,
     };
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
@@ -4809,6 +4817,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &post.body,
                     post.now,
                 )?;
+                growth_equip_ticket_delivery::post(&mut writer, &mut session, services)?;
                 sync_peer_binding(&mut session, services)?;
                 sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
@@ -5357,6 +5366,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             if dark_remodel_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if growth_equip_ticket_delivery::apply(
                 &mut writer,
                 &mut session,
                 services,
@@ -7939,6 +7957,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &request,
                                 expected,
                                 (now / 1000) as i64,
+                                // No operator file means the supported fixed
+                                // factory activity profile; growth is closed.
+                                services.activity_file.is_none(),
                             ) {
                                 Ok(removed) => removed,
                                 Err(crate::store::StoreError::CommitOutcomeUnknown) => {
@@ -7946,7 +7967,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                         "role removal commit outcome unknown",
                                     ));
                                 }
-                                Err(_) => false,
+                                // DeleteCharacterByIdentity/SaveRosterRemoval
+                                // does not catch SaveFile failures. Preserve
+                                // the original zero-ACK transport close and
+                                // transaction rollback; only a declined bool
+                                // is the normal fail-delete response.
+                                Err(error) => return Err(db(error)),
                             }
                         } else {
                             false
@@ -10518,6 +10544,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 7 if session.account.is_some() => {
                     remember_public_town(&mut session, services, now)?;
                     journey_time(&mut session, services, now, true, true)?;
+                    session.battle_pass_view = None;
+                    session.growth_ticket_post = None;
                     let old_ids = registered_rest_ids(&session, services)?;
                     let previous_selected = session.selected.as_ref().map(|row| row.id);
                     session.rename_replay = None;
@@ -13118,6 +13146,27 @@ fn publish_roster_snapshot(
         .ok_or_else(|| io::Error::other("unbound roster"))?;
     if snapshot.account.id != account {
         return Err(db(StoreError::InvalidRecord));
+    }
+    // SendRosterAsync converts each already-capped legacy BladeSong row
+    // before PrimeRosterAdventure and any N2 write. These are independent
+    // CommitCharacterState saves, including when C6 itself was rejected.
+    let converted = crate::blade_delete::convert_roster(&services.store, snapshot, || {
+        services
+            .clock
+            .unix_millis()
+            .map(|millis| (millis / 1000) as i64)
+            .map_err(|_| StoreError::Unavailable)
+    })
+    .map_err(db)?;
+    let snapshot = converted.snapshot;
+    if let Some(selected) = session.selected.as_mut()
+        && let Some(saved) = converted
+            .changed
+            .iter()
+            .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+    {
+        *selected = saved.clone();
+        session.owner_snapshot = Some(snapshot.clone());
     }
     let adventure =
         NativeAdventureProfile::from_snapshot(&snapshot, (now / 1000) as i64).map_err(db)?;
