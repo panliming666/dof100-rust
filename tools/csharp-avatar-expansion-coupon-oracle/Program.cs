@@ -36,7 +36,7 @@ void Seed(int stage,long coupon,int quantity=1,int slot=65,Action<JsonObject>? e
     root["inventory"]=new JsonArray(new JsonArray(slot,coupon,quantity));edit?.Invoke(root);
     // Keep the source gameplay logical ordering: ordinary rows precede projected fixed rows.
     // Even malformed duplicate ordinary rows retain their original mutual order and are rejected by C44.
-    if(!root["inventory"]!.AsArray().Any(raw=>raw is JsonArray row&&row.Count>=3&&row[0]!.GetValue<int>()==363&&row[1]!.GetValue<long>()==3033))root["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
+    root["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
     var saved=Save(store.FindCharacter(main.Id)!,root);
     if(missingSwitch){var data=JsonNode.Parse(saved.StateJson)!.AsObject();data["skill_switch_cn"]=new JsonObject{["Skill"]=1,["Parts"]=new JsonArray(new JsonObject{["Target"]=12,["List"]=0,["Slot"]=12,["Item"]=1001})};var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;var characters=(IEnumerable<CharRow>)file.GetType().GetProperty("Characters")!.GetValue(file)!;int index=characters.Select((row,index)=>(row,index)).Single(pair=>pair.row.Id==main.Id).index;typeof(CharStore).GetMethod("SaveRosterRow",Private)!.Invoke(store,[index,saved with{StateJson=data.ToJsonString()}]);}
     apply.Invoke(null,[session,store.FindCharacter(main.Id)!]);session.Phase="Town";
@@ -83,7 +83,7 @@ Seed(0,coupons[0],edit:root=>{root["spirit_stone_inventory_week"]="20000101";roo
 Seed(0,coupons[1],edit:root=>root["avatar_inventory"]=new JsonArray(new JsonArray(120,102550536,3,0,1,0)));await Check("legacy-avatar-floor",coupons[1],true);
 Seed(15,coupons[15],edit:root=>root["equipment_craft"]=new JsonObject{["65"]=new JsonObject{["Item"]=coupons[15],["GrowthUntil"]=1}});await Check("expired-growth-copy-hidden",coupons[15],false);
 Seed(0,coupons[0],edit:root=>root["adventure_item_expiry"]=new JsonObject{["65"]=new JsonArray(coupons[0],1)});await Check("untimed-coupon-ignores-foreign-expiry",coupons[0],true);
-Seed(0,coupons[0],edit:root=>{var items=new JsonArray(new JsonArray(65,coupons[0],1));for(int slot=66;slot<=96;slot++)items.Add(new JsonArray(slot,8474,1));items.Add(new JsonArray(363,3033,23));root["inventory"]=items;});await Check("full-normal-bag",coupons[0],true);
+Seed(0,coupons[0],edit:root=>{var items=new JsonArray(new JsonArray(65,coupons[0],1));for(int slot=66;slot<=96;slot++)items.Add(new JsonArray(slot,8474,1));root["inventory"]=items;});await Check("full-normal-bag",coupons[0],true);
 Seed(0,coupons[0],missingSwitch:true);await Check("prune-missing-switch",coupons[0],true);
 Seed(45,coupons[44]);await Check("fully-expanded",coupons[44],false);
 if(cases.Count!=120)throw new InvalidOperationException("Complete coupon fixture required");
