@@ -53,9 +53,9 @@ internal static class NativeMythLightFd72Network
         if(repairOnly){
             long deselectNow=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var deselect=await Call(7,[]);if(deselect.Error!=null)throw new InvalidOperationException("Original repair C7 failed");await Barrier(false);var afterDeselect=Checkpoint();
             long reselectNow=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var reselect=await Call(4,[0,0]);if(reselect.Error!=null)throw new InvalidOperationException("Original repair reselect failed");await Barrier(true);var afterReselect=Checkpoint();
-            typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);var afterClose=Checkpoint();
+            typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);var repairAfterClose=Checkpoint();
             Console.WriteLine("CSHARP_MYTH_LIGHT_REPAIR_FD72_TCP_SOURCE_PASS selections=2");
-            return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entryEntropy,EntryFrames=entry.Frames,DeselectNowMillis=deselectNow,DeselectFrames=deselect.Frames,AfterDeselect=afterDeselect,ReselectNowMillis=reselectNow,ReselectFrames=reselect.Frames,AfterReselect=afterReselect,AfterClose=afterClose};
+            return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entryEntropy,EntryFrames=entry.Frames,DeselectNowMillis=deselectNow,DeselectFrames=deselect.Frames,AfterDeselect=afterDeselect,ReselectNowMillis=reselectNow,ReselectFrames=reselect.Frames,AfterReselect=afterReselect,AfterClose=repairAfterClose};
         }
         var cases=new List<object>();
         byte[] Body(long item,bool deposit,int count,int from,int target,int custody=12,uint second=0){var body=new byte[28];body[0]=(byte)(deposit?0:custody);BitConverter.GetBytes((ushort)from).CopyTo(body,1);BitConverter.GetBytes((uint)item).CopyTo(body,3);BitConverter.GetBytes((uint)count).CopyTo(body,7);body[11]=(byte)(deposit?custody:0);BitConverter.GetBytes((ushort)target).CopyTo(body,12);BitConverter.GetBytes(second).CopyTo(body,14);return body;}
