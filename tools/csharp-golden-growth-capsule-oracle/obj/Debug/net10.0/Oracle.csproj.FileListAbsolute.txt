@@ -1,6 +1,0 @@
-D:\dnf\rust-parity-audit\resume-golden-growth-capsule-fd72-20261230\tools\csharp-golden-growth-capsule-oracle\obj\Debug\net10.0\Oracle.csproj.AssemblyReference.cache
-D:\dnf\rust-parity-audit\resume-golden-growth-capsule-fd72-20261230\tools\csharp-golden-growth-capsule-oracle\obj\Debug\net10.0\Oracle.GeneratedMSBuildEditorConfig.editorconfig
-D:\dnf\rust-parity-audit\resume-golden-growth-capsule-fd72-20261230\tools\csharp-golden-growth-capsule-oracle\obj\Debug\net10.0\Oracle.AssemblyInfoInputs.cache
-D:\dnf\rust-parity-audit\resume-golden-growth-capsule-fd72-20261230\tools\csharp-golden-growth-capsule-oracle\obj\Debug\net10.0\Oracle.AssemblyInfo.cs
-D:\dnf\rust-parity-audit\resume-golden-growth-capsule-fd72-20261230\tools\csharp-golden-growth-capsule-oracle\obj\Debug\net10.0\Oracle.csproj.CoreCompileInputs.cache
-D:\dnf\rust-parity-audit\resume-golden-growth-capsule-fd72-20261230\tools\csharp-golden-growth-capsule-oracle\obj\Debug\net10.0\Oracle.sourcelink.json
