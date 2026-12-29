@@ -413,10 +413,28 @@ internal static class NativeOrdinaryPetGrowthOracle
                 if(Owned()!=expected||!session.SettlementPublished||
                    frames.Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==102)!=(!evolutionPrior&&visit==1?0:1))
                     throw new InvalidOperationException("Source earned growth, failure or original fields mismatch");
+                if(evolutionPrior){
+                    phase="evolution-refresh";
+                    // Source SendPetGrowthAsync -> SendPetsAsync -> current
+                    // dungeon scene/actor -> available quest; the original
+                    // PublishClearProgressAsync then sends active quest state.
+                    // Observe only the fixed consecutive notification kinds.
+                    ushort[] sequence=[102,105,13,13,14,2,2,21,561];
+                    int first=Array.FindIndex(frames,f=>f.Length>=3&&f[0]==0&&BitConverter.ToUInt16(f,1)==102);
+                    if(first<0||first+sequence.Length>frames.Length||
+                       !sequence.Select((op,index)=>frames[first+index].Length>=3&&
+                           frames[first+index][0]==0&&BitConverter.ToUInt16(frames[first+index],1)==op).All(v=>v))
+                        throw new InvalidOperationException("Original automatic evolution refresh order mismatch");
+                }
                 var repeatedBefore=evolutionPrior?JsonSerializer.SerializeToNode(Snapshot()):null;
-                await Step("settle-repeat",46,[]);
+                var repeatedFrames=await Step("settle-repeat",46,[]);
                 if(Owned()!=expected||(evolutionPrior&&!JsonNode.DeepEquals(repeatedBefore,JsonSerializer.SerializeToNode(Snapshot()))))
                     throw new InvalidOperationException("Source repeated settlement grew pet or changed physical state");
+                if(evolutionPrior){
+                    phase="evolution-repeat-refresh";
+                    if(repeatedFrames.Any(f=>f.Length>=3&&f[0]==0&&BitConverter.ToUInt16(f,1)==102))
+                        throw new InvalidOperationException("Repeated settlement re-published original pet growth");
+                }
                 await Step("exit",42,[]);
                 if(session.Phase!="Town"||Owned()!=expected)throw new InvalidOperationException("Source ordinary natural exit rejected");
                 await Step("town-ready",1715,[]);
@@ -437,6 +455,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         }
         if(evolutionPrior){
             Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1");
+            Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0");
             return;
         }
         using var final=JsonDocument.Parse(JsonSerializer.Serialize(Snapshot()));
@@ -450,7 +469,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult={adultItem} egg={eggItem}");
         }catch(Exception error){
             if(evolutionPrior){
-                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
+                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
                 Console.WriteLine($"CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase={fixedPhase}");
                 Environment.ExitCode=1;
                 return;

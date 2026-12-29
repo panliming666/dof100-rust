@@ -114,12 +114,14 @@ jobs:
           if ! dotnet run --no-build --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --ordinary-pet-evolution-controlled-prior "$work/private/source.json" > "$work/source.log" 2>&1; then
-            grep -Ex 'CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase=(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify)|unknown)' "$work/source.log" >> "$diagnostic" || true
+            grep -Ex 'CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase=(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify)|unknown)' "$work/source.log" >> "$diagnostic" || true
             exit 1
           fi
           phase=source-marker
           grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1' "$work/source.log"
           echo 'CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1'
+          grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0' "$work/source.log"
+          echo 'CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0'
           phase=complete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
