@@ -68,6 +68,7 @@ mod expert_machine;
 mod expert_production;
 mod expert_recipe;
 pub mod festival;
+pub mod forest_title_bead;
 mod forge_zero;
 pub mod game;
 #[cfg(test)]
