@@ -51,7 +51,7 @@ pub(crate) fn plain() -> Option<crate::plain_material_catalog::PlainMaterial> {
 }
 /// Source character commits compare the selected raw view and hidden fixed
 /// pool token, retaining old role headers when the raw authority still matches.
-pub(crate) fn authorized_physical(
+pub fn authorized_physical(
     snapshot: &NativeAccountSnapshot,
     selected: &CharacterRecord,
     requested: &crate::selection_session::RequestedRoster,
@@ -60,12 +60,38 @@ pub(crate) fn authorized_physical(
         || requested.row.account_id != selected.account_id
         || requested.fixed_revision
             != crate::selection_session::fixed_view_revision(snapshot, &selected.account_id)?
-        || !crate::ordinary3_card_session::selected_matches_current(snapshot, selected)?
+        || requested.row.state_json != selected.state_json
     {
         return Ok(None);
     }
-    crate::selection_switch::source_selected_physical(snapshot, selected).map(Some)
+    let Some(current) = snapshot
+        .characters
+        .iter()
+        .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+    else {
+        return Ok(None);
+    };
+    if crate::ordinary3_card_session::selected_matches_current(snapshot, selected)? {
+        let mut physical = selected.clone();
+        physical.state_json = current.state_json.clone();
+        return Ok(Some(physical));
+    }
+    // ReplaceFixedRows preserves cached fixed-row positions at equal counts.
+    // Require exact trusted raw input and exact stripped physical bytes.
+    let mut state = selected.state()?;
+    if crate::source_state_json::state(&state)? != selected.state_json {
+        return Ok(None);
+    }
+    if crate::selection_story_hunt::physical(&mut state, snapshot, &selected.account_id).is_err()
+        || crate::source_state_json::state(&state)? != current.state_json
+    {
+        return Ok(None);
+    }
+    let mut physical = selected.clone();
+    physical.state_json = current.state_json.clone();
+    Ok(Some(physical))
 }
+
 pub fn request(body: &[u8]) -> bool {
     let value = |from: usize| {
         body.get(from..from + 4)

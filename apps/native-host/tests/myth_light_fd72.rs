@@ -275,7 +275,7 @@ fn execute(
     old: &RequestedRoster,
     body: &[u8],
     now: i64,
-) -> dof100_native_host::personal_cargo::PersonalMoveResult {
+) -> dof100_native_host::personal_cargo::RequestedMoveResult {
     assert!(myth_light_fd72::request_for(body, Some(selected), now).unwrap());
     if let Some(request) = dof100_native_host::account_cargo_moves::parse_request(body) {
         dof100_native_host::account_cargo_moves::execute_requested(

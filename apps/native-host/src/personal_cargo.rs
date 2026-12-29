@@ -936,6 +936,28 @@ pub struct PersonalMoveResult {
     pub prepared: Option<crate::store::PreparedSessionCommand>,
     pub packets: Vec<crate::town_entry::EntryPacket>,
 }
+/// Source-aware requested paths retain a committed prefix when a later getter
+/// fails. The historical execute APIs still return the same error as before.
+pub struct RequestedMoveResult {
+    pub prepared: Option<crate::store::PreparedSessionCommand>,
+    pub packets: Vec<crate::town_entry::EntryPacket>,
+    pub publication_failure: Option<StoreError>,
+}
+pub(crate) fn legacy_move_result(
+    result: Result<Option<RequestedMoveResult>, StoreError>,
+) -> Result<Option<PersonalMoveResult>, StoreError> {
+    result?
+        .map(|result| {
+            if let Some(error) = result.publication_failure {
+                return Err(error);
+            }
+            Ok(PersonalMoveResult {
+                prepared: result.prepared,
+                packets: result.packets,
+            })
+        })
+        .transpose()
+}
 pub fn execute_plain_move(
     store: &crate::store::NativeMysqlStore,
     selected: Option<&CharacterRecord>,
@@ -943,7 +965,9 @@ pub fn execute_plain_move(
     request: PersonalRequest,
     now: i64,
 ) -> Result<Option<PersonalMoveResult>, StoreError> {
-    execute_with_authority(store, selected, phase, request, now, None)
+    legacy_move_result(execute_with_authority(
+        store, selected, phase, request, now, None,
+    ))
 }
 pub fn execute_requested(
     store: &crate::store::NativeMysqlStore,
@@ -952,7 +976,7 @@ pub fn execute_requested(
     phase: &str,
     request: PersonalRequest,
     now: i64,
-) -> Result<Option<PersonalMoveResult>, StoreError> {
+) -> Result<Option<RequestedMoveResult>, StoreError> {
     execute_with_authority(store, selected, phase, request, now, Some(requested))
 }
 fn execute_with_authority(
@@ -962,7 +986,7 @@ fn execute_with_authority(
     request: PersonalRequest,
     now: i64,
     authority: Option<Option<&crate::selection_session::RequestedRoster>>,
-) -> Result<Option<PersonalMoveResult>, StoreError> {
+) -> Result<Option<RequestedMoveResult>, StoreError> {
     use crate::town_entry::EntryPacket;
     let packet = |class, opcode, body| EntryPacket {
         class,
@@ -975,9 +999,10 @@ fn execute_with_authority(
     fail.push(request.source);
     fail.push(request.destination);
     fail.extend(request.item.to_le_bytes());
-    let reject = || PersonalMoveResult {
+    let reject = || RequestedMoveResult {
         prepared: None,
         packets: vec![packet(1, 19, fail.clone())],
+        publication_failure: None,
     };
     if phase != "Town" || selected.is_none() {
         return Ok(Some(reject()));
@@ -1034,26 +1059,34 @@ fn execute_with_authority(
                     )?
                     .is_some()
                 {
-                    rejected.packets.push(packet(
-                        0,
-                        13,
-                        crate::inventory::main_bag_body(&snapshot, row, now)?,
-                    ));
-                    rejected
-                        .packets
-                        .push(packet(0, 13, personal_cargo_body(row, now)?));
                     rejected.prepared = Some(crate::store::PreparedSessionCommand {
                         snapshot: snapshot.clone(),
                         character: row.clone(),
                         packets: Vec::new(),
                     });
+                    rejected.publication_failure = (|| {
+                        rejected.packets.push(packet(
+                            0,
+                            13,
+                            crate::inventory::main_bag_body(&snapshot, row, now)?,
+                        ));
+                        rejected
+                            .packets
+                            .push(packet(0, 13, personal_cargo_body(row, now)?));
+                        Ok::<(), StoreError>(())
+                    })()
+                    .err();
                 }
             }
         }
         return Ok(Some(rejected));
     };
+    let mut candidate = plan.character;
+    if authority.is_some() {
+        candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
+    }
     let prepared =
-        match store.save_native_world_stage(&snapshot, &plan.character, &snapshot.globals, true) {
+        match store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true) {
             Ok(saved) => saved,
             Err(StoreError::CommitOutcomeUnknown) if authority.is_some() => {
                 return Err(StoreError::CommitOutcomeUnknown);
@@ -1065,31 +1098,39 @@ fn execute_with_authority(
     ack.extend(request.count.to_le_bytes());
     ack.push(request.destination);
     ack.extend((plan.target as u16).to_le_bytes());
-    let mut packets = vec![
-        packet(1, 19, ack),
-        packet(
+    let mut packets = vec![packet(1, 19, ack)];
+    let publication_failure = (|| {
+        packets.push(packet(
             0,
             13,
             crate::inventory::main_bag_body(&prepared.snapshot, &prepared.character, now)?,
-        ),
-        packet(0, 13, personal_cargo_body(&prepared.character, now)?),
-    ];
-    if redirect_material(i64::from(request.item)) {
-        let visible = crate::inventory::runtime_row(&prepared.snapshot, &prepared.character, now)?;
-        let view = crate::quest_progress::NativeQuestProgressView::new(
-            &visible,
-            crate::quests::NativeQuestCatalog::pinned()?,
-            crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
-            now,
-        )?
-        .active561()?;
-        if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
-            packets.push(packet(0, 561, view));
+        ));
+        packets.push(packet(
+            0,
+            13,
+            personal_cargo_body(&prepared.character, now)?,
+        ));
+        if redirect_material(i64::from(request.item)) {
+            let visible =
+                crate::inventory::runtime_row(&prepared.snapshot, &prepared.character, now)?;
+            let view = crate::quest_progress::NativeQuestProgressView::new(
+                &visible,
+                crate::quests::NativeQuestCatalog::pinned()?,
+                crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
+                now,
+            )?
+            .active561()?;
+            if view.get(..4) != Some(0u32.to_le_bytes().as_slice()) {
+                packets.push(packet(0, 561, view));
+            }
         }
-    }
-    Ok(Some(PersonalMoveResult {
+        Ok::<(), StoreError>(())
+    })()
+    .err();
+    Ok(Some(RequestedMoveResult {
         prepared: Some(prepared),
         packets,
+        publication_failure,
     }))
 }
 
