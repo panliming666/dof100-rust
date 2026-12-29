@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "6c25f75743464846437d74224ef8a60487ae6e7a",
+  "rust_dev": "57e6dfe9ff7063846fdf1d8d1fa756b2581dc1e6",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
   "counts_scope": "613 unique existing leaves; F-020 F-113 F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
@@ -56,7 +56,8 @@
     429,
     430,
     434,
-    435
+    435,
+    438
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
@@ -2664,6 +2665,13 @@
         52635633438
       ],
       "scope": "Legacy role C6 and original roster conversion; physical/header gates; actual SQL rollback EOF and reconnect; all raw/world/docs; factory-off no enrollment only"
+    },
+    {
+      "requirement": "F-020",
+      "pr": 438,
+      "run": 52638280640,
+      "job": 162893356126,
+      "scope": "Trusted no-operator-file closed profile, retained actual Source681 enrollment: Root3C6/21frames and2conservativeguards; enrollment/open-event notNativeclaims"
     }
   ]
 }
