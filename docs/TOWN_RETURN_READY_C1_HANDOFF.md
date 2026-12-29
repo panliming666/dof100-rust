@@ -30,6 +30,8 @@ c1 将返回序列改为：
 
 额外 Native TCP2：从对应 warm 输入真实登录与 C4→C120→C37→C42→C1715；资格及 core ACK 保留，准备链后的完整物理状态与 Source 物理状态比较。首返 core+ready 所有有序响应严格比较、N1929恰一次、重复无1929、客户端1929静默及零SQL写。C4和准备链不宣称逐包覆盖全部无关窗口；本项强比目标为实际返回ready及物理输入/输出。
 
+跨语言 SQL 对照只解析外层 snapshot/globals/payload JSON 的编码，保留其全部字段和值；角色 StateJson 仍作为字符串逐字相等，不解析放行真实 raw-CAS 差异。实际首轮TCP已证明字符行外层 `\u0022` 与 `\"` 编码不同，但完整头字段和原 StateJson 字符串完全相同。Native 自身 ready 前后所有 SQL 原始字符串仍严格相等，保证零写；不改变任何网络字节或Source断言。
+
 普通纯测试2：owner隔离/原signed值/读取零变化，以及全部10个发布点的lazy调用、marker、无后续getter执行。
 
 ## 默认 Plan 和执行

@@ -200,7 +200,45 @@ mod tcp {
                 .zip(["Accounts", "Characters", "World", "Documents"])
         {
             let expected: Vec<String> = serde_json::from_value(expected[field].clone()).unwrap();
-            assert_eq!(actual, &expected, "entire physical {field} at {tag}");
+            assert_eq!(
+                actual.len(),
+                expected.len(),
+                "physical row count {field} at {tag}"
+            );
+            for (actual, expected) in actual.iter().zip(&expected) {
+                if field == "World" {
+                    let (actual_revision, actual) = actual.split_once(':').unwrap();
+                    let (expected_revision, expected) = expected.split_once(':').unwrap();
+                    assert_eq!(
+                        actual_revision, expected_revision,
+                        "world revision at {tag}"
+                    );
+                    assert_eq!(
+                        serde_json::from_str::<Value>(actual).unwrap(),
+                        serde_json::from_str::<Value>(expected).unwrap(),
+                        "all globals at {tag}"
+                    );
+                } else if field == "Documents" {
+                    let a = actual.splitn(3, ':').collect::<Vec<_>>();
+                    let b = expected.splitn(3, ':').collect::<Vec<_>>();
+                    assert_eq!(&a[..2], &b[..2], "document key/revision at {tag}");
+                    assert_eq!(
+                        serde_json::from_str::<Value>(a[2]).unwrap(),
+                        serde_json::from_str::<Value>(b[2]).unwrap(),
+                        "entire document payload at {tag}"
+                    );
+                } else {
+                    // Only the outer snapshot JSON encoding differs between
+                    // System.Text.Json and serde (e.g. \u0022 versus \" inside
+                    // a string). Every field is compared; StateJson remains
+                    // an exact string, retaining its real raw-CAS authority.
+                    assert_eq!(
+                        serde_json::from_str::<Value>(actual).unwrap(),
+                        serde_json::from_str::<Value>(expected).unwrap(),
+                        "all snapshot fields/raw StateJson {field} at {tag}"
+                    );
+                }
+            }
         }
     }
 
