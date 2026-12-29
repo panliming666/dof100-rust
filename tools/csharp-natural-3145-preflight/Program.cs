@@ -14,7 +14,8 @@ string phase="isolated-setup";
 bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
-bool privateQuestIsolation=args.Length==2&&args[1]=="--private-quest-isolation";
+bool privateQuestCompare=args.Length==2&&args[1]=="--private-quest-isolation-compare";
+bool privateQuestIsolation=privateQuestCompare||args.Length==2&&args[1]=="--private-quest-isolation";
 try
 {
     string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException();
@@ -22,7 +23,7 @@ try
     bool controlled10100=args.Length==2&&args[1]=="--controlled-10100";
     bool nameDecoration=args.Length==2&&args[1]=="--controlled-name-decoration";
     bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
-    bool storyHandInCompare=nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
+    bool storyHandInCompare=privateQuestCompare||nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyCompare=storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=privateQuestIsolation||storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
@@ -599,7 +600,22 @@ try
                     var result=await PrivateQuestIsolation.ObserveAsync(store,game,account,roleA,
                         Capture,online,client,secondCreate,label=>phase=label);
                     phase="private-quest-isolation-summary";
-                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
+                    if(privateQuestCompare){
+                        Need(handInStart==92&&cases.Count==96&&storyReadiness.Count==46&&handInFacts.Count==4);
+                        // Existing private same-run natural-prefix evidence only.
+                        // No new dual-role records, requests, or account data is exported.
+                        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                            SourceCommit=Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
+                            InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
+                            StoryCases=cases.Skip(46).Take(handInStart-46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,
+                            Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                            ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
+                                .Where(e=>e.ItemId is >0 and <=int.MaxValue)
+                                .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)}),
+                            HandIn=handIn,HandInCaseCount=4,HandInCases=cases.Skip(handInStart),HandInFacts=handInFacts,
+                            ArchivePreserved=true,PrivateIsolation=result
+                        }));
+                    }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
                     Console.WriteLine("CSHARP_PRIVATE_QUEST_ISOLATION_PASS roles=2 natural-handin=1 switches=4 private-history=true sync-no-write=true next-accepted=0");
                     return;
                 }
