@@ -1,7 +1,7 @@
 name: Native item14 and item15 cash purchase c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-stack-cash-20261229', 'feat/prd-resume-stack-cash-host-20261229']
+    branches: ['feat/prd-resume-stack-cash-20261229', 'feat/prd-resume-stack-cash-host-20261229', 'feat/prd-stack-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-stack-cash-oracle/**'
