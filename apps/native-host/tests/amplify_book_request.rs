@@ -30,7 +30,11 @@ fn legacy_shapes_keep_their_old_action_boundary() {
 #[test]
 fn names_use_cp936_without_adding_control_or_blank_restrictions() {
     assert!(amplify::valid_book_request(&named(2, &[], 0)));
-    assert!(amplify::valid_book_request(&named(2, &[1, 9, 10, 13, 31], 0)));
+    assert!(amplify::valid_book_request(&named(
+        2,
+        &[1, 9, 10, 13, 31],
+        0
+    )));
     assert!(amplify::valid_book_request(&named(
         2,
         &[0xbd, 0xc7, 0xc9, 0xab],
@@ -98,7 +102,9 @@ fn actual_csharp_amplify_book_request_shapes() {
             case["Valid"].as_bool().unwrap()
         );
     }
-    println!("NATIVE_AMPLIFY_BOOK_REQUEST_SHAPES_PASS singles=256 pairs=65536 shapes=1024 codepage=936");
+    println!(
+        "NATIVE_AMPLIFY_BOOK_REQUEST_SHAPES_PASS singles=256 pairs=65536 shapes=1024 codepage=936"
+    );
 }
 
 // The original golden-book RNG is opaque. Use a representative member of the
@@ -145,7 +151,10 @@ fn book_frames(actual: &[Vec<u8>], expected: &Value) {
             false,
         )
         .unwrap();
-        assert_eq!(actual, &expected, "complete original deterministic TCP frame");
+        assert_eq!(
+            actual, &expected,
+            "complete original deterministic TCP frame"
+        );
     }
 }
 
@@ -157,7 +166,11 @@ fn drain_book(stream: &mut TcpStream, sequence: &mut u16, selected: bool) -> Vec
         if packet[0] == 1 && opcode(&packet) == 637 {
             assert_eq!(
                 &packet[16..],
-                if selected { &[0, 1, 0][..] } else { &[1, 0][..] }
+                if selected {
+                    &[0, 1, 0][..]
+                } else {
+                    &[1, 0][..]
+                }
             );
             return frames;
         }
@@ -177,8 +190,10 @@ fn actual_csharp_amplify_book_request_sql_and_native_tcp() {
         "c1a8d2be81b08db83ca07f8595bc9188253f1f09"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
-    let old_rules: Value =
-        serde_json::from_slice(include_bytes!("../resources/native-entry/amplify-books.json")).unwrap();
+    let old_rules: Value = serde_json::from_slice(include_bytes!(
+        "../resources/native-entry/amplify-books.json"
+    ))
+    .unwrap();
     assert_eq!(
         source["Rules"], old_rules,
         "new source validates the unchanged book catalogue"
@@ -210,8 +225,7 @@ fn actual_csharp_amplify_book_request_sql_and_native_tcp() {
     for (index, case) in cases.iter().enumerate() {
         println!("FIXTURE_CHECKPOINT amplify_book_request_case index={index}");
         let before = seed(&mut sql, &account, case);
-        let selected =
-            (!case["SelectedBefore"].is_null()).then(|| row(&case["SelectedBefore"]));
+        let selected = (!case["SelectedBefore"].is_null()).then(|| row(&case["SelectedBefore"]));
         let events: BTreeSet<u16> = serde_json::from_value(case["VisibleEvents"].clone()).unwrap();
         let context = Context {
             current_owner: case["CurrentOwner"].as_bool().unwrap(),
@@ -252,7 +266,8 @@ fn actual_csharp_amplify_book_request_sql_and_native_tcp() {
         )
         .unwrap();
         if case["Fault"] == true {
-            sql.query_drop("DROP TRIGGER amplify_book_request_fault").unwrap();
+            sql.query_drop("DROP TRIGGER amplify_book_request_fault")
+                .unwrap();
         }
         assert_eq!(outcome.prepared.is_some(), success);
         assert_eq!(random.calls, usize::from(random.allowed));
@@ -374,7 +389,8 @@ fn native_book_tcp(
         sql.query_drop("CREATE TRIGGER amplify_request_tcp_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic native C205 rejected'").unwrap();
         request(&mut stream, &mut sequence, 205, &decode(&initial["Body"]));
         let frames = drain_book(&mut stream, &mut sequence, true);
-        sql.query_drop("DROP TRIGGER amplify_request_tcp_fault").unwrap();
+        sql.query_drop("DROP TRIGGER amplify_request_tcp_fault")
+            .unwrap();
         let failure = cases
             .iter()
             .find(|case| case["Name"] == "save-failure-0")
@@ -429,7 +445,11 @@ fn native_book_tcp(
         );
         request(&mut stream, &mut sequence, 4, &[0, 0]);
         let reentry = drain_book(&mut stream, &mut sequence, true);
-        assert!(reentry.iter().any(|p| p[0] == 1 && opcode(p) == 4 && p[16] == 1));
+        assert!(
+            reentry
+                .iter()
+                .any(|p| p[0] == 1 && opcode(p) == 4 && p[16] == 1)
+        );
         let main = reentry
             .iter()
             .find(|p| p[0] == 0 && opcode(p) == 13 && p[16] == 0)
@@ -455,7 +475,9 @@ fn native_book_tcp(
         drop(stream);
         game.stop();
     }
-    println!("NATIVE_AMPLIFY_BOOK_REQUEST_SOURCE_PASS cases=39 tcp=legacy-fixed,extended,gold-action2,repeat,empty,sql-failure,c7-reselect source=c1a8d2");
+    println!(
+        "NATIVE_AMPLIFY_BOOK_REQUEST_SOURCE_PASS cases=39 tcp=legacy-fixed,extended,gold-action2,repeat,empty,sql-failure,c7-reselect source=c1a8d2"
+    );
 }
 
 // Actual TCP retains host RNG. Match the complete source packet templates,

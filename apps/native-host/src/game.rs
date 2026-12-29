@@ -11353,7 +11353,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     });
                     // Retired owners already take the original generic Fail20 above.
                     let events = if packet.body.get(9..13).is_some_and(|bytes| {
-                        u32::from_le_bytes(bytes.try_into().expect("four-byte book id")) == 490025095
+                        u32::from_le_bytes(bytes.try_into().expect("four-byte book id"))
+                            == 490025095
                     }) {
                         BTreeSet::new()
                     } else {
@@ -11398,10 +11399,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         {
                             *row = prepared.character.clone();
                         }
-                        session.room_runtime.accepted_quests = crate::quests::accepted_ids(
-                            &prepared.character.state().map_err(db)?,
-                        )
-                        .map_err(db)?;
+                        session.room_runtime.accepted_quests =
+                            crate::quests::accepted_ids(&prepared.character.state().map_err(db)?)
+                                .map_err(db)?;
                     }
                     crate::amplify::publish(outcome, &context, |packet| {
                         writer
