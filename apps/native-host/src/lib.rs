@@ -300,3 +300,5 @@ pub(crate) mod seria_gold_shop;
 pub(crate) mod title_return_query;
 
 pub mod myth_light_fd72;
+
+pub mod growth_equip_ticket;
