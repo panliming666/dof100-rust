@@ -69,7 +69,12 @@ fn actual_fd72_sort_lock_replay_sql_and_publication() {
         };
         let mut failure = None;
         for packet in result.packets {
-            if let Err(error) = emit(packet.clone()) {
+            if let Err(error) = emit(dof100_native_host::town_entry::EntryPacket {
+                class: packet.class,
+                opcode: packet.opcode,
+                body: packet.body.clone(),
+                compressed: packet.compressed,
+            }) {
                 failure = Some(error);
                 break;
             }
