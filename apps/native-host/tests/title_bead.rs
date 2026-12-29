@@ -6,6 +6,32 @@ use dof100_native_host::{
 };
 use std::collections::BTreeMap;
 
+fn title_user() -> String {
+    let user = std::env::var("RUST_TITLE_BEAD_SQL_USER").unwrap_or_else(|_| "cn100_audit".into());
+    assert!(
+        user == "cn100_audit"
+            || user.strip_prefix("cn100_title_").is_some_and(|suffix| {
+                suffix.len() == 12
+                    && suffix
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+    );
+    user
+}
+fn title_connect(database: &str, password: &str) -> Conn {
+    Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database))
+            .user(Some(title_user()))
+            .pass(Some(password)),
+    )
+    .unwrap()
+}
+
 fn metadata() -> Value {
     serde_json::from_slice(include_bytes!(
         "../resources/native-entry/title-bead-catalog.json"
@@ -149,14 +175,14 @@ fn actual_csharp_title_bead_sql_and_publication() {
             NativeMysqlConfig::local(
                 "127.0.0.1:33360".parse().unwrap(),
                 &database,
-                "cn100_audit",
+                &title_user(),
                 password.clone(),
             )
             .unwrap(),
         )
         .unwrap(),
     );
-    let mut sql = connect(&database, &password);
+    let mut sql = title_connect(&database, &password);
     let mut saves = 0;
     let mut fallback = 0;
     for (index, case) in cases.iter().enumerate() {

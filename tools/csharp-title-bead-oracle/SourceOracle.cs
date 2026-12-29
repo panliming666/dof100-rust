@@ -70,7 +70,9 @@ internal static class NativeTitleBeadSourceOracle
         string rustCommit = Environment.GetEnvironmentVariable("RUST_COMMIT") ?? "";
         if (!Regex.IsMatch(rustCommit, "^[a-f0-9]{40}$")) throw new InvalidDataException("Rust commitment");
         var options = new MySqlConnectionStringBuilder(Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION"));
-        if (options.Server != "127.0.0.1" || options.Port != 33360 || options.UserID != "cn100_audit" ||
+        string fixtureUser = Environment.GetEnvironmentVariable("RUST_TITLE_BEAD_SQL_USER") ?? "cn100_audit";
+        if (fixtureUser != "cn100_audit" && !Regex.IsMatch(fixtureUser, "^cn100_title_[0-9a-f]{12}$")) throw new InvalidDataException("Title fixture user");
+        if (options.Server != "127.0.0.1" || options.Port != 33360 || options.UserID != fixtureUser ||
             !Regex.IsMatch(options.Database, "^dnf100_game_source_[0-9]+$") || string.IsNullOrEmpty(options.Password))
             throw new InvalidOperationException("Isolated title-bead source fixture required");
         string output = Path.GetFullPath(outputPath); Directory.CreateDirectory(Path.GetDirectoryName(output)!);
