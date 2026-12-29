@@ -125,15 +125,15 @@ foreach (string kind in new[] { "change", "same", "empty", "save-failure", "raw-
     object? follow = null;
     if (!sendFault)
     {
-        // Directly choose the cached sibling. C7 would deliberately refresh
-        // the roster and would erase precisely the stale-cache distinction.
+        // C4 first takes the cached row, then EnsureStarterEquipment reloads
+        // this physical role by ID even when no equipment is granted.
         stream.Reset(false); long followRevision = Revision();
         await Call(4, BitConverter.GetBytes(checked((ushort)Array.FindIndex(resultRoster, value => value.Id == peer.Id))));
         var followFrames = await Frames(stream);
         var names = followFrames.Where(frame => frame.Length >= 167 && frame[0] == 0 && BitConverter.ToUInt16(frame, 1) == 2 && frame[16] == 0 && BitConverter.ToUInt16(frame, 161) == peer.Id)
             .Select(frame => Encoding.GetEncoding(54936).GetString(frame, 167, checked((int)BitConverter.ToUInt32(frame, 163)))).ToArray();
-        if (s.Selected?.Id != peer.Id || s.Selected.Name != cachedPeer.Name || names.Length == 0 || names.Any(name => name != cachedPeer.Name))
-            throw new InvalidDataException("Original direct C4 uses cached sibling name");
+        if (s.Selected?.Id != peer.Id || s.Selected.Name != changedPeer.Name || names.Length == 0 || names.Any(name => name != changedPeer.Name))
+            throw new InvalidDataException("Original C4 adopts refreshed starter row name");
         follow = new { Selected = s.Selected, Physical = store.ListCharacters(owner).Single(value => value.Id == peer.Id), Names = names, RevisionDelta = Revision() - followRevision, Frames = followFrames };
     }
     cases.Add(new { Name = $"{opcode}-{kind}", Owner = owner, Opcode = opcode, Kind = kind, Body = body, Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Fault = fault, SendFault = sendFault, Error = error, Write = write, Success = success, EntryInput = entryInput, Setup = setup, RosterBefore = rosterBefore, Roster = resultRoster, PeerBefore = cachedPeer, PeerPhysical = changedPeer, SelectedBefore = selected, Selected = resultSelected, PhysicalBefore = physical, PhysicalAfter = afterPhysical, Before = before, After = after, BeforePanel = panel, AfterPanel = afterPanel, Frames = frames, Follow = follow, LoginBody = JsonSerializer.SerializeToUtf8Bytes(new { account = owner, password = secret, mac = "aabbccddeeca" }) });
