@@ -2,6 +2,16 @@
 
 Rust 起点 `0ce345905ab950b26084f4206e94fe62891b7095`，独立树 `resume-unique-avatar-20261229`。本块为 PRD F-144 外观合成的新增 c1 子行为组件，不代表 C1787 生产请求、消费、SQL或TCP已经交付。
 
+## 第二块：真实变更计划与待执行的 fd72 Store 对照
+
+`unique_avatar::plan(globals,row,body,roll,now,&mut LootRandom)` 完成三模式的脱离存储变更计划。保持原读取顺序、原六字段时装记录、完整染色四字段、原非零染色颜色范围、旧能力值、锁、位置、期限、玄晶消费、失败奖励、分栏与容量、账号周期规范化及能量。不在纯计划中提前采用或写入。
+
+实际 `cargo check`、严格 Clippy 通过，`--test unique_avatar` 普通5项通过。新 `actual_fd72_unique_avatar_detached_plan_matches_store` 和 `tools/local-parity/unique-avatar-plan.ps1` 为待执行候选：原 fd72 `UpgradeAvatar`，16职业三模式96有效输入，25边界（含真实SQL触发器与原串CAS），预期121例/98保存/32随机失败奖励。只保存一笔角色+世界，失败不得改变任一权威。runner 默认Plan；Execute只建本轮独立 Source schema/user，核UUID及清理，不声称 Native SQL 或生产TCP通过。
+
+Source 成功写时间前后必须同一可信UTC秒，遇跨秒严格失败、重新运行独立夹具；不替换原系统时间。随机失败的纯计划对照从原结果证明其位于独立枚举的原奖励支持集合，再比较全部角色/账号/世界字段，既不重放完整输出也不声称原密码学随机序列相等。生产随机源、实际保存适配、宿主响应与真实TCP仍是后续交付项。
+
+必须注意：`CommitTeamAndCharacter` 实际调用 `CommitCharacterState`，因此成功保存要执行原 switch prune、Cera与固定材料保存准备和精确 Selected 原串CAS；它不是裸 `SaveRosterRow`。源返回逻辑角色与SQL物理记录仍应按原真实返回点区分。
+
 ## 来源与 fd72 继承
 
 最初固定 Source 为 `c1a8d2be81b08db83ca07f8595bc9188253f1f09`。开发期间源 dev 推进至 `fd72e69992bcdf9cf46257469944832420df8a28`，新树为 `csharp-fd72-20261229`。已实际核对 git diff：UniqueAvatar.cs、UniqueAvatarRules.cs、AvatarOptionRules.cs、AvatarCraftCatalog及其生成表、AvatarServices及其生成表、CharStore.Bag.cs、CharStore.Adventure.cs 均无变化。CharStore.CategoryRange 的新增 MythLight 特例不涉及玄晶或这41种失败奖励；实际入口后续以 fd72 运行并另记证据。

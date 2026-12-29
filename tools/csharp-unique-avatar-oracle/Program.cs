@@ -6,6 +6,29 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if(args.Length==2 && args[0]=="--source")
+{
+    const string source="fd72e69992bcdf9cf46257469944832420df8a28";
+    if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=source ||
+        !Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[a-f0-9]{40}$"))
+        throw new InvalidDataException("Explicit pinned unique-avatar source evidence");
+    try
+    {
+        var evidence=NativeUniqueAvatarSourceOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+        File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=source,
+            RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Store=evidence}));
+    }
+    catch(Exception error)
+    {
+        Console.Error.WriteLine("FIXTURE_CHECKPOINT unique_failed");
+        Console.Error.WriteLine("Source stage: "+NativeUniqueAvatarSourceOracle.Stage);
+        Console.Error.WriteLine("Source exception type: "+(error is TargetInvocationException invocation?invocation.InnerException?.GetType().Name:error.GetType().Name));
+        // Raw diagnostics stay inside the private runner directory.
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),error.ToString());
+        Environment.ExitCode=1;
+    }
+    return;
+}
 const string pin="c1a8d2be81b08db83ca07f8595bc9188253f1f09";
 if(args.Length!=2||args[0]!="--metadata"||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)
     throw new InvalidDataException("Explicit pinned unique avatar metadata output");
