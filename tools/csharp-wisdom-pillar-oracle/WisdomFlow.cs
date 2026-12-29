@@ -72,7 +72,7 @@ internal static class WisdomFlow
             async Task<byte[][]> Step(string name,ushort op,byte[] body)
             {
                 Stage=name;
-                var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeAdventure=Adventure(actor);var beforeRow=actor.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeAdventure=Adventure(actor);var beforeRow=actor.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();long clockBefore=DateTimeOffset.UtcNow.UtcTicks;
                 wire.SetLength(0);wire.Position=0;
                 wire.Published.Clear();
                 wire.Observe=hostFlow?()=>new{Sql=Snapshot(),Selected=actor.Selected,Runtime=Runtime(actor),Adventure=Adventure(actor)}:null;
@@ -82,7 +82,7 @@ internal static class WisdomFlow
                 try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!(publication||roomPublication||settlementPublication||settlementFaults)||name!=scenario.Target)throw;}
                 finally{wire.Observe=null;}
                 using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));
-                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),AdventureBefore=beforeAdventure,AdventureAfter=Adventure(actor),Frames=frames,Published=wire.Published.ToArray()});
+                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,ClockBefore=clockBefore,ClockAfter=DateTimeOffset.UtcNow.UtcTicks,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),AdventureBefore=beforeAdventure,AdventureAfter=Adventure(actor),Frames=frames,Published=wire.Published.ToArray()});
                 return frames.ToArray();
             }
             await Step("select",4,[0,0]);if(actor.Selected?.Id!=created.Id)throw new InvalidDataException("Original Wisdom C4");

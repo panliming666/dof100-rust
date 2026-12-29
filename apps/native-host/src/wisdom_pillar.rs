@@ -14,6 +14,7 @@ pub mod movement;
 pub mod rewards;
 pub mod session;
 pub mod settlement;
+pub mod settlement_session;
 
 pub const DUNGEON: u32 = 100000151;
 fn invalid() -> StoreError {
