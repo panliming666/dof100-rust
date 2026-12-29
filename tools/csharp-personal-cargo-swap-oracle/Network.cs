@@ -70,7 +70,13 @@ internal static class NativePersonalCargoSwapNetwork
         await Call(4,[0,0]);
         await Barrier(true);
         if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("Original TCP C4 setup failed");
-        var afterEntry=Checkpoint();var commands=new List<object>();
+        var afterEntry=Checkpoint();
+        // c1 AdventureAccount adds UniqueGauge to the typed serialized record.
+        // Verify the real C4 save supplies that default; the TCP test compares
+        // the complete world, including this field, rather than normalizing it.
+        if(JsonSerializer.SerializeToNode(afterEntry)!["Globals"]!["AdventureAccounts"]![owner]!["UniqueGauge"]!.GetValue<int>()!=0)
+            throw new InvalidOperationException("Original C4 AdventureAccount default gauge changed");
+        var commands=new List<object>();
         var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
         async Task Check(string name,ushort opcode,byte[] body,bool success,bool reselect=false,bool external=false){
             Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE "+name);
