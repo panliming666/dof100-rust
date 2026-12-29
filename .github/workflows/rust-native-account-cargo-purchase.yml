@@ -37,9 +37,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C .csharp-reference rev-parse HEAD)" = c1a8d2be81b08db83ca07f8595bc9188253f1f09
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/account_cargo.rs apps/native-host/src/account_cargo_purchase.rs apps/native-host/src/store/selection.rs apps/native-host/tests/account_cargo_purchase.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/account_cargo.rs apps/native-host/src/account_cargo_purchase.rs apps/native-host/src/store/selection.rs apps/native-host/tests/account_cargo_purchase.rs apps/native-host/tests/account_cargo_purchase_tcp.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test account_cargo_purchase --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test account_cargo_purchase --test account_cargo_purchase_tcp --locked --offline -- -D warnings
           git diff --check
           git diff --exit-code
       - name: Actual CSharp service and Rust atomic wallet-capacity SQL against separate schemas
@@ -81,11 +81,16 @@ jobs:
           export RUST_PERSONAL_CARGO_TEST_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_JSON="$fixture_dir/source.json"
-          dotnet run --project tools/csharp-account-cargo-purchase-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          dotnet run --project tools/csharp-account-cargo-purchase-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_(NETWORK_)?CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_PASS cases=36 offers=27$' "$fixture_dir/source.log"
           echo 'CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_PASS cases=36 offers=27'
           for target in actual_csharp_account_cargo_purchase_catalog_and_plan actual_csharp_account_cargo_purchase_atomic_wallet_capacity_and_retries; do
-            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_purchase "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo "Rust account cargo purchase parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; exit 1; }
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_purchase "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo "Rust account cargo purchase parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_(NETWORK_)?CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
             grep -E '^RUST_ACCOUNT_CARGO_PURCHASE_(SQL_)?SOURCE_PASS ' "$fixture_dir/$target.log"
           done
+          grep -q '^CSHARP_ACCOUNT_CARGO_PURCHASE_NETWORK_SOURCE_PASS commands=10$' "$fixture_dir/source.log"
+          echo 'CSHARP_ACCOUNT_CARGO_PURCHASE_NETWORK_SOURCE_PASS commands=10'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test account_cargo_purchase_tcp actual_csharp_account_cargo_purchase_positive_pool_and_stale_token_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo "Rust TCP purchase parity failed (private fixture log withheld)"; grep -E '^ACCOUNT_CARGO_PURCHASE_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
+          grep -E '^RUST_ACCOUNT_CARGO_PURCHASE_TCP_SOURCE_PASS commands=10 frames=[0-9]+$' "$fixture_dir/tcp.log"

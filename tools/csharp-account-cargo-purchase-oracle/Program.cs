@@ -139,5 +139,6 @@ using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE acc
 JsonNode foreignAccount;
 using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",foreignOwner);foreignAccount=JsonNode.Parse((string)q.ExecuteScalar()!)!;}
 var offers=CharStore.AccountCargoSales.Select((product,index)=>new{Product=product,Before=index==0?8:24+index*8,After=index==0?16:32+index*8,Offer=CashShopCatalog.Offers[product]}).ToArray();
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyAccountCargoAsync",Account=account,ForeignAccount=foreignAccount,Offers=offers,Cases=cases}));
+var network=await NativeAccountCargoPurchaseNetwork.Read(config,store,log,connection,owner,Required("RUST_PERSONAL_CARGO_LOGIN_PASSWORD"));
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyAccountCargoAsync",Account=account,ForeignAccount=foreignAccount,Offers=offers,Cases=cases,Network=network}));
 Console.WriteLine("CSHARP_ACCOUNT_CARGO_PURCHASE_SOURCE_PASS cases=36 offers=27");
