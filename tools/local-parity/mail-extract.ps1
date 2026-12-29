@@ -227,7 +227,7 @@ try {
     }
     $formats=@('apps/native-host/src/mailbox_commands.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--locked','--offline','--','-D','warnings') 'owned-clippy'
+    if(-not $SourceOnly){$null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--locked','--offline','--','-D','warnings') 'owned-clippy'}
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_mailextract_source_$suffix"; $script:RustDb="dnf100_mailextract_rust_$suffix"
     $script:AuditUser='cn100_mailextract_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
