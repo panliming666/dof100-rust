@@ -38,7 +38,7 @@ internal static class SelectionHost
    if(session.Selected?.Id!=main.Id||session.Phase!="Town")throw new InvalidDataException("Original selected owner");
    var world=JsonSerializer.Deserialize<JsonElement>(afterEntry).GetProperty("World")[0].GetString()!;var campaign=JsonNode.Parse(JsonNode.Parse(world[(world.IndexOf(':')+1)..])!["AdventureAccounts"]![account]!["AradState"]!.GetValue<string>())!["Campaign"]!;var entropy=new{LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
    var cases=new List<object>();var setup=new List<object>();
-   async Task Prepare(long box,int amount,Action<JsonObject>? change=null){string before=Physical();var archive=Archive(box,amount,change);await Call(7,[]);await Call(8,[]);await Call(637,[]);await Call(4,[0,0]);await Call(637,[]);setup.Add(new{Before=before,Archive=archive,After=Physical()});}
+   async Task Prepare(long box,int amount,Action<JsonObject>? change=null){string before=Physical();var archive=Archive(box,amount,change);string afterArchive=Physical();await Call(7,[]);await Call(8,[]);await Call(637,[]);await Call(4,[0,0]);await Call(637,[]);setup.Add(new{CaseIndex=cases.Count,Before=before,Archive=archive,AfterArchive=afterArchive,After=Physical()});}
    async Task Case(string name,byte[] body,bool saved,ushort opcode=160,int? failAt=null,bool sqlDenied=false){
     checkpoint=name;string before=Physical();long revision=Revision(),now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var selected=session.Selected!;var cache=Cache();
     if(sqlDenied)new MySqlCommand("CREATE TRIGGER selection_deny BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic selection persistence boundary'",sql).ExecuteNonQuery();
@@ -55,7 +55,10 @@ internal static class SelectionHost
    await Prepare(10304847,2);await Case("category-invalid",Body(10304375,1,1),false);await Case("batch-insufficient",Body(10304375,3),false);await Case("c510-selection",[65,0,0],false,510);
    await Prepare(10304847,2,s=>{var bag=new JsonArray();for(int slot=65;slot<=96;slot++)bag.Add(new JsonArray(slot,slot==65?10304847:6002,slot==65?2:1));for(int slot=3;slot<=8;slot++)bag.Add(new JsonArray(slot,6002,1));bag.Add(new JsonArray(363,3033,23));s["inventory"]=bag;});await Case("full-bag-whole-plan",Body(10304375,2),false);
    await Prepare(10304847,1);await Case("sql-failure",Body(10304375),false,sqlDenied:true);await Case("sql-retry",Body(10304375),true);
-   for(int prefix=0;prefix<3;prefix++){await Prepare(10304847,2);await Case("send-prefix-"+prefix,Body(10304375),true,failAt:prefix);}
+   for(int prefix=0;prefix<3;prefix++){
+    if(prefix>0){var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original reconnect failed");session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
+    await Prepare(10304847,2);await Case("send-prefix-"+prefix,Body(10304375),true,failAt:prefix);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
+   }
    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases}));
    Console.WriteLine($"CSHARP_FD72_ORDINARY_SELECTION_HOST_PASS cases={cases.Count} options=6 positivePool=true original-entry=true");
   }catch(Exception error){Console.Error.WriteLine($"ORDINARY_SELECTION_HOST_FAILURE checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");foreach(var frame in new System.Diagnostics.StackTrace(error.GetBaseException(),true).GetFrames().Take(6))Console.Error.WriteLine($"ORDINARY_SELECTION_HOST_STACK method={frame.GetMethod()?.Name} line={frame.GetFileLineNumber()}");Environment.ExitCode=1;}
