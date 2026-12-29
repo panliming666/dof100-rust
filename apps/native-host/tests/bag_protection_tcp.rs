@@ -340,10 +340,18 @@ fn actual_fd72_bag_protection_native_tcp() {
         }
         check_physical(&mut sql, &step["After"]);
     }
+    assert_eq!(
+        consumer
+            .iter()
+            .map(|step| step["Frames"].as_array().unwrap().len())
+            .sum::<usize>(),
+        7
+    );
     drop(stream);
     server.stop();
     check_physical(&mut sql, &consumer.last().unwrap()["After"]);
     println!(
         "\nNATIVE_BAG_PROTECTION_TCP_PASS auth=1 original-unequip=2 commands=15 frames=23 c7-c4-locks=4"
     );
+    println!("NATIVE_BAG_PROTECTION_ORDINARY_MOVE_PASS unlocks=2 moves=1 frames=7 replay=2");
 }
