@@ -128,6 +128,7 @@ struct Catalog {
     daily: Vec<Vec<i32>>,
     weekly: Vec<Vec<i32>>,
     seasonal: Vec<i32>,
+    weekly_claim_limit: usize,
 }
 fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
@@ -193,10 +194,21 @@ fn new_rows(ids: &[i32]) -> Vec<Option<MissionRow>> {
         })
         .collect()
 }
+fn row_refs(values: &Option<Vec<Option<MissionRow>>>) -> Result<Vec<&MissionRow>, StoreError> {
+    values
+        .as_ref()
+        .ok_or(StoreError::InvalidRecord)?
+        .iter()
+        .map(|row| row.as_ref().ok_or(StoreError::InvalidRecord))
+        .collect()
+}
 fn apply(state: &mut State, kind: i32, count: i32) -> Result<bool, StoreError> {
     if count <= 0 {
         return Ok(false);
     };
+    if state.daily.is_none() || state.weekly.is_none() || state.seasonal.is_none() {
+        return Err(StoreError::InvalidRecord);
+    }
     let catalog = catalog()?;
     let mut changed = false;
     for row in state
@@ -359,4 +371,234 @@ pub fn canonical_source(raw: &str) -> Result<String, StoreError> {
     crate::source_state_json::state(
         &serde_json::to_value(state).map_err(|_| StoreError::InvalidRecord)?,
     )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewMarker {
+    pub character: u16,
+    pub day: i64,
+    pub revision: i64,
+}
+pub struct ViewPlan {
+    pub globals: Value,
+    pub needs_save: bool,
+    pub marker: ViewMarker,
+    pub first: bool,
+    state: State,
+}
+/// C507's original post-dispatch RefreshPassView. A required independent
+/// SaveBattlePass is kept visible; callers must not send its view if CAS fails.
+pub fn view(
+    globals: &Value,
+    owner: &str,
+    character: u16,
+    previous: Option<&ViewMarker>,
+    seconds: i64,
+) -> Result<Option<ViewPlan>, StoreError> {
+    let today = day(seconds);
+    let book = globals
+        .get("BattlePass")
+        .map(|book| book.as_object().ok_or(StoreError::InvalidRecord))
+        .transpose()?;
+    let raw = book.and_then(|book| book.get(owner));
+    let current_revision = match raw {
+        None => -1,
+        Some(value) => {
+            if value.is_null() {
+                return Err(StoreError::InvalidRecord);
+            };
+            value
+                .get("Revision")
+                .map_or(Some(0), Value::as_i64)
+                .ok_or(StoreError::InvalidRecord)?
+        }
+    };
+    if previous.is_some_and(|shown| {
+        shown.character == character && shown.day == today && shown.revision == current_revision
+    }) {
+        return Ok(None);
+    };
+    let mut state = match raw {
+        None => State {
+            account_id: Some(owner.to_owned()),
+            ..State::default()
+        },
+        Some(value) => {
+            serde_json::from_value::<State>(value.clone()).map_err(|_| StoreError::InvalidRecord)?
+        }
+    };
+    if state.account_id.as_deref() != Some(owner)
+        || !state
+            .claimed
+            .as_ref()
+            .is_some_and(|value| value.len() == 28)
+        || !allowed(&state, today)
+    {
+        return Ok(None);
+    };
+    let refreshed = refresh(&mut state, today)?;
+    let lengths = (
+        state.daily.as_ref().ok_or(StoreError::InvalidRecord)?.len(),
+        state
+            .weekly
+            .as_ref()
+            .ok_or(StoreError::InvalidRecord)?
+            .len(),
+        state
+            .seasonal
+            .as_ref()
+            .ok_or(StoreError::InvalidRecord)?
+            .len(),
+    );
+    if lengths != (6, 6, 32) {
+        return Ok(None);
+    };
+    if refreshed
+        && (!(1..=100).contains(&state.level) || state.experience < 0 || state.revision == i64::MAX)
+    {
+        return Ok(None);
+    };
+    let mut next = globals.clone();
+    if refreshed {
+        state.revision = state
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::InvalidRecord)?;
+        let root = next.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+        let book = root
+            .entry("BattlePass")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?;
+        book.insert(
+            owner.to_owned(),
+            serde_json::to_value(&state).map_err(|_| StoreError::InvalidRecord)?,
+        );
+    }
+    Ok(Some(ViewPlan {
+        globals: next,
+        needs_save: refreshed,
+        marker: ViewMarker {
+            character,
+            day: state.day,
+            revision: state.revision,
+        },
+        first: previous.is_none_or(|shown| shown.character != character || shown.day != state.day),
+        state,
+    }))
+}
+impl ViewPlan {
+    /// Build one body at its send boundary; a malformed later row must retain
+    /// the preceding successful packets and leave the view mark unchanged.
+    pub fn packet(&self, index: usize) -> Result<crate::town_entry::EntryPacket, StoreError> {
+        let (opcode, body) = match index {
+            0 => {
+                let mut body = vec![0; 21];
+                body[0] = u8::from(self.state.premium);
+                body[4..8].copy_from_slice(&(self.state.level as u32).to_le_bytes());
+                body[8..12].copy_from_slice(&(self.state.experience as u32).to_le_bytes());
+                (1850, body)
+            }
+            1 => {
+                let mut body = vec![0; 529];
+                let mut offset = 0;
+                for row in self
+                    .state
+                    .daily
+                    .iter()
+                    .chain(&self.state.weekly)
+                    .chain(&self.state.seasonal)
+                    .flatten()
+                {
+                    let row = row.as_ref().ok_or(StoreError::InvalidRecord)?;
+                    body[offset..offset + 2].copy_from_slice(&(row.id as u16).to_le_bytes());
+                    body[offset + 4..offset + 8].copy_from_slice(&(row.count as u32).to_le_bytes());
+                    body[offset + 8] = u8::from(row.ready);
+                    body[offset + 9] = u8::from(row.claimed);
+                    offset += 12;
+                }
+                let claimed = self
+                    .state
+                    .weekly
+                    .as_ref()
+                    .ok_or(StoreError::InvalidRecord)?
+                    .iter()
+                    .map(|row| {
+                        row.as_ref()
+                            .map(|row| usize::from(row.claimed))
+                            .ok_or(StoreError::InvalidRecord)
+                    })
+                    .sum::<Result<usize, _>>()?;
+                body[528] = u8::from(claimed >= catalog()?.weekly_claim_limit);
+                (1851, body)
+            }
+            2 => (
+                1852,
+                self.state
+                    .claimed
+                    .clone()
+                    .ok_or(StoreError::InvalidRecord)?,
+            ),
+            _ => return Err(StoreError::InvalidRecord),
+        };
+        Ok(crate::town_entry::EntryPacket {
+            class: 0,
+            opcode,
+            body,
+            compressed: false,
+        })
+    }
+    /// Invoke only after adopting marker following the third packet.
+    pub fn first_hints(&self, neo_dimension_enabled: bool) -> Result<Vec<String>, StoreError> {
+        if !self.first {
+            return Ok(Vec::new());
+        };
+        let daily = row_refs(&self.state.daily)?;
+        let weekly = row_refs(&self.state.weekly)?;
+        let seasonal = row_refs(&self.state.seasonal)?;
+        let mut result = Vec::new();
+        if let Some(row) = daily
+            .iter()
+            .find(|row| row.id == 14 && !row.claimed && !row.ready)
+        {
+            result.push(format!(
+                "探险记 · 公会贡献度 {}/150，单人通关推荐地下城每次计 10 点，不需要加入公会。",
+                row.count
+            ));
+        }
+        if daily
+            .iter()
+            .any(|row| row.id == 19 && !row.claimed && !row.ready)
+        {
+            result.push(
+                "探险记 · 进入公会大厅也可单人完成。解锁赫顿玛尔后，从城镇走进月光酒馆即可。"
+                    .to_owned(),
+            );
+        }
+        if !neo_dimension_enabled {
+            let week = weekly
+                .iter()
+                .any(|row| row.id == 85 && !row.claimed && !row.ready)
+                && weekly.iter().filter(|row| row.claimed).count() < catalog()?.weekly_claim_limit;
+            let season = seasonal
+                .iter()
+                .any(|row| matches!(row.id, 86 | 87) && !row.claimed && !row.ready);
+            if week || season {
+                result.push(format!(
+                    "探险记 · 魂·异界尚未开启。{}{}",
+                    if week {
+                        "每周任务可选其他项目。"
+                    } else {
+                        ""
+                    },
+                    if season {
+                        "相关赛季任务需等该活动开启后通关。"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+        Ok(result)
+    }
 }

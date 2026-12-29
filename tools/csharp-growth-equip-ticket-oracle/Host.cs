@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 internal static class NativeGrowthEquipHost
 {
- internal static async Task Read(string output)
+ internal static async Task Read(string output,bool passFlow=false)
  {
   string checkpoint="preflight";
   try
@@ -31,7 +31,9 @@ internal static class NativeGrowthEquipHost
    {
     var rule=CompletionTickets.Active[ticket];long count=opcode==507&&AdventureRules.Product(ticket)==null?2:1;
     var root=JsonNode.Parse(baseline.StateJson)!.AsObject();root["completed_quests"]=new JsonArray(3145,3145);root["accepted_quests"]=new JsonArray(rule.Quests[0],rule.Quests[0],rule.Quests[1]);
-    string state=(string)withInventory.Invoke(null,[root.ToJsonString(),new List<(int,long,long)>{(65,ticket,count)}])!;
+    var items=passFlow?new List<(int,long,long)>{(65,10319001,1),(66,10319002,1)}:new List<(int,long,long)>{(65,ticket,count)};
+    if(passFlow)root["accepted_quests"]=new JsonArray(674,649,675,650);
+    string state=(string)withInventory.Invoke(null,[root.ToJsonString(),items])!;
     var previous=store.FindCharacter(main.Id)!;
     return(CharRow?)commit.Invoke(store,[previous,state])??throw new InvalidDataException("Original held ticket archive");
    }
@@ -51,34 +53,40 @@ internal static class NativeGrowthEquipHost
     await(Task)dispatch.Invoke(game,args)!;using var input=new MemoryStream(stream.Captured.ToArray());var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();
    }
    object[] Cache()=>session.Roster.Select(row=>new{Row=row,FixedRevision=fixedProperty.GetValue(row)}).Cast<object>().ToArray();
-   byte[] Body(long ticket,ushort opcode)
+   object? PassView()=>session.BattlePassView is {} shown?new{shown.Character,shown.Day,shown.Revision}:null;
+   byte[] Body(long ticket,ushort opcode,ushort slot=65)
    {
-    if(opcode==507){var body=new byte[19];BitConverter.GetBytes((ushort)65).CopyTo(body,0);BitConverter.GetBytes(130u).CopyTo(body,7);return body;}
-    var expanded=new byte[15];BitConverter.GetBytes((ushort)65).CopyTo(expanded,0);BitConverter.GetBytes(0x00ab1234u).CopyTo(expanded,3);BitConverter.GetBytes((uint)ticket).CopyTo(expanded,7);return expanded;
+    if(opcode==507){var body=new byte[19];BitConverter.GetBytes(slot).CopyTo(body,0);BitConverter.GetBytes(130u).CopyTo(body,7);return body;}
+    var expanded=new byte[15];BitConverter.GetBytes(slot).CopyTo(expanded,0);BitConverter.GetBytes(0x00ab1234u).CopyTo(expanded,3);BitConverter.GetBytes((uint)ticket).CopyTo(expanded,7);return expanded;
    }
    checkpoint="entry";await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await Call(8,[]);await Call(637,[]);string afterRoster=Physical();await Call(4,[0,0]);await Call(637,[]);string afterEntry=Physical();
    if(session.Selected?.Id!=main.Id||session.Phase!="Town")throw new InvalidDataException("Original selected Town owner");
    var world=JsonSerializer.Deserialize<JsonElement>(afterEntry).GetProperty("World")[0].GetString()!;var campaign=JsonNode.Parse(JsonNode.Parse(world[(world.IndexOf(':')+1)..])!["AdventureAccounts"]![main.AccountId]!["AradState"]!.GetValue<string>())!["Campaign"]!;
    var entropy=new{LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
+   ActivityControl.Snapshot? activity=null;
+   if(passFlow){var configured=game.Activities.Read();activity=game.Activities.Update(configured.Revision,true,configured.Events.Select(entry=>entry with{Enabled=entry.Id==2520}).ToArray());if(!game.Activities.Enabled(2520))throw new InvalidDataException("Original managed pass activation after entry");}
    var cases=new List<object>();
-   foreach(long ticket in CompletionTickets.Active.Where(pair=>pair.Value.Stage==0&&pair.Value.SlotBit!=0).OrderBy(pair=>pair.Key).Select(pair=>pair.Key))foreach(ushort opcode in new ushort[]{44,507})
+   var operations=passFlow?new[]{(Ticket:10319001L,Opcode:(ushort)44,Slot:(ushort)65),(Ticket:10319002L,Opcode:(ushort)507,Slot:(ushort)66)}:
+    CompletionTickets.Active.Where(pair=>pair.Value.Stage==0&&pair.Value.SlotBit!=0).OrderBy(pair=>pair.Key).SelectMany(pair=>new ushort[]{44,507}.Select(opcode=>(Ticket:pair.Key,Opcode:opcode,Slot:(ushort)65))).ToArray();
+   foreach(var operation in operations)
    {
+    long ticket=operation.Ticket;ushort opcode=operation.Opcode;
     checkpoint="case-"+cases.Count;string beforeArchive=Physical();CharRow? archive=null;
-    if(cases.Count!=0){archive=Archive(ticket,opcode);await Call(7,[]);await Call(8,[]);await Call(637,[]);await Call(4,[0,0]);await Call(637,[]);}
+    if(cases.Count!=0&&!passFlow){archive=Archive(ticket,opcode);await Call(7,[]);await Call(8,[]);await Call(637,[]);await Call(4,[0,0]);await Call(637,[]);}
     var wait=1000-(DateTimeOffset.UtcNow-session.LastTicketUse).TotalMilliseconds;if(wait>0)await Task.Delay(TimeSpan.FromMilliseconds(wait+20));
-    var selected=session.Selected!;var cache=Cache();long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();string before=Physical();long revision=Revision();var body=Body(ticket,opcode);var lastBefore=session.LastTicketUse;
+    var selected=session.Selected!;var cache=Cache();var passBefore=PassView();long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();string before=Physical();long revision=Revision();var body=Body(ticket,opcode,operation.Slot);var lastBefore=session.LastTicketUse;
     var frames=await Call(opcode,body);string after=Physical();long delta=Revision()-revision;
     if(delta!=1||frames.Length<10||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=opcode||frames[0][16]!=1||session.TicketProjectionCharacter!=main.Id)throw new InvalidDataException("Original ticket success, projection and single commit");
     long end=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var selectedAfter=session.Selected;var cacheAfter=Cache();long lastAfter=session.LastTicketUse.ToUnixTimeMilliseconds();int marker=session.TicketProjectionCharacter;
     var repeat=await Call(opcode,body);string afterRepeat=Physical();
     if(afterRepeat!=after||repeat.Length!=1||repeat[0][0]!=1||repeat[0][16]!=0||session.LastTicketUse.ToUnixTimeMilliseconds()!=lastAfter)throw new InvalidDataException("Original same-request idempotent rejection");
-    cases.Add(new{Ticket=ticket,Opcode=opcode,Body=body,BeforeArchive=beforeArchive,Archive=archive,Before=before,After=after,SelectedBefore=selected,Selected=selectedAfter,CacheBefore=cache,CacheAfter=cacheAfter,FixedRevision=fixedProperty.GetValue(selected),LastBefore=lastBefore.ToUnixTimeMilliseconds(),LastAfter=lastAfter,NowMillis=now,EndMillis=end,Marker=marker,Frames=frames,RepeatFrames=repeat,AfterRepeat=afterRepeat});
+    cases.Add(new{Ticket=ticket,Opcode=opcode,Body=body,BeforeArchive=beforeArchive,Archive=archive,Before=before,After=after,SelectedBefore=selected,Selected=selectedAfter,CacheBefore=cache,CacheAfter=cacheAfter,FixedRevision=fixedProperty.GetValue(selected),LastBefore=lastBefore.ToUnixTimeMilliseconds(),LastAfter=lastAfter,NowMillis=now,EndMillis=end,Marker=marker,Frames=frames,RepeatFrames=repeat,AfterRepeat=afterRepeat,PassViewBefore=passBefore,PassViewAfter=PassView()});
     Console.WriteLine($"GROWTH_EQUIP_HOST_CASE index={cases.Count-1} opcode={opcode} frames={frames.Length} repeat=1");
    }
    await Call(7,[]);
-   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Cases=cases,AfterClose=Physical()}));
+   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,PassFlow=passFlow,ActivityAfterEntry=activity,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Cases=cases,AfterClose=Physical()}));
    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=main.AccountId,LoginPassword=secret,Mac=mac}));
-   Console.WriteLine("CSHARP_FD72_GROWTH_EQUIP_TICKET_HOST_PASS rules=17 cases=34 saves=34 repeats=34 opcodes=44,507 original-entry=true");
+   Console.WriteLine(passFlow?"CSHARP_FD72_GROWTH_EQUIP_PASS_HOST_PASS cases=2 saves=2 repeats=2 opcodes=44,507 managed-after-entry=true":"CSHARP_FD72_GROWTH_EQUIP_TICKET_HOST_PASS rules=17 cases=34 saves=34 repeats=34 opcodes=44,507 original-entry=true");
   }
   catch(Exception error){Console.Error.WriteLine($"GROWTH_EQUIP_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
  }
