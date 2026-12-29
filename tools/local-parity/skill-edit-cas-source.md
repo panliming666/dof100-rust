@@ -24,3 +24,19 @@ Source 精确标记：
 当前是待执行源候选；生产 Rust 尚未放宽 C28/C331 的完整角色头比较。
 通过实际源后再独立提交生产修复及 Rust SQL/真实 Socket 验收。
 不包含相邻的全 roster 缓存采用问题，也不依赖 signed-key 旧档候选。
+
+后续 Rust 目标 `skill_edit_cas` 已提供两个 ignored exact：
+
+- `actual_csharp_skill_edit_metadata_cas_sql_and_ack_failure`：逐项比较Source12的完整物理状态、
+  Selected、N19、ACK和发送失败前保存结果。
+- `actual_native_skill_edit_metadata_cas_tcp`：真实认证/C4后以独立合法保存仅变Name，
+  raw冲突另加原Gold字段1；重放10个可发送案例，逐帧ACK、N19、保存次数、名称回写、
+  原始状态冲突和其他字段守恒。C637是命令完成屏障，不用空闲计时。
+
+输入 `CSHARP_SKILL_EDIT_CAS_JSON`，数据库环境分别为
+`RUST_SKILL_EDIT_CAS_DATABASE`/`RUST_SKILL_EDIT_CAS_TCP_DATABASE`，隔离前缀分别为
+`dnf100_skill_edit_cas_rust_`/`dnf100_skill_edit_cas_tcp_`，用户 `cn100_audit`，
+口令通过 `RUST_AUTH_TEST_PASSWORD` 传入。Source-only runner仍只运行源，不创建这两个库。
+
+两个测试已由Rust1.88离线严格Clippy检查，尚未执行业务。当前旧生产仍应拒绝Name-only
+保存案例；这组是待真实源确认后应用独立修复的验收合同，不将编译通过记为业务通过。
