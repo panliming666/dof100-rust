@@ -12,6 +12,9 @@ fn zero(v: &i32) -> bool {
 fn byte_zero(v: &u8) -> bool {
     *v == 0
 }
+fn short_zero(v: &u16) -> bool {
+    *v == 0
+}
 fn no(v: &bool) -> bool {
     !*v
 }
@@ -45,6 +48,10 @@ pub struct CraftState {
     pub bound_by_wear: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fusion: Option<FusionPart>,
+    #[serde(skip_serializing_if = "short_zero")]
+    pub title_table: u16,
+    #[serde(skip_serializing_if = "short_zero")]
+    pub title_option: u16,
 }
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "PascalCase")]
@@ -251,6 +258,10 @@ impl NativeCraftView {
         }
         let item = u32::from_le_bytes(row[2..6].try_into().map_err(|_| invalid())?);
         if let Some(c) = self.states.get(&key).filter(|c| c.item == i64::from(item)) {
+            if c.enchant_card == 0 && c.title_table != 0 && c.title_option != 0 {
+                row[97..99].copy_from_slice(&c.title_table.to_le_bytes());
+                row[99..101].copy_from_slice(&c.title_option.to_le_bytes());
+            }
             if self.catalog.show_card(c.enchant_card) {
                 row[14..18].copy_from_slice(&c.enchant_card.to_le_bytes());
                 row[18] = c.enchant_stage;

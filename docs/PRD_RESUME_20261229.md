@@ -24,6 +24,10 @@
 
 主控负责共有 `game.rs` / `lib.rs` 接线、审查、候选推送、精确专项 Actions 和验证后合入。子 agent 负责独立模块、必要测试和源依据；测试期间继续下一独立内容，冻结被验证提交。
 
+## 2026-12-29 本地验证授权与最新结果
+
+最新业务 dev `86a3c9e1` 已包含 PR #365 新版增幅书，通过 head a365915b / Actions52504203824。C19 新 head b2169602 已本地 Source27/Rust27/SQL54/并发1/TCP6 frames9 全过，Actions52516943957 及设置52516943964均通过，PR #361 已合入 dev `045a212075f8aa5a4f20d896520906931e32062b`；C64 同一随机输入依赖和新增 siblings/c1schema 门禁正在本地验证。详细证据与使用方式见 [本地环境记录](LOCAL_PARITY_ENVIRONMENT_20261229.md) 及 [实时恢复快照](PRD_RESTART_STATUS.md)。下方更早候选和失败均保留其历史时点，未把早期通过升级为最终候选通过。
+
 ## 验证约束
 
 ### 本轮独立验收队列
@@ -34,6 +38,6 @@ C19 的 Source27、Rust27、SQL54、并发单胜者均已通过，但真实 TCP 
 
 第二批候选的 N1370 显示 [52497338637](https://github.com/panliming666/dof100-rust/actions/runs/52497338637)、C29 预设 [52497338353](https://github.com/panliming666/dof100-rust/actions/runs/52497338353)、C64 购买 [52497336876](https://github.com/panliming666/dof100-rust/actions/runs/52497336876)、C65 支付关闭 [52495957103](https://github.com/panliming666/dof100-rust/actions/runs/52495957103)、C102 孵化 [52498657431](https://github.com/panliming666/dof100-rust/actions/runs/52498657431) 和 C1418 退出 [52500215851](https://github.com/panliming666/dof100-rust/actions/runs/52500215851) 已有各自通过范围。C64 仅实际源服务/SQL，未声称真实 NativeTCP 全面通过。C1418 保留原17组并新增6组真实 public archive 保存/触发器覆盖，23组实际源/SQL/发布边界均通过，未声称 NativeTCP 全面覆盖。仍需在独立最终候选核对实际 head 后合入，旧候选成功不自动推断新整合成功。上述状态均不增加 613 叶完成数量。
 
-本机仅静态检查和 Git。所有格式、编译、Clippy、Rust/C#、MySQL/TCP 测试均经 GitHub Actions。新专项固定本轮两端 SHA；只运行受影响目标，不使用广泛 `integration/prd-*-candidate-*` 分支名误触发大量旧专项。保持源前置、原断言及账号/角色作用域，完整 PRD 实现后才进行最终全量验收。
+用户 2026-12-29 最新授权已启用本地环境验证。格式、编译、Clippy、Rust/C#、MySQL/TCP 专项优先本地快速迭代，Actions 补充确认最终候选；此前 Actions-only 限制已被取代。新专项固定本轮两端 SHA；只运行受影响目标，不使用广泛 `integration/prd-*-candidate-*` 分支名误触发大量旧专项。保持源前置、原断言及账号/角色作用域，完整 PRD 实现后才进行最终全量验收。
 
 新增代码尚未通过专项时，本文只记录开发状态，不宣称功能完成；每次合入后更新 PR、SHA、run/job、有效范围和下一项。
