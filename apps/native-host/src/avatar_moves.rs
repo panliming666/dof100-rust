@@ -2,7 +2,10 @@
 //! and buff-switch references. Only existing objects are relocated.
 use crate::{
     avatar_inventory::{self, Avatar},
-    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
     town_entry::EntryPacket,
 };
 use serde_json::{Value, json};
@@ -396,6 +399,7 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
 }
 pub(crate) struct Outcome {
     pub(crate) prepared: Option<PreparedSessionCommand>,
+    pub(crate) committed_before: Option<NativeAccountSnapshot>,
     pub(crate) packets: Vec<EntryPacket>,
     pub(crate) worn: bool,
 }
@@ -417,6 +421,7 @@ pub(crate) fn execute(
         fail.extend(r.first_code.to_le_bytes());
         Outcome {
             prepared: None,
+            committed_before: None,
             packets: vec![packet(1, 19, fail)],
             worn: false,
         }
@@ -526,6 +531,7 @@ pub(crate) fn execute(
     }
     Ok(Outcome {
         prepared: Some(saved),
+        committed_before: Some(snapshot),
         packets,
         worn: plan.worn_actor.is_some(),
     })

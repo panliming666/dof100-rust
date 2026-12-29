@@ -6416,6 +6416,89 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    if let Some(request) = crate::coin_cash_purchase::parse_request(&packet.body) {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let outcome = crate::coin_cash_purchase::execute(
+                            &services.store,
+                            logical.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for packet in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        if let Some(error) = outcome.publication_failure {
+                            return Err(db(error));
+                        }
+                        continue;
+                    }
+                    if let Some(request) = crate::bag_cash_expansion::parse_request(&packet.body) {
+                        let selected_view = command_selected_view(&session).map_err(db)?;
+                        let outcome = crate::bag_cash_expansion::execute(
+                            &services.store,
+                            selected_view.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            crate::bag_cash_expansion::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for response in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: response.class,
+                                    opcode: response.opcode,
+                                },
+                                &response.body,
+                                response.compressed,
+                            )?;
+                        }
+                        continue;
+                    }
                     if run_gold_contract_purchase(
                         &mut writer,
                         &mut session,
@@ -6680,6 +6763,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     }
                     if let Some(request) = crate::avatar_moves::parse(&packet.body) {
+                        let hero_binding = sole_ordinary_hero_owner(&session, services, None);
                         let context = crate::avatar_moves::Context {
                             current: current_town_owner(&session, services)?,
                             phase: &session.room_runtime.phase,
@@ -6698,7 +6782,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             context,
                         )
                         .map_err(db)?;
+                        let mut hero_after = None;
                         if let Some(saved) = outcome.prepared {
+                            if outcome.committed_before.is_some() {
+                                hero_after = Some(saved.snapshot.clone());
+                            }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
                             session.adopt_roster_snapshot(&saved.snapshot);
@@ -6748,6 +6836,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             services
                                 .peer_delivery_failures
                                 .fetch_add(failures, Ordering::AcqRel);
+                        }
+                        if let (Some(before), Some(after), Some(binding)) =
+                            (outcome.committed_before, hero_after, hero_binding)
+                        {
+                            post_ordinary_gear_hero(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &before,
+                                &after,
+                                &binding,
+                                (now / 1000) as i64,
+                            )?;
                         }
                         continue;
                     }
@@ -8767,7 +8868,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     if let Some(saved) = result.saved.as_ref() {
-                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.roster_authority.insert(
+                            saved.character.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &saved.snapshot,
+                                &saved.character,
+                            )
+                            .map_err(db)?,
+                        );
                     }
                     result.publish(
                         &mut session.selected,

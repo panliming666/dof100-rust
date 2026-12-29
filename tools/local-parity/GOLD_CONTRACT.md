@@ -23,3 +23,20 @@
 公开输出限固定摘要、编译错误号和受限源码位置。原始日志、source.json、NuGet缓存与所有权清单保存在 `ToolRoot/private-gold-contract-runs/本轮目录`，DACL仅当前Windows用户和SYSTEM；私有摘要记录具体Rust提交、workflow摘要与清理结果。脚本不变更服务启动配置，不连接其它实例，也不输出密码、账号、UUID或原始状态。
 
 本脚本交付时仅执行PowerShell语法分析、默认Plan及显式Plan；Source、SQL和TCP实际运行交由主控统一安排。
+
+## 普通背包扩容专项
+
+同一runner增加 `-Suite bag-cash-expansion`，原默认Gold五项合同保持。背包合同强制原Source33、原Core完整SQL33/79帧/并发胜者1、真实HTTP/C4/C64网络10（4成功6拒绝）三项exact和两个Source通过标记。它使用独立 `dnf100_bagcash_source_数字`、`dnf100_bagcash_rust_数字`，独立 `targets/bag-cash-expansion-parity`、`bag-cash-expansion-parity.lock` 和 `private-bag-cash-expansion-runs`，仍共用FreshRoot源锁及四包离线策略。实例UUID和本轮已成功CREATE的清单校验规则相同。
+
+```powershell
+./tools/local-parity/gold-contract.ps1 -Suite bag-cash-expansion -RepoRoot D:/dnf/背包宿主候选树
+# 主控安排后，按相同连接/私有defaults参数再加 -Execute。
+```
+
+此扩展已做语法分析及两family Plan对照，未运行数据库或FreshRoot。名称为Gold的旧脚本位置保留，以免既有命令改变路径。
+
+## 复活币专项
+
+`-Suite coin-cash` 强制Source48/五商品（37成功）、SQL48/463帧/并发胜者1和完整Dispatch/NativeTCP10（6成功4拒绝）三项exact；另从同一CI合同执行coin writer独立纯门禁，验证两入口均拒非币重复槽，旧币聚合后仍过唯一槽检查。Source实际非币重复槽拒绝用例保留，该纯门禁不替代任何Source、SQL或TCP断言。
+
+使用独立 `dnf100_coincash_source_数字` / `dnf100_coincash_rust_数字`、`targets/coin-cash-parity`、`coin-cash-parity.lock`、`private-coin-cash-runs`。仍默认Plan、显式Execute，同一实例UUID和本轮确认CREATE清理，仍只离线四包与共享FreshRoot锁。扩展交付仅做语法检查、三个family Plan；数据库与Source统一由主控执行。

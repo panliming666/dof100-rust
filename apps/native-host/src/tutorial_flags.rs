@@ -368,6 +368,51 @@ pub(crate) fn write_received_untimed(
 /// deadlines as well as preserving the period/deadline records of old stock.
 pub(crate) fn write_received_items(
     row: &CharacterRecord,
+    next: Value,
+    items: &[(i32, i64, i64)],
+    now: i64,
+    maximum: impl Fn(i64) -> Option<u16>,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    write_received_items_inner(row, next, items, now, maximum)
+}
+
+/// Source C64 aggregates all old coins into canonical slot one, then the
+/// original receipt writer still rejects any remaining duplicate positions.
+/// No caller can submit arbitrary new rows through this item-one entry point.
+pub(crate) fn write_cash_coins(
+    row: &CharacterRecord,
+    credit: i64,
+    cera_after: i64,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let mut next = row.state()?;
+    let before_cera = next["cera"]
+        .as_i64()
+        .filter(|amount| (0..=i64::from(i32::MAX)).contains(amount))
+        .unwrap_or(0);
+    if !(1..=3200).contains(&credit) || cera_after < 0 || cera_after >= before_cera {
+        return Ok(None);
+    }
+    let mut items = inventory(&next, now);
+    let mut total = credit;
+    for item in items.iter().filter(|item| item.1 == 1) {
+        let Some(sum) = total
+            .checked_add(item.2)
+            .filter(|sum| *sum <= i64::from(i32::MAX))
+        else {
+            return Ok(None);
+        };
+        total = sum;
+    }
+    // Retain every non-coin occurrence, including same-slot legacy rows.
+    items.retain(|item| item.1 != 1);
+    items.push((1, 1, total));
+    next["cera"] = json!(cera_after);
+    write_received_items_inner(row, next, &items, now, |item| (item == 1).then_some(0))
+}
+
+fn write_received_items_inner(
+    row: &CharacterRecord,
     mut next: Value,
     items: &[(i32, i64, i64)],
     now: i64,
@@ -528,6 +573,68 @@ pub(crate) fn write_received_items(
     }
     Ok(Some(after))
 }
+#[cfg(test)]
+mod cash_coin_writer_tests {
+    use super::*;
+    fn row(inventory: Value) -> CharacterRecord {
+        CharacterRecord{id:1,account_id:"fixture".into(),slot:0,name:"fixture".into(),level:1,job:0,favorite_slot:0,other:Default::default(),state_json:json!({"inventory":inventory,"cera":1000,"future_asset_state":{"Version":17,"Nested":[1,null,"keep"]}}).to_string()}
+    }
+    #[test]
+    fn strict_received_items_stays_strict_while_cash_coin_scope_preserves_legacy_rows() {
+        let row = row(json!([[65, 8474, 2], [65, 6002, 3]]));
+        let state = row.state().unwrap();
+        let items = inventory(&state, 1_800_000_000);
+        assert!(
+            write_received_items(&row, state.clone(), &items, 1_800_000_000, |_| Some(0))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            write_cash_coins(&row, 1, 900, 1_800_000_000)
+                .unwrap()
+                .is_none()
+        );
+        let merged = row_for_coins();
+        let received = write_cash_coins(&merged, 1, 900, 1_800_000_000)
+            .unwrap()
+            .unwrap()
+            .state()
+            .unwrap();
+        assert_eq!(received["inventory"], json!([[1, 1, 6], [65, 8474, 4]]));
+        assert_eq!(received["future_asset_state"], state["future_asset_state"]);
+        assert!(
+            write_cash_coins(&row, 0, 900, 1_800_000_000)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            write_cash_coins(&row, 3201, 900, 1_800_000_000)
+                .unwrap()
+                .is_none()
+        );
+        let exact = row_for_limit(i64::from(i32::MAX) - 1);
+        assert_eq!(
+            write_cash_coins(&exact, 1, 900, 1_800_000_000)
+                .unwrap()
+                .unwrap()
+                .state()
+                .unwrap()["inventory"],
+            json!([[1, 1, i32::MAX]])
+        );
+        assert!(
+            write_cash_coins(&row_for_limit(i64::from(i32::MAX)), 1, 900, 1_800_000_000)
+                .unwrap()
+                .is_none()
+        );
+    }
+    fn row_for_limit(coins: i64) -> CharacterRecord {
+        row(json!([[1, 1, coins]]))
+    }
+    fn row_for_coins() -> CharacterRecord {
+        row(json!([[3, 1, 2], [3, 1, 3], [65, 8474, 4]]))
+    }
+}
+
 enum Potion {
     Seen,
     Full,

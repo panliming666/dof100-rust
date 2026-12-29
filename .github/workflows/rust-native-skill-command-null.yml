@@ -2,7 +2,7 @@ name: Native C331 nonpositive null legacy commands
 
 on:
   push:
-    branches: ['feat/prd-skill-command-null-20261229', 'feat/prd-command-candidate-20261229']
+    branches: ['feat/prd-skill-command-null-20261229', 'feat/prd-command-candidate-20261229', 'feat/prd-command-null-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-skill-command-null-oracle/**'
