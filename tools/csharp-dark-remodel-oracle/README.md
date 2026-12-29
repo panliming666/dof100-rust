@@ -14,3 +14,5 @@ dotnet run --project tools/csharp-dark-remodel-oracle/Oracle.csproj -p:CSharpRef
 通过标记为 `CSHARP_FD72_DARK_REMODEL_PASS templates=35 plans=70 rejected=12 host=false no-mysql=true`。
 
 这只是原纯组件参考，没有实际C44分派、账号/活动资格、SQL提交、旧raw/hidden并发或发送故障证据。生产开发应复用既有资格与提交入口，分别验收后再扩展范围，不把本参考计作F-121完整功能。
+
+补充模式 `--nullable INPUT_70_JSON OUTPUT_JSON` 在同一原程序集和原70输入上增加另一格已有装备的旧Craft：Myth为空、Gems为空、两者为空、整个记录为空四种情况，均经完整原Build/Preview/WriteReceived/Apply链。它们实际均可成功；输出完整前后state供Native精确对照，不能将全局Rust字符串类型的拒绝当作原资格限制。原70/12输出文件保留，不在此模式中改写。

@@ -8,6 +8,11 @@ using System.Text.RegularExpressions;
 
 if(args.Length==2&&args[0]=="--host"){await NativeDarkRemodelHost.Read(args[1]);return;}
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==3 && args[0]=="--nullable" && Environment.Version.Major==10 && Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+{
+    NullableCases.Run(args[1],args[2]);
+    return;
+}
 string checkpoint="preflight";
 try
 {
