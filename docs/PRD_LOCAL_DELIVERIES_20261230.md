@@ -1,5 +1,19 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#416至#417
+
+最新业务dev为fe8d83f881c87894fce3f53a8feb7ed29883d56f。[#417](https://github.com/panliming666/dof100-rust/pull/417)新增有限原目录表：PremiumContracts.Rules55、FatiguePotions.Available33、EnchantCards.Items1239，合计1327个唯一ID；新增覆盖原缺失855条。先查有限目录，其余物品继续原provider；31从独立特例迁入同一目录，未知ID仍Unmapped。原容量公式仅原样提取成可对照函数，交易/资格/锁/owner/raw/hidden边界不变。
+
+主控在不可变head5f0262acc9ac45521d3400381a8278f641e40fec独立通过全部1327条身份和范围、87582次Allowed边界和175164次原位置锁/装备锁计划；有限资源表不得缺项或添加额外身份。代表原Source17、NativeSQL17（6保存/5拒绝/6无操作）及真实TCP17完整帧、物理字符串和缓存权威均通过，ResourcesCleaned=true。Rustfmt、两段CI Bash语法通过；[最终Actions52607265695](https://github.com/panliming666/dof100-rust/actions/runs/52607265695)/job162788139153重新构建fd72、小批Source1327/代表Source17、受影响strictClippy和Native全部通过。原短期远端分支已核实清理。
+
+该目录表约24KB，原192274项的约489MB全目录观察仅作私有缺口依据，不提交、上传或在本次CI重跑。此PR不实现1327种物品的获取、交易、消费或奖励；GiftCatalog.Definitions23559等剩余目录继续独立开发，不以类别覆盖冒充全部资产玩法。
+
+业务dev为4a0f67ec906a35397077cdfa70bf8ded7b248a7b。[#416](https://github.com/panliming666/dof100-rust/pull/416)仅新增原目录已明确的物品31→65..120映射（生产3行），使实际持有31的705/706位置锁按原资格成功/无操作，267装备锁拒绝，268缺锁解除保留原无操作。交易、容量、已有锁、所有权及raw/hidden提交边界均未修改；其它未知类别继续Unmapped。
+
+主控在含#412至#414的整合head407e9b48f96565ddd700c8d209066e2ae2aa41bd独立验证：固定fd72原Plan/Reply4及Native当前4，旧Source4的历史provider Unmapped3/clear1，原HTTP/C8/C4合法持有31后的Source6、NativeSQL6（2保存/1拒绝/3无操作）、真实TCP6完整帧/全部物理字符串及缓存权威全部通过；ResourcesCleaned=true，Rustfmt和两段CI Bash语法通过。[最终Actions52602983533](https://github.com/panliming666/dof100-rust/actions/runs/52602983533)/job162773411182包含受影响strictClippy及新生成的原Source6/当前4，全部通过，原短期远端分支已核实清理。
+
+该项扩展F-113既有窄范围，不增加613唯一叶计数。当前三个子Agent继续合法升95完整服务、智慧柱实际入口与结算、原目录物品类别批量对齐；不按物品31外推其它契约或未知物已支持。
+
 ## 最新增量：#412至#414
 
 业务dev已核实为dc204f7b32980bb8bf014fb8447c0e97143e2319。三个候选均经主控独立本地及最终Actions通过，按精确head依次合入；下方#406至#411中的候选状态现已被本节取代。
