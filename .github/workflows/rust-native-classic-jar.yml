@@ -85,7 +85,7 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test classic_jar --locked --offline original_weighted_boundaries_preserve_duplicate_goods_and_three_draw_order -- --exact > "$private/weight.log" 2>&1 || fail native-weight
           grep -q '^test result: ok. 1 passed; 0 failed;' "$private/weight.log" || fail native-weight-count
           native classic_jar actual_fd72_classic_jar_all_reward_partial_and_full_bag_placement 'NATIVE_FD72_CLASSIC_JAR_DISTRIBUTION_PASS cases=192 samples=32'
-          native classic_jar actual_fd72_classic_jar_source_selected_stack_and_ten_spread_costs 'NATIVE_FD72_CLASSIC_JAR_COST_PASS cases=18 qualified=9'
+          native classic_jar actual_fd72_classic_jar_source_selected_stack_and_ten_spread_costs 'NATIVE_FD72_CLASSIC_JAR_COST_PASS cases=18 qualified=10'
           native classic_jar actual_fd72_classic_jar_ordered_inventory_mail_and_committed_result_bodies 'NATIVE_FD72_CLASSIC_JAR_PUBLICATION_PASS batches=5 full-bodies=true'
           native classic_jar actual_fd72_classic_jar_pending_batch_and_recovery_source_boundaries 'NATIVE_FD72_CLASSIC_JAR_JOURNAL_PASS batches=8 paid-recovery=1 unpaid-recovery=1 repeat=1'
           native classic_jar_transaction actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery 'NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=18 commits=5 recovery=2 zero-repeat=3'
