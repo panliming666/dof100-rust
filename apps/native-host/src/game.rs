@@ -6612,10 +6612,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(db)?,
                         )
                     } else {
-                        crate::personal_cargo_expansion::execute(
+                        crate::personal_cargo_expansion::execute_requested(
                             &services.store,
-                            session.selected.as_ref(),
+                            command_selected_view(&session).map_err(db)?.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
                             &packet.body,
+                            (now / 1000) as i64,
                         )
                         .map_err(db)?
                     };
@@ -6642,7 +6648,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 )
                                 .map_err(db)?;
                             } else {
-                                session.adopt_roster_snapshot(&saved.snapshot);
+                                crate::gold_contract_purchase::adopt_current_cache(
+                                    &saved.snapshot,
+                                    &saved.character,
+                                    &mut session.roster,
+                                    &mut session.roster_authority,
+                                )
+                                .map_err(db)?;
+                                session.room_runtime.accepted_quests = crate::quests::accepted_ids(
+                                    &saved.character.state().map_err(db)?,
+                                )
+                                .map_err(db)?;
                             }
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());

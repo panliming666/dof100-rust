@@ -45,24 +45,36 @@ fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     stream.read_exact(&mut out[16..])?;
     Ok(out)
 }
-fn drain(stream: &mut TcpStream) {
+fn drain(stream: &mut TcpStream, selected: bool) {
+    // A quiet socket can occur while cold C4 resources are still loading.
+    // C637 is a read-only, single-reply command processed after the preceding
+    // C8/C7/C4. Its reply also verifies selected versus roster state. No C64
+    // response or persistence assertion is filtered by this setup barrier.
+    client(stream, 637, &[]);
     stream
-        .set_read_timeout(Some(Duration::from_millis(1000)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
-    loop {
-        match frame(stream) {
-            Ok(_) => {}
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                break;
-            }
-            Err(e) => panic!("cargo expansion login/entry {e}"),
+    let mut settled = false;
+    for _ in 0..10_000 {
+        let packet = frame(stream).expect("cargo expansion login/entry barrier");
+        if packet[0] == 1 && u16::from_le_bytes([packet[1], packet[2]]) == 637 {
+            assert_eq!(
+                &packet[16..],
+                if selected {
+                    &[0, 1, 0][..]
+                } else {
+                    &[1, 0][..]
+                }
+            );
+            assert_eq!(
+                dof100_wire::checksum(&packet[11..]).to_le_bytes(),
+                packet[7..11]
+            );
+            settled = true;
+            break;
         }
     }
+    assert!(settled, "bounded C637 prelude completion");
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
@@ -202,7 +214,7 @@ fn actual_csharp_personal_cargo_expansion_through_tcp() {
         &[vec![0; 8], b"aabbccddee10".to_vec()].concat(),
     );
     client(&mut stream, 8, &[]);
-    drain(&mut stream);
+    drain(&mut stream, false);
     let mut selected = false;
     let mut compared = 0;
     for case in fixture["Cases"].as_array().unwrap() {
@@ -213,10 +225,10 @@ fn actual_csharp_personal_cargo_expansion_through_tcp() {
         if slot >= 0 {
             if selected {
                 client(&mut stream, 7, &[]);
-                drain(&mut stream);
+                drain(&mut stream, false);
             }
             client(&mut stream, 4, &[slot as u8, 0]);
-            drain(&mut stream);
+            drain(&mut stream, true);
             selected = true;
         }
         let before_world = world(&mut sql);

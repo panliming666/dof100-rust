@@ -3,7 +3,12 @@
 //! remain independent routes; this handler never grants generic cash items.
 use crate::{
     personal_cargo::cargo_capacity,
-    store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
+    selection_session::{RequestedRoster, fixed_view_revision},
+    selection_switch::{commit_projection, source_selected_physical},
+    store::{
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
+    },
     town_entry::EntryPacket,
 };
 use serde_json::{Value, json};
@@ -28,7 +33,7 @@ const PRODUCTS: [(u32, i64); 16] = [
     (104892, 18000),
 ];
 
-fn offer(product: u32) -> Option<(usize, i64)> {
+pub fn offer(product: u32) -> Option<(usize, i64)> {
     PRODUCTS
         .iter()
         .enumerate()
@@ -185,13 +190,77 @@ pub struct ExpansionResult {
     pub packets: Vec<EntryPacket>,
 }
 
-/// The caller has already checked the active online owner. The personal
-/// cargo branch uses the source's legacy homogeneous service path; the
-/// native cart's explicit invalid-payment cases are separately rejected.
+/// Retain the historical exact physical-row API for existing callers.
+/// Production supplies its original queued credential through execute_requested.
 pub fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
     body: &[u8],
+) -> Result<Option<ExpansionResult>, StoreError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| StoreError::Unavailable)?
+        .as_secs()
+        .min(i64::MAX as u64) as i64;
+    execute_inner(store, selected, body, Authority::Legacy, now)
+}
+/// Never derive a queued request's hidden version from a fresh snapshot.
+pub fn execute_requested(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    requested: Option<&RequestedRoster>,
+    current_owner: bool,
+    body: &[u8],
+    now: i64,
+) -> Result<Option<ExpansionResult>, StoreError> {
+    execute_inner(
+        store,
+        selected,
+        body,
+        Authority::Requested {
+            old: requested,
+            current: current_owner,
+        },
+        now,
+    )
+}
+enum Authority<'a> {
+    Legacy,
+    Requested {
+        old: Option<&'a RequestedRoster>,
+        current: bool,
+    },
+}
+pub fn plan(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    product: u32,
+    quantity: usize,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let Some((stage, price)) = offer(product) else {
+        return Ok(None);
+    };
+    let mut state = row.state()?;
+    if row.account_id != snapshot.account.id
+        || quantity != 1
+        || wallet(Some(row))? < price
+        || usize::from((cargo_capacity(&state) - 8) / 16) != stage
+    {
+        return Ok(None);
+    }
+    state["personal_cargo_expansion_stage"] = json!(stage + 1);
+    state["cera"] = json!(wallet(Some(row))? - price);
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    commit_projection(snapshot, row, &next, now).map(Some)
+}
+fn execute_inner(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    authority: Authority<'_>,
+    now: i64,
 ) -> Result<Option<ExpansionResult>, StoreError> {
     let Some(first) = body
         .get(7..11)
@@ -245,21 +314,43 @@ pub fn execute(
     if usize::from((cargo_capacity(&state) - 8) / 16) != stage {
         return Ok(Some(rejected(20, first, 0, Some(amount))));
     }
-    let Ok(snapshot) = store.account_snapshot(&selected.account_id) else {
-        return Ok(Some(rejected(20, first, 0, Some(amount))));
+    let snapshot = match store.account_snapshot(&selected.account_id) {
+        Ok(v) => v,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+            return Ok(Some(rejected(20, first, 0, Some(amount))));
+        }
+        Err(e) => return Err(e),
     };
-    if !snapshot.characters.iter().any(|row| row == selected) {
+    let authorized = match authority {
+        Authority::Legacy => snapshot.characters.iter().any(|row| row == selected),
+        Authority::Requested { old, current } => {
+            current
+                && crate::ordinary3_card_session::selected_matches_current(&snapshot, selected)?
+                && old.is_some_and(|old| {
+                    old.row.id == selected.id
+                        && old.row.account_id == selected.account_id
+                        && fixed_view_revision(&snapshot, &selected.account_id).ok()
+                            == Some(old.fixed_revision)
+                })
+        }
+    };
+    if !authorized {
         return Ok(Some(rejected(20, first, 0, Some(amount))));
     }
-    let mut state = state;
-    let left = amount - price;
-    state["personal_cargo_expansion_stage"] = json!(stage + 1);
-    state["cera"] = json!(left);
-    let mut candidate = selected.clone();
-    candidate.state_json = state.to_string();
-    let Ok(saved) = store.save_native_cera_debit_stage(&snapshot, &candidate, price) else {
-        return Ok(Some(rejected(20, first, 0, Some(amount))));
+    let physical = source_selected_physical(&snapshot, selected)?;
+    let candidate = match plan(&snapshot, &physical, first, count, now) {
+        Ok(Some(v)) => v,
+        Ok(None) | Err(StoreError::InvalidRecord) => {
+            return Ok(Some(rejected(20, first, 0, Some(amount))));
+        }
+        Err(e) => return Err(e),
     };
+    let saved = match store.save_native_cera_debit_stage(&snapshot, &candidate, price) {
+        Ok(v) => v,
+        Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
+        Err(_) => return Ok(Some(rejected(20, first, 0, Some(amount)))),
+    };
+    let left = amount - price;
     let capacity = cargo_capacity(&saved.character.state()?);
     let mut expansion = vec![1, 0];
     expansion.extend(capacity.to_le_bytes());
