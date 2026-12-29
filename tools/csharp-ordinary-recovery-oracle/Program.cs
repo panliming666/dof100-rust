@@ -14,6 +14,46 @@ bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix)&&
 if(args.Length!=1||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException("Pinned source required");
 // Original metadata observation only. Keep is a stored cooldown flag,
 // not permission to activate, acquire, or apply a future combat effect.
+// Detached UTC arithmetic observation of two fixed ordinary alchemy
+// cooldown rules. No item use, title, reward, character or store is called.
+if(args[0]=="--ordinary-alchemy-kept-cooldown-pure"){
+    void Need(bool yes){if(!yes)throw new InvalidDataException("Detached alchemy cooldown mismatch");}
+    const long now=1800000000000;
+    long? Observe(JsonNode? saved, int key, int delay){
+        if(saved!=null&&saved is not JsonObject)return null;
+        var value=(saved as JsonObject)?[key.ToString()];
+        // The original Keep branch uses this exact JsonValue/Int64
+        // comparison; this observes only the candidate deadline.
+        if(value!=null&&(value is not JsonValue number||
+            !number.TryGetValue<long>(out long until)||until>now))return null;
+        return now+delay;
+    }
+    int accepted=0,rejected=0,isolated=0;
+    foreach(var (item,key,delay,other) in new (long,int,int,int)[]{(2600020,354,1200000,88),(2600027,88,600000,354)}){
+        Need(RegularPotions.Items.TryGetValue(item,out var rule)&&rule.Level==1&&rule.Keep&&
+             rule.Key==key&&rule.Delay==delay&&!RegularPotions.RequiresSeparateAction(item)&&
+             CharStore.CategoryRange(item)==(65,120));
+        foreach(var (saved,ok) in new (JsonNode?,bool)[]{
+            (null,true),(new JsonObject(),true),(new JsonObject{[key.ToString()]=null},true),
+            (new JsonObject{[key.ToString()]=now-1},true),(new JsonObject{[key.ToString()]=now},true),
+            (new JsonObject{[key.ToString()]=now+1},false),(new JsonObject{[key.ToString()]="1800000000000"},false),
+            (new JsonObject{[key.ToString()]=1.5},false),(new JsonObject{[key.ToString()]=new JsonObject()},false),
+            (new JsonArray(),false)
+        }){
+            var prior=saved?.DeepClone();
+            Need(Observe(saved,key,delay)==(ok?now+delay:(long?)null)&&JsonNode.DeepEquals(saved,prior));
+            if(ok)accepted++;else rejected++;
+        }
+        var independent=new JsonObject{[other.ToString()]=now+1200000};
+        var copy=independent.DeepClone();
+        Need(Observe(independent,key,delay)==now+delay&&JsonNode.DeepEquals(independent,copy));
+        isolated++;
+    }
+    Need(accepted==10&&rejected==10&&isolated==2);
+    Console.WriteLine("CSHARP_ORDINARY_ALCHEMY_KEPT_COOLDOWN_PASS templates=2 accepted=10 rejected=10 isolated=2 durations-ms=1200000,600000 writes=0");
+    return;
+}
+
 if(args[0]=="--keep-rules-only"){
     var regular=RegularPotions.Items.ToArray();
     var kept=regular.Where(p=>p.Value.Keep).ToArray();
