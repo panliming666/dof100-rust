@@ -2,7 +2,7 @@ name: Native C28 C331 header metadata CAS
 
 on:
   push:
-    branches: ['feat/prd-skill-edit-cas-20261229']
+    branches: ['feat/prd-skill-edit-cas-20261229', 'feat/prd-cas-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-skill-edit-cas-oracle/**'

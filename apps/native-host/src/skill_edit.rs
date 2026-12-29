@@ -101,7 +101,7 @@ fn legal_command(keys: &[u8]) -> bool {
             .all(|&key| key != 7 && key <= 12)
 }
 
-pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<u8>>, StoreError> {
+pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<i32, Vec<u8>>, StoreError> {
     // The original getter first checks the literal key before parsing;
     // an escaped-key old save is therefore not silently rewritten on a read.
     if !row.state_json.contains("\"skill_commands\"") {
@@ -111,7 +111,7 @@ pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<u32, Vec<
         .get("skill_commands")
         .filter(|v| !v.is_null())
         .map(|v| {
-            serde_json::from_value::<BTreeMap<u32, String>>(v.clone())
+            serde_json::from_value::<BTreeMap<i32, String>>(v.clone())
                 .map_err(|_| StoreError::InvalidRecord)?
                 .into_iter()
                 .map(|(id, keys)| {
@@ -194,7 +194,10 @@ fn commands(row: &CharacterRecord, body: &[u8]) -> Result<SkillEditPlan, StoreEr
         {
             return Ok(failure(331));
         }
-        changed.insert(u32::from(id), keys.to_vec());
+        // The Source compares the complete signed legacy dictionary before
+        // replacing it. Detached negative/zero keys are not displayed, but
+        // they still make a submitted positive map (or clear) a real edit.
+        changed.insert(i32::from(id), keys.to_vec());
     }
     if !body.is_empty() {
         return Ok(failure(331));
