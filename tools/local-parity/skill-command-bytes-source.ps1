@@ -59,7 +59,16 @@ try{
     if($version.Output -notmatch '^10\.'){Fail 'dotnet-version'}
     PrepareOfflineNuget (Join-Path $CSharpRepo '100CN/构建支持/离线包')
     $null=[IO.Directory]::CreateDirectory((Join-Path $ToolRoot 'locks'))
-    $sourceLock=[IO.File]::Open((Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $script:Stage='source-lock'
+    for($attempt=0;$attempt -lt 90;$attempt++){
+        try{
+            $sourceLock=[IO.File]::Open((Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            break
+        }catch [IO.IOException]{
+            if($attempt -eq 89){Fail 'source-lock-busy'}
+            Start-Sleep -Milliseconds 500
+        }
+    }
     $project=Join-Path $script:RepoRoot 'tools/csharp-skill-command-bytes-oracle/Oracle.csproj'
     $properties=@("-p:CSharpSourceRoot=$(Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot')",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreConfigFile=$script:NugetConfig","-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)","-p:RestoreSources=$script:OfflineFeed",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--disable-parallel','--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES)+$properties) 'restore'
