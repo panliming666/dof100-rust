@@ -2,7 +2,7 @@ name: CSharp natural 3145 story source
 
 on:
   push:
-    branches: ['feat/prd-natural-3145-source-story']
+    branches: ['feat/prd-natural-3145-source-story', 'feat/prd-natural-3145-return-observation']
     paths:
       - 'tools/csharp-natural-3145-preflight/**'
       - '.github/workflows/csharp-natural-3145-story-source.yml'
@@ -43,6 +43,7 @@ jobs:
           set -euo pipefail
           dotnet build tools/csharp-natural-3145-preflight/Oracle.csproj -p:CSharpSourceRoot="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
       - name: Actual isolated original natural story and reselect
+        id: original_story
         run: |
           set -euo pipefail
           set +x
@@ -96,8 +97,73 @@ jobs:
           export NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source-summary.json"
           phase=source-story
           source_status=0
-          dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --story-only >"$evidence/source.log" 2>&1 || source_status=$?
-          grep -Ex 'CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=[a-z0-9-]{1,80}|CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+' "$evidence/source.log" || true
-          test "$source_status" = 0
-          grep -qxE 'CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+' "$evidence/source.log"
-          test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
+          if [ "$GITHUB_REF_NAME" = "feat/prd-natural-3145-return-observation" ]; then
+            dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --story-return-observe >"$evidence/source.log" 2>&1 || source_status=$?
+            grep -Ex 'CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=[a-z0-9-]{1,80}|CSHARP_NATURAL_3145_RETURN_OBSERVATION_PASS read-only=true new-command=false|CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+' "$evidence/source.log" || true
+            test "$source_status" = 0
+            grep -Fxq 'CSHARP_NATURAL_3145_RETURN_OBSERVATION_PASS read-only=true new-command=false' "$evidence/source.log"
+            grep -qxE 'CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+' "$evidence/source.log"
+            test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
+            python3 - "$NATURAL_PREFLIGHT_SOURCE_JSON" <<'PY'
+          import json, os, sys
+          booleans = {
+              "SameLiveSession", "CurrentSelected", "Town", "Terminal", "Tutorial",
+              "Forest", "Growth", "Acceleration", "Special", "PendingWalk",
+              "PendingObject", "SameEntry", "CurrentCardConsumed", "CurrentCardPending"
+          }
+          try:
+              with open(sys.argv[1], encoding="utf-8") as f:
+                  data = json.load(f)
+              assert set(data) == {"SourceCommit", "RustCommit", "Observation", "Complete"}
+              assert data["SourceCommit"] == os.environ["SOURCE_COMMIT"]
+              assert data["RustCommit"] == os.environ["RUST_COMMIT"]
+              assert data["Complete"] is True
+              o = data["Observation"]
+              assert set(o) == booleans | {"ActiveRoute", "Chain"}
+              assert all(type(o[k]) is bool for k in booleans)
+              assert all(o[k] in {"none", "ordinary3145", "other"} for k in ("ActiveRoute", "Chain"))
+          except Exception:
+              raise SystemExit("RETURN_OBSERVATION_SCHEMA_FAILED")
+          ordinary = (
+              all(o[k] for k in ("SameLiveSession", "CurrentSelected", "Town", "Terminal"))
+              and not any(o[k] for k in ("Tutorial", "Forest", "Growth", "Acceleration",
+                                         "Special", "PendingWalk", "PendingObject"))
+              and all(o[k] != "other" for k in ("ActiveRoute", "Chain"))
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("ordinary_current=" + str(ordinary).lower() + "\n")
+              out.write("active_route=" + o["ActiveRoute"] + "\n")
+              out.write("chain=" + o["Chain"] + "\n")
+              out.write("same_entry=" + str(o["SameEntry"]).lower() + "\n")
+              out.write("card_consumed=" + str(o["CurrentCardConsumed"] and not o["CurrentCardPending"]).lower() + "\n")
+          PY
+          else
+            dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --story-only >"$evidence/source.log" 2>&1 || source_status=$?
+            grep -Ex 'CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=[a-z0-9-]{1,80}|CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+' "$evidence/source.log" || true
+            test "$source_status" = 0
+            grep -qxE 'CSHARP_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+' "$evidence/source.log"
+            test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
+          fi
+      - name: Observed source route absent
+        if: ${{ github.ref_name == 'feat/prd-natural-3145-return-observation' && steps.original_story.outputs.active_route == 'none' }}
+        run: "true"
+      - name: Observed source route retained ordinary
+        if: ${{ github.ref_name == 'feat/prd-natural-3145-return-observation' && steps.original_story.outputs.active_route == 'ordinary3145' }}
+        run: "true"
+      - name: Observed source chain absent
+        if: ${{ github.ref_name == 'feat/prd-natural-3145-return-observation' && steps.original_story.outputs.chain == 'none' }}
+        run: "true"
+      - name: Observed source chain retained ordinary
+        if: ${{ github.ref_name == 'feat/prd-natural-3145-return-observation' && steps.original_story.outputs.chain == 'ordinary3145' }}
+        run: "true"
+      - name: Observed same entry retained
+        if: ${{ github.ref_name == 'feat/prd-natural-3145-return-observation' && steps.original_story.outputs.same_entry == 'true' }}
+        run: "true"
+      - name: Observed current card consumed
+        if: ${{ github.ref_name == 'feat/prd-natural-3145-return-observation' && steps.original_story.outputs.card_consumed == 'true' }}
+        run: "true"
+      - name: Verified ordinary current return prerequisites
+        if: ${{ github.ref_name == 'feat/prd-natural-3145-return-observation' }}
+        env:
+          ORDINARY_CURRENT: ${{ steps.original_story.outputs.ordinary_current }}
+        run: test "$ORDINARY_CURRENT" = true
