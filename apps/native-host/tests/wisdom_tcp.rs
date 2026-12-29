@@ -76,7 +76,13 @@ fn actual_fd72_wisdom_paid_host_tcp() {
     )
     .unwrap();
     let families = source["WisdomFlow"]["Families"].as_array().unwrap();
-    let family_count = if source["PetFlow"] == true { 4 } else { 2 };
+    let family_count = if source["GuildFlow"] == true {
+        3
+    } else if source["PetFlow"] == true {
+        4
+    } else {
+        2
+    };
     assert_eq!(families.len(), family_count);
     let mut total_kills = 0;
     for family in families {
@@ -233,7 +239,7 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                 assert!(settled.iter().any(|p| opcode(p) == op));
             }
             let after = store.account_snapshot(owner).unwrap();
-            if source["PetFlow"] == true {
+            if source["PetFlow"] == true || source["GuildFlow"] == true {
                 let original = family["Commands"]
                     .as_array()
                     .unwrap()
@@ -272,6 +278,46 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                         "actual host complete pet notification {opcode}"
                     );
                 }
+            }
+            if source["GuildFlow"] == true {
+                let original = family["Commands"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c["Name"] == "settle-pieces")
+                    .unwrap();
+                let mut expected_guilds = original["After"]["Globals"]["Guilds"].clone();
+                assert_eq!(
+                    expected_guilds["People"][id.to_string()]["LastClear"],
+                    original["RuntimeBefore"]["DungeonEnteredAtTicks"],
+                    "Source stores its actual entry clock, not clear wall time"
+                );
+                // The actual TCP host uses this independently supplied fixed
+                // clock. Source has its original unmodified wall clock. Only
+                // this input timestamp differs; all ledger fields stay exact.
+                let entered_ticks = 621_355_968_000_000_000i64 + now as i64 * 10_000;
+                expected_guilds["People"][id.to_string()]["LastClear"] = json!(entered_ticks);
+                assert_eq!(
+                    after.globals["Guilds"], expected_guilds,
+                    "real host guild clear ledger"
+                );
+                let original_feedback = original["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(decode)
+                    .filter(|p| opcode(p) == 488)
+                    .map(|p| p[16..].to_vec())
+                    .collect::<Vec<_>>();
+                let actual_feedback = settled
+                    .iter()
+                    .filter(|p| opcode(p) == 488)
+                    .map(|p| p[16..].to_vec())
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    actual_feedback, original_feedback,
+                    "complete original guild feedback"
+                );
             }
             let count = |world: &Value| {
                 world["AdventureAccounts"][owner]["EpicPieces"]

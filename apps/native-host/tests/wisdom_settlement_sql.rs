@@ -133,7 +133,10 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                     black_diamond: false,
                     skill_contract: false,
                     speech_standing: 0,
-                    guild_id: 0,
+                    guild_id:
+                        state.snapshot.globals["Guilds"]["People"][selected.id.to_string()]["Guild"]
+                            .as_u64()
+                            .unwrap_or(0) as u32,
                     guild_group: 0,
                 };
                 let expected = case["Published"].as_array().unwrap();
@@ -239,7 +242,12 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                 &body,
                 true,
                 &rules,
-                (0, 0),
+                (
+                    state.snapshot.globals["Guilds"]["People"][selected.id.to_string()]["Guild"]
+                        .as_u64()
+                        .unwrap_or(0) as u32,
+                    0,
+                ),
                 before["AradRefreshAt"].as_i64().unwrap(),
             );
             let mut random = Random {
@@ -251,6 +259,14 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                 .filter(|_| case["Name"] == "settle-pieces");
             if let Some(fault) = fault {
                 trigger(&mut sql, fault, &selected.account_id);
+            }
+            let guild_fault = family["GuildFault"]
+                .as_u64()
+                .filter(|_| case["Name"] == "settle-pieces");
+            if let Some(index @ 0..=1) = guild_fault {
+                let timing = if index == 0 { "BEFORE" } else { "AFTER" };
+                let id = selected.id;
+                sql.query_drop(format!("CREATE TRIGGER wisdom_guild_fault {timing} UPDATE ON cn100_world FOR EACH ROW BEGIN IF NOT(JSON_EXTRACT(NEW.globals_json,'$.Guilds.People.\"{id}\".LastClear') <=> JSON_EXTRACT(OLD.globals_json,'$.Guilds.People.\"{id}\".LastClear')) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated wisdom guild'; END IF; END")).unwrap();
             }
             let expected = case["Published"].as_array().unwrap();
             let mut delivered = 0;
@@ -268,6 +284,9 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                 || SettlementClock { now, ticks },
                 |publication| {
                     for packet in publication.ordinary.packets {
+                        if guild_fault == Some(2) && packet.opcode == 488 {
+                            return Err(StoreError::Unavailable);
+                        }
                         if family["Stop"]
                             .as_u64()
                             .is_some_and(|stop| delivered == stop as usize)
@@ -343,6 +362,9 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                 sql.query_drop("DROP TRIGGER wisdom_settlement_fault")
                     .unwrap();
             }
+            if guild_fault.is_some_and(|f| f < 2) {
+                sql.query_drop("DROP TRIGGER wisdom_guild_fault").unwrap();
+            }
             assert_eq!(result.ordinary.close_transport, !case["Error"].is_null());
             assert_eq!(delivered, expected.len());
             compare(
@@ -359,7 +381,11 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
             cases += 1;
         }
     }
-    let expected = if source["PetFlow"] == true && source["PublicationKind"] == "settlement-io" {
+    let expected = if source["GuildFaults"] == true {
+        5
+    } else if source["GuildFlow"] == true {
+        9
+    } else if source["PetFlow"] == true && source["PublicationKind"] == "settlement-io" {
         15
     } else if source["PetFlow"] == true && source["PublicationKind"] == "settlement-faults" {
         6
