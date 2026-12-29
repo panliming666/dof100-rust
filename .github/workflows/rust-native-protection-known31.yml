@@ -1,7 +1,7 @@
 name: Native fd72 held31 protection parity
 on:
   push:
-    branches: ['integration/prd-bag-protection-known31-20261230']
+    branches: ['integration/prd-protection-known31-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-protection-known31-oracle/**', 'tools/csharp-protection-category-oracle/**', '.github/workflows/rust-native-protection-known31.yml']
   workflow_dispatch:
 permissions:
