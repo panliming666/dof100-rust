@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+if(args.Length==1&&args[0]=="--ordinary-rune-retune-source"){await OrdinaryRuneRetuneSource.Run();return;}
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
