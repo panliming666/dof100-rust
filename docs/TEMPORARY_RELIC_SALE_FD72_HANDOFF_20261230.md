@@ -20,3 +20,11 @@
 `execute_fd72_with_terranium`、`publish_fd72` 为新的宿主入口，旧 `execute_with_terranium`/`publish` 留在历史测试配置，保持68/c1原pin和断言。其共用实现以显式fd72开关启用窄例外、准备失败文字及N13后重放，不放宽其它writer。源有类型的craft字典在新分支保留 null 值及规范数字键的最后值语义；原API保持旧行为。
 
 后续必须完成：原C22全包/整单守恒、正池与新鲜读取、真实SQL回滚/重复/并发、ACK/N13/重放及失败文字各发送边界、完整HTTP/585/8/C4/TCP及重登。任何原源拒绝的setup显式标记，不强制SaveRosterRow伪造成功，不排序弱比或删断言。
+
+## 第二冻结点：原 C22 与真实 SQL
+
+原 fd72 Source51条、Native相同51条真实MySQL全部通过：29次保存、114完整core帧，setupRejected=0。原源经过真实HTTP/585/8/C4合法当前角色，再对原DispatchCoreAsync执行C22；Native使用原现有sale服务的新fd72入口。此处仍不冒充完整outer/TCP通过。
+
+实际覆盖全部25件非正价圣物、正价圣物、非圣物零价阴性、缺/错/null craft、等于当前秒与过期/永久/负期戳、三类锁、装备原堆和请求数量、混合整单成功与后行失败零提交、其它锁N13后重放、金币溢出、重复/错list/截断/校验错误、角色/世界真实UPDATE trigger回滚、合法重试与已卖槽重复。准备失败强比ACK后完整两条488，解析失败及保存冲突仅原ACK；所有回包body与角色/metadata、世界/版本、账户和文档均逐条对照。普通出售Source完整Roster及隐藏版本前后保留，没有用刷新旁缓存通过比较。
+
+精确入口：`--lib temporary_relic_sale::store_tests::actual_fd72_temporary_relic_sale_sql_and_core_packets_match_source -- --ignored --exact --nocapture`，标记 `NATIVE_TEMPORARY_RELIC_SALE_FD72_SQL_PASS commands=51 saved=29 frames=114 setupRejected=0`。后续独立补真实发送失败前缀、并发和完整TCP，继续保留这51条冻结证据。
