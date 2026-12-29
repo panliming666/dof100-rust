@@ -540,8 +540,8 @@ fn actual_csharp_skill_sort_sql_and_native_tcp() {
             "original reset frame on the same TCP session"
         );
     }
-    let reset_writes = followup["AfterRevision"].as_i64().unwrap()
-        - followup["BeforeRevision"].as_i64().unwrap();
+    let reset_writes =
+        followup["AfterRevision"].as_i64().unwrap() - followup["BeforeRevision"].as_i64().unwrap();
     assert_eq!(
         store.world_revision().unwrap(),
         revision + reset_writes,
