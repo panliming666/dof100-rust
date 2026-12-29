@@ -156,37 +156,100 @@ fn checkpoint(sql: &mut Conn, expected: &Value) {
 fn entry_difference(sql: &mut Conn, fixture: &Value) {
     let expected = &fixture["AfterEntry"];
     let before = fixture["AfterRoster"]["Revision"].as_i64().unwrap();
-    let (revision, raw): (i64, String) = sql.query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1").unwrap().unwrap();
-    println!("PERSONAL_CARGO_SWAP_ENTRY_COMMITS source={} rust={}", expected["Revision"].as_i64().unwrap() - before, revision - before);
+    let (revision, raw): (i64, String) = sql
+        .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+        .unwrap()
+        .unwrap();
+    println!(
+        "PERSONAL_CARGO_SWAP_ENTRY_COMMITS source={} rust={}",
+        expected["Revision"].as_i64().unwrap() - before,
+        revision - before
+    );
     let mut actual: Value = serde_json::from_str(&raw).unwrap();
     let mut source = expected["Globals"].clone();
     for (label, names) in [
         ("adventure", &["AdventureAccounts"][..]),
         ("wallet", &["AccountCera"][..]),
-        ("fixed", &["AccountFixedMaterials", "AccountFixedMaterialBlocks"][..]),
-        ("guild", &["Guilds", "GuildCircles", "GuildApplications", "GuildInvitations"][..]),
+        (
+            "fixed",
+            &["AccountFixedMaterials", "AccountFixedMaterialBlocks"][..],
+        ),
+        (
+            "guild",
+            &[
+                "Guilds",
+                "GuildCircles",
+                "GuildApplications",
+                "GuildInvitations",
+            ][..],
+        ),
         ("cargo", &["AccountCargoItems", "AccountCargoCapacity"][..]),
         ("options", &["NativeOptions"][..]),
     ] {
-        let changed = names.iter().any(|name| actual.get(*name) != source.get(*name));
-        println!("PERSONAL_CARGO_SWAP_ENTRY_WORLD {label}={}", u8::from(changed));
+        let changed = names
+            .iter()
+            .any(|name| actual.get(*name) != source.get(*name));
+        println!(
+            "PERSONAL_CARGO_SWAP_ENTRY_WORLD {label}={}",
+            u8::from(changed)
+        );
         for name in names {
             actual.as_object_mut().unwrap().remove(*name);
             source.as_object_mut().unwrap().remove(*name);
         }
     }
-    println!("PERSONAL_CARGO_SWAP_ENTRY_WORLD other={}", u8::from(actual != source));
-    let actual: Vec<String> = sql.query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value").unwrap();
-    let actual: Vec<CharacterRecord> = actual.into_iter().map(|raw| serde_json::from_str(&raw).unwrap()).collect();
-    let source: Vec<CharacterRecord> = expected["Rows"].as_array().unwrap().iter().map(|raw| serde_json::from_value(raw.clone()).unwrap()).collect();
+    println!(
+        "PERSONAL_CARGO_SWAP_ENTRY_WORLD other={}",
+        u8::from(actual != source)
+    );
+    let actual: Vec<String> = sql
+        .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+        .unwrap();
+    let actual: Vec<CharacterRecord> = actual
+        .into_iter()
+        .map(|raw| serde_json::from_str(&raw).unwrap())
+        .collect();
+    let source: Vec<CharacterRecord> = expected["Rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|raw| serde_json::from_value(raw.clone()).unwrap())
+        .collect();
     let mut metadata = 0;
     for (actual, source) in actual.iter().zip(&source) {
-        let mut view = actual.clone();view.state_json = source.state_json.clone();
+        let mut view = actual.clone();
+        view.state_json = source.state_json.clone();
         metadata += usize::from(view != *source);
     }
-    println!("PERSONAL_CARGO_SWAP_ENTRY_ROLES count={} metadata={metadata}", u8::from(actual.len() != source.len()));
-    for key in ["inventory", "equipment", "skills", "sp_spent", "exp", "fatigue", "fatigue_day", "avatar_inventory", "ex_equip_slot_stat", "personal_cargo_items", "durability", "unsealed", "equipment_craft", "change_ability", "collect_box", "gm_room_fatigue"] {
-        let changed = actual.iter().zip(&source).filter(|(actual, source)| actual.state().unwrap().get(key) != source.state().unwrap().get(key)).count();
+    println!(
+        "PERSONAL_CARGO_SWAP_ENTRY_ROLES count={} metadata={metadata}",
+        u8::from(actual.len() != source.len())
+    );
+    for key in [
+        "inventory",
+        "equipment",
+        "skills",
+        "sp_spent",
+        "exp",
+        "fatigue",
+        "fatigue_day",
+        "avatar_inventory",
+        "ex_equip_slot_stat",
+        "personal_cargo_items",
+        "durability",
+        "unsealed",
+        "equipment_craft",
+        "change_ability",
+        "collect_box",
+        "gm_room_fatigue",
+    ] {
+        let changed = actual
+            .iter()
+            .zip(&source)
+            .filter(|(actual, source)| {
+                actual.state().unwrap().get(key) != source.state().unwrap().get(key)
+            })
+            .count();
         println!("PERSONAL_CARGO_SWAP_ENTRY_STATE {key}={changed}");
     }
 }
