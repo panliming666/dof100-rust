@@ -8,6 +8,7 @@ try
     if(Environment.GetEnvironmentVariable("SOURCE_REFERENCE_SHA256") is {} expected && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(CharStore).Assembly.Location))).ToLowerInvariant()!=expected)throw new InvalidDataException("Reference assembly hash changed");
     if(args.Length==2&&args[0]=="--metadata")NativeGoldenCapsuleMetadata.Read(Path.GetFullPath(args[1]));
     else if(args.Length==2&&args[0]=="--core")await NativeGoldenCapsuleCore.Read(Path.GetFullPath(args[1]));
+    else if(args.Length==2&&args[0]=="--network")await NativeGoldenCapsuleNetwork.Read(Path.GetFullPath(args[1]));
     else throw new ArgumentException("Explicit golden capsule source scope required");
 }
 catch(Exception error)

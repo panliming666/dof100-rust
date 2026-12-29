@@ -1,0 +1,173 @@
+//! C44's original monthly action, including its inner adventure publication.
+//! The surrounding socket retains its existing title/rest/readiness hooks.
+use super::*;
+use crate::{golden_growth_capsule as capsule, ordinary3_session::OrdinarySessionState};
+
+pub(super) fn apply(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+) -> io::Result<bool> {
+    let Some(selected) = command_selected_view(session).map_err(db)? else {
+        return Ok(false);
+    };
+    let context = capsule::Context {
+        current_owner: current_town_owner(session, services)?,
+        phase: &session.room_runtime.phase,
+        town: session.room_runtime.town,
+        area: session.room_runtime.area,
+        fixed_revision: session
+            .roster_authority
+            .get(&selected.id)
+            .and_then(|r| r.fixed_revision),
+    };
+    let clock = || {
+        services
+            .clock
+            .unix_millis()
+            .map(|now| (now / 1000) as i64)
+            .map_err(|_| StoreError::Unavailable)
+    };
+    let Some(outcome) =
+        capsule::execute(&services.store, &selected, body, &context, clock).map_err(db)?
+    else {
+        return Ok(false);
+    };
+    if let Some(saved) = outcome.prepared.as_ref() {
+        title_bead_delivery::adopt_saved(session, saved).map_err(db)?;
+    }
+    let mut io_failure = None;
+    let prefix = capsule::publish_before_adventure::<StoreError>(&outcome, clock, |packet| {
+        writer
+            .write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )
+            .map_err(|error| {
+                io_failure = Some(error);
+                StoreError::Unavailable
+            })
+    });
+    let success = match prefix {
+        Ok(success) => success,
+        Err(error) => return Err(io_failure.unwrap_or_else(|| db(error))),
+    };
+    if !success {
+        return Ok(true);
+    }
+    let saved = outcome
+        .prepared
+        .as_ref()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let Some(cache) = session.endpoint.adventure().map_err(db)? else {
+        return Ok(true);
+    };
+    let mut state = OrdinarySessionState {
+        snapshot: saved.snapshot.clone(),
+        character: crate::selection_switch::source_selected_runtime(
+            &saved.snapshot,
+            &saved.character,
+        )
+        .map_err(db)?,
+        runtime: session.room_runtime.clone(),
+        adventure: cache.clone(),
+        auction: None,
+        journey_shown: session.journey_shown.clone(),
+    };
+    let guild = (session.scene_guild, session.scene_circle);
+    let initialized = session.room_runtime.backpack_init_sent;
+    let result = capsule::adventure::publish(
+        &services.store,
+        &mut state,
+        guild,
+        initialized,
+        clock,
+        |state, packet| {
+            let previous = session.endpoint.adventure()?;
+            adopt(session, state)?;
+            if packet.is_none()
+                && previous
+                    .as_ref()
+                    .is_some_and(|old| old.challenges != state.adventure.challenges)
+            {
+                share_adventure_day_stage(
+                    session,
+                    services,
+                    crate::adventure_day::Stage::ShareChallenges,
+                    &state.snapshot,
+                    &state.adventure,
+                    clock()?,
+                )
+                .map_err(|error| {
+                    io_failure = Some(error);
+                    StoreError::Unavailable
+                })?;
+            }
+            if let Some(packet) = packet {
+                observe_full_rest_profile(session, services, &packet).map_err(|error| {
+                    io_failure = Some(error);
+                    StoreError::Unavailable
+                })?;
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|error| {
+                        io_failure = Some(error);
+                        StoreError::Unavailable
+                    })?;
+            }
+            Ok(())
+        },
+    );
+    // Keep every successful SQL/cache adoption even if the next publication
+    // fails. No sibling roster credential is refreshed by this action.
+    adopt(session, &state).map_err(db)?;
+    if result.is_ok() && state.adventure.progress != cache.progress {
+        share_account_profile(session, services, &state.snapshot, clock().map_err(db)?)?;
+    }
+    match result {
+        Err(error) => Err(io_failure.unwrap_or_else(|| db(error))),
+        Ok(_) => {
+            if let Some(error) = io_failure {
+                Err(error)
+            } else {
+                Ok(true)
+            }
+        }
+    }
+}
+fn adopt(session: &mut Session, state: &OrdinarySessionState) -> Result<(), StoreError> {
+    let previous = command_selected_view(session)?;
+    if previous.as_ref() != Some(&state.character) {
+        let physical = state
+            .snapshot
+            .characters
+            .iter()
+            .find(|row| {
+                row.id == state.character.id && row.account_id == state.character.account_id
+            })
+            .ok_or(StoreError::InvalidRecord)?;
+        let saved = crate::store::PreparedSessionCommand {
+            snapshot: state.snapshot.clone(),
+            character: physical.clone(),
+            packets: vec![],
+        };
+        title_bead_delivery::adopt_saved(session, &saved)?;
+    }
+    session.owner_snapshot = Some(state.snapshot.clone());
+    session.room_runtime.accepted_quests = state.runtime.accepted_quests.clone();
+    session
+        .endpoint
+        .set_adventure(Some(state.adventure.clone()))
+}
