@@ -70,6 +70,30 @@ fn source_cera(row: &CharacterRecord) -> Result<i32, StoreError> {
         .max(0))
 }
 
+/// SaveFile prepares missing baseline account wallets even when the caller
+/// only removes a role. Never sum an already established account mirror.
+pub(super) fn prepare_missing_account_cera(
+    globals: &mut Value,
+    before: &[CharacterRecord],
+) -> Result<(), StoreError> {
+    let wallets = globals
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?
+        .entry("AccountCera")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?;
+    let mut sums = std::collections::BTreeMap::<&str, i64>::new();
+    for row in before {
+        let total = sums.entry(&row.account_id).or_default();
+        *total = (*total + i64::from(source_cera(row)?)).min(i64::from(i32::MAX));
+    }
+    for (owner, total) in sums {
+        wallets.entry(owner).or_insert(serde_json::json!(total));
+    }
+    Ok(())
+}
+
 /// Select the caller's exact independently verified wallet commit boundary.
 /// Generic stages do not introduce wallet repairs; skill/no-delta stages
 /// recover missing baseline wallets across owners, and mail credits mirror
@@ -967,21 +991,7 @@ impl NativeMysqlStore {
         }
         let mut staged_globals = next_globals.clone();
         if cera_mode == CeraSaveMode::ReconcileMissingWallets {
-            let wallets = staged_globals
-                .as_object_mut()
-                .ok_or(StoreError::InvalidRecord)?
-                .entry("AccountCera")
-                .or_insert_with(|| serde_json::json!({}))
-                .as_object_mut()
-                .ok_or(StoreError::InvalidRecord)?;
-            let mut sums = std::collections::BTreeMap::<&str, i64>::new();
-            for row in &before {
-                let total = sums.entry(&row.account_id).or_default();
-                *total = (*total + i64::from(source_cera(row)?)).min(i64::from(i32::MAX));
-            }
-            for (owner, total) in sums {
-                wallets.entry(owner).or_insert(serde_json::json!(total));
-            }
+            prepare_missing_account_cera(&mut staged_globals, &before)?;
         }
         let next_globals = &staged_globals;
         crate::legacy_fixed::preserve_globals(&expected.globals, next_globals)?;
