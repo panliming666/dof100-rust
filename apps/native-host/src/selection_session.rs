@@ -698,6 +698,20 @@ where
         clock(),
         publisher,
     )?;
+    // fd72 retains an independent character save between avatar normalization
+    // and fatigue reset. An absent old row adds neither SQL nor publication.
+    if crate::myth_light_fd72::needs_repair(selected(result)?, clock())
+        .map_err(|e| fault(SelectionServiceStage::Save(SelectionStage::MythLight), e))?
+    {
+        character_stage(
+            store,
+            result,
+            SelectionStage::MythLight,
+            context,
+            clock(),
+            publisher,
+        )?;
+    }
     let daily_before = selected(result)?.clone();
     character_stage(
         store,
@@ -1271,6 +1285,7 @@ pub fn validate_admission(
     for stage in [
         SelectionStage::Perks,
         SelectionStage::Avatar,
+        SelectionStage::MythLight,
         SelectionStage::DailyFatigue,
     ] {
         let plan = selection_switch::plan_stage_with_perks(

@@ -307,6 +307,7 @@ pub enum SelectionStage {
     Hunt(u32),
     Perks,
     Avatar,
+    MythLight,
     DailyFatigue,
     LegacyFragments,
     DenseOre,
@@ -452,6 +453,13 @@ pub fn plan_stage_with_perks(
             let next = AvatarOptionCatalog::pinned()?.normalize(row)?;
             let attempted = next != *row;
             (next, attempted, false)
+        }
+        SelectionStage::MythLight => {
+            if let Some(next) = crate::myth_light_fd72::plan_repair(snapshot, row, now)? {
+                (next, true, true)
+            } else {
+                (row.clone(), false, true)
+            }
         }
         SelectionStage::DailyFatigue => {
             let before = row.state()?;

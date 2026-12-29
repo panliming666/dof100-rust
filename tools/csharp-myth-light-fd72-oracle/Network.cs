@@ -16,7 +16,7 @@ internal static class NativeMythLightFd72Network
         var sibling=store.CreateCharacter(owner,"光网副角",0,1,0)??throw new InvalidOperationException("Unique TCP sibling required");
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
         CharRow Save(CharRow row,Action<JsonObject> change,int level){var state=JsonNode.Parse(row.StateJson)!.AsObject();change(state);return (CharRow?)commit.Invoke(store,[row,state.ToJsonString(),level])??throw new InvalidOperationException("Original TCP setup commit rejected");}
-        Save(main,state=>{state["gold"]=3_000_000;state["cera"]=50000;state["tutorial_finished"]=true;state["inventory"]=new JsonArray(new JsonArray(121,490023249,8),new JsonArray(122,490023249,4),new JsonArray(363,3033,23));state["personal_cargo_items"]=new JsonArray(new JsonArray(0,6002,7));},60);
+        Save(main,state=>{state["gold"]=3_000_000;state["cera"]=50000;state["tutorial_finished"]=true;state["inventory"]=new JsonArray(new JsonArray(65,490023249,3),new JsonArray(121,490023249,8),new JsonArray(122,490023249,4),new JsonArray(363,3033,23));state["personal_cargo_items"]=new JsonArray(new JsonArray(0,6002,7));},60);
         var created=store.CreateAccountCargo(store.FindCharacter(main.Id)!)??throw new InvalidOperationException("Original TCP warehouse creation required");
         var upgraded=store.UpgradeAccountCargo(created)??throw new InvalidOperationException("Original TCP warehouse upgrade required");
         if(store.AccountCargoCapacity(owner)!=8||CharStore.GetGold(upgraded)!=900000)throw new InvalidOperationException("Original TCP paid warehouse qualification required");

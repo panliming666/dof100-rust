@@ -94,8 +94,10 @@ internal static class NativeMythLightFd72Source
         }
         foreach(int custody in new[]{12,2}){await Setup(item);await Case(custody==12?"count-resync-account":"count-resync-personal",item,true,4,false,resync:true,target:custody==2?1:0,custody:custody);}
         if(cases.Count!=43)throw new InvalidOperationException("All original MythLight custody cases required");Close();
+        var repairs=await NativeMythLightFd72Repairs.Read(()=>Setup(item),()=>store,Checkpoint,commit,main.Id,sql);
+        Close();
         var network=await NativeMythLightFd72Network.Read(config,store,log,connection,owner,password,mac);
-        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,Metadata=metadata,Cases=cases,Network=network}));
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeMythLightFd72Metadata.Source,Owner=owner,Metadata=metadata,Cases=cases,Repairs=repairs,Network=network}));
         Console.WriteLine("CSHARP_MYTH_LIGHT_FD72_STORE_PASS cases=43 template=1");
     }
 }

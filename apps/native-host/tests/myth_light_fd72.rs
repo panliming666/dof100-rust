@@ -308,3 +308,152 @@ fn execute(
     .unwrap()
     .unwrap()
 }
+#[test]
+#[ignore = "actual fd72 repair saves, rollback, restart and concurrency after custody SQL initialization"]
+fn actual_fd72_myth_light_repair_source_sql() {
+    use dof100_native_host::selection_switch::{SelectionStage, plan_stage};
+    let source = full_fixture();
+    let cases = source["Repairs"].as_array().unwrap();
+    assert_eq!(cases.len(), 18);
+    let database = std::env::var("RUST_MYTH_LIGHT_FD72_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_mythfd72_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let user = std::env::var("RUST_MYTH_LIGHT_FD72_SQL_USER").unwrap();
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    assert!(user.starts_with("cn100_audit_") && password.len() == 48);
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            &user,
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database.clone()))
+            .user(Some(user.clone()))
+            .pass(Some(password.clone())),
+    )
+    .unwrap();
+    let owner = source["Owner"].as_str().unwrap();
+    let (mut attempted, mut saved) = (0, 0);
+    for case in cases {
+        println!(
+            "MYTH_LIGHT_REPAIR_FD72_CASE {}",
+            case["Name"].as_str().unwrap()
+        );
+        install(&mut sql, &case["Before"]);
+        let snapshot = store.account_snapshot(owner).unwrap();
+        let input: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+        let row = snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == input.id)
+            .unwrap();
+        same_row(&source_selected_runtime(&snapshot, row).unwrap(), &input);
+        let plan = plan_stage(
+            &snapshot,
+            row,
+            SelectionStage::MythLight,
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(plan.attempted, !case["Plan"].is_null());
+        if let Some(raw) = case["Plan"].as_str() {
+            attempted += 1;
+            let mut physical: Value = serde_json::from_str(raw).unwrap();
+            assert_eq!(
+                snapshot.globals["AccountFixedMaterials"][owner]["Counts"][0],
+                23
+            );
+            physical["inventory"].as_array_mut().unwrap().retain(|raw| {
+                !raw[0]
+                    .as_i64()
+                    .is_some_and(|slot| (363..=374).contains(&slot))
+            });
+            assert_eq!(
+                plan.next.state().unwrap(),
+                physical,
+                "complete original repair plan after physical fixed projection"
+            );
+        }
+        if let Some(table) = case["FaultTable"].as_str() {
+            assert!(matches!(table, "cn100_characters" | "cn100_world"));
+            sql.query_drop(format!("CREATE TRIGGER myth_repair_guard BEFORE UPDATE ON {table} FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'")).unwrap();
+        }
+        let result = store.save_selection_stage(&snapshot, &plan);
+        if !case["FaultTable"].is_null() {
+            sql.query_drop("DROP TRIGGER myth_repair_guard").unwrap();
+            assert!(result.is_err());
+        } else {
+            let result = result.unwrap();
+            assert_eq!(result.attempted, case["Saved"].as_bool().unwrap());
+            if result.attempted {
+                saved += 1;
+            }
+        }
+        checkpoint(&mut sql, &case["After"]);
+        let reopened = NativeMysqlStore::open(config())
+            .unwrap()
+            .account_snapshot(owner)
+            .unwrap();
+        let expected: CharacterRecord = serde_json::from_value(
+            case["After"]["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|raw| raw["Id"] == input.id)
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        same_row(
+            reopened
+                .characters
+                .iter()
+                .find(|row| row.id == input.id)
+                .unwrap(),
+            &expected,
+        );
+    }
+    assert_eq!((attempted, saved), (12, 10));
+    let case = cases
+        .iter()
+        .find(|case| case["Name"] == "old-consumable")
+        .unwrap();
+    install(&mut sql, &case["Before"]);
+    let before = store.account_snapshot(owner).unwrap();
+    let input: CharacterRecord = serde_json::from_value(case["Input"].clone()).unwrap();
+    let gate = Arc::new(Barrier::new(3));
+    let mut threads = Vec::new();
+    for _ in 0..2 {
+        let (store, before, gate) = (store.clone(), before.clone(), gate.clone());
+        let id = input.id;
+        let now = case["Now"].as_i64().unwrap();
+        threads.push(std::thread::spawn(move || {
+            let row = before.characters.iter().find(|row| row.id == id).unwrap();
+            let plan = plan_stage(&before, row, SelectionStage::MythLight, now).unwrap();
+            gate.wait();
+            store.save_selection_stage(&before, &plan)
+        }));
+    }
+    gate.wait();
+    let results: Vec<_> = threads
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    checkpoint(&mut sql, &case["After"]);
+    println!(
+        "RUST_MYTH_LIGHT_REPAIR_FD72_SQL_PASS cases=18 attempted=12 saved=10 concurrent_winners=1"
+    );
+}

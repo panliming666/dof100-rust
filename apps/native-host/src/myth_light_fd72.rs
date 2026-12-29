@@ -112,3 +112,81 @@ pub fn request_for(
         .iter()
         .any(|row| row.1 == ITEM && (row.0 == first || row.0 == second)))
 }
+
+/// Original PlanMythLight checks the old selected holding, then stages one
+/// relocation at a time. A failed placement discards only that local attempt.
+pub fn needs_repair(row: &CharacterRecord, now: i64) -> Result<bool, StoreError> {
+    Ok(crate::tutorial_flags::inventory(&row.state()?, now)
+        .iter()
+        .any(|row| row.1 == ITEM && (3..=120).contains(&row.0)))
+}
+
+pub fn plan_repair(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    if !needs_repair(row, now)? {
+        return Ok(None);
+    }
+    let state = crate::selection_switch::commit_view(snapshot, row)?;
+    let mut bag = crate::tutorial_flags::inventory(&state, now);
+    let old: Vec<_> = bag
+        .iter()
+        .copied()
+        .filter(|item| item.1 == ITEM && (3..=120).contains(&item.0))
+        .collect();
+    if old.is_empty() {
+        return Ok(None);
+    }
+    let end = 152 + crate::tutorial_flags::expansion(&state);
+    let maximum = i64::from(i32::MAX);
+    let mut changed = false;
+    for item in old {
+        if crate::tutorial_flags::locked(&state, item.0) || item.2 > maximum {
+            continue;
+        }
+        let mut staged = bag.clone();
+        let Some(at) = staged.iter().position(|row| *row == item) else {
+            continue;
+        };
+        staged.remove(at);
+        if let Some(at) = staged.iter().position(|row| {
+            row.1 == ITEM
+                && row.2 <= maximum - item.2
+                && !crate::tutorial_flags::locked(&state, row.0)
+                && (121..=end).contains(&row.0)
+        }) {
+            staged[at].2 += item.2;
+        } else {
+            let used: std::collections::BTreeSet<_> = staged.iter().map(|row| row.0).collect();
+            if used.len() != staged.len() {
+                continue;
+            }
+            let Some(slot) = (121..=end)
+                .find(|slot| !used.contains(slot) && !crate::tutorial_flags::locked(&state, *slot))
+            else {
+                continue;
+            };
+            staged.push((slot, ITEM, item.2));
+        }
+        bag = staged;
+        changed = true;
+    }
+    if !changed {
+        return Ok(None);
+    }
+    // Retained unrelated copies use the original writer path unchanged; only
+    // the newly placed native MythLight template needs a durability answer.
+    let mut runtime = row.clone();
+    runtime.state_json = state.to_string();
+    let Some(received) =
+        crate::tutorial_flags::write_received_untimed(&runtime, state, &bag, now, |item| {
+            (item == ITEM).then_some(0)
+        })?
+    else {
+        return Ok(None);
+    };
+    let physical = crate::selection_switch::source_selected_physical(snapshot, &received)?;
+    crate::selection_switch::commit_projection(snapshot, row, &physical, now).map(Some)
+}
