@@ -1,5 +1,15 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#435 / F-020旧角色删除实际窄范围
+
+业务dev为6c25f75743464846437d74224ef8a60487ae6e7a。[#435](https://github.com/panliming666/dof100-rust/pull/435)最终18be2f42ec4b8606cc116d8b9eb6a1d61cbce3ff主控四套独立本地通过且清理：原只读谓词217；正常16状态/33条C6、10删5转换/231帧；转换SQL失败5条C6/35帧；删除事务异常/重登2条C6/7帧；另独立新schema跑Native-only原全部身份/公会/外户/回滚/重复/Selected/重开保护。三类真实Source共40命令/273帧，不将217记作实际删除。
+
+原角色记录/物理ParseState两层限制、稳定ID/精确名字和现有保护保留；发送名单在PrimeRosterAdventure之前逐个独立转换。删除自身SQL异常按原零ACK/零名单关闭并回滚，普通重新认证后可重试成功。原SaveFile的全基线缺省钱包准备在同一C6事务复用既有no-delta算法，未新增保存或扣款。物理raw、全部world/revision/docs与原守恒断言完整保留。
+
+最终三套同head Actions均已核实际Source/Native通过标记：[正常52635633384](https://github.com/panliming666/dof100-rust/actions/runs/52635633384)/job162884577458、[转换失败52635633475](https://github.com/panliming666/dof100-rust/actions/runs/52635633475)/job162884577733、[事务回滚52635633438](https://github.com/panliming666/dof100-rust/actions/runs/52635633438)/job162884577501（另第二隔离库旧保护）。affected strictClippy/格式、AST及七套Plan通过，精确head合入后原分支已清理。Root旧回归首次参数错误未启动，直接参数重跑通过，未删改Source或业务断言。
+
+范围仍为活动master关闭、新成长注册缺省的既有旧角色；其它注册/多在线等继续。F-020原为open，本次仅推进narrow一次，613唯一叶更新为16/189/49/356/3，205项实际范围证据不作为全功能完成率。智慧#432携宠本地七组及两套Actions已过，C43/guild待补仍保持草稿；F-120独立继续。
+
 ## 最新增量：#434 / F-121首次实际窄范围
 
 业务dev为9e762db06b23cacb7b00325a48313b2b7b48faa0，固定C#再次核实仍fd72。[#434](https://github.com/panliming666/dof100-rust/pull/434)在最终head2a4824e9e76083e8561809dbb2f43a958a928943主控独立通过三纯（70计划/12拒绝、nullable4、实际入场候选70）、SQL70/210帧、真实TCP70/69次退选重选/C44零写负例，以及正池2/拒绝13/IO3/保存5边界。最终两套ResourcesCleaned=true。[Actions52629177389](https://github.com/panliming666/dof100-rust/actions/runs/52629177389)/job162862886034重新生成原Source并通过全部10个Source/Native标记、受影响strictClippy与格式检查后，按精确head合入；原远端分支已核实清理。
