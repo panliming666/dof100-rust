@@ -60,6 +60,17 @@ impl Catalog {
         }
     }
 }
+
+/// The new dedicated C102 entry uses the same original resolved egg map.
+/// Unresolved templates remain absent; this helper grants no new hatch rule.
+pub(crate) fn resolved_form(item: u32, level: u8) -> Result<Option<(u32, u8, u32)>, StoreError> {
+    let catalog = Catalog::pinned()?;
+    let Some(rule) = catalog.eggs.get(&item).and_then(Option::as_ref) else {
+        return Ok(None);
+    };
+    let level = level.max(rule.start);
+    Ok(Some((rule.output, level, catalog.floor(level))))
+}
 #[cfg(test)]
 pub(crate) fn metadata() -> Result<Value, StoreError> {
     serde_json::from_slice(include_bytes!("../resources/native-entry/pet-hatch.json"))
