@@ -194,6 +194,7 @@ function DiscoverSuite([string]$Name) {
     }
     if ($tests.Count -eq 0 -or $formats.Count -eq 0 -or $sourceMarkers.Count -eq 0) { Fail 'unrecognized-ci-contract' }
     $known = @{
+        actual_fd72_myth_light_repair_source_sql = '^RUST_MYTH_LIGHT_REPAIR_FD72_SQL_PASS cases=18 attempted=12 saved=10 concurrent_winners=1\r?$'
         actual_fd72_myth_light_material_classification = '^RUST_MYTH_LIGHT_FD72_METADATA_PASS items=1\r?$'
         actual_fd72_myth_light_custody_source_sql = '^RUST_MYTH_LIGHT_FD72_SQL_PASS cases=43 frames=82 concurrent_winners=1\r?$'
         actual_fd72_myth_light_custody_native_tcp = '^RUST_MYTH_LIGHT_FD72_TCP_PASS commands=12 success=8 rejected=4 frames=28\r?$'
@@ -251,6 +252,7 @@ function DiscoverSuite([string]$Name) {
     } else {
         @('actual_csharp_stack_cash_purchase_catalog_and_quickbar_and_locked_stack_plan','actual_csharp_stack_cash_purchase_sql_cera_mirror_faults_and_concurrency','actual_csharp_stack_cash_purchase_positive_pool_repeats_and_sibling_cache_through_tcp')
     }
+    if($Name -eq 'myth-light-fd72' -and ($lines -join "`n").Contains('actual_fd72_myth_light_repair_source_sql')){$required += 'actual_fd72_myth_light_repair_source_sql'}
     foreach ($exact in $required) {
         if (@($tests | Where-Object Exact -CEQ $exact).Count -ne 1) { Fail 'incomplete-suite-contract' }
     }
@@ -274,6 +276,7 @@ function DiscoverSuite([string]$Name) {
     } else {
         @('CSHARP_STACK_CASH_SOURCE_PASS commands=76 offers=8','CSHARP_STACK_CASH_TCP_SOURCE_PASS commands=10')
     }
+    if($Name -eq 'myth-light-fd72' -and ($lines -join "`n").Contains('actual_fd72_myth_light_repair_source_sql')){$requiredSource += 'CSHARP_MYTH_LIGHT_REPAIR_FD72_PASS cases=18'}
     foreach ($marker in $requiredSource) { if ($sourceMarkers -cnotcontains $marker) { Fail 'incomplete-source-contract' } }
     $pureCheck = $null
     if($Name -eq 'coin-cash') {
