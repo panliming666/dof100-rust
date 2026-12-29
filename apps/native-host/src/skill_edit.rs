@@ -265,12 +265,16 @@ impl SkillEditResult {
         self,
         selected: &mut Option<CharacterRecord>,
         owner_snapshot: &mut Option<NativeAccountSnapshot>,
-        roster: &mut Vec<CharacterRecord>,
+        roster: &mut [CharacterRecord],
         send: impl FnOnce(&[u8]) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         if let Some(saved) = self.saved {
+            // Source C28 and ApplyTicketRow replace only this cached entry.
+            // Other roles keep their own existing views until a roster reload.
+            if let Some(cached) = roster.iter_mut().find(|row| row.id == saved.character.id) {
+                *cached = saved.character.clone();
+            }
             *selected = Some(saved.character);
-            *roster = saved.snapshot.characters.clone();
             *owner_snapshot = Some(saved.snapshot);
         }
         send(&self.ack)
