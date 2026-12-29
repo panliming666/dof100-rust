@@ -1,11 +1,14 @@
 name: Native C272 title bead source inputs
 on:
   push:
-    branches: ['feat/prd-title-craft-20261229']
+    branches: ['feat/prd-title-craft-20261229', 'feat/prd-title-candidate-20261229']
     paths:
       - 'tools/csharp-title-bead-oracle/**'
       - 'apps/native-host/src/craft.rs'
       - 'apps/native-host/src/title_bead.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_title_bead.rs'
+      - 'apps/native-host/src/lib.rs'
       - 'apps/native-host/tests/title_craft.rs'
       - 'apps/native-host/tests/title_bead.rs'
       - 'apps/native-host/resources/native-entry/title-bead*'
