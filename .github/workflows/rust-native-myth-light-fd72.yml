@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-myth-light-fd72-oracle/**'
+      - 'tools/csharp-custody-replay-oracle/**'
       - '.github/workflows/rust-native-myth-light-fd72.yml'
   workflow_dispatch:
 permissions:
@@ -35,9 +36,9 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/myth_light_fd72.rs apps/native-host/src/plain_material_catalog.rs apps/native-host/src/main_bag_moves.rs apps/native-host/src/account_cargo_moves.rs apps/native-host/src/personal_cargo.rs apps/native-host/tests/myth_light_fd72.rs apps/native-host/tests/myth_light_fd72_tcp.rs apps/native-host/tests/support/observed_arad.rs
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/myth_light_fd72.rs apps/native-host/src/plain_material_catalog.rs apps/native-host/src/main_bag_moves.rs apps/native-host/src/account_cargo_moves.rs apps/native-host/src/personal_cargo.rs apps/native-host/tests/myth_light_fd72.rs apps/native-host/tests/myth_light_fd72_tcp.rs apps/native-host/tests/support/observed_arad.rs apps/native-host/src/custody_replay.rs apps/native-host/src/source_state_json.rs apps/native-host/tests/custody_replay.rs apps/native-host/tests/custody_replay_tcp.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test myth_light_fd72 --test myth_light_fd72_tcp --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test myth_light_fd72 --test myth_light_fd72_tcp --test custody_replay --test custody_replay_tcp --locked --offline -- -D warnings
           git diff --check
       - name: Original CSharp expansion and Rust independent wallet-capacity SQL
         shell: bash
@@ -85,3 +86,23 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test myth_light_fd72_tcp actual_fd72_myth_light_custody_native_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo 'Rust MythLight custody TCP failed (private fixture log withheld)'; grep -E '^MYTH_LIGHT_FD72_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
           grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
           grep -E '^RUST_MYTH_LIGHT_FD72_TCP_PASS commands=12 success=8 rejected=4 frames=[0-9]+$' "$fixture_dir/tcp.log"
+          custody_source="dnf100_custody_replay_source_$suffix"
+          custody_rust="dnf100_custody_replay_rust_$suffix"
+          { for database in "$custody_source" "$custody_rust"; do printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_MYTH_LIGHT_FD72_SQL_USER"; done; } | sql > "$fixture_dir/custody-setup.log" 2>&1
+          python3 -c 'import json,os,sys; json.dump(dict(SourceCommit=os.environ["SOURCE_COMMIT"],Suite="myth-light-fd72",Account=os.environ["RUST_MYTH_LIGHT_FD72_ACCOUNT"],LoginPassword=os.environ["RUST_MYTH_LIGHT_FD72_LOGIN_PASSWORD"],Mac=os.environ["RUST_MYTH_LIGHT_FD72_MAC"]),open(sys.argv[1],"w"))' "$fixture_dir/replay.json"
+          original="$GITHUB_WORKSPACE/tools/csharp-myth-light-fd72-oracle/bin/Debug/net10.0/FreshRoot.dll"
+          test -f "$original"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_MYTH_LIGHT_FD72_SQL_USER;Password=$password;Database=$custody_source;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_CUSTODY_REPLAY_JSON="$fixture_dir/custody.json"
+          dotnet run --project tools/csharp-custody-replay-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$original" -- "$fixture_dir/source.json" "$fixture_dir/replay.json" "$CSHARP_CUSTODY_REPLAY_JSON" > "$fixture_dir/custody-source.log" 2>&1 || { echo 'CUSTODY_REPLAY_CI_FAIL category=source'; exit 1; }
+          grep -qx 'CSHARP_FD72_CUSTODY_REPLAY_PASS cases=17 normal=13 getter=2 io=2' "$fixture_dir/custody-source.log"
+          echo 'CSHARP_FD72_CUSTODY_REPLAY_PASS cases=17 normal=13 getter=2 io=2'
+          export RUST_CUSTODY_REPLAY_DATABASE="$custody_rust" RUST_CUSTODY_REPLAY_SQL_USER="$RUST_MYTH_LIGHT_FD72_SQL_USER"
+          export RUST_CUSTODY_REPLAY_LOGIN_PASSWORD="$RUST_MYTH_LIGHT_FD72_LOGIN_PASSWORD" RUST_CUSTODY_REPLAY_MAC="$RUST_MYTH_LIGHT_FD72_MAC"
+          for kind in sql tcp; do
+            if [[ "$kind" == sql ]]; then target=custody_replay; exact=actual_fd72_custody_replay_sql_prefixes; marker='NATIVE_FD72_CUSTODY_REPLAY_SQL_PASS cases=17 saves=10 getter=2 io=2 frames=86 raw-cas=true'; else target=custody_replay_tcp; exact=actual_fd72_custody_replay_native_tcp; marker='NATIVE_FD72_CUSTODY_REPLAY_TCP_PASS commands=13 frames=80 saves=6 real-auth-c4=true raw-sql=true'; fi
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/custody-$kind.log" 2>&1 || { echo "CUSTODY_REPLAY_CI_FAIL category=native-$kind"; exit 1; }
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/custody-$kind.log"
+            grep -qx "$marker" "$fixture_dir/custody-$kind.log"
+            echo "$marker"
+          done
