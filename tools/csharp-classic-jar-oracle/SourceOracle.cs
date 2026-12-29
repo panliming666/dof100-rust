@@ -112,7 +112,10 @@ internal static class NativeClassicJarSourceOracle
             if(graveFrames.Length!=1||BitConverter.ToUInt16(graveFrames[0],1)!=2052||JsonSerializer.Serialize(input)!=JsonSerializer.Serialize(graveAfter))throw new InvalidDataException("Original high-level independent Grave read");
             await Dispatch(7,[]);actor=Session();
             if(JsonSerializer.Serialize(input)!=JsonSerializer.Serialize(Snapshot()))throw new InvalidDataException("Original high-level return roster read-only");
-            await Dispatch(8,[]);
+            var send=typeof(GameServer).GetMethod("SendAsync",Private)!;
+            byte channel=(byte)typeof(GameServer).GetMethod("LoginChannelType",Private|BindingFlags.Static)!.Invoke(game,[actor])!;
+            await(Task)send.Invoke(game,[wire,actor,(byte)1,(ushort)1,Packets.LoginBody(1,config.PublicAddress,config.RelayPort,channel),"classic-fixture-connect",false])!;
+            await Dispatch(8,[]);await Dispatch(637,[]);
             if(JsonSerializer.Serialize(input)!=JsonSerializer.Serialize(Snapshot()))throw new InvalidDataException("Original high-level C8 settings/roster read-only");
             wire.SetLength(0);wire.Position=0;var selectFrames=await Dispatch(4,[0,0]);
             if(!selectFrames.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==4&&f[16]==1))throw new InvalidDataException("Original high-level existing classic C4");
