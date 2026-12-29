@@ -5,6 +5,18 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--source"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+{
+    try{
+        var source=await NativeClassicJarSourceOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+        File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Classic=source}));
+    }catch(Exception failure){
+        Console.Error.WriteLine("Source stage: "+NativeClassicJarSourceOracle.Stage);
+        Console.Error.WriteLine("Source exception type: "+failure.GetBaseException().GetType().Name);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),failure.ToString());Environment.ExitCode=1;
+    }
+    return;
+}
 if(args.Length!=2||args[0]!="--placement"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)
     throw new InvalidDataException("Explicit original fd72 .NET10 placement input");
 var stack=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
