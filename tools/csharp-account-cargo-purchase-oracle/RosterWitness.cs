@@ -11,11 +11,14 @@ internal static class NativeAccountCargoRosterWitness
     internal static async Task<object[]> Read(AppConfig config,CharStore store,FileLog log,string connection,string owner,string password)
     {
         var cases=new List<object>();
+        Console.WriteLine("FIXTURE_CHECKPOINT roster_start index=0");
         for(int variant=0;variant<2;variant++)cases.Add(await Case(config,store,log,connection,owner+"_cache"+variant,password,variant));
         return cases.ToArray();
     }
     private static async Task<object> Case(AppConfig config,CharStore store,FileLog log,string connection,string owner,string password,int variant)
     {
+        void Trace(string stage)=>Console.WriteLine($"FIXTURE_CHECKPOINT roster_{stage} index={variant}");
+        Trace("account");
         if(!store.CreateAccount(owner,password))throw new InvalidOperationException("Isolated roster witness owner required");
         var main=store.CreateCharacter(owner,"缓存主角",0,0,0)!;
         var sibling=store.CreateCharacter(owner,"缓存副角",0,1,0)!;
@@ -46,12 +49,12 @@ internal static class NativeAccountCargoRosterWitness
             stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"cargo-roster-witness",opcode,body])!;
             stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();
         }
-        await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await Call(8,[]);await Call(4,[0,0]);
+        Trace("login");await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());Trace("roster");await Call(8,[]);Trace("entry");await Call(4,[0,0]);Trace("capacity");
         await Call(305,[]);await Call(306,[]);
         if(store.AccountCargoCapacity(owner)!=8)throw new InvalidOperationException("Original roster witness precondition capacity changed");
         var cached=session.Roster.Single(row=>row.Id==sibling.Id);
         var cachedBefore=View(cached);var cachedToken=Token(cached);
-        var beforeExternal=World();
+        Trace("external");var beforeExternal=World();
         Save(store.FindCharacter(sibling.Id)!,state=>{
             state["inventory"]!.AsArray().Add(new JsonArray(65,6002,7));
             if(variant==1){var material=state["inventory"]!.AsArray().First(row=>row![0]!.GetValue<int>()==363)!;material[2]=24;}
@@ -59,11 +62,11 @@ internal static class NativeAccountCargoRosterWitness
         var afterExternal=World();
         // C4 refreshes the current main's credential after a real pool change,
         // while its sibling's old roster reference is deliberately retained.
-        if(variant==1)await Call(4,[0,0]);
+        Trace("reselect");if(variant==1)await Call(4,[0,0]);
         var currentBefore=View(session.Selected!);var currentTokenBefore=Token(session.Selected!);
         var beforePurchase=World();var physicalBefore=Physical(sibling.Id);
         byte[] body=new byte[19];body[2]=1;BitConverter.GetBytes(CharStore.AccountCargoSales[0]).CopyTo(body,7);
-        var frames=await Call(64,body);var afterPurchase=World();var physicalAfter=Physical(sibling.Id);
+        Trace("purchase");var frames=await Call(64,body);Trace("purchased");var afterPurchase=World();var physicalAfter=Physical(sibling.Id);
         var ack=frames.Single(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==64);
         if(ack[16]!=1||store.AccountCargoCapacity(owner)!=16)throw new InvalidOperationException("Original roster witness purchase must succeed");
         var cachedAfter=session.Roster.Single(row=>row.Id==sibling.Id);
@@ -74,7 +77,7 @@ internal static class NativeAccountCargoRosterWitness
         var cachedAfterView=View(cachedAfter);var cachedAfterToken=Token(cachedAfter);
         var freshBeforeSelect=store.FindCharacter(sibling.Id)!;var freshBeforeSelectView=View(freshBeforeSelect);var freshToken=Token(freshBeforeSelect);
         if(variant==1&&Equals(cachedToken,freshToken))throw new InvalidOperationException("Original stale sibling fixed credential witness missing");
-        var selectFrames=await Call(4,[1,0]);
+        Trace("sibling");var selectFrames=await Call(4,[1,0]);Trace("selected");
         if(session.Selected?.Id!=sibling.Id||session.Selected.Level!=61||CharStore.GetCera(session.Selected)!=48000||!CharStore.GetInventory(session.Selected).Any(row=>row.ItemId==6002&&row.Count==7))
             throw new InvalidOperationException("Original direct C4 did not restore the selected sibling from the store");
         var result=new{Variant=variant,Owner=owner,SiblingId=sibling.Id,BeforeExternal=beforeExternal,AfterExternal=afterExternal,CurrentBefore=currentBefore,CurrentFixedBefore=currentTokenBefore,
