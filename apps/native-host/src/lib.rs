@@ -1,4 +1,6 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
+#[cfg(test)]
+extern crate self as dof100_native_host;
 pub(crate) mod absolute_avatar_four;
 pub mod account_cargo;
 pub mod account_cargo_moves;
@@ -53,6 +55,7 @@ pub mod clone_visual;
 pub mod closed_market;
 pub mod coin_cash_purchase;
 mod collect_box;
+pub mod dark_remodel;
 pub mod wisdom_pillar;
 pub use collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonus};
 mod compass_display;
