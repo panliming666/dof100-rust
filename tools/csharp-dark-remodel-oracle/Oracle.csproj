@@ -4,5 +4,9 @@
     <AssemblyName>CN100.FullFeatureRegression</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Reference Include="FreshRoot"><HintPath>$(CSharpReferenceAssembly)</HintPath></Reference></ItemGroup>
+  <ItemGroup Condition="'$(CSharpReferenceAssembly)' == ''"><ProjectReference Include="$(CSharpSourceRoot)/FreshRoot.csproj" /></ItemGroup>
+  <ItemGroup Condition="'$(CSharpReferenceAssembly)' != ''">
+    <Reference Include="FreshRoot"><HintPath>$(CSharpReferenceAssembly)</HintPath></Reference>
+    <Reference Include="MySqlConnector"><HintPath>$([System.IO.Path]::GetDirectoryName('$(CSharpReferenceAssembly)'))/MySqlConnector.dll</HintPath></Reference>
+  </ItemGroup>
 </Project>
