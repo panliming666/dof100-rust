@@ -1,8 +1,6 @@
 include!("aurora_rules.rs");
 use dof100_native_host::{
-    classic_jar::{
-        session::{self, Callbacks, Context, Stage, State},
-    },
+    classic_jar::session::{self, Callbacks, Context, Stage, State},
     ordinary3_combat::{DrawKind, LootRandom},
     store::{JourneyDocument, StoreError},
 };
