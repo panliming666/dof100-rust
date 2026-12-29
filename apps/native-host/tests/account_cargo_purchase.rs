@@ -358,12 +358,29 @@ fn actual_csharp_account_cargo_purchase_preserves_sibling_cache() {
     let source = fixture();
     let witnesses = source["RosterWitnesses"].as_array().unwrap();
     assert_eq!(witnesses.len(), 2);
-    let reference = source["Cases"].as_array().unwrap().iter().find(|case| case["Name"] == "stage-00").unwrap();
-    let reference_ack = reference["Frames"].as_array().unwrap().iter().map(bytes).find(|frame| frame[0] == 1 && frame[1..3] == 64u16.to_le_bytes()).unwrap();
+    let reference = source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["Name"] == "stage-00")
+        .unwrap();
+    let reference_ack = reference["Frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(bytes)
+        .find(|frame| frame[0] == 1 && frame[1..3] == 64u16.to_le_bytes())
+        .unwrap();
     for (variant, case) in witnesses.iter().enumerate() {
         assert_eq!(case["Variant"], variant);
-        assert_eq!(case["CachedBefore"], case["CachedAfter"], "exact raw/header sibling cache");
-        assert_eq!(case["CachedFixedBefore"], case["CachedFixedAfter"], "hidden sibling credential");
+        assert_eq!(
+            case["CachedBefore"], case["CachedAfter"],
+            "exact raw/header sibling cache"
+        );
+        assert_eq!(
+            case["CachedFixedBefore"], case["CachedFixedAfter"],
+            "hidden sibling credential"
+        );
         let row = |key: &str| serde_json::from_value::<CharacterRecord>(case[key].clone()).unwrap();
         let cached = row("CachedAfter");
         let before = row("PhysicalBefore");
@@ -382,11 +399,26 @@ fn actual_csharp_account_cargo_purchase_preserves_sibling_cache() {
         assert_eq!(selected.state().unwrap()["cera"], 48000);
         let mut changed = before.state().unwrap();
         changed["cera"] = json!(48000);
-        assert_eq!(changed, after.state().unwrap(), "mirror changes only the durable sibling wallet");
+        assert_eq!(
+            changed,
+            after.state().unwrap(),
+            "mirror changes only the durable sibling wallet"
+        );
         let mut metadata = before.clone();
         metadata.state_json = after.state_json.clone();
-        assert_eq!(metadata, after, "durable sibling header survives wallet mirror");
-        let held = |row: &CharacterRecord, item: i64| row.state().unwrap()["inventory"].as_array().unwrap().iter().filter(|entry| entry[1].as_i64() == Some(item)).map(|entry| entry[2].as_i64().unwrap()).sum::<i64>();
+        assert_eq!(
+            metadata, after,
+            "durable sibling header survives wallet mirror"
+        );
+        let held = |row: &CharacterRecord, item: i64| {
+            row.state().unwrap()["inventory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|entry| entry[1].as_i64() == Some(item))
+                .map(|entry| entry[2].as_i64().unwrap())
+                .sum::<i64>()
+        };
         assert_eq!(held(&cached, 6002), 0);
         assert_eq!(held(&fresh, 6002), 7);
         assert_eq!(held(&selected, 6002), 7);
@@ -396,15 +428,47 @@ fn actual_csharp_account_cargo_purchase_preserves_sibling_cache() {
         }
         assert_eq!(case["SelectedFixedAfter"], case["FreshFixedBeforeSelect"]);
         let owner = case["Owner"].as_str().unwrap();
-        assert_eq!(case["AfterPurchase"]["Globals"]["AccountCera"][owner], 48000);
-        assert_eq!(case["AfterPurchase"]["Globals"]["AccountCargoCapacity"][owner], 16);
-        assert_eq!(case["AfterExternal"]["Revision"].as_i64().unwrap(), case["BeforeExternal"]["Revision"].as_i64().unwrap() + 1);
-        assert_eq!(case["AfterPurchase"]["Revision"].as_i64().unwrap(), case["BeforePurchase"]["Revision"].as_i64().unwrap() + 1);
-        let frames: Vec<_> = case["Frames"].as_array().unwrap().iter().map(bytes).collect();
-        let ack = frames.iter().find(|frame| frame[0] == 1 && frame[1..3] == 64u16.to_le_bytes()).unwrap();
-        assert_eq!(&ack[16..], &reference_ack[16..], "complete original C64 service ACK");
-        assert!(frames.iter().any(|frame| frame[0] == 0 && frame[1..3] == 53u16.to_le_bytes()));
-        assert!(frames.iter().any(|frame| frame[0] == 0 && frame[1..3] == 13u16.to_le_bytes()));
+        assert_eq!(
+            case["AfterPurchase"]["Globals"]["AccountCera"][owner],
+            48000
+        );
+        assert_eq!(
+            case["AfterPurchase"]["Globals"]["AccountCargoCapacity"][owner],
+            16
+        );
+        assert_eq!(
+            case["AfterExternal"]["Revision"].as_i64().unwrap(),
+            case["BeforeExternal"]["Revision"].as_i64().unwrap() + 1
+        );
+        assert_eq!(
+            case["AfterPurchase"]["Revision"].as_i64().unwrap(),
+            case["BeforePurchase"]["Revision"].as_i64().unwrap() + 1
+        );
+        let frames: Vec<_> = case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(bytes)
+            .collect();
+        let ack = frames
+            .iter()
+            .find(|frame| frame[0] == 1 && frame[1..3] == 64u16.to_le_bytes())
+            .unwrap();
+        assert_eq!(
+            &ack[16..],
+            &reference_ack[16..],
+            "complete original C64 service ACK"
+        );
+        assert!(
+            frames
+                .iter()
+                .any(|frame| frame[0] == 0 && frame[1..3] == 53u16.to_le_bytes())
+        );
+        assert!(
+            frames
+                .iter()
+                .any(|frame| frame[0] == 0 && frame[1..3] == 13u16.to_le_bytes())
+        );
         assert!(!case["SelectFrames"].as_array().unwrap().is_empty());
     }
     println!("RUST_ACCOUNT_CARGO_ROSTER_SOURCE_PASS cases=2");
