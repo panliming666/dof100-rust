@@ -299,6 +299,90 @@ fn actual_csharp_creature_hatch_sql_and_native_tcp() {
     }
     assert_eq!(saves, 10);
     assert_eq!(error_prefixes, 1);
+    let publication_cases = source["PublicationCases"].as_array().unwrap();
+    assert_eq!(publication_cases.len(), 6);
+    for (index, case) in publication_cases.iter().enumerate() {
+        println!("FIXTURE_CHECKPOINT creature_hatch_publication index={index}");
+        let before = seed(&mut sql, &account, case);
+        let mut selected = Some(row(&case["SelectedBefore"]));
+        let mut roster = before.clone();
+        let mut snapshot = None;
+        let mut accepted = Vec::new();
+        let result = creature_hatch::execute(
+            &store,
+            HatchScope {
+                selected: selected.as_ref(),
+                current_owner: true,
+                phase: "Town",
+                now: case["Now"].as_i64().unwrap(),
+                fixed_revision: case["FixedRevision"].as_i64(),
+            },
+            &decode(&case["Body"]),
+        )
+        .unwrap();
+        assert!(result.saved.is_some());
+        let fail_at = case["FailAt"].as_u64().unwrap() as usize;
+        let mut attempts = 0;
+        let mut sent = 0;
+        let published = result.publish_native(
+            HatchPublication {
+                selected: &mut selected,
+                owner_snapshot: &mut snapshot,
+                roster: &mut roster,
+                accepted: &mut accepted,
+            },
+            |class, opcode, body| {
+                let original = &case["Attempts"][attempts];
+                expected_frame(body, &original["Frame"], class, opcode);
+                let expected_rows: Vec<CharacterRecord> =
+                    serde_json::from_value(original["Rows"].clone()).unwrap();
+                let actual = store.characters(&account.id).unwrap();
+                assert_eq!(actual.len(), expected_rows.len());
+                for (actual, expected) in actual.iter().zip(expected_rows) {
+                    same(actual.clone(), expected);
+                }
+                assert_eq!(store.world_globals().unwrap(), original["Globals"]);
+                assert_eq!(
+                    store.world_revision().unwrap(),
+                    original["Revision"].as_i64().unwrap()
+                );
+                attempts += 1;
+                if attempts == fail_at {
+                    return Err(io::Error::other("fixture hatch publication failure"));
+                }
+                expected_frame(body, &case["Frames"][sent], class, opcode);
+                sent += 1;
+                Ok(())
+            },
+        );
+        assert!(published.is_err());
+        assert_eq!(case["TransportFailed"], true);
+        assert_eq!(attempts, fail_at);
+        assert_eq!(sent, fail_at - 1);
+        assert_eq!(sent, case["Frames"].as_array().unwrap().len());
+        assert_eq!(
+            store.world_revision().unwrap(),
+            case["AfterRevision"].as_i64().unwrap()
+        );
+        assert_eq!(store.world_globals().unwrap(), case["AfterGlobals"]);
+        let actual = store.characters(&account.id).unwrap();
+        assert_eq!(selected.as_ref(), Some(&actual[0]));
+        assert_eq!(roster[0], actual[0]);
+        assert_eq!(roster[1], before[1]);
+        let expected_rows: Vec<CharacterRecord> =
+            serde_json::from_value(case["AfterRows"].clone()).unwrap();
+        assert_eq!(actual.len(), expected_rows.len());
+        for (actual, expected) in actual.iter().zip(expected_rows) {
+            same(actual.clone(), expected);
+        }
+        let logical = dof100_native_host::selection_switch::source_selected_runtime(
+            snapshot.as_ref().unwrap(),
+            selected.as_ref().unwrap(),
+        )
+        .unwrap();
+        same(logical, row(&case["SelectedAfter"]));
+        assert_eq!(json!(accepted), case["AcceptedAfter"]);
+    }
     // The production publisher adopts physical rows even though the source
     // session and packet views include the positive account-fixed pool.
     for name in ["positive-fixed-pool", "null-name-after-ack-bag"] {
@@ -516,6 +600,6 @@ fn actual_csharp_creature_hatch_sql_and_native_tcp() {
         game.stop();
     }
     println!(
-        "NATIVE_CREATURE_HATCH_SOURCE_PASS cases=30 saves=10 eggs=568 error-prefixes=1 opcode=102 tcp=hatch,repeat,sql-failure,reset483,cross-character,positive-fixed source=c1a8d2"
+        "NATIVE_CREATURE_HATCH_SOURCE_PASS cases=30 publications=6 saves=10 eggs=568 error-prefixes=1 opcode=102 tcp=hatch,repeat,sql-failure,reset483,cross-character,positive-fixed source=c1a8d2"
     );
 }

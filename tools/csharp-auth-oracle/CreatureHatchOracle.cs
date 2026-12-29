@@ -10,6 +10,27 @@ internal static class NativeCreatureHatchOracle
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private const string SourceCommit = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
     private sealed record Spec(string Name, byte[] Body, int Variant = 0, int Context = 0, int Target = 0, bool Fault = false);
+    private sealed class HatchSendStream(int failure) : MemoryStream
+    {
+        internal Action<byte[]>? BeforeWrite;
+        internal int Attempts;
+        private void Record(ReadOnlySpan<byte> bytes)
+        {
+            Attempts++; BeforeWrite!(bytes.ToArray());
+            if (Attempts == failure) throw new IOException("fixture hatch publication failure");
+            base.Write(bytes);
+        }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default)
+        {
+            try { Record(buffer.Span); return ValueTask.CompletedTask; }
+            catch (IOException error) { return ValueTask.FromException(error); }
+        }
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token)
+        {
+            try { Record(buffer.AsSpan(offset, count)); return Task.CompletedTask; }
+            catch (IOException error) { return Task.FromException(error); }
+        }
+    }
     private static JsonElement Read(string connection, string query)
     {
         using var db = new MySqlConnection(connection); db.Open(); using var command = new MySqlCommand(query, db);
@@ -189,6 +210,52 @@ internal static class NativeCreatureHatchOracle
                 Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
             session.Stream = null; unregister.Invoke(game, [session]);
         }
+        var publications = new List<object>();
+        foreach (bool positive in new[] { false, true })
+        foreach (int failAt in Enumerable.Range(1, 3))
+        {
+            var fixture = NativeGameOracle.PreviewStore(options.ConnectionString, log, Path.Combine(Path.GetDirectoryName(output)!, "creature-hatch-publication"));
+            string sql = Environment.GetEnvironmentVariable("CN100_PREVIEW_CONNECTION")!;
+            var row = fixture.Store.ListCharacters("creature_account").Single(value => value.Slot == 0);
+            if (positive)
+            {
+                var state = JsonNode.Parse(row.StateJson)!.AsObject();
+                state["inventory"] = new JsonArray(new JsonArray(363, 3033, 23));
+                row = (CharRow)(commit.Invoke(fixture.Store, [row, state.ToJsonString()]) ?? throw new InvalidDataException("Publication fixed pool seed"));
+            }
+            using var stream = new HatchSendStream(failAt);
+            var session = new GameSession { Authed = true, Account = row.AccountId, Selected = row,
+                Roster = fixture.Store.ListCharacters(row.AccountId), Phase = "Town", Perks = SoloPerks.Legacy,
+                Stream = stream, GamePort = 10019 };
+            var game = new GameServer(fixture.Config, fixture.Store, log, new AuthPending());
+            register.Invoke(game, [session]);
+            var before = Rows(sql); var globals = Read(sql, "SELECT globals_json FROM cn100_world");
+            long revision = Revision(sql); var rosterBefore = session.Roster.ToArray();
+            var attempts = new List<object>(); var frames = new List<byte[]>();
+            stream.BeforeWrite = packet =>
+            {
+                attempts.Add(new { Frame = packet, Rows = Rows(sql), Globals = Read(sql, "SELECT globals_json FROM cn100_world"),
+                    Revision = Revision(sql), Selected = session.Selected, Roster = session.Roster.ToArray(),
+                    Accepted = session.AcceptedQuests.ToArray() });
+                if (stream.Attempts != failAt) frames.Add(packet);
+            };
+            bool failed = false; byte[] body = [7, 0, 0];
+            try
+            {
+                var arguments = new object?[core.GetParameters().Length]; arguments[0] = stream; arguments[1] = session;
+                arguments[2] = "creature-hatch-publication-fixture"; arguments[3] = (ushort)102; arguments[4] = body;
+                await (Task)core.Invoke(game, arguments)!;
+            }
+            catch (IOException) { failed = true; }
+            if (!failed || !session.TransportFailed || stream.Attempts != failAt || frames.Count != failAt - 1 ||
+                Revision(sql) != revision + 1) throw new InvalidDataException("Original C102 committed send prefix changed");
+            publications.Add(new { Positive = positive, FailAt = failAt, Body = body, FixedRevision = row.FixedMaterialRevision,
+                SelectedBefore = row, RosterBefore = rosterBefore, BeforeRows = before, BeforeGlobals = globals, BeforeRevision = revision,
+                AfterRows = Rows(sql), AfterGlobals = Read(sql, "SELECT globals_json FROM cn100_world"), AfterRevision = Revision(sql),
+                SelectedAfter = session.Selected, RosterAfter = session.Roster.ToArray(), AcceptedAfter = session.AcceptedQuests.ToArray(),
+                Attempts = attempts, Frames = frames, session.TransportFailed, Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
+            session.Stream = null; unregister.Invoke(game, [session]);
+        }
         var forms = (Dictionary<uint, PetProgress.Form>)typeof(PetProgress).GetField("Forms", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         var thresholds = (uint[])typeof(PetProgress).GetField("Thresholds", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         var eggs = new SortedDictionary<uint, object?>();
@@ -197,7 +264,7 @@ internal static class NativeCreatureHatchOracle
             var pet = PetProgress.Hatch(new PetItem(0, pair.Key, 1)); eggs[pair.Key] = pet == null ? null : new { Output = pet.Item, Start = pet.Level };
         }
         System.IO.File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, SourceCommit, RustCommit = rustCommit,
-            Account = account, Cases = cases, Metadata = new { Thresholds = thresholds, Eggs = eggs } }));
-        Console.WriteLine($"CSHARP_CREATURE_HATCH_SOURCE_PASS cases={cases.Count} opcode=102 eggs={eggs.Count} actual=dispatch-core source=c1a8d2");
+            Account = account, Cases = cases, PublicationCases = publications, Metadata = new { Thresholds = thresholds, Eggs = eggs } }));
+        Console.WriteLine($"CSHARP_CREATURE_HATCH_SOURCE_PASS cases={cases.Count} publications={publications.Count} opcode=102 eggs={eggs.Count} actual=dispatch-core source=c1a8d2");
     }
 }
