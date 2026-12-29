@@ -423,7 +423,10 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
 {
     let saved = store
-        .save_native_world_stage(&result.state.snapshot, next, globals, attempted)
+        // Only the original SaveAdventureData/SaveFile callers below use this
+        // helper: login day, challenge roster/emotion57 and Arad initialization.
+        // They never spend or reward character/account Cera.
+        .save_native_world_no_cera_delta_stage(&result.state.snapshot, next, globals, attempted)
         .map_err(|e| fault(stage, e))?;
     result.state.snapshot = saved.snapshot;
     publish(result, stage, Vec::new(), attempted, publisher)
