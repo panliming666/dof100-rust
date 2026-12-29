@@ -178,7 +178,7 @@ fn crafting(state: &Value) -> Result<Vec<(i32, CraftState)>, StoreError> {
         })
         .collect()
 }
-pub(crate) fn source_crafting(state: &Value) -> Result<Vec<(i32, Option<CraftState>)>, StoreError> {
+fn source_crafting(state: &Value) -> Result<Vec<(i32, Option<CraftState>)>, StoreError> {
     let Some(raw) = state
         .get("equipment_craft")
         .filter(|value| !value.is_null())

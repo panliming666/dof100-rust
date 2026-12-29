@@ -198,12 +198,13 @@ pub fn apply_dark_product(
         return Ok(None);
     }
     let target = target[0].0;
-    let mut records = crate::sale::source_crafting(received)?;
-    let record = Some(CraftState {
+    let mut records = source_crafting(received)?;
+    let record = serde_json::to_value(CraftState {
         item: reward.item,
         upgrade: reward.upgrade,
         ..CraftState::default()
-    });
+    })
+    .map_err(|_| StoreError::InvalidRecord)?;
     if let Some((_, previous)) = records.iter_mut().find(|(key, _)| *key == target) {
         *previous = record;
     } else {
@@ -211,25 +212,93 @@ pub fn apply_dark_product(
     }
     let mut map = serde_json::Map::new();
     for (key, record) in records {
-        map.insert(
-            key.to_string(),
-            serde_json::to_value(record).map_err(|_| StoreError::InvalidRecord)?,
-        );
+        map.insert(key.to_string(), record);
     }
     let mut next = received.clone();
     next.as_object_mut()
         .ok_or(StoreError::InvalidRecord)?
         .insert("equipment_craft".into(), Value::Object(map));
-    let stored = crate::sale::source_crafting(&next)?;
+    let stored = source_crafting(&next)?;
     Ok(stored
         .iter()
         .any(|(key, craft)| {
             *key == target
-                && craft.as_ref().is_some_and(|craft| {
-                    craft.item == reward.item && craft.upgrade == reward.upgrade
-                })
+                && craft.get("Item").and_then(Value::as_i64) == Some(reward.item)
+                && craft.get("Upgrade").and_then(Value::as_i64) == Some(i64::from(reward.upgrade))
         })
         .then_some(next))
+}
+
+// GetCraftState's serializer accepts explicit null reference strings. Keep
+// that local source behavior while retaining the existing typed numeric model.
+fn normalize_reference_strings(value: &mut Value) -> Result<(), StoreError> {
+    let object = value.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+    for key in ["Myth", "Gems"] {
+        if object.get(key).is_some_and(Value::is_null) {
+            object.insert(key.into(), Value::String(String::new()));
+        }
+    }
+    if let Some(fusion) = object.get_mut("Fusion").filter(|value| !value.is_null()) {
+        let fusion = fusion.as_object_mut().ok_or(StoreError::InvalidRecord)?;
+        if fusion.get("Options").is_none_or(Value::is_null) {
+            fusion.insert("Options".into(), Value::String(String::new()));
+        }
+        if let Some(source) = fusion.get_mut("Source").filter(|value| !value.is_null()) {
+            normalize_reference_strings(source)?;
+        }
+    }
+    Ok(())
+}
+fn restore_reference_strings(original: &Value, typed: &mut Value) {
+    for key in ["Myth", "Gems"] {
+        if original.get(key).is_some_and(Value::is_null) {
+            typed[key] = Value::Null;
+        }
+    }
+    if let (Some(old), Some(new)) = (
+        original.get("Fusion").filter(|value| value.is_object()),
+        typed.get_mut("Fusion").filter(|value| value.is_object()),
+    ) {
+        if old.get("Options").is_none_or(Value::is_null) {
+            new["Options"] = Value::Null;
+        }
+        if let (Some(old), Some(new)) = (
+            old.get("Source").filter(|value| value.is_object()),
+            new.get_mut("Source").filter(|value| value.is_object()),
+        ) {
+            restore_reference_strings(old, new);
+        }
+    }
+}
+fn source_crafting(state: &Value) -> Result<Vec<(i32, Value)>, StoreError> {
+    let Some(raw) = state
+        .get("equipment_craft")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(Vec::new());
+    };
+    let mut records: Vec<(i32, Value)> = Vec::new();
+    for (key, value) in raw.as_object().ok_or(StoreError::InvalidRecord)? {
+        // Same .NET integer-key grammar as the pinned Relic 27-case source test.
+        let key = key.parse::<i32>().map_err(|_| StoreError::InvalidRecord)?;
+        let stored = if value.is_null() {
+            Value::Null
+        } else {
+            let mut normalized = value.clone();
+            normalize_reference_strings(&mut normalized)?;
+            let craft: CraftState =
+                serde_json::from_value(normalized).map_err(|_| StoreError::InvalidRecord)?;
+            let mut typed = serde_json::to_value(craft).map_err(|_| StoreError::InvalidRecord)?;
+            restore_reference_strings(value, &mut typed);
+            typed
+        };
+        if let Some((_, previous)) = records.iter_mut().find(|(position, _)| *position == key) {
+            *previous = stored;
+        } else {
+            records.push((key, stored));
+        }
+    }
+    Ok(records)
 }
 pub fn apply_dark_product_json(
     row: &CharacterRecord,

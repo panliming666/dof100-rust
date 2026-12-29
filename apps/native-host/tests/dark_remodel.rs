@@ -7,6 +7,57 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 #[test]
+#[ignore = "actual original full Build/Preview/Received/Apply with nullable old craft references"]
+fn actual_fd72_dark_remodel_nullable_craft_preservation() {
+    let bytes = std::fs::read(std::env::var("CSHARP_DARK_REMODEL_NULLABLE_JSON").unwrap()).unwrap();
+    assert!(bytes.len() < 1_048_576);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&bytes)),
+        "f1642fd30b6153f24429bd596e120cff5824a631877e89cd4f7326cb810202cd"
+    );
+    let source: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    assert_eq!(source["Host"], false);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 4);
+    for case in cases {
+        let row: CharacterRecord = serde_json::from_value(case["Before"].clone()).unwrap();
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let plan = dark_remodel::plan(&row, &body, 1_800_000_000_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&plan.inventory).unwrap(),
+            case["Inventory"]
+        );
+        assert_eq!(
+            serde_json::to_value(&plan.rewards).unwrap(),
+            case["Rewards"]
+        );
+        let actual = dark_remodel::apply_dark_product_json(
+            &row,
+            &plan,
+            case["Received"].as_str().unwrap(),
+            1_800_000_000_000,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            actual,
+            case["After"].as_str().unwrap(),
+            "full raw old nullable craft preservation {}",
+            case["Name"]
+        );
+        let state: Value = serde_json::from_str(&actual).unwrap();
+        assert_eq!(state["equipment_craft"]["20"], case["Old"]);
+    }
+    println!("\nNATIVE_FD72_DARK_REMODEL_NULLABLE_PASS cases=4 raw-apply=true host=false");
+}
+
+#[test]
 #[ignore = "actual fd72 35 native templates, 70 Build plans and 12 ApplyDarkProduct rejection cases; no host claims"]
 fn actual_fd72_dark_remodel_complete_plan_and_apply() {
     let bytes = std::fs::read(std::env::var("CSHARP_DARK_REMODEL_SOURCE_JSON").unwrap()).unwrap();
