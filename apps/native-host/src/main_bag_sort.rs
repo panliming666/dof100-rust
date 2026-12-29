@@ -523,8 +523,11 @@ pub fn execute(
                 return Ok(reject());
             }
             merged = did_merge;
-            let candidate =
+            let mut candidate =
                 crate::ordinary3_pickup::commit_candidate(&snapshot, &before, next, now)?;
+            // WithInventory/CommitCharacterState persist the default Source
+            // JsonNode encoding, including retained legacy lock-map aliases.
+            candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
             // The narrow title branch still passes the original strict bag
             // serialization preflight, never a permissive legacy reader.
             if cat == 1 && crate::inventory::main_bag_body(&snapshot, &candidate, now).is_err() {
