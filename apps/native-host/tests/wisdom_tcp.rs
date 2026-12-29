@@ -4,6 +4,7 @@ fn opcode(frame: &[u8]) -> u16 {
     u16::from_le_bytes(frame[1..3].try_into().unwrap())
 }
 fn command(socket: &mut TcpStream, sequence: &mut u16, op: u16, body: &[u8]) -> Vec<Vec<u8>> {
+    eprintln!("FIXTURE_CHECKPOINT wisdom_tcp_command index={op}");
     request(socket, sequence, op, body);
     barrier(socket, sequence)
 }
