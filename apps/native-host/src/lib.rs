@@ -201,6 +201,7 @@ pub mod sky_castle_base_resource;
 pub mod sky_castle_story_combat;
 pub mod sky_castle_story_resource;
 pub mod social_state;
+pub mod stack_cash_purchase;
 pub mod store;
 pub(crate) mod story3145_combat;
 pub(crate) mod story3145_exit;
