@@ -183,6 +183,33 @@ fn compare_frames(actual: &[Vec<u8>], expected: &Value, label: &str) {
         );
     }
 }
+fn conversion_clock(before: &Value, after: &Value, start: u64, end: u64) -> u64 {
+    let changed = after["Rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|raw| {
+            let state: Value = serde_json::from_str(raw["StateJson"].as_str().unwrap()).unwrap();
+            let at = state["blade_song"]["converted_at"].as_u64()?;
+            let previous = before["Rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["Id"] == raw["Id"])?;
+            let old: Value = serde_json::from_str(previous["StateJson"].as_str().unwrap()).unwrap();
+            (old["blade_song"]["converted_at"].as_u64() != Some(at)).then_some(at)
+        })
+        .collect::<Vec<_>>();
+    let Some(&at) = changed.first() else {
+        return start;
+    };
+    assert!(
+        changed.iter().all(|value| *value == at),
+        "original short conversion loop must have one observed clock second"
+    );
+    assert!((start / 1000..=end / 1000).contains(&at));
+    start.max(at * 1000)
+}
 
 #[test]
 #[ignore = "original fd72 CharacterList C6 versus actual Native TCP, complete physical state and source roster suffix"]
@@ -287,6 +314,15 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         ]
         .concat(),
     );
+    clock.now.store(
+        conversion_clock(
+            &setup["AfterLogin"],
+            &setup["After"],
+            setup["RosterMillis"].as_u64().unwrap(),
+            setup["AfterMillis"].as_u64().unwrap(),
+        ),
+        Ordering::SeqCst,
+    );
     client(&mut stream, 8, &[]);
     client(&mut stream, 637, &[]);
     compare_frames(
@@ -300,10 +336,20 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     for step in steps {
         let label = step["Name"].as_str().unwrap();
         println!("BLADE_DELETE_TCP_CASE {label}");
-        clock
-            .now
-            .store(step["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
+        clock.now.store(
+            conversion_clock(
+                &step["CommandBefore"],
+                &step["After"],
+                step["NowMillis"].as_u64().unwrap(),
+                step["AfterMillis"].as_u64().unwrap(),
+            ),
+            Ordering::SeqCst,
+        );
         checkpoint(&mut sql, &step["Before"]);
+        if step["CommandBefore"] != step["Before"] {
+            install(&mut sql, &step["CommandBefore"]);
+        }
+        checkpoint(&mut sql, &step["CommandBefore"]);
         client(&mut stream, 6, &bytes(&step["Body"]));
         client(&mut stream, 637, &[]);
         let actual = until_barrier(&mut stream, false);
@@ -314,11 +360,11 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         }
         frames += actual.len();
     }
-    assert_eq!(saved, 8);
+    assert_eq!(saved, 10);
     drop(stream);
     server.stop();
     checkpoint(&mut sql, &source["AfterClose"]);
     println!(
-        "NATIVE_FD72_BLADE_DELETE_TCP_PASS variants=16 commands=33 saved=8 frames={frames} fullPhysical=true"
+        "NATIVE_FD72_BLADE_DELETE_TCP_PASS variants=16 commands=33 saved=10 conversions=5 frames={frames} fullPhysical=true"
     );
 }

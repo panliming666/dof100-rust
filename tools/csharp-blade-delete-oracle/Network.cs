@@ -75,21 +75,31 @@ internal static class NativeBladeDeleteNetwork
         var steps=new List<object>();object? setup=null;
         try{
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));var welcome=await Wire.ReadServerFrameAsync(client.GetStream(),timeout.Token);
-            await Send(client,585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await Send(client,8,[]);await Send(client,637,[]);var frames=await Barrier(client);
-            setup=new{NowMillis=loginAt,Mac=mac,AfterLogin=afterLogin,After=JsonSerializer.SerializeToElement(Checkpoint()),Welcome=welcome,Frames=frames};
-            async Task Step(string name,CharRow row,bool permitted){
-                Console.WriteLine("BLADE_DELETE_TCP_CASE "+name);var before=JsonSerializer.SerializeToElement(Checkpoint());long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            await Send(client,585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());long rosterAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();await Send(client,8,[]);await Send(client,637,[]);var frames=await Barrier(client);
+            setup=new{NowMillis=loginAt,RosterMillis=rosterAt,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),Mac=mac,AfterLogin=afterLogin,After=JsonSerializer.SerializeToElement(Checkpoint()),Welcome=welcome,Frames=frames};
+            async Task Step(string name,CharRow row,bool permitted,Action? external=null,int rosterConversions=0){
+                Console.WriteLine("BLADE_DELETE_TCP_CASE "+name);var before=JsonSerializer.SerializeToElement(Checkpoint());long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();external?.Invoke();var commandBefore=JsonSerializer.SerializeToElement(Checkpoint());
                 byte[] nameBytes=Encoding.GetEncoding(54936).GetBytes(row.Name);byte[] body=BitConverter.GetBytes((ushort)row.Id).Concat(BitConverter.GetBytes(nameBytes.Length)).Concat(nameBytes).ToArray();
                 await Send(client,6,body);await Send(client,637,[]);var replies=await Barrier(client);var after=JsonSerializer.SerializeToElement(Checkpoint());var ack=replies.Single(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==6);
                 byte[] expected=permitted?new byte[]{1}.Concat(BitConverter.GetBytes((ushort)row.Id)).ToArray():new byte[]{0,20,0};
                 if(!ack.AsSpan(16).SequenceEqual(expected))throw new InvalidOperationException("Original deletion qualification changed");
-                if(after.GetProperty("Revision").GetInt64()!=before.GetProperty("Revision").GetInt64()+(permitted?1:0))throw new InvalidOperationException("Original deletion commit count changed");
-                steps.Add(new{Name=name,NowMillis=now,Body=body,Allowed=permitted,Before=before,After=after,Frames=replies,Id=row.Id});
+                if(after.GetProperty("Revision").GetInt64()!=commandBefore.GetProperty("Revision").GetInt64()+(permitted?1:0)+rosterConversions)throw new InvalidOperationException("Original deletion commit count changed");
+                steps.Add(new{Name=name,NowMillis=now,AfterMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),Body=body,Allowed=permitted,Before=before,CommandBefore=commandBefore,After=after,Frames=replies,Id=row.Id,RosterConversions=rosterConversions});
             }
-            for(int i=0;i<inputs.Length;i++){await Step(inputs[i].Name,targets[i],inputs[i].Allowed);await Step(inputs[i].Name+"-repeat",targets[i],false);}
+            void RestoreUnconverted(CharRow original){
+                var row=store.FindCharacter(original.Id)!;var root=JsonNode.Parse(row.StateJson)!.AsObject();var blade=root["blade_song"]!.AsObject();blade["converted"]=false;blade.Remove("converted_reason");blade.Remove("converted_at");
+                if(commit.Invoke(store,[row,root.ToJsonString(),row.Level]) is not CharRow)throw new InvalidOperationException("Original negative physical-level setup rejected");
+            }
+            for(int i=0;i<inputs.Length;i++){
+                bool restore=inputs[i].Name is "physical-under-cap" or "physical-job-fallback";
+                await Step(inputs[i].Name,targets[i],inputs[i].Allowed,restore?()=>RestoreUnconverted(targets[i]):null,restore?1:0);
+                // The failed C6 still runs the original independent roster
+                // conversion. The next identical identity is then eligible.
+                await Step(inputs[i].Name+"-repeat",targets[i],restore);
+            }
             await Step("foreign-identity",foreign,false);
         }finally{client.Dispose();cancel.Cancel();listener.Stop();await handler.WaitAsync(TimeSpan.FromSeconds(20));}
         File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Owner=owner,Initial=initial,Setup=setup,Steps=steps,AfterClose=Checkpoint(),SourceTransport="GameServer.HandleAsync actual loopback TCP",Activity="factory-master-off",AccountGrowthRegistration="absent"}));
-        Console.WriteLine("CSHARP_BLADE_DELETE_NETWORK_PASS variants=16 commands=33 saved=8 identity=true activity=factory-off");
+        Console.WriteLine("CSHARP_BLADE_DELETE_NETWORK_PASS variants=16 commands=33 saved=10 conversions=5 identity=true activity=factory-off");
     }
 }

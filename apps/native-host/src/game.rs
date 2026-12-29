@@ -13108,6 +13108,27 @@ fn publish_roster_snapshot(
     if snapshot.account.id != account {
         return Err(db(StoreError::InvalidRecord));
     }
+    // SendRosterAsync converts each already-capped legacy BladeSong row
+    // before PrimeRosterAdventure and any N2 write. These are independent
+    // CommitCharacterState saves, including when C6 itself was rejected.
+    let converted = crate::blade_delete::convert_roster(&services.store, snapshot, || {
+        services
+            .clock
+            .unix_millis()
+            .map(|millis| (millis / 1000) as i64)
+            .map_err(|_| StoreError::Unavailable)
+    })
+    .map_err(db)?;
+    let snapshot = converted.snapshot;
+    if let Some(selected) = session.selected.as_mut()
+        && let Some(saved) = converted
+            .changed
+            .iter()
+            .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+    {
+        *selected = saved.clone();
+        session.owner_snapshot = Some(snapshot.clone());
+    }
     let adventure =
         NativeAdventureProfile::from_snapshot(&snapshot, (now / 1000) as i64).map_err(db)?;
     let primed = !session.adventure_sent && !adventure.name.is_empty();

@@ -1,7 +1,7 @@
 //! Read-only legacy BladeSong deletion restriction from original fd72.
 //! This never converts a role, grants an event enrollment or bypasses the
 //! separate account-growth registration, identity, online or guild guards.
-use crate::store::CharacterRecord;
+use crate::store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -81,6 +81,66 @@ pub(crate) fn legacy_blocks_delete(row: &CharacterRecord) -> bool {
     // are separate guards; neither manufactures a converted marker.
     restricted(&row.state_json, i32::from(row.level), false)
         || restricted(&row.state_json, physical_level(&row.state_json), false)
+}
+
+/// One original BladeSongConvertIfNeeded candidate. Call only from the actual
+/// roster/selection conversion point, independently of any deletion plan.
+pub fn conversion_candidate(
+    snapshot: &NativeAccountSnapshot,
+    physical: &CharacterRecord,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let info = parse(&physical.state_json);
+    if !info.is_blade || info.converted || physical.level < 100 {
+        return Ok(None);
+    }
+    let mut logical = crate::selection_switch::source_selected_runtime(snapshot, physical)?;
+    let mut state = logical.state()?;
+    let blade = state["blade_song"]
+        .as_object_mut()
+        .ok_or(StoreError::InvalidRecord)?;
+    blade.insert("converted".into(), Value::Bool(true));
+    blade.insert("converted_reason".into(), Value::String("level100".into()));
+    blade.insert("converted_at".into(), Value::from(now));
+    logical.state_json = crate::source_state_json::state(&state)?;
+    let candidate = crate::selection_switch::source_selected_physical(snapshot, &logical)?;
+    let mut candidate =
+        crate::selection_switch::commit_projection(snapshot, physical, &candidate, now)?;
+    candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
+    Ok(Some(candidate))
+}
+pub(crate) struct RosterConversion {
+    pub snapshot: NativeAccountSnapshot,
+    pub changed: Vec<CharacterRecord>,
+}
+/// Source loops over the just-read roster, committing each role separately.
+/// A rejected save keeps that role and proceeds; an uncertain commit remains
+/// uncertain and stops the native transport through its existing error path.
+pub(crate) fn convert_roster(
+    store: &NativeMysqlStore,
+    mut snapshot: NativeAccountSnapshot,
+    mut clock: impl FnMut() -> Result<i64, StoreError>,
+) -> Result<RosterConversion, StoreError> {
+    let roster = snapshot.characters.clone();
+    let mut changed = vec![];
+    for before in roster {
+        let info = parse(&before.state_json);
+        if !info.is_blade || info.converted || before.level < 100 {
+            continue;
+        }
+        let Some(candidate) = conversion_candidate(&snapshot, &before, clock()?)? else {
+            continue;
+        };
+        match store.save_native_character_no_cera_delta_stage(&snapshot, &candidate) {
+            Ok(saved) => {
+                changed.push(saved.character);
+                snapshot = saved.snapshot;
+            }
+            Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
+            Err(_) => {}
+        }
+    }
+    Ok(RosterConversion { snapshot, changed })
 }
 
 #[cfg(test)]
