@@ -12,6 +12,7 @@ param(
     [string]$SourceFixture,
     [string]$SourceFixtureSha256,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
+    [switch]$PublicationOnly,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -265,9 +266,12 @@ try {
         $null = InvokePrivate $script:Dotnet (@('restore',$project,'--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES,'--disable-parallel')+$properties) 'source-restore'
         $null = InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
         VerifyServer
-        $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--source',$script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON)) 'source-requests'
-        RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32\r?$'
-        RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40\r?$'
+        $sourceMode=if($PublicationOnly){'--publication-source'}else{'--source'}
+        $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$sourceMode,$script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON)) 'source-requests'
+        if(-not $PublicationOnly) {
+            RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32\r?$'
+            RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40\r?$'
+        }
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     } else {Write-Host "UNIQUE_AVATAR_LOCAL_SOURCE_REUSE sha256=$SourceFixtureSha256 cases=121 network=40 publication=7"}
@@ -284,6 +288,7 @@ try {
     RequirePass $pureReplay.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $pureReplay.Output '^NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true\r?$'
     VerifyServer
+    if(-not $PublicationOnly) {
     $core=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar','--locked','--offline','--','--nocapture') 'native-core'
     RequirePass $core.Output '^test result: ok\. 5 passed; 0 failed;'
     $full=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar','--locked','--offline','actual_fd72_unique_avatar_detached_plan_matches_store','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-source-plan'
@@ -297,11 +302,13 @@ try {
     $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar_network','--locked','--offline','actual_fd72_unique_avatar_guaranteed_tcp_chain','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
     RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $tcp.Output '^NATIVE_FD72_UNIQUE_AVATAR_TCP_PASS families=4 steps=40 exact-command-batches=28\r?$'
+    }
     $publication=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar_publication','--locked','--offline','actual_fd72_unique_avatar_source_publication_faults','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-source-publication'
     RequirePass $publication.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $publication.Output '^NATIVE_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1\r?$'
     $script:Summary.Status='passed'; $exitCode=0
-    Write-Host 'UNIQUE_AVATAR_LOCAL_DEDICATED_PASS source-store-cases=121 commits=98 failures=32 native-plan=true native-sql=true guaranteed-tcp=40 source-publication=7'
+    if($PublicationOnly) { Write-Host 'UNIQUE_AVATAR_LOCAL_PUBLICATION_PASS cases=7 io=5 getter=1 positive-pool-locks=1' }
+    else { Write-Host 'UNIQUE_AVATAR_LOCAL_DEDICATED_PASS source-store-cases=121 commits=98 failures=32 native-plan=true native-sql=true guaranteed-tcp=40 source-publication=7' }
 } catch {
     $category=if ($_.Exception.Message -match '^UNIQUE_AVATAR_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

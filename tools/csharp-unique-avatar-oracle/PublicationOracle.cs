@@ -87,11 +87,14 @@ internal static class NativeUniqueAvatarPublicationOracle
                 {
                     changed["equipment_lock"]=new JsonObject{["9"]=null,["00065"]=false,["+66"]=123,[" 67 "]=null,["2"]=true,["361"]=true,["old"]=false};
                     changed["sort_lock"]=new JsonObject{["069"]=null,["+70"]=false,[" 71 "]=123,["-72"]=false,["73\0"]=null};
+                    changed["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
                 }
                 var saved=commit.Invoke(store,[current,changed.ToJsonString()]) as CharRow??throw new InvalidDataException("Unique publication persisted old record");
                 apply.Invoke(null,[actor,saved]);
             }
             var before=Snapshot();var selectedBefore=actor.Selected;long revision=Revision();
+            bool selectedMatchesCurrent=store.FindCharacter(actor.Selected!.Id)!.StateJson==actor.Selected.StateJson;
+            if(!selectedMatchesCurrent)throw new InvalidDataException("Unique publication original fresh Selected witness");
             stream.SetLength(0);stream.Position=0;stream.Stop=variant<5?variant:null;stream.Armed=true;stream.Written=0;
             var body=Enumerable.Repeat((byte)0x66,13).Concat(new[]{2,121,0,1,479,(int)product,ability,1}.SelectMany(BitConverter.GetBytes)).ToArray();
             while(DateTimeOffset.UtcNow.Millisecond>100)await Task.Delay(2);
@@ -104,7 +107,8 @@ internal static class NativeUniqueAvatarPublicationOracle
             int restores=12+(ushort.TryParse("73\0",out var parsed)&&parsed==73?1:0);
             if(variant==6&&(error!=null||frames.Length!=restores))throw new InvalidDataException("Unique real protection restore prefix");
             cases.Add(new{Variant=variant,Now=now,Body=body,Before=before,After=Snapshot(),SelectedBefore=selectedBefore,SelectedAfter=actor.Selected,
-                Frames=frames,ExceptionType=error,Stop=variant<5?(int?)variant:null,GetterFault=variant==5});
+                Frames=frames,ExceptionType=error,Stop=variant<5?(int?)variant:null,GetterFault=variant==5,
+                SelectedMatchesCurrent=selectedMatchesCurrent,FixedRevision=selectedBefore!.FixedMaterialRevision});
         }
         Console.WriteLine("CSHARP_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1");
         return new{Cases=cases,Parser=parser};

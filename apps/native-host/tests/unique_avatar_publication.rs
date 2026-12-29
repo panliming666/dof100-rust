@@ -69,7 +69,27 @@ fn actual_fd72_unique_avatar_source_publication_faults() {
     let mut restores = 0;
     for case in cases {
         seed(&mut sql, &case["Before"]);
-        let selected = row(&case["SelectedBefore"]);
+        let mut selected = row(&case["SelectedBefore"]);
+        let snapshot = store.account_snapshot(&selected.account_id).unwrap();
+        let positive = snapshot.globals["AccountFixedMaterials"][&selected.account_id]["Counts"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)));
+        if positive {
+            // Cross-language formatting only for the original method's
+            // independently witnessed fresh logical input. Never adapt stale
+            // Selected, and compare every original input field first.
+            assert_eq!(case["SelectedMatchesCurrent"], true);
+            let physical = snapshot
+                .characters
+                .iter()
+                .find(|r| r.id == selected.id)
+                .unwrap();
+            let native =
+                dof100_native_host::selection_switch::source_selected_runtime(&snapshot, physical)
+                    .unwrap();
+            assert_eq!(native.state().unwrap(), selected.state().unwrap());
+            selected.state_json = native.state_json;
+        }
         let context = Context {
             current_owner: true,
             phase: "Town",
@@ -77,7 +97,7 @@ fn actual_fd72_unique_avatar_source_publication_faults() {
             special_run_party: 0,
             raid_channel: false,
             now: case["Now"].as_i64().unwrap(),
-            fixed_revision: None,
+            fixed_revision: case["FixedRevision"].as_i64(),
         };
         let mut random = Random(false);
         let result = execute_with_random(

@@ -6,7 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-if(args.Length==2 && args[0]=="--source")
+if(args.Length==2 && args[0] is "--source" or "--publication-source")
 {
     const string source="fd72e69992bcdf9cf46257469944832420df8a28";
     if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=source ||
@@ -14,6 +14,14 @@ if(args.Length==2 && args[0]=="--source")
         throw new InvalidDataException("Explicit pinned unique-avatar source evidence");
     try
     {
+        if(args[0]=="--publication-source")
+        {
+            CharStore.InitializeMySql(new AppConfig());
+            var publicationOnly=await NativeUniqueAvatarPublicationOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+            File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=source,
+                RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Publication=publicationOnly}));
+            return;
+        }
         var evidence=NativeUniqueAvatarSourceOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
         var network=await NativeUniqueAvatarNetworkOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
         var publication=await NativeUniqueAvatarPublicationOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
