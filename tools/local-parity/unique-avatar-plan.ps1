@@ -11,6 +11,8 @@ param(
     [string]$CargoTargetDir,
     [string]$SourceFixture,
     [string]$SourceFixtureSha256,
+    [string]$PublicationFixture,
+    [string]$PublicationFixtureSha256,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
     [switch]$PublicationOnly,
     [switch]$Execute,
@@ -144,6 +146,18 @@ function PrepareOfflineNuget([string]$Feed) {
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     if ([bool]$SourceFixture -ne [bool]$SourceFixtureSha256) { Fail 'paired-source-fixture-required' }
+    if ([bool]$PublicationFixture -ne [bool]$PublicationFixtureSha256 -or ($PublicationFixture -and -not $SourceFixture)) { Fail 'paired-publication-fixture-required' }
+    if ($PublicationFixture) {
+        $PublicationFixture=FullPath $PublicationFixture
+        if ($PublicationFixtureSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            (Get-Item -LiteralPath $PublicationFixture).Length -gt 536870912 -or
+            (Get-FileHash -LiteralPath $PublicationFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $PublicationFixtureSha256) { Fail 'publication-fixture-hash' }
+        $publicationInput=[IO.File]::ReadAllText($PublicationFixture)|ConvertFrom-Json
+        if ($publicationInput.SourceCommit -cne $SourcePin -or $publicationInput.RustCommit -cnotmatch '^[0-9a-f]{40}$' -or
+            $publicationInput.Publication.Cases.Count -ne 7) { Fail 'publication-fixture-contract' }
+        $script:Summary['PublicationFixtureSha256']=$PublicationFixtureSha256
+        $script:Summary['PublicationProducerCommit']=$publicationInput.RustCommit
+    }
     if ($SourceFixture) {
         $SourceFixture=FullPath $SourceFixture
         if ($SourceFixtureSha256 -cnotmatch '^[0-9a-f]{64}$' -or
@@ -204,10 +218,17 @@ try {
     if ($status.Output.Trim().Length -ne 0) { Fail 'repo-worktree-dirty' }
     $head = InvokePrivate git.exe @('rev-parse','HEAD') 'repo-head'; $script:Environment.RUST_COMMIT = $head.Output.Trim(); $script:Summary.RepoCommit = $head.Output.Trim()
     if ($SourceFixture) {
-        # Preserve the immutable producer assertion; RepoCommit is the actual
-        # native integration head. Reuse requires identical complete oracle.
+        # Preserve immutable producers; RepoCommit is the actual native head.
+        # A separately hashed publication run owns only its changed source
+        # definition. Never rewrite or merge the two evidence documents.
         $null=InvokePrivate git.exe @('cat-file','-e',($fixtureInput.RustCommit+'^{commit}')) 'source-producer-exists'
-        $null=InvokePrivate git.exe @('diff','--exit-code',$fixtureInput.RustCommit,'HEAD','--','tools/csharp-unique-avatar-oracle') 'source-producer-identical'
+        if ($PublicationFixture) {
+            $null=InvokePrivate git.exe @('diff','--exit-code',$fixtureInput.RustCommit,'HEAD','--','tools/csharp-unique-avatar-oracle/SourceOracle.cs','tools/csharp-unique-avatar-oracle/NetworkOracle.cs','tools/csharp-unique-avatar-oracle/Oracle.csproj') 'source-core-producer-identical'
+            $null=InvokePrivate git.exe @('cat-file','-e',($publicationInput.RustCommit+'^{commit}')) 'publication-producer-exists'
+            $null=InvokePrivate git.exe @('diff','--exit-code',$publicationInput.RustCommit,'HEAD','--','tools/csharp-unique-avatar-oracle/PublicationOracle.cs','tools/csharp-unique-avatar-oracle/Oracle.csproj') 'publication-producer-identical'
+        } else {
+            $null=InvokePrivate git.exe @('diff','--exit-code',$fixtureInput.RustCommit,'HEAD','--','tools/csharp-unique-avatar-oracle') 'source-producer-identical'
+        }
         $script:Environment.RUST_COMMIT=$fixtureInput.RustCommit
     }
     $rustVersionResult = InvokePrivate (Join-Path $bin 'rustc.exe') @('--version') 'rust-version'
@@ -303,6 +324,11 @@ try {
     $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar_network','--locked','--offline','actual_fd72_unique_avatar_guaranteed_tcp_chain','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
     RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $tcp.Output '^NATIVE_FD72_UNIQUE_AVATAR_TCP_PASS families=4 steps=40 exact-command-batches=28\r?$'
+    }
+    if ($PublicationFixture) {
+        $script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON=$PublicationFixture
+        $script:Environment.RUST_COMMIT=$publicationInput.RustCommit
+        Write-Host "UNIQUE_AVATAR_LOCAL_PUBLICATION_REUSE sha256=$PublicationFixtureSha256 cases=7"
     }
     $publication=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar_publication','--locked','--offline','actual_fd72_unique_avatar_source_publication_faults','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-source-publication'
     RequirePass $publication.Output '^test result: ok\. 1 passed; 0 failed;'

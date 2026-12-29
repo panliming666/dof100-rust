@@ -67,6 +67,7 @@ fn actual_fd72_unique_avatar_source_publication_faults() {
     let mut io_faults = 0;
     let mut getter = 0;
     let mut restores = 0;
+    let mut positive_pool_restores = 0;
     for case in cases {
         seed(&mut sql, &case["Before"]);
         let selected = row(&case["SelectedBefore"]);
@@ -75,6 +76,7 @@ fn actual_fd72_unique_avatar_source_publication_faults() {
             .as_array()
             .is_some_and(|v| v.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)));
         if positive {
+            positive_pool_restores += 1;
             // Keep the original source raw input. The verified positive
             // forward-view helper owns physical/CAS representation; this
             // test never replaces Selected or fabricates its hidden token.
@@ -165,5 +167,9 @@ fn actual_fd72_unique_avatar_source_publication_faults() {
         );
     }
     assert_eq!((io_faults, getter, restores), (5, 1, 1));
+    assert_eq!(
+        positive_pool_restores, 1,
+        "actual old locks and positive fixed pool combination"
+    );
     println!("\nNATIVE_FD72_UNIQUE_AVATAR_PUBLICATION_PASS cases=7 io=5 getter=1 locks=1");
 }
