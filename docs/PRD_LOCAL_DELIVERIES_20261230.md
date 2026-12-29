@@ -1,5 +1,15 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#434 / F-121首次实际窄范围
+
+业务dev为9e762db06b23cacb7b00325a48313b2b7b48faa0，固定C#再次核实仍fd72。[#434](https://github.com/panliming666/dof100-rust/pull/434)在最终head2a4824e9e76083e8561809dbb2f43a958a928943主控独立通过三纯（70计划/12拒绝、nullable4、实际入场候选70）、SQL70/210帧、真实TCP70/69次退选重选/C44零写负例，以及正池2/拒绝13/IO3/保存5边界。最终两套ResourcesCleaned=true。[Actions52629177389](https://github.com/panliming666/dof100-rust/actions/runs/52629177389)/job162862886034重新生成原Source并通过全部10个Source/Native标记、受影响strictClippy与格式检查后，按精确head合入；原远端分支已核实清理。
+
+效果是35种盒子（五产品各七档）只消费一件，在唯一新增装备槽写入对应改造等级，保留旧同产品及旧craft；提交后先采用当前ID缓存，再ACK160与逐槽N14。Source真实入口是C160，C44的14字节选择体按原12字节拒绝并零保存。早期Build(opcode44)参考不当网络成功证据；C510仍缺独立网络验收。nullable4是完整纯链，正池与IO为实际Source/Native SQL+publisher，均不外推其网络组合。详细证据见[交付范围](DARK_REMODEL_C160_FD72_20261230.md)。
+
+Root首轮本地已过纯与SQL，但传错证明文件名，在TCP启动前退出并清理；更正为真实login-proof.json并核对原SHA后完整重跑通过。原Source和全部业务断言未改写。
+
+F-121是原open叶，本次仅推进narrow_evidence一次：613唯一叶变为16卡级/188窄范围/49组件/357未闭环/3历史失败，有实际范围证据204，不是完整功能完成率。智慧#432虽已有默认无宠物链本地六组与Actions通过，仍待真实pet/C43/guild缺口，不最终合入。F-020独立验证中，第三组已继续F-120完成券双入口；本地优先、Actions补充，开发持续。
+
 ## 最新增量：#429至#431
 
 最新dev为c8af96dde2a7667647816977e61b53252ca3cfa8，最后业务/测试合并为433fc1d9814fe1a43141d6dc6b9bcf5519de5a00。固定C#仍fd72；以下均已按最终head核验合入，原远端候选分支已核实清理。
