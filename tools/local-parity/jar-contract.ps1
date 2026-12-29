@@ -144,7 +144,7 @@ try {
     $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     if ($Plan -or -not $Execute) {
         Write-Host "JAR_LOCAL_PLAN source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360 contract-source=64 commits=24"
-        Write-Host 'JAR_LOCAL_PLAN pure=4 contract-source=64 native-sql=64 no-tcp-claim'
+        Write-Host 'JAR_LOCAL_PLAN pure=4 contract-source=64 native-sql=64 native-tcp=32'
         Write-Host 'JAR_LOCAL_PLAN no-processes-started no-schema-or-user-created'
         exit 0
     }
@@ -211,7 +211,7 @@ try {
     if(-not $CSharpReferenceAssembly -or -not (Test-Path -LiteralPath $CSharpReferenceAssembly -PathType Leaf)){Fail 'original-source-assembly-required'}
     $catalog=Get-Content (Join-Path $script:RepoRoot 'apps/native-host/resources/native-entry/jar-request-catalog.json') -Raw|ConvertFrom-Json -AsHashtable
     if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
-    $formats=@('apps/native-host/src/jar_contract.rs','apps/native-host/src/jar_contract/service.rs','apps/native-host/tests/jar_contract.rs','apps/native-host/tests/jar_contract_transaction.rs')
+    $formats=@('apps/native-host/src/jar_contract.rs','apps/native-host/src/jar_contract/service.rs','apps/native-host/src/game_jar_contract.rs','apps/native-host/tests/jar_contract.rs','apps/native-host/tests/jar_contract_transaction.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
     $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','jar_contract','--test','jar_contract_transaction','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
@@ -248,6 +248,7 @@ try {
         VerifyServer
         $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--source',$script:Environment.CSHARP_JAR_SOURCE_JSON)) 'source-requests'
         RequirePass $source.Output '^CSHARP_FD72_JAR_CONTRACT_SOURCE_PASS families=4 cases=64 commits=24\r?$'
+        RequirePass $source.Output '^CSHARP_FD72_JAR_CONTRACT_NETWORK_PASS families=4 cases=32 commits=16\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     VerifyServer
     $pure=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','jar_contract','--locked','--offline','--','--nocapture') 'native-pure'
@@ -255,8 +256,10 @@ try {
     $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','jar_contract_transaction','--locked','--offline','actual_fd72_jar_contract_atomic_store_and_lazy_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
     RequirePass $sql.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $sql.Output '^NATIVE_FD72_JAR_CONTRACT_SQL_PASS families=4 cases=64 commits=24\r?$'
+    $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','jar_contract_transaction','--locked','--offline','actual_fd72_jar_contract_positive_pool_and_repeated_use_through_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
+    RequirePass $tcp.Output '^NATIVE_FD72_JAR_CONTRACT_TCP_PASS families=4 cases=32 commits=16\r?$'
     $script:Summary.Status='passed'; $exitCode=0
-    Write-Host 'JAR_LOCAL_CONTRACT_PASS source=64 native-sql=64 commits=24 pure=4'
+    Write-Host 'JAR_LOCAL_CONTRACT_PASS source=64 native-sql=64 commits=24 pure=4 native-tcp=32'
 } catch {
     $category=if ($_.Exception.Message -match '^JAR_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

@@ -46,7 +46,7 @@ internal static class NativeJarContractSourceOracle
             var body=new List<byte>();body.AddRange(BitConverter.GetBytes(slot));if(!compact)body.Add(0);
             body.AddRange(BitConverter.GetBytes(instance));body.AddRange(BitConverter.GetBytes(item));if(!compact)body.AddRange(new byte[4]);return body.ToArray();
         }
-        var families=new List<object>();int total=0,saves=0;
+        var families=new List<object>();int total=0,saves=0,networkTotal=0,networkSaves=0;
         foreach(long item in new long[]{31,44,2660409,10000388})
         {
             Stage="create-"+families.Count;string owner="jar_owner_"+families.Count;
@@ -63,7 +63,7 @@ internal static class NativeJarContractSourceOracle
             {var warm=Session(warmWire);await Dispatch(warmGame,warm,warmWire,4,[0,0]);await Dispatch(warmGame,warm,warmWire,7,[]);}
             var initial=Snapshot();var game=new GameServer(config,store,log,new AuthPending());using var wire=new MemoryStream();var actor=Session(wire);
             var entry=await Dispatch(game,actor,wire,4,[0,0]);if(actor.Selected?.Id!=created.Id)throw new InvalidDataException("Jar source actual C4");
-            var selected=Snapshot();var cases=new List<object>();
+            var selected=Snapshot();var cases=new List<object>();bool networkMode=false;
             void Seed(Action<JsonObject>? mutate=null,int slot=65,int count=2)
             {
                 var current=store.FindCharacter(created.Id)!;var next=JsonNode.Parse(current.StateJson)!.AsObject();
@@ -98,7 +98,7 @@ internal static class NativeJarContractSourceOracle
                 if(!saved&&frames.Length!=(feedback?3:1))throw new InvalidDataException("Jar source feedback prefix");
                 cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=Snapshot(),Row=row,SelectedAfter=actor.Selected,
                     FixedRevision=row.FixedMaterialRevision,Saved=saved,Feedback=feedback,SqlFault=sqlFault,Stale=stale,Frames=frames,Error=error});
-                total++;if(saved)saves++;
+                if(networkMode){networkTotal++;if(saved)networkSaves++;}else{total++;if(saved)saves++;}
             }
             await Step("compact",Body((uint)item),saved:true);
             await Step("repeat",Body((uint)item),saved:true,reset:false);
@@ -116,9 +116,26 @@ internal static class NativeJarContractSourceOracle
             await Step("stale",Body((uint)item),feedback:true,stale:true);
             await Step("legacy-duplicate-elsewhere",Body((uint)item),saved:true,mutate:s=>{s["inventory"]!.AsArray().Add(new JsonArray(66,8474,1));s["inventory"]!.AsArray().Add(new JsonArray(66,8474,2));},exception:"InvalidOperationException",prefix:2);
             await Step("bad-before-craft",Body((uint)item),saved:true,mutate:s=>s["equipment_craft"]=new JsonObject{["65"]=new JsonObject{["Item"]=item,["Type"]="old-invalid"}},exception:"JsonException",prefix:1);
-            families.Add(new{Owner=owner,Item=item,Peer=peer.Id,Initial=initial,Selected=selected,Entry=entry,Cases=cases});
+            var coreCases=cases.ToArray();cases=new List<object>();networkMode=true;
+            await Dispatch(game,actor,wire,7,[]);
+            Seed(families.Count==3?s=>s["inventory"]!.AsArray().Add(new JsonArray(363,3033,23)):null,count:4);
+            var networkInitial=Snapshot();game=new GameServer(config,store,log,new AuthPending());actor=Session(wire);
+            var networkEntry=await Dispatch(game,actor,wire,4,[0,0]);var networkSelected=Snapshot();
+            long entryNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            await Step("network-compact",Body((uint)item),saved:true,reset:false);
+            await Step("network-long-no-code",Body(0,compact:false),saved:true,reset:false);
+            await Step("network-long-zero-instance",Body((uint)item,compact:false,instance:0),saved:true,reset:false);
+            await Step("network-remove",Body((uint)item),saved:true,reset:false);
+            await Step("network-spent",Body((uint)item),reset:false);
+            await Step("network-zero-code",Body(0),reset:false);
+            await Step("network-mismatch",Body((uint)(item==31?44:31)),reset:false);
+            await Step("network-short-long",Body((uint)item,compact:false)[..14],reset:false);
+            families.Add(new{Owner=owner,Item=item,Peer=peer.Id,Initial=initial,Selected=selected,Entry=entry,Cases=coreCases,
+                Network=new{Initial=networkInitial,Selected=networkSelected,Entry=networkEntry,Now=entryNow,Cases=cases}});
         }
-        if(total!=64||saves!=24)throw new InvalidDataException("Jar source accounting");
-        Console.WriteLine("CSHARP_FD72_JAR_CONTRACT_SOURCE_PASS families=4 cases=64 commits=24");return new{Families=families,Cases=total,Commits=saves};
+        if(total!=64||saves!=24||networkTotal!=32||networkSaves!=16)throw new InvalidDataException("Jar source accounting");
+        Console.WriteLine("CSHARP_FD72_JAR_CONTRACT_SOURCE_PASS families=4 cases=64 commits=24");
+        Console.WriteLine("CSHARP_FD72_JAR_CONTRACT_NETWORK_PASS families=4 cases=32 commits=16");
+        return new{Families=families,Cases=total,Commits=saves,NetworkCases=networkTotal,NetworkCommits=networkSaves};
     }
 }
