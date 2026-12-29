@@ -175,7 +175,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
-    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null)
+    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false,bool evolution63006Native=false,string? evolutionBatch=null,bool evolutionBatchNative=false)
     {
         string phase="metadata";
         try{
@@ -192,7 +192,8 @@ internal static class NativeOrdinaryPetGrowthOracle
             _=>throw new InvalidOperationException("Unknown original automatic source test case")
         };
         bool batch=evolutionBatch!=null;
-        if(batch&&(!evolutionPrior||evolutionNativeReceipt||evolution63006||evolution63006Native))
+        if((batch&&(!evolutionPrior||evolutionNativeReceipt!=evolutionBatchNative||evolution63006||evolution63006Native))||
+           (evolutionBatchNative&&!batch))
             throw new InvalidOperationException("Original automatic source batch mode required");
         uint adultItem=batch?batchShape.Adult:evolutionPrior?(evolution63006?63000u:63036u):63008u;
         uint nextItem=batch?batchShape.Next:evolution63006?63001u:63037u;
@@ -379,7 +380,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             if(evolutionNativeReceipt)RequireOtherUnchanged();
             if(zeroArtifact)RequireExactPetPair();
             var before=Owned();var artBefore=Artifact();int fatigue=CharStore.GetFatigue(Physical());
-            if(evolution63006Native&&name=="entry-1")wearBefore=WearObservation(Physical());
+            if((evolution63006Native||evolutionBatchNative)&&name=="entry-1")wearBefore=WearObservation(Physical());
             stream.SetLength(0);stream.Position=0;
             phase=name+"-dispatch";
             await(Task)dispatch.Invoke(game,[stream,session,"ordinary-pet-growth-source",op,body])!;
@@ -397,7 +398,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                 }else if(artBefore!=artAfter)
                     throw new InvalidOperationException("Unrelated ordinary step changed original artifact");
                 steps.Add(new{Name=name,Opcode=op,Body=body,Frames=frames,Before=before,After=after,FatigueBefore=fatigue,FatigueAfter=remaining,ArtifactBefore=artBefore,ArtifactAfter=artAfter});
-            }else if(evolution63006Native&&name=="settle-1"){
+            }else if((evolution63006Native||evolutionBatchNative)&&name=="settle-1"){
                 phase="evolution-worn-physical";
                 var current=Physical();
                 var wear=WearObservation(current);
@@ -568,7 +569,12 @@ internal static class NativeOrdinaryPetGrowthOracle
                 // Same private runner-only fixture format as the previously
                 // verified native ordinary growth test. Never upload it.
                 using var finalEvolution=JsonDocument.Parse(JsonSerializer.Serialize(Snapshot()));
-                if(evolution63006Native)
+                if(evolutionBatchNative)
+                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                        SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
+                        Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,
+                        ControlledEvolutionPrior=true,ControlledEvolutionBatch=eggItem,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
+                else if(evolution63006Native)
                     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                         SourceCommit=source,RustCommit=rust,Initial=initial,Steps=steps,Final=finalEvolution.RootElement,
                         Serial=serial,Paid=paid,Kills=killed,Metadata=Metadata(),Adult=adultItem,Egg=eggItem,

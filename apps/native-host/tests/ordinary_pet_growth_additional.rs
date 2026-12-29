@@ -149,19 +149,19 @@ fn connect_roster_peer(
 #[test]
 #[ignore = "actual pinned C# ordinary pet acquisition, natural paid clears and native host TCP; dedicated Actions database only"]
 fn actual_source_ordinary_additional_pet_growth_tcp() {
-    run_source_ordinary_pet_growth(false, false);
+    run_source_ordinary_pet_growth(false, false, None);
 }
 
 #[test]
 #[ignore = "actual original controlled-prior automatic evolution and normal native paid settlement; isolated database only"]
 fn actual_source_ordinary_controlled_pet_evolution_tcp() {
-    run_source_ordinary_pet_growth(true, false);
+    run_source_ordinary_pet_growth(true, false, None);
 }
 
 #[test]
 #[ignore = "actual original 63006 controlled-prior automatic evolution and normal native paid settlement; isolated database only"]
 fn actual_source_ordinary_controlled_pet_evolution_63006_tcp() {
-    run_source_ordinary_pet_growth(true, true);
+    run_source_ordinary_pet_growth(true, true, None);
 }
 
 // Diagnostic only. The fixed original WornSnapshot13 body has a list-3
@@ -206,7 +206,7 @@ fn worn_combat_durability_observation(source: &[u8], native: &[u8]) -> (bool, bo
 // A source-side private receipt supplies the fixed original max and its
 // own observed pre/post durability. Read the actual native owned physical
 // state independently; only canonical normal combat wear can differ.
-fn verify_63006_worn_combat_observation(
+fn verify_controlled_worn_combat_observation(
     source: &[u8],
     native: &[u8],
     evidence: &Value,
@@ -410,8 +410,66 @@ fn mode1_owned_wear(
     );
 }
 
-fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
+// Detached byte-only negative control: two independently observed wear
+// values are valid, but changing either actor's durability away from its
+// own prior observation must fail even when all other captured bytes agree.
+#[test]
+fn mode1_rejects_detached_durability_not_equal_to_own_observation() {
+    fn synthetic(durability: u16) -> (Vec<u8>, Vec<u8>) {
+        let mut actor = vec![0; 134 + 115 + 119 + 26];
+        actor[0] = 1;
+        actor[133] = 2;
+        actor[134] = 12;
+        actor[135..139].copy_from_slice(&1u32.to_le_bytes());
+        actor[144..146].copy_from_slice(&durability.to_le_bytes());
+        actor[249] = 26;
+        let mut worn = vec![0; 3 + 153];
+        worn[..3].copy_from_slice(&[3, 1, 0]);
+        worn[3..5].copy_from_slice(&12u16.to_le_bytes());
+        worn[5..9].copy_from_slice(&1u32.to_le_bytes());
+        worn[14..16].copy_from_slice(&durability.to_le_bytes());
+        (actor, worn)
+    }
+    let (source, source_worn) = synthetic(9);
+    let (mut native, native_worn) = synthetic(8);
+    let evidence = json!([{"Slot":12,"Item":1}]);
+    mode1_owned_wear(&source, &native, &source_worn, &native_worn, &evidence);
+    native[144..146].copy_from_slice(&9u16.to_le_bytes());
+    assert!(
+        std::panic::catch_unwind(|| {
+            mode1_owned_wear(&source, &native, &source_worn, &native_worn, &evidence);
+        })
+        .is_err()
+    );
+}
+
+#[test]
+#[ignore = "three actual original controlled-prior automatic evolutions; independent isolated database per case"]
+fn actual_source_ordinary_controlled_pet_evolution_batch_tcp() {
+    let egg = match std::env::var("ORDINARY_PET_EVOLUTION_BATCH_EGG")
+        .unwrap()
+        .as_str()
+    {
+        "63018" => 63018,
+        "63031" => 63031,
+        "63028" => 63028,
+        _ => panic!("unknown fixed original evolution case"),
+    };
+    run_source_ordinary_pet_growth(true, false, Some(egg));
+}
+
+fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool, batch_egg: Option<u32>) {
     assert!(!evolution63006 || evolution);
+    assert!(batch_egg.is_none() || (evolution && !evolution63006));
+    // The same three source-only cases already proved their original route.
+    let batch_shape: Option<(u64, u64, u64, u64, u64)> = match batch_egg {
+        Some(63018) => Some((63018, 63019, 63020, 20, 315)),
+        Some(63031) => Some((63031, 63032, 63033, 20, 315)),
+        Some(63028) => Some((63028, 63027, 63029, 22, 388)),
+        None => None,
+        _ => panic!("unknown fixed original evolution case"),
+    };
+    let observed_wear = evolution63006 || batch_shape.is_some();
     if evolution {
         eprintln!("ordinary controlled pet evolution phase: source");
     }
@@ -436,7 +494,11 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
     let adult = if evolution {
         assert!(std::env::var("ORDINARY_PET_GROWTH_ADULT").is_err());
         assert_eq!(source["ControlledEvolutionPrior"], true);
-        if evolution63006 {
+        if let Some((egg, adult, _, _, _)) = batch_shape {
+            assert_eq!(source["ControlledEvolutionBatch"], egg);
+            assert!(source.get("ControlledEvolution63006").is_none());
+            adult
+        } else if evolution63006 {
             assert_eq!(source["ControlledEvolution63006"], true);
             63000
         } else {
@@ -568,7 +630,13 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
         (63476, 63479),
     ];
     let expected_egg = if evolution {
-        if evolution63006 { 63006 } else { 63035 }
+        if let Some((egg, _, _, _, _)) = batch_shape {
+            egg
+        } else if evolution63006 {
+            63006
+        } else {
+            63035
+        }
     } else {
         EXACT_ADDITIONAL_FORMS
             .iter()
@@ -777,7 +845,9 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                 initial_pet["Level"].as_u64(),
                 initial_pet["Exp"].as_u64()
             ),
-            if evolution63006 {
+            if let Some((_, adult, _, level, exp)) = batch_shape {
+                (Some(adult), Some(0), Some(level - 1), Some(exp - 1))
+            } else if evolution63006 {
                 (Some(63000), Some(0), Some(19), Some(314))
             } else {
                 (Some(63036), Some(0), Some(9), Some(70))
@@ -853,7 +923,7 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
             db.query_drop(format!("CREATE TRIGGER ordinary_pet_growth_write_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') <> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') THEN INSERT INTO ordinary_pet_growth_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pet growth save failure'; END IF; END")).unwrap();
         }
         let before = read_row(&mut db, id);
-        if evolution63006 && name == "entry-1" {
+        if observed_wear && name == "entry-1" {
             wear_before_entry = Some(before.clone());
         }
         let repeated_before = (evolution && name == "settle-repeat").then(|| physical(&mut db));
@@ -1008,7 +1078,7 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                         "{name}: pet notice order"
                     );
                     if evolution {
-                        if evolution63006 && evolution_settle && offset == 3 {
+                        if observed_wear && evolution_settle && offset == 3 {
                             let (shape, non_durability, durability_diff) =
                                 worn_combat_durability_observation(
                                     &source_frames[i + offset][16..],
@@ -1026,8 +1096,8 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                                 "ordinary controlled pet evolution notice: ordinal={offset} check=body"
                             );
                         }
-                        if evolution63006 && evolution_settle && offset == 3 {
-                            verify_63006_worn_combat_observation(
+                        if observed_wear && evolution_settle && offset == 3 {
+                            verify_controlled_worn_combat_observation(
                                 &source_frames[i + offset][16..],
                                 &frames[j + offset][16..],
                                 &step["WornDurability"],
@@ -1038,7 +1108,7 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                             eprintln!(
                                 "NATIVE_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 nonrandom_equal=1 wear_bound=1"
                             );
-                        } else if evolution63006 && evolution_settle && offset == 4 {
+                        } else if observed_wear && evolution_settle && offset == 4 {
                             let source_weapon = &source_frames[i + offset][16..];
                             let native_weapon = &frames[j + offset][16..];
                             let is_weapon = |body: &[u8]| {
@@ -1082,7 +1152,7 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                             eprintln!(
                                 "NATIVE_ORDINARY_PET_EVOLUTION_WEAPON_PHYSICAL_PASS own_projection=1 nonrandom_equal=1 wear_bound=1"
                             );
-                        } else if evolution63006 && evolution_settle && offset == 6 {
+                        } else if observed_wear && evolution_settle && offset == 6 {
                             mode1_owned_wear(
                                 &source_frames[i + offset][16..],
                                 &frames[j + offset][16..],
@@ -1153,7 +1223,15 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
             final_pet["Level"].as_u64()
         ),
         if evolution {
-            if evolution63006 {
+            if let Some((_, _, target, level, exp)) = batch_shape {
+                (
+                    Some(target),
+                    Some(1000),
+                    Some(serial),
+                    Some(exp),
+                    Some(level),
+                )
+            } else if evolution63006 {
                 (Some(63001), Some(1000), Some(serial), Some(315), Some(20))
             } else {
                 (Some(63037), Some(1000), Some(serial), Some(71), Some(10))
@@ -1170,7 +1248,11 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
     host.stop();
     if evolution {
         check_foreign(&mut db);
-        if evolution63006 {
+        if let Some((egg, adult, target, level, exp)) = batch_shape {
+            println!(
+                "NATIVE_ORDINARY_PET_EVOLUTION_BATCH_PASS egg={egg} adult={adult} target={target} synthetic_prior=1 paid=1 kills=32 evolved=1 level={level} exp={exp} notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1"
+            );
+        } else if evolution63006 {
             println!(
                 "NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1"
             );
