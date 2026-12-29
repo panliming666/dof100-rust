@@ -113,9 +113,20 @@ fn validate_startup_operating(store: &NativeMysqlStore) -> io::Result<Value> {
     Ok(pickup_rules)
 }
 
+/// Host-supplied random observations are validated by the selection engine.
+/// Native client requests have no access to this dependency.
+pub trait NativeAradCampaignEntropy: Send + Sync {
+    fn observe(
+        &self,
+        snapshot: &crate::store::NativeAccountSnapshot,
+        now: i64,
+    ) -> Result<Option<crate::arad_progress::ObservedAradCampaignEntropy>, StoreError>;
+}
+
 struct NativeActivityInput {
     file: Option<PathBuf>,
     journey: Option<crate::journey_schedule::JourneySchedule>,
+    arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
 }
 
 pub struct NativeGameServer {
@@ -124,6 +135,7 @@ pub struct NativeGameServer {
     peer_counter: Arc<AtomicU32>,
     activity_file: Option<PathBuf>,
     journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
+    arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
     peer_delivery_failures: Arc<AtomicU32>,
     #[cfg(test)]
     test_services: Arc<Services>,
@@ -133,6 +145,7 @@ struct Services {
     pending: Arc<PendingLogins>,
     handoff: ChannelHandoff,
     clock: Arc<dyn HostClock>,
+    arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
     config: NativeGameConfig,
     activity_file: Option<PathBuf>,
     stop: Arc<AtomicBool>,
@@ -219,6 +232,31 @@ impl NativeGameServer {
         Self::start_with_clock_and_activity_file(listener, store, pending, config, clock, None)
     }
 
+    /// Supply trusted random primitives while retaining the ordinary engine.
+    /// Other constructors keep the existing system-random behavior.
+    pub fn start_with_clock_and_arad_entropy(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        entropy: Arc<dyn NativeAradCampaignEntropy>,
+    ) -> io::Result<Self> {
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::new(AtomicU32::new(0)),
+            NativeActivityInput {
+                file: None,
+                journey: None,
+                arad_entropy: Some(entropy),
+            },
+        )
+    }
+
     /// Explicit source-compatible activity switch file; absence is disabled.
     pub fn start_with_clock_and_activity_file(
         listener: TcpListener,
@@ -238,6 +276,7 @@ impl NativeGameServer {
             NativeActivityInput {
                 file: activity_file,
                 journey: None,
+                arad_entropy: None,
             },
         )
     }
@@ -260,6 +299,7 @@ impl NativeGameServer {
             NativeActivityInput {
                 file: None,
                 journey: Some(schedule),
+                arad_entropy: None,
             },
         )
     }
@@ -284,6 +324,7 @@ impl NativeGameServer {
             NativeActivityInput {
                 file: self.activity_file.clone(),
                 journey: self.journey_schedule_override.clone(),
+                arad_entropy: self.arad_entropy.clone(),
             },
         )
     }
@@ -300,6 +341,7 @@ impl NativeGameServer {
         let NativeActivityInput {
             file: activity_file,
             journey: journey_schedule_override,
+            arad_entropy,
         } = activity;
         let journey_schedule =
             startup_activity_schedule(activity_file.clone(), journey_schedule_override.clone())?;
@@ -314,6 +356,7 @@ impl NativeGameServer {
             pending,
             handoff: ChannelHandoff::default(),
             clock,
+            arad_entropy: arad_entropy.clone(),
             config,
             activity_file: activity_file.clone(),
             stop: Arc::clone(&stop),
@@ -365,6 +408,7 @@ impl NativeGameServer {
             peer_counter,
             activity_file,
             journey_schedule_override,
+            arad_entropy,
             peer_delivery_failures,
             #[cfg(test)]
             test_services,
@@ -1999,13 +2043,16 @@ fn try_staged_selection(
     {
         return Ok(false);
     }
-    let result = crate::selection_session::execute_requested(
-        &services.store,
-        state,
-        &context,
-        &requested,
-        || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
-        |publication, current| {
+    let entropy = services
+        .arad_entropy
+        .as_ref()
+        .map(|provider| provider.observe(&state.snapshot, (now / 1000) as i64))
+        .transpose()
+        .map_err(db)?
+        .flatten();
+    let publisher =
+        |publication: crate::selection_session::SelectionPublication,
+         current: &mut crate::selection_session::SelectionSessionState| {
             adopt_selection(session, &publication.state)?;
             *auction = publication.state.auction;
             if publication.stage == SelectionServiceStage::Unregister {
@@ -2125,8 +2172,27 @@ fn try_staged_selection(
                 }
             }
             Ok(())
-        },
-    );
+        };
+    let result = if let Some(entropy) = entropy.as_ref() {
+        crate::selection_session::execute_observed_requested(
+            &services.store,
+            state,
+            &context,
+            &requested,
+            entropy,
+            || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+            publisher,
+        )
+    } else {
+        crate::selection_session::execute_requested(
+            &services.store,
+            state,
+            &context,
+            &requested,
+            || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+            publisher,
+        )
+    };
     adopt_selection(session, &result.state).map_err(db)?;
     *auction = result.state.auction;
     if result.close_transport {
