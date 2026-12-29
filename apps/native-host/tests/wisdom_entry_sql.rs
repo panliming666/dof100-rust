@@ -236,6 +236,6 @@ fn actual_fd72_wisdom_entry_sql_and_publication_prefixes() {
     }
     assert_eq!(passes, 14);
     println!(
-        "NATIVE_FD72_WISDOM_ENTRY_SQL_PASS cases=14 original-debit=true source-bodies-except-rng=true host=false"
+        "\nNATIVE_FD72_WISDOM_ENTRY_SQL_PASS cases=14 original-debit=true source-bodies-except-rng=true host=false"
     );
 }

@@ -189,8 +189,8 @@ try {
         $cargo=Join-Path $bin 'cargo.exe'
         $pure=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry','--locked','--offline','actual_fd72_wisdom_paid_entry_state_and_complete_packets','--','--ignored','--exact','--nocapture') 'native-entry'
         RequirePass $pure.Output '^NATIVE_FD72_WISDOM_ENTRY_PASS families=2 frames=86 source-candidate=true host=false\r?$'
-        $native=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry_sql','--locked','--offline','actual_fd72_wisdom_entry_sql_and_publication_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-entry-sql'
-        RequirePass $native.Output '^NATIVE_FD72_WISDOM_ENTRY_SQL_PASS cases=14 original-debit=true source-bodies-except-rng=true host=false\r?$'
+        $sqlResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_entry_sql','--locked','--offline','actual_fd72_wisdom_entry_sql_and_publication_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-entry-sql'
+        RequirePass $sqlResult.Output '^NATIVE_FD72_WISDOM_ENTRY_SQL_PASS cases=14 original-debit=true source-bodies-except-rng=true host=false\r?$'
     }
     $script:Summary.Status='passed';$script:Summary.SourceFixtureSha256=(Get-FileHash -LiteralPath (Join-Path $script:LogRoot 'source.json') -Algorithm SHA256).Hash.ToLowerInvariant();$exitCode=0
     Write-Host 'WISDOM_SOURCE_LOCAL_PASS families=2 native=false'
