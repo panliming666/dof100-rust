@@ -15,6 +15,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
 
+#[path = "mailbox_commands/mail_record.rs"]
+pub mod mail_record;
+
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
