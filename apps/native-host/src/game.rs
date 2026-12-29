@@ -8097,6 +8097,38 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
+                    // Original C31 replays the returning owner's detailed
+                    // town appearance once, before any quest result. It is
+                    // independent of accepted/completed task state.
+                    if let (Some(row), Some(snapshot)) =
+                        (session.selected.as_ref(), session.owner_snapshot.as_ref())
+                        && current
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.need_town_avatar_resend
+                        && packet.body.len() >= 4
+                        && story3147_current_town_owner(&session, services)?
+                        && let Some(appearance) =
+                            crate::town_exit::take_quest_accept_avatar_fallback(
+                                snapshot,
+                                row,
+                                &mut session.room_runtime,
+                                current,
+                                packet.body.len(),
+                                (now / 1000) as i64,
+                                (session.scene_guild, session.scene_circle),
+                            )
+                            .map_err(db)?
+                    {
+                        observe_full_rest_profile(&mut session, services, &appearance)?;
+                        writer.write_packet(
+                            MessageKey {
+                                class: appearance.class,
+                                opcode: appearance.opcode,
+                            },
+                            &appearance.body,
+                            appearance.compressed,
+                        )?;
+                    }
                     let events = BTreeSet::new();
                     let environment = crate::quests::QuestEnvironment {
                         visible_events: &events,
