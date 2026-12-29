@@ -254,6 +254,7 @@ fn scene_from_template(
         let offset = 162 + usize::from(slot) * 25;
         body[offset..offset + 4].copy_from_slice(&item.to_le_bytes());
     }
+    crate::clone_visual::overlay_summary(row, &avatars, &mut body)?;
     if let Some(&aura) = avatars.get(&9).filter(|&&item| item > 0 && item < u32::MAX) {
         body[161 + 9 * 25 + 12..161 + 9 * 25 + 16].copy_from_slice(&aura.to_le_bytes());
         body.splice(161 + 9 * 25 + 20..161 + 9 * 25 + 20, [0; 4]);

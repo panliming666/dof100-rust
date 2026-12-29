@@ -6949,9 +6949,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             if outcome.committed_before.is_some() {
                                 hero_after = Some(saved.snapshot.clone());
                             }
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());
-                            session.adopt_roster_snapshot(&saved.snapshot);
                         }
                         let beast = if let Some((row, binding)) = session
                             .selected

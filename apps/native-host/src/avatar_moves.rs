@@ -329,6 +329,7 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
         } else {
             outgoing
         };
+        let incoming_item = incoming.item;
         if incoming.item > 0 {
             bag.retain(|a| a.slot != slot);
             if incoming.count > 1 {
@@ -366,6 +367,14 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
         );
         write_worn(&mut state, &mut worn);
         exchange_tints(&mut state, slot, 65536 + part, returned)?;
+        state = serde_json::from_str(&crate::clone_visual::exchange(
+            row,
+            &crate::source_state_json::state(&state)?,
+            part,
+            incoming_item,
+            outgoing,
+        )?)
+        .map_err(|_| invalid())?;
         crate::skill_switch_projection::relocate_avatar_refs(
             &mut state,
             row,
@@ -389,7 +398,7 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     }
     write_bag(&mut state, &mut bag);
     let mut next = row.clone();
-    next.state_json = state.to_string();
+    next.state_json = crate::source_state_json::state(&state)?;
     Ok(Some(Plan {
         row: next,
         destination,
