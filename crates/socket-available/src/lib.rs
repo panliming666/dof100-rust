@@ -48,14 +48,14 @@ fn platform_available(socket: usize) -> io::Result<i32> {
 #[allow(unsafe_code)]
 fn platform_available(socket: i32) -> io::Result<i32> {
     unsafe extern "C" {
-        fn ioctl(fd: i32, command: usize, value: *mut i32) -> i32;
+        fn ioctl(fd: i32, command: usize, ...) -> i32;
     }
     let mut bytes = 0i32;
     // SAFETY: Linux ioctl's descriptor is int and request is unsigned long.
     // FIONREAD writes exactly one int to this live aligned local variable.
-    // This fixed three-argument C declaration matches this ioctl invocation;
+    // The explicit raw int pointer is the only variadic payload argument;
     // neither the descriptor nor the local buffer escapes the call.
-    if unsafe { ioctl(socket, 0x541b, &mut bytes) } != 0 {
+    if unsafe { ioctl(socket, 0x541b, &mut bytes as *mut i32) } != 0 {
         return Err(io::Error::last_os_error());
     }
     if bytes < 0 {
