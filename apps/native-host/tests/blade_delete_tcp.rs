@@ -271,6 +271,13 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     );
     let owner = std::env::var("RUST_GOLDEN_CAPSULE_ACCOUNT").unwrap() + "_delete";
     assert_eq!(source["Owner"], owner);
+    if registered_closed {
+        assert_eq!(
+            source["Initial"]["Globals"]["BladeSong"][&owner]["CharId"],
+            steps[0]["Id"]
+        );
+        assert!(!source["Initial"]["Globals"]["BladeSong"][&owner].is_null());
+    }
     let db = std::env::var("RUST_GOLDEN_CAPSULE_TEST_DATABASE").unwrap();
     assert!(
         db.strip_prefix("dnf100_golden_rust_")
@@ -485,6 +492,12 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
         let actual = until_barrier(&mut stream, false);
         compare_frames(&actual, &step["Frames"], label);
         checkpoint(&mut sql, &step["After"]);
+        if registered_closed {
+            assert_eq!(
+                step["After"]["Globals"]["BladeSong"], source["Initial"]["Globals"]["BladeSong"],
+                "original closed deletion retains the historical enrollment record"
+            );
+        }
         if step["Allowed"].as_bool().unwrap() {
             saved += 1;
         }
