@@ -135,3 +135,108 @@ pub(crate) fn wisdom(
         message,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> (NativeAccountSnapshot, CharacterRecord, RoomRuntime) {
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 96,
+            job: 0,
+            favorite_slot: 0,
+            state_json: "{}".into(),
+            other: Default::default(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 0,
+            globals: json!({}),
+            characters: vec![row.clone()],
+            account: crate::store::AccountRecord {
+                id: "fixture".into(),
+                created: 0,
+                password_hash: None,
+                other: Default::default(),
+            },
+        };
+        let runtime = RoomRuntime {
+            dungeon_id: crate::wisdom_pillar::DUNGEON,
+            phase: "Dungeon".into(),
+            settlement_started: true,
+            settlement_published: true,
+            dungeon_entered_at_ticks: 639_341_826_000_000_000,
+            wisdom: Some(crate::wisdom_pillar::Run::default()),
+            ..Default::default()
+        };
+        (snapshot, row, runtime)
+    }
+    fn never_read() -> Result<Vec<CharacterRecord>, StoreError> {
+        panic!("source rejection must not read a roster or save")
+    }
+    #[test]
+    fn no_guild_is_zero_read_but_stale_header_is_original_feedback() {
+        let (snapshot, mut row, runtime) = fixture();
+        let plan = wisdom(
+            &snapshot,
+            &row,
+            never_read,
+            &runtime,
+            96,
+            1_798_586_600,
+            runtime.dungeon_entered_at_ticks,
+        )
+        .unwrap();
+        assert!(plan.globals.is_none() && plan.message.is_empty());
+        row.name.push('x');
+        let plan = wisdom(
+            &snapshot,
+            &row,
+            never_read,
+            &runtime,
+            96,
+            1_798_586_600,
+            runtime.dungeon_entered_at_ticks,
+        )
+        .unwrap();
+        assert!(plan.globals.is_none());
+        assert_eq!(plan.message, "角色资料已更新，请重新操作。");
+    }
+    #[test]
+    fn old_entry_receipt_and_future_member_date_do_not_read_or_commit() {
+        let (mut snapshot, row, runtime) = fixture();
+        let mut member = member_defaults();
+        member["Guild"] = json!(1);
+        member["LastClear"] = json!(runtime.dungeon_entered_at_ticks);
+        let mut group = group_defaults();
+        group["Id"] = json!(1);
+        snapshot.globals["Guilds"] = json!({"Serial":1,"People":{"1":member},"Groups":{"1":group}});
+        let at = 1_798_586_600;
+        let plan = wisdom(
+            &snapshot,
+            &row,
+            never_read,
+            &runtime,
+            96,
+            at,
+            runtime.dungeon_entered_at_ticks,
+        )
+        .unwrap();
+        assert!(plan.globals.is_none() && plan.message.is_empty());
+        snapshot.globals["Guilds"]["People"]["1"]["Login"] = json!(period(at).unwrap().0 + 1);
+        let plan = wisdom(
+            &snapshot,
+            &row,
+            never_read,
+            &runtime,
+            96,
+            at,
+            runtime.dungeon_entered_at_ticks,
+        )
+        .unwrap();
+        assert!(plan.globals.is_none());
+        assert_eq!(plan.message, "请检查本机日期。");
+    }
+}
