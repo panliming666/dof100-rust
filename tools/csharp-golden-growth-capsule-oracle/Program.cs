@@ -9,6 +9,8 @@ try
     if(args.Length==2&&args[0]=="--metadata")NativeGoldenCapsuleMetadata.Read(Path.GetFullPath(args[1]));
     else if(args.Length==2&&args[0]=="--core")await NativeGoldenCapsuleCore.Read(Path.GetFullPath(args[1]));
     else if(args.Length==2&&args[0]=="--network")await NativeGoldenCapsuleNetwork.Read(Path.GetFullPath(args[1]));
+    else if(args.Length==2&&args[0]=="--peers")await NativeGoldenCapsulePeers.Read(Path.GetFullPath(args[1]));
+    else if(args.Length==2&&args[0]=="--peers-dungeon")await NativeGoldenCapsulePeers.Read(Path.GetFullPath(args[1]),true);
     else throw new ArgumentException("Explicit golden capsule source scope required");
 }
 catch(Exception error)
