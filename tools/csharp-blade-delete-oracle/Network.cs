@@ -10,7 +10,7 @@ using System.Text.Json.Nodes;
 internal static class NativeBladeDeleteNetwork
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-    internal static async Task Read(string output,bool conversionFailure=false,bool deleteFailure=false)
+    internal static async Task Read(string output,bool conversionFailure=false,bool deleteFailure=false,bool registeredClosed=false)
     {
         if(Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!="fd72e69992bcdf9cf46257469944832420df8a28")throw new InvalidDataException("Explicit original fd72 source required");
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -46,6 +46,7 @@ internal static class NativeBladeDeleteNetwork
         };
         if(conversionFailure)inputs=[inputs[12],inputs[10]];
         else if(deleteFailure)inputs=[inputs[11]];
+        else if(registeredClosed)inputs=[inputs[0]];
         var targets=new List<CharRow>();int variant=0;
         foreach(var input in inputs){
             Console.WriteLine("BLADE_DELETE_SEED_CASE "+input.Name);
@@ -78,6 +79,41 @@ internal static class NativeBladeDeleteNetwork
         if(login.Item1!=200)throw new InvalidOperationException("Original deletion HTTP login failed");var afterLogin=JsonSerializer.SerializeToElement(Checkpoint());
         async Task Send(TcpClient client,ushort opcode,byte[] body){var frame=new byte[13+body.Length];frame[0]=1;BitConverter.GetBytes(opcode).CopyTo(frame,1);BitConverter.GetBytes((uint)frame.Length).CopyTo(frame,3);body.CopyTo(frame,13);BitConverter.GetBytes(Wire.Checksum(frame.AsSpan(11))).CopyTo(frame,7);await client.GetStream().WriteAsync(frame);}
         async Task<List<byte[]>> Barrier(TcpClient client){using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));var frames=new List<byte[]>();while(true){var frame=await Wire.ReadServerFrameAsync(client.GetStream(),timeout.Token);if(frame[0]==1&&BitConverter.ToUInt16(frame,1)==637){if(!frame.AsSpan(16).SequenceEqual(new byte[]{1,0}))throw new InvalidOperationException("Original roster barrier changed");break;}frames.Add(frame);}return frames;}
+        object? preparation=null;
+        if(registeredClosed){
+            // Obtain the binding from the actual authenticated C681 route,
+            // then use the original operator switch to close the activity.
+            // No enrollment/history flag is manufactured in the fixture.
+            var proofBefore=JsonSerializer.SerializeToElement(Checkpoint());
+            string prepMac=((Convert.ToUInt64(mac,16)+2)&0xffffffffffffUL).ToString("x12");
+            var prepLogin=((int,object))typeof(AuthHttpHost).GetMethod("Login",Private)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac=prepMac}),null])!;
+            if(prepLogin.Item1!=200)throw new InvalidOperationException("Original registration preparation login failed");
+            var prepListener=new TcpListener(IPAddress.Loopback,0);prepListener.Start();using var prepCancel=new CancellationTokenSource();using var prepClient=new TcpClient{NoDelay=true};
+            await prepClient.ConnectAsync((IPEndPoint)prepListener.LocalEndpoint);var prepAccepted=await prepListener.AcceptTcpClientAsync();var prepHandler=(Task)typeof(GameServer).GetMethod("HandleAsync",Private)!.Invoke(game,[prepAccepted,prepCancel.Token])!;
+            try{
+                using var wait=new CancellationTokenSource(TimeSpan.FromSeconds(20));await Wire.ReadServerFrameAsync(prepClient.GetStream(),wait.Token);
+                await Send(prepClient,585,new byte[8].Concat(Encoding.ASCII.GetBytes(prepMac)).ToArray());await Send(prepClient,8,[]);await Send(prepClient,637,[]);await Barrier(prepClient);
+                var activity=game.Activities.Read();game.Activities.Update(activity.Revision,true,activity.Events.Select(e=>e with{Enabled=e.Id==2107}).ToArray());
+                var enrollment=new uint[]{368,1,0,0}.SelectMany(BitConverter.GetBytes).ToArray();
+                await Send(prepClient,681,enrollment);await Send(prepClient,637,[]);var enrollmentFrames=await Barrier(prepClient);
+                var enrollmentAck=enrollmentFrames.Single(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==681);
+                var bound=store.GetBladeSong(owner,targets[0].Id);
+                if(enrollmentAck[16]!=1||bound.CharId!=targets[0].Id)throw new InvalidOperationException("Actual original C681 enrollment required");
+                var enrolled=JsonSerializer.SerializeToElement(Checkpoint());
+                if(enrolled.GetProperty("Revision").GetInt64()!=proofBefore.GetProperty("Revision").GetInt64()+1)throw new InvalidOperationException("Original enrollment must save exactly once");
+                var target=targets[0];var text=Encoding.GetEncoding(54936).GetBytes(target.Name);var deletion=BitConverter.GetBytes((ushort)target.Id).Concat(BitConverter.GetBytes(text.Length)).Concat(text).ToArray();
+                await Send(prepClient,6,deletion);await Send(prepClient,637,[]);var openFrames=await Barrier(prepClient);
+                var refused=openFrames.Single(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==6);
+                if(!refused.AsSpan(16).SequenceEqual(new byte[]{0,20,0})||JsonSerializer.SerializeToElement(Checkpoint()).GetRawText()!=enrolled.GetRawText())throw new InvalidOperationException("Original open activity must retain registered role");
+                activity=game.Activities.Read();game.Activities.Update(activity.Revision,false,activity.Events);
+                preparation=new{EnrollmentAcknowledged=true,OpenDeleteRejected=true,EnrollmentOpcode=681,EnrollmentBody=enrollment,EnrollmentFrames=enrollmentFrames,OpenDeleteFrames=openFrames,Before=proofBefore,Enrolled=enrolled,ClosedMaster=game.Activities.Read().MasterEnabled};
+            }finally{prepClient.Dispose();prepCancel.Cancel();prepListener.Stop();await prepHandler.WaitAsync(TimeSpan.FromSeconds(20));}
+            // A fresh original host has the same peer numbering and closed
+            // operator profile as the Native acceptance connection.
+            game=new GameServer(config,store,log,pending);initial=JsonSerializer.SerializeToElement(Checkpoint());loginAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            login=((int,object))typeof(AuthHttpHost).GetMethod("Login",Private)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac}),null])!;
+            if(login.Item1!=200)throw new InvalidOperationException("Original closed-activity login failed");afterLogin=JsonSerializer.SerializeToElement(Checkpoint());
+        }
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();using var cancel=new CancellationTokenSource();var client=new TcpClient{NoDelay=true};await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);var accepted=await listener.AcceptTcpClientAsync();var handler=(Task)typeof(GameServer).GetMethod("HandleAsync",Private)!.Invoke(game,[accepted,cancel.Token])!;
         var steps=new List<object>();object? setup=null;object? reconnect=null;
         try{
@@ -136,7 +172,7 @@ internal static class NativeBladeDeleteNetwork
             await Step("foreign-identity",foreign,false);
             }
         }finally{client.Dispose();cancel.Cancel();listener.Stop();await handler.WaitAsync(TimeSpan.FromSeconds(20));}
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Owner=owner,Initial=initial,Setup=setup,Steps=steps,AfterClose=Checkpoint(),SourceTransport="GameServer.HandleAsync actual loopback TCP",Activity="factory-master-off",AccountGrowthRegistration="absent",ConversionFailure=conversionFailure,ConversionFailureId=conversionFailure?targets[0].Id:0,DeleteFailure=deleteFailure,Reconnect=reconnect}));
-        Console.WriteLine(deleteFailure?"CSHARP_BLADE_DELETE_STORAGE_PASS commands=2 rollback=true noAck=true reconnect=true saved=1":conversionFailure?"CSHARP_BLADE_DELETE_SAVE_FAILURE_PASS variants=2 commands=5 saved=2 conversions=2 faultHits=1 independent=true":"CSHARP_BLADE_DELETE_NETWORK_PASS variants=16 commands=33 saved=10 conversions=5 identity=true activity=factory-off");
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Owner=owner,Initial=initial,Setup=setup,Steps=steps,AfterClose=Checkpoint(),SourceTransport="GameServer.HandleAsync actual loopback TCP",Activity="factory-master-off",AccountGrowthRegistration=registeredClosed?"original-enrolled-then-master-off":"absent",ConversionFailure=conversionFailure,ConversionFailureId=conversionFailure?targets[0].Id:0,DeleteFailure=deleteFailure,Reconnect=reconnect,RegisteredClosed=registeredClosed,Preparation=preparation}));
+        Console.WriteLine(registeredClosed?"CSHARP_BLADE_DELETE_REGISTERED_OFF_PASS commands=3 enrollment=actual681 openBlocked=true closedSaved=1":deleteFailure?"CSHARP_BLADE_DELETE_STORAGE_PASS commands=2 rollback=true noAck=true reconnect=true saved=1":conversionFailure?"CSHARP_BLADE_DELETE_SAVE_FAILURE_PASS variants=2 commands=5 saved=2 conversions=2 faultHits=1 independent=true":"CSHARP_BLADE_DELETE_NETWORK_PASS variants=16 commands=33 saved=10 conversions=5 identity=true activity=factory-off");
     }
 }
