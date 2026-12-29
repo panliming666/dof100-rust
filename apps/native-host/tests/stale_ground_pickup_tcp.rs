@@ -306,6 +306,7 @@ fn actual_fd72_stale_ground_socket_preserves_and_retries_native_published_instan
         assert_eq!(frames.len(), 1, "complete source C43 failure prefix");
         let source = bytes(&expected["Frames"][0]);
         assert_eq!(&frames[0][..7], &source[..7]);
+        assert_eq!(&frames[0][13..16], &source[13..16]);
         assert_eq!(&frames[0][16..], &source[16..]);
         assert_eq!(
             dof100_wire::checksum(&frames[0][11..]),
