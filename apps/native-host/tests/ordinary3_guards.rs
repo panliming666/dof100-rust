@@ -38,6 +38,7 @@ fn actual_csharp_ordinary_three_non_dungeon_guards_key_order_and_no_mutation() {
             body: &body,
             current_owner: case["CurrentOwner"].as_bool().unwrap(),
             scene_power_authority: None,
+            fd72_stale_ground_feedback: false,
             battle_pass_open: case["BattlePassOpen"].as_bool().unwrap(),
             journey_visible: case["JourneyVisible"].as_bool().unwrap(),
             pickup_rules: &case["PickupRules"],

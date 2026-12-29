@@ -3396,6 +3396,7 @@ fn run_ordinary_card_dispatch(
     // The full ordinary card dispatcher owns the real C43 route. It must
     // receive the same active Journey authority as the narrow core route.
     command.journey_visible = services.journey_schedule.current().enabled;
+    command.fd72_stale_ground_feedback = true;
     if opcode == 39
         && crate::ordinary3_pickup::is_gate19_power_report(&session.room_runtime, body)
             .map_err(db)?
