@@ -304,7 +304,7 @@ fn actual_hand_in_mode(
     clock: &SystemHostClock,
     source: &Value,
     hand_in_only: bool,
-) -> Option<dof100_native_host::town_resume::Position> {
+) -> Option<dof100_native_host::town_movement::resume::Position> {
     assert!(source["ArchivePreserved"] == true);
     if hand_in_only {
         assert!(

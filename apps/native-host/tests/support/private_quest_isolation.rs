@@ -8,7 +8,7 @@ use dof100_native_host::{
     quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
     quests::{NativeQuestCatalog, QuestEnvironment},
     store::{AccountRecord, NativeAccountSnapshot},
-    town_resume::{self, Position, TownResumeCatalog},
+    town_movement::resume::{self as town_resume, Position, TownResumeCatalog},
 };
 use std::collections::BTreeSet;
 
