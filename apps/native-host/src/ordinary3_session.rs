@@ -397,6 +397,7 @@ pub fn initialize_shared_auction_cache(
         if document.get("Pending").is_some_and(|v| !v.is_null()) {
             return Err(StoreError::InvalidRecord);
         }
+        crate::mailbox_commands::mail_record::decode(&mut document)?;
         decode_auction_journeys(&mut document)?;
         if null_festivals {
             document["Festivals"] = Value::Null;
