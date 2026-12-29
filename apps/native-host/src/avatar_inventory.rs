@@ -336,6 +336,56 @@ pub(crate) fn color_scene(bytes: &mut Vec<u8>, state: &Value) -> Result<(), Stor
 mod tests {
     use super::*;
 
+    // Two original regular avatar price families proved by the fixed C#
+    // pure oracle. This test-local read is not a shop or purchase catalog:
+    // it cannot grant a role any item, deduct funds, or select a bag slot.
+    fn detached_ordinary_avatar_price_period(commodity: u32) -> Option<(u32, u8, u32)> {
+        match commodity {
+            120036 => Some((39000, 1, 200)),
+            120037 => Some((39000, 2, 440)),
+            120038 => Some((39000, 3, 1320)),
+            120000 => Some((39032, 1, 300)),
+            120001 => Some((39032, 2, 660)),
+            120002 => Some((39032, 3, 4500)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn original_detached_avatar_price_period_observation_only() {
+        // Independently captured original source rows, not client-selected
+        // amounts or a generic formula inferred from a price.
+        let mut offers = 0;
+        let mut period_matches = 0;
+        let mut period_mismatches = 0;
+        for (item, first, prices) in [
+            (39000, 120036, [200, 440, 1320]),
+            (39032, 120000, [300, 660, 4500]),
+        ] {
+            for (index, price) in prices.into_iter().enumerate() {
+                let period = u8::try_from(index + 1).unwrap();
+                let commodity = first + u32::try_from(index).unwrap();
+                let original = detached_ordinary_avatar_price_period(commodity).unwrap();
+                assert_eq!(original, (item, period, price));
+                assert!(original.2 > 0);
+                for requested in 0..=4 {
+                    if requested == original.1 {
+                        period_matches += 1;
+                    } else {
+                        period_mismatches += 1;
+                    }
+                }
+                offers += 1;
+            }
+        }
+        assert_eq!(detached_ordinary_avatar_price_period(0), None);
+        assert_eq!(detached_ordinary_avatar_price_period(u32::MAX), None);
+        // Adjacent but unobserved commodities are deliberately not modeled.
+        assert_eq!(detached_ordinary_avatar_price_period(120039), None);
+        assert_eq!(detached_ordinary_avatar_price_period(120003), None);
+        assert_eq!((offers, period_matches, period_mismatches), (6, 6, 24));
+    }
+
     #[test]
     fn original_avatar_display_deadline_overflow_is_expired_only() {
         let now = 1_700_000_000;

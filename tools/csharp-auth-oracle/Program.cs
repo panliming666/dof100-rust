@@ -11,6 +11,7 @@ if(args.Length==1&&args[0]=="--premium-contract-expiry-pure"){NativePremiumMetad
 if(args.Length==1&&args[0]=="--ordinary-pet-evolution-catalog-pure"){NativeOrdinaryPetGrowthOracle.EvolutionCatalogPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-pet-evolution-boundary-pure"){NativeOrdinaryPetGrowthOracle.EvolutionBoundaryPure();return;}
 if(args.Length==1&&args[0]=="--ordinary-pet-task-evolution-boundary-pure"){NativeOrdinaryPetGrowthOracle.TaskEvolutionBoundaryPure();return;}
+if(args.Length==1&&args[0]=="--ordinary-avatar-price-period-pure"){NativeAppearanceOracle.OrdinaryAvatarPricePeriodPure();return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-growth-pure"){NativeOrdinaryPetGrowthOracle.Pure(args[1]);return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-growth"){await NativeOrdinaryPetGrowthOracle.Run(args[1]);return;}
 if(args.Length==2&&args[0]=="--ordinary-pet-evolution-controlled-prior"){await NativeOrdinaryPetGrowthOracle.Run(args[1],evolutionPrior:true);return;}
