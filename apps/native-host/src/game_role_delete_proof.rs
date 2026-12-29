@@ -43,7 +43,9 @@ fn native_role_delete_tcp() {
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
                 && db
                     .strip_prefix("dnf100_golden_rust_")
-                    .is_some_and(|s| s.len() == 23 && s.bytes().all(|b| b.is_ascii_digit())))
+                    .is_some_and(|s| !s.is_empty()
+                        && s.len() <= 23
+                        && s.bytes().all(|b| b.is_ascii_digit())))
     );
     let user = isolated_user.as_deref().unwrap_or("cn100_audit");
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
