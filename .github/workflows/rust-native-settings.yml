@@ -2,9 +2,10 @@ name: Native character settings focused regression
 
 on:
   push:
-    branches: ['feat/prd-session-town']
+    branches: ['feat/prd-session-town', 'feat/prd-resume-session-20261229']
     paths:
       - 'apps/native-host/src/character_options.rs'
+      - 'apps/native-host/src/client_view_settings.rs'
       - 'apps/native-host/src/store/native_options.rs'
       - 'apps/native-host/src/store.rs'
       - 'apps/native-host/src/game.rs'
@@ -22,6 +23,7 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: c1a8d2be81b08db83ca07f8595bc9188253f1f09
 
 jobs:
   character-settings:
@@ -32,6 +34,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Initialize temporary synthetic fixture secret
+        run: bash tools/ci/init-synthetic-fixture.sh
       - name: Validate selected settings unit cases
         shell: bash
         run: |
@@ -39,13 +43,24 @@ jobs:
           mkdir -p artifacts/character-settings
           git rev-parse HEAD > artifacts/character-settings/rust-commit.txt
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          rustup toolchain install 1.88.0 --profile minimal
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml
+          mkdir -p safe-fixture-evidence
+          git diff --binary -- apps/native-host > safe-fixture-evidence/format.patch
+          git diff --exit-code -- apps/native-host
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked character_options::tests -- --nocapture 2>&1 | tee artifacts/character-settings/unit.log
           grep -F 'test result: ok. 3 passed; 0 failed;' artifacts/character-settings/unit.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline character_options::c1_tests -- --nocapture 2>&1 | tee artifacts/character-settings/c1-unit.log
+          grep -F 'test result: ok. 2 passed; 0 failed;' artifacts/character-settings/c1-unit.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline client_view_settings::tests -- --nocapture 2>&1 | tee artifacts/character-settings/views-unit.log
+          grep -F 'test result: ok. 3 passed; 0 failed;' artifacts/character-settings/views-unit.log
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: panliming666/dof100
-          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          ref: ${{ env.SOURCE_COMMIT }}
           path: .csharp-reference
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
@@ -55,17 +70,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C .csharp-reference rev-parse HEAD)" = '68d38fbd5e2a26e6cbef6a500325a27299ddac1f'
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           git -C .csharp-reference rev-parse HEAD > artifacts/character-settings/source-commit.txt
           export CSHARP_SETTINGS_JSON="$GITHUB_WORKSPACE/artifacts/character-settings/source.json"
           dotnet run --project tools/csharp-native-settings-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_SETTINGS_JSON" 2>&1 | tee artifacts/character-settings/source.log
           grep -F 'CSHARP_NATIVE_SETTINGS_PASS cases=28' artifacts/character-settings/source.log
+          grep -F 'CSHARP_NATIVE_SETTINGS_C1_PASS cases=32 limits=2' artifacts/character-settings/source.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline character_options::source_tests::native_settings_source_parity -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/parity.log
           grep -F 'NATIVE_SETTINGS_SOURCE_PASS cases=28 account-and-character-displays=true' artifacts/character-settings/parity.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline character_options::source_tests::native_settings_c1_source_parity -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/c1-parity.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/character-settings/c1-parity.log
+          grep -F 'NATIVE_SETTINGS_C1_SOURCE_PASS cases=32 limits=2' artifacts/character-settings/c1-parity.log
           sha256sum "$CSHARP_SETTINGS_JSON" > artifacts/character-settings/source.sha256
       - name: Settings persistence against isolated local MySQL
         shell: bash
         run: |
+          set +e
+          umask 077
+          private_fixture_log="$(mktemp "$RUNNER_TEMP/settings-fixture.XXXXXXXX")" || exit 1
+          (
           set -euo pipefail
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="settings-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -91,20 +114,43 @@ jobs:
           export RUST_SETTINGS_DATABASE="dnf100_settings_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export RUST_SETTINGS_TCP_DATABASE="dnf100_settings_tcp_rust_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_settings_source_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
           {
             printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
-            for database in "$RUST_SETTINGS_DATABASE" "$RUST_SETTINGS_TCP_DATABASE"; do
+            for database in "$RUST_SETTINGS_DATABASE" "$RUST_SETTINGS_TCP_DATABASE" "$source_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
             done
           } | sql
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export CSHARP_SETTINGS_DISPATCH_JSON="$GITHUB_WORKSPACE/artifacts/character-settings/dispatch.json"
+          dotnet run --project tools/csharp-native-settings-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- --dispatch "$CSHARP_SETTINGS_DISPATCH_JSON" > artifacts/character-settings/dispatch-source.log 2>&1
+          grep -F 'CSHARP_NATIVE_SETTINGS_DISPATCH_PASS cases=16' artifacts/character-settings/dispatch-source.log
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline character_options::source_tests::native_settings_dispatch_source_parity -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/dispatch-rust.log
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/character-settings/dispatch-rust.log
+          grep -F 'NATIVE_SETTINGS_DISPATCH_SOURCE_PASS cases=16 writes=5 hidden=true visible=true failure=true' artifacts/character-settings/dispatch-rust.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline store::native_options::tests::settings_mysql_commit_reopen_and_failure -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/mysql.log
           grep -F 'NATIVE_SETTINGS_MYSQL_PASS owner-isolation=true persistence=true duplicate=true rollback=true' artifacts/character-settings/mysql.log
+          grep -F 'NATIVE_SETTINGS_C1_MYSQL_PASS story=true tracking=true level=true isolation=true duplicate=true rollback=true reopen=true' artifacts/character-settings/mysql.log
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline game::game_character_settings_proof::actual_native_settings_tcp_and_relogin -- --ignored --exact --nocapture 2>&1 | tee artifacts/character-settings/tcp.log
           grep -F 'NATIVE_SETTINGS_TCP_PASS authenticated=true roster=true selected=true duplicate=true failure=true relogin=true' artifacts/character-settings/tcp.log
+          grep -F 'NATIVE_SETTINGS_C1_TCP_PASS story=true tracking=true level=true hidden=true visible=true duplicate=true failure=true relogin=true' artifacts/character-settings/tcp.log
           sha256sum artifacts/character-settings/*.log > artifacts/character-settings/logs.sha256
+          ) >"$private_fixture_log" 2>&1
+          fixture_result=$?
+          python3 tools/ci/report-synthetic-fixture.py "$private_fixture_log" "$fixture_result"
+          report_result=$?
+          rm -f -- "$private_fixture_log"
+          if [[ "$fixture_result" != 0 ]]; then exit "$fixture_result"; fi
+          exit "$report_result"
+      - name: Retain only aggregate fixture evidence
+        if: always()
+        env:
+          FIXTURE_JOB_STATUS: ${{ job.status }}
+        run: python3 tools/ci/finalize-synthetic-fixture.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: character-settings-${{ github.sha }}-${{ github.run_attempt }}
-          path: artifacts/character-settings
+          path: safe-fixture-evidence
           retention-days: 7

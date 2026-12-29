@@ -38,6 +38,7 @@ pub mod challenges;
 pub mod character_options;
 pub(crate) mod character_order;
 pub(crate) mod character_rename;
+pub(crate) mod client_view_settings;
 pub mod closed_market;
 mod collect_box;
 pub use collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonus};
@@ -132,6 +133,7 @@ pub mod period_inventory;
 pub mod personal_cargo;
 pub mod personal_cargo_expansion;
 pub mod personal_cargo_sort;
+pub mod personal_cargo_swap;
 mod pet_artifact_moves;
 pub use pet_artifact_moves::{
     ExistingOrdinaryPetArtifactFame, observe_existing_ordinary_artifact_fame,
@@ -180,6 +182,7 @@ pub mod selection_story_hunt;
 pub mod selection_switch;
 pub mod selection_sync;
 pub mod skill_edit;
+pub mod skill_sort;
 pub mod skill_switch_projection;
 pub mod skill_training;
 pub mod skills;
