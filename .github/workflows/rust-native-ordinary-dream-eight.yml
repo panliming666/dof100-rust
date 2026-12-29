@@ -131,6 +131,20 @@ jobs:
           printf '%s\n' 'stage=native-run' 'pass=0' 'fail=1' 'first_failure=native-run' > "$receipt"
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test ordinary_avatar_dream_eight --locked source_ordinary_avatar_dream_eight -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
             grep -Ex 'DREAM_EIGHT_NATIVE_PHASE (source|store|create|holdings|normalize|auth|select|windows|case-before|case-wire|case-physical|case-success|relogin|final)|DREAM_EIGHT_NATIVE_PANIC phase=(source|store|create|holdings|normalize|auth|select|windows|case-before|case-wire|case-physical|case-success|relogin|final) source=(test|shared|other) line=[0-9]{1,6}|DREAM_EIGHT_NATIVE_CASE (wrong-count|duplicate-slot|wrong-item|wrong-product|wrong-ability|locked-tool|locked-avatar|basic-grade|eight-ordinary|duplicate-first|rollback-ordinary|retry-ordinary|duplicate-retry)|DREAM_EIGHT_NATIVE_PROJECTION bag=[01] avatars=[01] deadlines=[01] locks=[01] dyes=[01] last=[01]|DREAM_EIGHT_NATIVE_STATE globals=[01] accounts=[01] docs=[01] chars=[01]|DREAM_EIGHT_NATIVE_FRAME actual=[0-9]{1,3} expected=[0-9]{1,3}' "$raw/native.log" | tail -n 20 || true
+            # Copy only exact predefined phase/case enumerations, never log text.
+            native_phase="$(grep -Ex 'DREAM_EIGHT_NATIVE_PHASE (source|store|create|holdings|normalize|auth|select|windows|case-before|case-wire|case-physical|case-success|relogin|final)' "$raw/native.log" | tail -n 1 || true)"
+            native_phase="${native_phase#DREAM_EIGHT_NATIVE_PHASE }"
+            native_case="$(grep -Ex 'DREAM_EIGHT_NATIVE_CASE (wrong-count|duplicate-slot|wrong-item|wrong-product|wrong-ability|locked-tool|locked-avatar|basic-grade|eight-ordinary|duplicate-first|rollback-ordinary|retry-ordinary|duplicate-retry)' "$raw/native.log" | tail -n 1 || true)"
+            native_case="${native_case#DREAM_EIGHT_NATIVE_CASE }"
+            case "$native_phase" in
+              source|store|create|holdings|normalize|auth|select|windows|case-before|case-wire|case-physical|case-success|relogin|final) ;;
+              *) native_phase=none ;;
+            esac
+            case "$native_case" in
+              wrong-count|duplicate-slot|wrong-item|wrong-product|wrong-ability|locked-tool|locked-avatar|basic-grade|eight-ordinary|duplicate-first|rollback-ordinary|retry-ordinary|duplicate-retry) ;;
+              *) native_case=none ;;
+            esac
+            printf 'native_phase=%s\nnative_case=%s\n' "$native_phase" "$native_case" >> "$receipt"
             echo 'Isolated native DREAM proof failed'; exit 1
           fi
           printf '%s\n' 'stage=native-marker' 'pass=0' 'fail=1' 'first_failure=native-marker' > "$receipt"
