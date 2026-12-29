@@ -873,3 +873,94 @@ mod synthetic_card_viewer_state_test {
         assert_eq!(state, before);
     }
 }
+
+#[cfg(test)]
+mod ordinary_source_clear_matrix_tests {
+    use super::{ClearBoosts, clear_experience_for_dungeon};
+    use serde_json::Value;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn existing_ordinary_base_clear_values_match_fixed_source_matrix() {
+        // These are the already registered ordinary base source catalogs.
+        // The fixed C# OrdinaryCatalogOracle exported the actual
+        // ClearExpFor/OrdinaryClearBasis/AdventureRules.ClearReward values.
+        // No role, current run, reward publication or store is constructed.
+        let fixtures: [(u32, u8, &[u8], &str); 6] = [
+            (
+                5,
+                6,
+                crate::ordinary_catalog::DUNGEON5,
+                "8abcc888e2a0304aebec38b6af582a17cde70436a4b59ac7fdd26066d9f8139e",
+            ),
+            (
+                6,
+                8,
+                crate::ordinary_catalog::DUNGEON6,
+                "edb6d6a8133adad9f387b311f5fedab7f2c8e77c7447ff486322477951918d80",
+            ),
+            (
+                7,
+                13,
+                crate::ordinary_catalog::DUNGEON7,
+                "b384e326e1c9f754cbd0fdc6371a15df65784e5ae35afd10a2c10e53759b521d",
+            ),
+            (
+                8,
+                15,
+                crate::ordinary_catalog::DUNGEON8,
+                "79572c1b0e4e36dbfee201a1774ff99562f5e94ca7336d6328582dc3c5e18011",
+            ),
+            (
+                9,
+                11,
+                crate::ordinary_catalog::DUNGEON9,
+                "b77b59190533b47771ef9e99d80fc5daac8b4c330db3b817f7cdecf1b25690f4",
+            ),
+            (
+                1000,
+                16,
+                crate::ordinary_catalog::DUNGEON1000,
+                "858e752fe6617d7ae672786696a7809a595fc3743917d31cb15bbf304505c6f4",
+            ),
+        ];
+        let mut total = 0usize;
+        for (dungeon, level, raw, digest) in fixtures {
+            assert_eq!(format!("{:x}", Sha256::digest(raw)), digest);
+            let original: Value = serde_json::from_slice(raw).unwrap();
+            assert_eq!(original["Schema"], 1);
+            assert_eq!(
+                original["SourceCommit"],
+                "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+            );
+            assert_eq!(original["Dungeon"], dungeon);
+            assert_eq!(original["Level"], level);
+            assert!((1..100).contains(&level));
+            let difficulties = original["Clear"].as_array().unwrap();
+            assert_eq!(difficulties.len(), 5);
+            for (difficulty, source) in difficulties.iter().enumerate() {
+                assert_eq!(source["Difficulty"].as_u64(), Some(difficulty as u64));
+                let basis = u32::try_from(source["Basis"].as_u64().unwrap()).unwrap();
+                assert!(basis > 0);
+                let levels = source["Adventure"].as_array().unwrap();
+                assert_eq!(levels.len(), 101);
+                for (index, source) in levels.iter().enumerate() {
+                    assert_eq!(source["Level"].as_u64(), Some(index as u64));
+                    let experience = u32::try_from(source["Experience"].as_u64().unwrap()).unwrap();
+                    let actual = clear_experience_for_dungeon(
+                        dungeon,
+                        level,
+                        u8::try_from(difficulty).unwrap(),
+                        i32::try_from(index).unwrap(),
+                        ClearBoosts::default(),
+                    )
+                    .unwrap();
+                    assert_eq!((actual.basis, actual.experience), (basis, experience));
+                    assert!(!actual.used_assault && !actual.used_joann);
+                    total += 1;
+                }
+            }
+        }
+        assert_eq!(total, 3_030);
+    }
+}
