@@ -4,6 +4,7 @@ use super::*;
 use crate::{auth::AuthService, store::NativeMysqlConfig};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::json;
+use std::io::Read;
 
 fn confirmation(id: u16, name: &str) -> Vec<u8> {
     let mut body = id.to_le_bytes().to_vec();
@@ -30,16 +31,29 @@ fn removal(stream: &mut TcpStream, seq: &mut u16, body: &[u8], success: Option<u
 #[ignore = "fresh loopback MySQL, normal auth, exclusively synthetic roles"]
 fn native_role_delete_tcp() {
     let db = std::env::var("RUST_ROLE_DELETE_TCP_DATABASE").unwrap();
+    let isolated_user = std::env::var("RUST_ROLE_DELETE_SQL_USER").ok();
     assert!(
         db.strip_prefix("dnf100_role_delete_tcp_rust_")
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            || isolated_user.as_ref().is_some_and(|user| user
+                .strip_prefix("cn100_audit_")
+                .is_some_and(|suffix| suffix.len() == 12
+                    && suffix
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                && db
+                    .strip_prefix("dnf100_golden_rust_")
+                    .is_some_and(|s| !s.is_empty()
+                        && s.len() <= 23
+                        && s.bytes().all(|b| b.is_ascii_digit())))
     );
+    let user = isolated_user.as_deref().unwrap_or("cn100_audit");
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
     let config = || {
         NativeMysqlConfig::local(
             "127.0.0.1:33360".parse().unwrap(),
             &db,
-            "cn100_audit",
+            user,
             password.clone(),
         )
         .unwrap()
@@ -86,7 +100,7 @@ fn native_role_delete_tcp() {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(db.clone()))
-            .user(Some("cn100_audit"))
+            .user(Some(user))
             .pass(Some(password.clone())),
     )
     .unwrap();
@@ -155,7 +169,19 @@ fn native_role_delete_tcp() {
     );
     sql.query_drop("CREATE TRIGGER role_delete_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated rollback proof'").unwrap();
     let body = confirmation(target.id, &target.name);
-    removal(&mut stream, &mut seq, &body, None, true);
+    // Actual fd72 HandleAsync evidence: SaveRosterRemoval propagates the
+    // failed world save, so no ACK/roster is sent before the socket closes.
+    request(&mut stream, &mut seq, 6, &body);
+    let mut byte = [0u8];
+    match stream.read(&mut byte) {
+        Ok(0) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+            ) => {}
+        other => panic!("original deletion SQL close has no response prefix: {other:?}"),
+    }
     assert_eq!(
         store.account_snapshot(owner).unwrap().characters,
         unchanged.characters
@@ -165,9 +191,20 @@ fn native_role_delete_tcp() {
         unchanged.globals
     );
     sql.query_drop("DROP TRIGGER role_delete_fault").unwrap();
+    drop(stream);
+    let joined = join(addr, store.clone(), pending.clone(), "aabbccdeda03", now);
+    stream = joined.0;
+    seq = joined.1;
+    let before_retry = store.account_snapshot(owner).unwrap();
+    assert_eq!(before_retry.characters, unchanged.characters);
+    assert_eq!(before_retry.globals, unchanged.globals);
+    assert_eq!(
+        before_retry.revision, unchanged.revision,
+        "normal authentication/ordinary roster reconnect is read-only"
+    );
     removal(&mut stream, &mut seq, &body, Some(target.id), true);
     let removed = store.account_snapshot(owner).unwrap();
-    assert_eq!(removed.revision, unchanged.revision + 1);
+    assert_eq!(removed.revision, before_retry.revision + 1);
     assert_eq!(removed.characters, vec![first.clone(), blocked.clone()]);
     assert_eq!(removed.globals["AdventureAccounts"][owner]["Retired"], 1234);
     assert_eq!(removed.globals["AdventureAccounts"][owner]["TreeQuests"], 1);
@@ -216,4 +253,5 @@ fn native_role_delete_tcp() {
     println!(
         "NATIVE_ROLE_DELETE_TCP_PASS authenticated=true exact-identity=true guild=true rollback=true replay=true selected-guard=true reopen=true"
     );
+    println!("NATIVE_ROLE_DELETE_SQL_CLOSE_PASS noAck=true reconnect=true fullRollback=true");
 }

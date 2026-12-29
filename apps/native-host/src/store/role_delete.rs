@@ -44,11 +44,21 @@ fn drop_key(value: &mut Value, key: &str, null_empty: bool) -> Result<(), StoreE
     }
     Ok(())
 }
+#[cfg(test)]
 pub(crate) fn plan_removal(
     snapshot: &NativeAccountSnapshot,
     request: &DeleteRequest,
     expected: &RequestedRoster,
     now: i64,
+) -> Result<Option<Value>, StoreError> {
+    plan_removal_with_factory_growth_closed(snapshot, request, expected, now, false)
+}
+fn plan_removal_with_factory_growth_closed(
+    snapshot: &NativeAccountSnapshot,
+    request: &DeleteRequest,
+    expected: &RequestedRoster,
+    now: i64,
+    factory_growth_closed: bool,
 ) -> Result<Option<Value>, StoreError> {
     let mut matches = snapshot.characters.iter().filter(|r| {
         r.id == request.id && r.account_id == snapshot.account.id && r.name == request.name
@@ -65,12 +75,16 @@ pub(crate) fn plan_removal(
     }
     let owner = &snapshot.account.id;
     let raw = row.state()?;
-    // Conversion of growth characters is not authorized by removal. Refuse
-    // any not-yet-verified activity record or ambiguous legacy fixed material.
-    if raw.get("blade_song").is_some_and(|x| !x.is_null())
-        || snapshot.globals["BladeSong"]
-            .get(owner)
-            .is_some_and(|x| !x.is_null())
+    // Read an existing conversion or level exactly; removal never converts a
+    // role. The supported host's absent operator activity file is a fixed
+    // closed growth profile, so original C6 does not read/enforce the retained
+    // enrollment there. Configured activity profiles keep their independent
+    // registration guard; this never enables enrollment or an event.
+    if crate::blade_delete::legacy_blocks_delete(row)
+        || (!factory_growth_closed
+            && snapshot.globals["BladeSong"]
+                .get(owner)
+                .is_some_and(|x| !x.is_null()))
         || snapshot.globals["AccountFixedMaterialBlocks"]
             .get(owner)
             .is_some()
@@ -169,6 +183,7 @@ impl NativeMysqlStore {
         request: &DeleteRequest,
         expected: &RequestedRoster,
         now: i64,
+        factory_growth_closed: bool,
     ) -> Result<bool, StoreError> {
         if owner.is_empty()
             || expected.row.account_id != owner
@@ -202,9 +217,11 @@ impl NativeMysqlStore {
             return Err(invalid());
         }
         let globals = serde_json::from_str(&raw).map_err(|_| invalid())?;
-        let characters = roles::read_roles(&mut tx)?
-            .into_iter()
+        let all_characters = roles::read_roles(&mut tx)?;
+        let characters = all_characters
+            .iter()
             .filter(|r| r.account_id == owner)
+            .cloned()
             .collect();
         let snapshot = NativeAccountSnapshot {
             revision,
@@ -212,9 +229,21 @@ impl NativeMysqlStore {
             account,
             characters,
         };
-        let Some(globals) = plan_removal(&snapshot, request, expected, now)? else {
+        let Some(mut globals) = plan_removal_with_factory_growth_closed(
+            &snapshot,
+            request,
+            expected,
+            now,
+            factory_growth_closed,
+        )?
+        else {
             return Ok(false);
         };
+        // Source SaveFile carries every baseline owner's established wallet
+        // across deletion, including a foreign role created since its last
+        // wallet-creating save. This shares the existing no-delta preparation
+        // without introducing a debit, credit or extra transaction.
+        super::selection::prepare_missing_account_cera(&mut globals, &all_characters)?;
         tx.exec_drop("DELETE FROM cn100_characters WHERE character_id=:id AND BINARY account_id=BINARY :owner AND BINARY character_name=BINARY :name",
             params!{"id"=>request.id,"owner"=>owner,"name"=>&request.name}).map_err(|_|StoreError::Unavailable)?;
         if tx.affected_rows() != 1 {
