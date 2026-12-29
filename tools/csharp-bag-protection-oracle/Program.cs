@@ -36,7 +36,17 @@ var dispatch=typeof(GameServer).GetMethod("DispatchTestSerializedAsync",hidden)!
 async Task Call(ushort opcode,byte[] body){var call=new object?[dispatch.GetParameters().Length];call[0]=stream;call[1]=s;call[2]="bag-protection";call[3]=opcode;call[4]=body;await(Task)dispatch.Invoke(game,call)!;}
 await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await Call(8,[]);await Call(637,[]);
 string afterRoster=Physical();
+var entryWrites=new List<object>();long observedRevision=Revision();
+stream.BeforeSend=bytes=>{
+    long revision=Revision();if(revision==observedRevision)return;
+    string physical=Physical();var stored=JsonSerializer.Deserialize<JsonElement>(physical);string w=stored.GetProperty("World")[0].GetString()!;
+    int wallets=JsonSerializer.Deserialize<JsonElement>(w[(w.IndexOf(':')+1)..]).GetProperty("AccountCera").EnumerateObject().Count();
+    int opcode=BitConverter.ToUInt16(bytes.Span[1..3]);
+    Console.WriteLine($"BAG_PROTECTION_C4_SAVE delta={revision-observedRevision} next-class={bytes.Span[0]} next-op={opcode} wallets={wallets}");
+    entryWrites.Add(new{BeforeFrameClass=bytes.Span[0],BeforeFrameOpcode=opcode,BeforeRevision=observedRevision,Revision=revision,Physical=physical});observedRevision=revision;
+};
 checkpoint="original-c4";await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
+stream.BeforeSend=null;
 await Call(637,[]);string afterEntry=Physical();
 var db=JsonSerializer.Deserialize<JsonElement>(afterEntry);
 string worldRaw=db.GetProperty("World")[0].GetString()!;
@@ -83,7 +93,7 @@ for(int failAt=0;failAt<4;failAt++){
     if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeFaults)throw new InvalidDataException("Source replay send-failure prefix");
     replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryStorageWrites=entryWrites,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs},Reentry=new{Before=reentryBefore,After=reentryAfter,Locks=lockFrames}}));
 File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=created.AccountId,LoginPassword=secret,Mac=mac}));
 Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true");
 Console.WriteLine("CSHARP_BAG_PROTECTION_HTTP_PASS auth=1 original-unequip=2 commands=15 c7-c4-locks=4");
@@ -92,6 +102,7 @@ catch(Exception failure){Console.Error.WriteLine($"CSHARP_BAG_PROTECTION_SOURCE_
 
 sealed class FaultStream:MemoryStream{
     int fail=-1,position;
+    public Action<ReadOnlyMemory<byte>>? BeforeSend;
     public void Reset(int at){fail=at;position=0;SetLength(0);Position=0;}
-    public override ValueTask WriteAsync(ReadOnlyMemory<byte> value,CancellationToken token=default){if(position++==fail)throw new IOException("Synthetic protection send failure");return base.WriteAsync(value,token);}
+    public override ValueTask WriteAsync(ReadOnlyMemory<byte> value,CancellationToken token=default){BeforeSend?.Invoke(value);if(position++==fail)throw new IOException("Synthetic protection send failure");return base.WriteAsync(value,token);}
 }
