@@ -978,3 +978,67 @@ mod typed_clear_progress_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod collection_catalog_labels_tests {
+    use super::*;
+    use dof100_domain::native_collection_quests::definition;
+
+    #[test]
+    fn original_collection_static_item_labels_and_ordinary_required() {
+        // Observe only existing pinned catalog item labels; no drop or
+        // material transaction or current quest is evaluated.
+        let raw: Value = serde_json::from_str(include_str!(
+            "../resources/native-entry/quest-progress.json"
+        ))
+        .unwrap();
+        let rows = raw["Collections"].as_object().unwrap();
+        assert_eq!(rows.len(), 397);
+        let labels = rows
+            .values()
+            .flat_map(|row| row["Rules"].as_array().unwrap())
+            .map(|rule| rule[4].as_i64().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(labels.len(), 75);
+        let mut labels = labels;
+        assert!(labels.insert(4726));
+        assert!(labels.insert(4727));
+        let mut probes = BTreeSet::from([i64::MIN, -1, 0, i64::from(u32::MAX), i64::MAX]);
+        for item in &labels {
+            probes.extend([item - 1, *item, item + 1]);
+        }
+        assert_eq!(probes.len(), 146);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        fn mix(digest: &mut u64, bytes: &[u8]) {
+            for byte in bytes {
+                *digest = (*digest ^ u64::from(*byte)).wrapping_mul(1_099_511_628_211);
+            }
+        }
+        for item in probes {
+            mix(&mut digest, &item.to_le_bytes());
+            mix(
+                &mut digest,
+                &u32::from(labels.contains(&item)).to_le_bytes(),
+            );
+        }
+        assert_eq!(format!("{digest:016x}"), "0b6f74973f9dbf93");
+
+        // Two ordinary source metadata definitions from the already
+        // confirmed static sequence, not a current material or quest state.
+        digest = 14_695_981_039_346_656_037;
+        for quest in [3229u16, 3233] {
+            let def = definition(quest).unwrap();
+            let mut totals = BTreeMap::<i64, i64>::new();
+            for &(item, amount) in def.requirements {
+                *totals.entry(i64::from(item)).or_default() += i64::from(amount);
+            }
+            mix(&mut digest, &u32::from(quest).to_le_bytes());
+            mix(&mut digest, &(totals.len() as u32).to_le_bytes());
+            for (item, count) in totals {
+                mix(&mut digest, &item.to_le_bytes());
+                mix(&mut digest, &count.to_le_bytes());
+            }
+        }
+        assert_eq!(format!("{digest:016x}"), "421adf05a6c23c2b");
+    }
+}
