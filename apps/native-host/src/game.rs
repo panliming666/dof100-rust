@@ -40,6 +40,8 @@ mod forest_title_delivery;
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
 mod guild_creation_delivery;
+#[path = "game_jar_contract.rs"]
+mod jar_contract_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "ordinary_quality_window.rs"]
@@ -10600,6 +10602,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 44 => {
+                    if jar_contract_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if let Some(request) = crate::avatar_expansion_coupon::recognize(
                         command_selected_view(&session).map_err(db)?.as_ref(),
                         &packet.body,

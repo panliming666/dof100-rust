@@ -12,7 +12,7 @@ use std::{
 mod plan;
 pub use plan::{UpgradePlan, plan};
 mod service;
-mod source_json;
+use crate::source_state_json as source_json;
 pub use service::{Context, Outcome, execute, execute_with_random, publish};
 
 const SOURCE: &str = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";

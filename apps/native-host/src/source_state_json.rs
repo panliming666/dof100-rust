@@ -42,7 +42,7 @@ impl Formatter for SourceStrings {
         }
     }
 }
-pub(super) fn state(value: &Value) -> Result<String, StoreError> {
+pub(crate) fn state(value: &Value) -> Result<String, StoreError> {
     let mut bytes = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut bytes, SourceStrings);
     value
