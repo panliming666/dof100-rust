@@ -85,7 +85,7 @@ pub fn source_selected_physical(
         }
     }
     let mut row = runtime.clone();
-    row.state_json = state.to_string();
+    row.state_json = crate::source_state_json::state(&state)?;
     Ok(row)
 }
 
