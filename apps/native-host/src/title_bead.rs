@@ -291,9 +291,12 @@ fn plan(
         return Ok(None);
     }
     let mut next = state.clone();
-    bag[source_at].2 -= 1;
-    if bag[source_at].2 == 0 {
-        bag.remove(source_at);
+    // Mirror ConsumeCraft's remove/append before WriteReceivedItems
+    // normalizes the persisted inventory by slot.
+    let consumed = bag.remove(source_at);
+    if consumed.2 > 1 {
+        bag.push((consumed.0, consumed.1, consumed.2 - 1));
+    } else {
         if !crate::tutorial_flags::clear_position(&mut next, &state, request.source, false, now) {
             return Ok(None);
         }

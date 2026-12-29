@@ -88,7 +88,7 @@ fn actor(saved: &dof100_native_host::store::PreparedSessionCommand, now: i64) ->
 }
 
 #[test]
-#[ignore = "actual c1 direct title bead Source78/SQL and original pet fallback; GitHub Actions only"]
+#[ignore = "actual c1 direct title bead Source79/SQL and original pet fallback; GitHub Actions only"]
 fn actual_csharp_title_bead_sql_and_publication() {
     let path = std::env::var("CSHARP_TITLE_BEAD_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
@@ -96,7 +96,7 @@ fn actual_csharp_title_bead_sql_and_publication() {
     assert_eq!(source["SourceCommit"], "c1a8d2be81b08db83ca07f8595bc9188253f1f09");
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 78);
+    assert_eq!(cases.len(), 79);
     let account: AccountRecord = serde_json::from_value(source["Account"].clone()).unwrap();
     let database = std::env::var("RUST_TITLE_BEAD_DATABASE").unwrap();
     assert!(database.strip_prefix("dnf100_title_bead_rust_").is_some_and(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())));
@@ -195,9 +195,9 @@ fn actual_csharp_title_bead_sql_and_publication() {
         }
         assert_eq!(ready, source_ready, "every unrelated cooldown entry is preserved");
     }
-    assert_eq!(saves, 45);
+    assert_eq!(saves, 46);
     assert!(fallback >= 4);
-    println!("NATIVE_TITLE_BEAD_SQL_PASS cases=78 source=c1a8d2 opcodes=44,272 representative-original-roll=true");
+    println!("NATIVE_TITLE_BEAD_SQL_PASS cases=79 source=c1a8d2 opcodes=44,272 representative-original-roll=true");
     title_publications(&store, &mut sql, &account, &source["PublicationCases"]);
     native_title_tcp(&store, &mut sql, &account, cases);
 }
@@ -381,5 +381,5 @@ fn native_title_tcp(store: &Arc<NativeMysqlStore>, sql: &mut Conn, account: &Acc
         assert_eq!(u16::from_le_bytes(target[99..101].try_into().unwrap()),option);
         drop(stream); game.stop();
     }
-    println!("NATIVE_TITLE_BEAD_SOURCE_PASS cases=78 tcp=window,bag,worn,sql-failure,repeat-empty,c7-reselect source=c1a8d2");
+    println!("NATIVE_TITLE_BEAD_SOURCE_PASS cases=79 tcp=window,bag,worn,sql-failure,repeat-empty,c7-reselect source=c1a8d2");
 }

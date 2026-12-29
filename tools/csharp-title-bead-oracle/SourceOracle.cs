@@ -88,7 +88,7 @@ internal static class NativeTitleBeadSourceOracle
         var unregister = typeof(GameServer).GetMethod("UnregisterOnline", Private)!;
         var specs = Enumerable.Range(0, 32).Select(index => new Spec("table-" + index, 490710808 + index)).ToList();
         specs.AddRange(new Spec[] {
-            new("second-title", Gear:400330436), new("worn-first", List:3, Target:13),
+            new("second-title", Gear:400330436), new("source-before-target", Shape:"source-first"), new("worn-first", List:3, Target:13),
             new("worn-last", Item:490710839, List:3, Target:13, Gear:400330436),
             new("last-copy", Count:1), new("worn-last-copy", List:3, Target:13, Count:1),
             new("repeat-until-empty", Item:490710839, Repeat:true),
@@ -121,6 +121,7 @@ internal static class NativeTitleBeadSourceOracle
             state["inventory"] = new JsonArray(); var bag = state["inventory"]!.AsArray();
             if (spec.List != 3 && spec.Context != 16) bag.Add(new JsonArray(spec.Target, spec.Gear, spec.Context == 8 ? 2 : 1));
             if (spec.Count > 0) bag.Add(new JsonArray(spec.Source, spec.Item, spec.Count));
+            if (spec.Shape == "source-first") { var source = bag[1]!.DeepClone(); bag.RemoveAt(1); bag.Insert(0, source); }
             if (spec.Context == 9) bag.Add(new JsonArray(spec.Source, spec.Item, 1));
             state["equipment"] = spec.List == 3 ? new JsonArray(new JsonArray(17, spec.Gear)) : new JsonArray();
             state["pet_inventory"] = spec.Context == 16 ? JsonSerializer.SerializeToNode(new PetItem[] { new(0, 63001, 1001, "pet") }) : new JsonArray();
@@ -193,7 +194,7 @@ internal static class NativeTitleBeadSourceOracle
                 }
                 else if (spec.Opcode == 272)
                 {
-                    bool positive = spec.Name.StartsWith("table-", StringComparison.Ordinal) || spec.Name is "second-title" or "worn-first" or "worn-last" or
+                    bool positive = spec.Name.StartsWith("table-", StringComparison.Ordinal) || spec.Name is "second-title" or "source-before-target" or "worn-first" or "worn-last" or
                         "last-copy" or "worn-last-copy" or "clear-old-card" or "replace-old-title" or "equal-cooldown" or "past-cooldown" or "positive-fixed" or "pet-fallback" ||
                         spec.Repeat && attempt < 2;
                     if (changed != positive) throw new InvalidDataException("Original title bead outcome not exercised: " + spec.Name);
@@ -217,7 +218,7 @@ internal static class NativeTitleBeadSourceOracle
             await Call(0); if (spec.Repeat) { await Call(1); await Call(2); }
             session.Stream = null; unregister.Invoke(game, [session]);
         }
-        if (cases.Count != 78 || publications.Count != 18) throw new InvalidDataException("Title source case coverage");
+        if (cases.Count != 79 || publications.Count != 18) throw new InvalidDataException("Title source case coverage");
         File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, SourceCommit, RustCommit = rustCommit, Account = account, Cases = cases, PublicationCases = publications }));
         Console.WriteLine($"CSHARP_TITLE_BEAD_SOURCE_PASS cases={cases.Count} publications={publications.Count} source=c1a8d2 opcodes=44,272");
     }
