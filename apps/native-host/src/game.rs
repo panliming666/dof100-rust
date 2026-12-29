@@ -927,6 +927,97 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             == Some(&session.peer))
 }
 
+// C64's four ordinary gold contract services own only the current actor's
+// cache entry. Retain the old logical Selected and hidden material credential
+// until the original purchase commits; siblings remain their old roster view.
+fn run_gold_contract_purchase(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+) -> io::Result<bool> {
+    use crate::gold_contract_purchase::{self, Context, Perks};
+    let Some(request) = gold_contract_purchase::parse_request(body) else {
+        return Ok(false);
+    };
+    let logical = session
+        .selected
+        .as_ref()
+        .map(|selected| {
+            if let Some(previous) = session.owner_snapshot.as_ref()
+                && previous.characters.iter().any(|row| {
+                    row.id == selected.id
+                        && row.account_id == selected.account_id
+                        && row.state_json == selected.state_json
+                })
+            {
+                crate::selection_switch::source_selected_runtime(previous, selected)
+            } else {
+                Ok(selected.clone())
+            }
+        })
+        .transpose()
+        .map_err(db)?;
+    let requested = session
+        .selected
+        .as_ref()
+        .and_then(|row| session.roster_authority.get(&row.id))
+        .cloned();
+    let outcome = gold_contract_purchase::execute_with_clock(
+        &services.store,
+        logical.as_ref(),
+        request,
+        Context {
+            current_owner: current_town_owner(session, services)?,
+            requested: requested.as_ref(),
+            // This ordinary host advertises the same SoloPerks.Legacy used
+            // throughout selection, daily claims and ordinary room entry.
+            perks: Perks {
+                room_type: Some(128),
+                black_diamond: false,
+                reward_grade: true,
+                epic: true,
+            },
+        },
+        || {
+            services
+                .clock
+                .unix_millis()
+                .map(|now| (now / 1000) as i64)
+                .map_err(|_| StoreError::Unavailable)
+        },
+    )
+    .map_err(db)?;
+    if let Some(saved) = outcome.prepared {
+        let row = saved.character;
+        gold_contract_purchase::adopt_current_cache(
+            &saved.snapshot,
+            &row,
+            &mut session.roster,
+            &mut session.roster_authority,
+        )
+        .map_err(db)?;
+        session.room_runtime.accepted_quests =
+            crate::quests::accepted_ids(&row.state().map_err(db)?).map_err(db)?;
+        session.selected = Some(row);
+        session.owner_snapshot = Some(saved.snapshot);
+    }
+    for packet in outcome.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    if let Some(error) = outcome.publication_failure {
+        return Err(db(error));
+    }
+    Ok(true)
+}
+
 // The narrow third story uses the current authenticated selected endpoint,
 // not only a cached row, before the original remember/entry transaction.
 fn story3147_current_town_owner(session: &Session, services: &Services) -> io::Result<bool> {
@@ -6065,6 +6156,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    if run_gold_contract_purchase(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                    )? {
+                        continue;
+                    }
                     if let Some(result) = crate::personal_cargo_expansion::execute(
                         &services.store,
                         session.selected.as_ref(),

@@ -126,8 +126,10 @@ foreach(var input in parserInputs){
 // Gold/deadlines still commit, then the premium publisher faults after its
 // ACK/N1755/N66 prefix. Do not turn this into a declined/rolled-back purchase.
 Seed(300000000,22,null);
+object? pcClaimsBeforeFault=null;
 {
     var file=fileField.GetValue(store)!;var next=file.GetType().GetMethod("StageRoster",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!.Invoke(file,null)!;
+    pcClaimsBeforeFault=next.GetType().GetProperty("PcRoomClaims")!.GetValue(next);
     next.GetType().GetProperty("PcRoomClaims")!.SetValue(next,null);
     typeof(CharStore).GetMethods(Private).Single(method=>method.Name=="SaveFile"&&method.GetParameters().Length==1&&method.GetParameters()[0].ParameterType==next.GetType()).Invoke(store,[next]);
 }
@@ -152,7 +154,16 @@ var publicationFault=new{Name="legacy-pc-root-publication",Body=Body(105770,1),B
 JsonElement account;using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",owner);account=JsonSerializer.Deserialize<JsonElement>((string)q.ExecuteScalar()!);}
 var perks=new{RoomType=session.Perks.HasRewardGrade?(byte?)session.Perks.RoomType:null,session.Perks.BlackDiamond,RewardGrade=session.Perks.HasRewardGrade,session.Perks.Epic};
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyGoldContractAsync",Account=account,Owner=owner,Perks=perks,Offers=offers,Cases=cases,ParserCases=parserCases,PublicationFault=publicationFault}));
+// End the nullable-root fixture before opening the independent real-login
+// network account. Its captured Before/After/prefix above remain unchanged.
+{
+    var file=fileField.GetValue(store)!;var next=file.GetType().GetMethod("StageRoster",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!.Invoke(file,null)!;
+    next.GetType().GetProperty("PcRoomClaims")!.SetValue(next,pcClaimsBeforeFault);
+    typeof(CharStore).GetMethods(Private).Single(method=>method.Name=="SaveFile"&&method.GetParameters().Length==1&&method.GetParameters()[0].ParameterType==next.GetType()).Invoke(store,[next]);
+}
+var mac=Required("RUST_GOLD_CONTRACT_MAC");if(!Hex(mac,"",12))throw new InvalidOperationException("Explicit isolated TCP MAC required");
+var network=await NativeGoldContractNetwork.Read(config,store,log,connection,owner,Required("RUST_GOLD_CONTRACT_LOGIN_PASSWORD"),mac);
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.BuyGoldContractAsync",Account=account,Owner=owner,Perks=perks,Offers=offers,Cases=cases,ParserCases=parserCases,PublicationFault=publicationFault,Network=network}));
 Console.WriteLine("CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4");
 Console.WriteLine("CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19");
 Console.WriteLine("CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3");
