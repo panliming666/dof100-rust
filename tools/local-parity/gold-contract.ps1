@@ -1,0 +1,386 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [string]$ToolRoot = 'D:/dnf/rust-parity-audit/local-env',
+    [string]$MysqlBin,
+    [string]$AdminDefaultsFile,
+    [string]$RepoRoot = (Join-Path $PSScriptRoot '../..'),
+    [string]$CSharpRepo = 'D:/dnf/rust-parity-audit/csharp-dev-20261229',
+    [string]$DotnetExe,
+    [Alias('NugetFeed')][string]$PublicNugetFeed,
+    [string]$CargoHome,
+    [string]$CargoTargetDir,
+    [ValidateRange(30,3600)][int]$MaxStageSeconds = 900,
+    [switch]$Offline = $true,
+    [switch]$Execute,
+    [switch]$Plan
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$SourcePin = 'c1a8d2be81b08db83ca07f8595bc9188253f1f09'
+$Toolchain = '1.88.0-x86_64-pc-windows-msvc'
+$script:Secrets = [System.Collections.Generic.List[string]]::new()
+$script:LogRoot = $null
+$script:Stage = 'preflight'
+$script:Environment = @{}
+$script:Summary = [ordered]@{ Schema = 1; SourceCommit = $SourcePin; SourceVerified = $false; Rust = '1.88.0'; Status = 'not-run'; Suites = @() }
+$script:Owned = [System.Collections.Generic.List[object]]::new()
+$script:ServerUuid = $null
+$script:AdminArguments = @()
+$script:MysqlExe = $null
+$script:NugetConfig = $null
+$script:OfflineFeed = $null
+$script:FreshRootLock = $null
+$lock = $null
+$exitCode = 1
+
+function Fail([string]$Category) { throw [System.InvalidOperationException]::new("LOCAL_PARITY_CATEGORY=$Category") }
+function FullPath([string]$Value) { [System.IO.Path]::GetFullPath($Value) }
+function RandomHex([int]$Bytes) {
+    $value = [byte[]]::new($Bytes)
+    [System.Security.Cryptography.RandomNumberGenerator]::Fill($value)
+    [Convert]::ToHexString($value).ToLowerInvariant()
+}
+function Redact([string]$Text) {
+    foreach ($secret in $script:Secrets) { if ($secret.Length -gt 0) { $Text = $Text.Replace($secret, '[redacted]') } }
+    $Text
+}
+function PrivateDirectory([string]$Path) {
+    $null = [System.IO.Directory]::CreateDirectory($Path)
+    $directory = [System.IO.DirectoryInfo]::new($Path)
+    # Read and persist only DACL access information. Constructing a new
+    # multi-section descriptor can request SeSecurityPrivilege on re-entry.
+    $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl($directory, [System.Security.AccessControl.AccessControlSections]::Access)
+    $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $propagate = [System.Security.AccessControl.PropagationFlags]::None
+    $allow = [System.Security.AccessControl.AccessControlType]::Allow
+    $rights = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $sids = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
+    $wanted = @($sids | ForEach-Object Value | Select-Object -Unique)
+    $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+    $present = @($rules | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)
+    $exact = $acl.AreAccessRulesProtected -and $rules.Count -eq $wanted.Count -and $present.Count -eq $wanted.Count
+    foreach ($rule in $rules) {
+        if ($rule.IsInherited -or $rule.IdentityReference.Value -notin $wanted -or $rule.AccessControlType -ne $allow -or $rule.FileSystemRights -ne $rights -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne $propagate) { $exact = $false }
+    }
+    if ($exact) { return }
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($rule in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) { $acl.RemoveAccessRuleSpecific($rule) }
+    foreach ($sid in $sids) {
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', $inherit, $propagate, $allow)
+        $acl.AddAccessRule($rule)
+    }
+    [System.IO.FileSystemAclExtensions]::SetAccessControl($directory, $acl)
+}
+function SafeDetails([string]$Text) {
+    $codes = [regex]::Matches($Text, '\berror(?:\[(E[0-9]{4})\]| (CS[0-9]{4})):?') |
+        ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } } | Sort-Object -Unique
+    foreach ($code in @($codes | Select-Object -First 20)) { Write-Host "LOCAL_PARITY_COMPILER code=$code" }
+    $locations = [regex]::Matches($Text, 'apps[/\\]native-host[/\\][A-Za-z0-9_./\\-]+\.rs:[0-9]+:[0-9]+') |
+        ForEach-Object Value | Sort-Object -Unique
+    foreach ($location in @($locations | Select-Object -First 10)) { Write-Host "LOCAL_PARITY_ASSERT location=$location" }
+    foreach ($match in @([regex]::Matches($Text, '(?m)^FIXTURE_CHECKPOINT [a-z0-9_]{1,40} index=[0-9]{1,6}\r?$') | Select-Object -Last 5)) { Write-Host $match.Value.Trim() }
+}
+function InvokePrivate {
+    param([string]$Exe, [string[]]$Arguments, [ValidatePattern('^[a-z0-9-]+$')][string]$Name,
+        [string]$InputText = '', [hashtable]$ExtraEnvironment = @{}, [switch]$AllowFailure)
+    $script:Stage = $Name
+    $start = [System.Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $Exe
+    $start.WorkingDirectory = $script:RepoRoot
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.RedirectStandardInput = $true
+    $start.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $start.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    foreach ($inheritedName in @('MYSQL_PWD', 'MYSQL_HOST', 'MYSQL_TCP_PORT', 'MYSQL_UNIX_PORT', 'MYSQL_TEST_LOGIN_FILE')) { $null = $start.Environment.Remove($inheritedName) }
+    foreach ($key in $script:Environment.Keys) { $start.Environment[$key] = [string]$script:Environment[$key] }
+    foreach ($key in $ExtraEnvironment.Keys) { $start.Environment[$key] = [string]$ExtraEnvironment[$key] }
+    $process = [System.Diagnostics.Process]::new()
+    try {
+        $process.StartInfo = $start
+        $null = $process.Start()
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if ($InputText.Length -gt 0) { $process.StandardInput.Write($InputText) }
+        $process.StandardInput.Close()
+        $timedOut = -not $process.WaitForExit($MaxStageSeconds * 1000)
+        if ($timedOut) {
+            # This Process object owns the child launched above, not a PID
+            # supplied by a caller or discovered from the machine inventory.
+            if (-not $process.HasExited) { $process.Kill($true) }
+            $process.WaitForExit()
+        }
+        $result = [pscustomobject]@{ Code = $process.ExitCode; Output = $stdout.GetAwaiter().GetResult(); Error = $stderr.GetAwaiter().GetResult() }
+        $text = Redact ($result.Output + "`n" + $result.Error)
+        [System.IO.File]::WriteAllText((Join-Path $script:LogRoot "$Name.log"), $text, [System.Text.UTF8Encoding]::new($false))
+        if ($timedOut) { SafeDetails $text; Fail 'owned-child-timeout' }
+        if ($result.Code -ne 0 -and -not $AllowFailure) { SafeDetails $text; Fail 'child-process' }
+        $result
+    } finally { $process.Dispose() }
+}
+function Mysql([string]$Sql, [string]$Name, [switch]$AllowFailure) {
+    InvokePrivate -Exe $script:MysqlExe -Arguments $script:AdminArguments -Name $Name -InputText ($Sql + "`n") -AllowFailure:$AllowFailure
+}
+function VerifyServer {
+    $result = Mysql 'SELECT @@port,@@global.local_infile,@@global.bind_address,@@server_uuid;' 'admin-endpoint'
+    $fields = $result.Output.Trim() -split "`t"
+    if ($fields.Count -ne 4 -or $fields[0] -ne '33360' -or $fields[1] -ne '0' -or $fields[2] -notin @('127.0.0.1', '::1', 'localhost') -or $fields[3] -notmatch '^[0-9a-fA-F-]{36}$') { Fail 'mysql-endpoint' }
+    if ($script:ServerUuid -and $fields[3] -ne $script:ServerUuid) { Fail 'mysql-instance-changed' }
+    $script:ServerUuid = $fields[3]
+}
+function RequirePass([string]$Text, [string]$Pattern) {
+    if (-not [regex]::IsMatch($Text, $Pattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)) { SafeDetails $Text; Fail 'missing-pass-marker' }
+}
+function PrepareOfflineNuget([string]$Feed) {
+    $feedPath = FullPath $Feed
+    if ($feedPath -notmatch '^[A-Za-z]:[\\/]' -or -not (Test-Path -LiteralPath $feedPath -PathType Container)) { Fail 'offline-feed-directory' }
+    # Same four public SHA512 pins as csharp-switch-c1-oracle/run-pure.ps1
+    # and tools/local-toolchain-bootstrap; no user feed/cache fallback.
+    $packages = @(
+        @('npgsql.9.0.3.nupkg', 'nOuOWgxLAM+FR5cjROLgOaxY9P/FifQTYY8/yEc/CSd+Bppg1hAjVR959uZCjXRjAz2tM0uy6D8oFXdJqUxW+A=='),
+        @('mysqlconnector.3.0.0.nupkg', 'FGVX3nevLZo2gfTRVwKBmldhDam9OewwBP0Y8sXKHSquKcE7BDHfs8CRVkcWrW+rxAE8b1l/t3dYcm4cfIMYRg=='),
+        @('microsoft.extensions.logging.abstractions.10.0.15.nupkg', 'BxDcU6n0HWlprUFwWrpkNocsSmojQT9hb+mwDqKdk3CtwTuynGPM0zmRLoWXrE7Z/6QYK5TAVcGLPRp/qukYBg=='),
+        @('microsoft.extensions.dependencyinjection.abstractions.10.0.15.nupkg', '/BgAnpJqGZShUhmN819eO638XinCiSfAhd6msE/Wa3Hp18bj+9YpV7PQiZRXtUYlEWy+fuR8dKCGDxuTtmG1Tw==')
+    )
+    $isolated = Join-Path $script:LogRoot 'public-offline-feed'
+    PrivateDirectory $isolated
+    foreach ($package in $packages) {
+        $path = Join-Path $feedPath $package[0]
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail 'offline-package-missing' }
+        $hasher = [System.Security.Cryptography.SHA512]::Create()
+        $inputFile = [System.IO.File]::OpenRead($path)
+        try { $actual = [Convert]::ToBase64String($hasher.ComputeHash($inputFile)) }
+        finally { $inputFile.Dispose(); $hasher.Dispose() }
+        if ($actual -cne $package[1]) { Fail 'offline-package-integrity' }
+        [System.IO.File]::Copy($path, (Join-Path $isolated $package[0]), $false)
+    }
+    $escaped = [System.Security.SecurityElement]::Escape($isolated)
+    $script:OfflineFeed = $isolated
+    $script:NugetConfig = Join-Path $script:LogRoot 'NuGet.Config'
+    [System.IO.File]::WriteAllText($script:NugetConfig, "<configuration><packageSources><clear/><add key=`"public-offline`" value=`"$escaped`"/></packageSources><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>", [System.Text.UTF8Encoding]::new($false))
+    $script:Summary['OfflineNugetPackages'] = 4
+}
+function DiscoverSuite([string]$Name) {
+    $file = Join-Path $script:RepoRoot ".github/workflows/rust-native-$Name.yml"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail 'missing-suite-workflow' }
+    $lines = [System.IO.File]::ReadAllLines($file)
+    if (($lines -join "`n") -notmatch ('(?m)^\s*ref: ' + [regex]::Escape($SourcePin) + '\s*$')) { Fail 'suite-source-pin' }
+    $tests = [System.Collections.Generic.List[object]]::new()
+    $formats = [System.Collections.Generic.List[string]]::new()
+    $sourceMarkers = [System.Collections.Generic.List[string]]::new()
+    $loopTargets = @()
+    foreach ($line in $lines) {
+        if ($line -match 'for target in ([a-z0-9_ ]+); do') { $loopTargets = @($Matches[1] -split ' ' | Where-Object Length) }
+        if ($line -match '^\s*done\s*$') { $loopTargets = @() }
+        if ($line -match 'rustfmt .*--edition 2024') {
+            foreach ($match in [regex]::Matches($line, 'apps/native-host/[A-Za-z0-9_./-]+\.rs')) { $formats.Add($match.Value) }
+        }
+        if ($line -match '--test ([a-z0-9_]+) ("?\$target"?|[a-z0-9_:]+) -- --ignored --exact') {
+            $target = $Matches[1]; $exact = $Matches[2]
+            $functions = if ($exact.Contains('$target')) { $loopTargets } else { @($exact) }
+            if (@($functions).Count -eq 0) { Fail 'unresolved-ci-loop' }
+            foreach ($function in $functions) { $tests.Add([pscustomobject]@{ Target = $target; Exact = $function }) }
+        }
+        if ($line -match "grep -q '\^(CSHARP_[A-Z0-9_]+_PASS [a-z0-9_= ]+)\$'") { $sourceMarkers.Add($Matches[1]) }
+    }
+    if ($tests.Count -eq 0 -or $formats.Count -eq 0 -or $sourceMarkers.Count -eq 0) { Fail 'unrecognized-ci-contract' }
+    $known = @{
+        actual_csharp_gold_contract_native_front_parser_boundaries = '^RUST_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19 supported=5\r?$'
+        actual_csharp_gold_contract_catalog_plan_and_packets = '^RUST_GOLD_CONTRACT_SOURCE_PASS commands=33 successes=28 frames=488\r?$'
+        actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase = '^RUST_GOLD_CONTRACT_SQL_SOURCE_PASS commands=33 concurrent_winners=1\r?$'
+        actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix = '^RUST_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3\r?$'
+        actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp = '^RUST_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9 success=6 rejected=3 late=1 frames=[0-9]+\r?$'
+    }
+    foreach ($test in $tests) {
+        if (-not $known.ContainsKey($test.Exact)) { Fail 'unregistered-ci-exact' }
+        $test | Add-Member -NotePropertyName Marker -NotePropertyValue $known[$test.Exact]
+        $testFile = Join-Path $script:RepoRoot "apps/native-host/tests/$($test.Target).rs"
+        if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) { Fail 'missing-suite-test' }
+        if (-not [regex]::IsMatch([System.IO.File]::ReadAllText($testFile), ('\bfn\s+' + [regex]::Escape($test.Exact) + '\s*\('))) { Fail 'missing-ci-exact-function' }
+    }
+    $required = @('actual_csharp_gold_contract_native_front_parser_boundaries', 'actual_csharp_gold_contract_catalog_plan_and_packets', 'actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase', 'actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix', 'actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp')
+    foreach ($exact in $required) {
+        if (@($tests | Where-Object Exact -CEQ $exact).Count -ne 1) { Fail 'incomplete-suite-contract' }
+    }
+    if ($tests.Count -ne $required.Count) { Fail 'unexpected-suite-contract' }
+    $requiredSource = @('CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4', 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19', 'CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3', 'CSHARP_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9')
+    foreach ($marker in $requiredSource) { if ($sourceMarkers -cnotcontains $marker) { Fail 'incomplete-source-contract' } }
+    [pscustomobject]@{ Name = $Name; Tests = $tests; Formats = @($formats | Select-Object -Unique); SourceMarkers = $sourceMarkers; WorkflowSha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
+}
+function RunSuite($Configuration, [int]$Index) {
+    $name = $Configuration.Name
+    Write-Host "LOCAL_PARITY_BEGIN suite=$name"
+    $suiteDir = Join-Path $script:LogRoot $name
+    PrivateDirectory $suiteDir
+    $suffix = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + ([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(100000, 1000000)).ToString()
+    $sourceDb = "dnf100_gold_source_$suffix"; $rustDb = "dnf100_gold_rust_$suffix"
+    $user = 'cn100_audit_' + (RandomHex 6); $password = RandomHex 24
+    $account = 'contract_' + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
+    foreach ($secret in @($user, $password, $account, $loginPassword, $mac)) { $script:Secrets.Add($secret) }
+    $resource = [pscustomobject]@{ Source = $sourceDb; Rust = $rustDb; User = $user; ServerUuid = $script:ServerUuid; CreatedSchemas = [System.Collections.Generic.List[string]]::new(); CreatedUser = $false }
+    $environment = @{
+        CN100_MYSQL_CONNECTION = "Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
+        RUST_GOLD_CONTRACT_SQL_USER = $user; RUST_GOLD_CONTRACT_ACCOUNT = $account
+        RUST_GOLD_CONTRACT_LOGIN_PASSWORD = $loginPassword; RUST_GOLD_CONTRACT_MAC = $mac
+        RUST_GOLD_CONTRACT_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
+    }
+    $fixture = Join-Path $suiteDir 'source.json'
+    $sourceVariable = 'CSHARP_GOLD_CONTRACT_SOURCE_JSON'
+    $environment[$sourceVariable] = $fixture
+    $null = InvokePrivate $script:Rustfmt (@('--edition', '2024', '--check') + $Configuration.Formats) "format-$Index"
+    $testTargets = @($Configuration.Tests | ForEach-Object Target | Select-Object -Unique)
+    $clippy = @('clippy', '--manifest-path', 'apps/native-host/Cargo.toml', '--locked', '--offline')
+    foreach ($target in $testTargets) { $clippy += @('--test', $target) }
+    $null = InvokePrivate $script:Cargo ($clippy + @('--', '-D', 'warnings')) "clippy-$Index"
+    $project = Join-Path $script:RepoRoot "tools/csharp-$name-oracle/Oracle.csproj"
+    if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { Fail 'missing-source-oracle' }
+    VerifyServer
+    $script:Owned.Add($resource)
+    $ownershipFile = Join-Path $suiteDir 'owned-resources.json'
+    [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+    foreach ($database in @($sourceDb, $rustDb)) {
+        if ($database -notmatch '^dnf100_gold_(source|rust)_[0-9]{23}$') { Fail 'schema-name' }
+        $null = Mysql "CREATE DATABASE $database;" "create-schema-$Index-$($resource.CreatedSchemas.Count)"
+        $resource.CreatedSchemas.Add($database)
+        [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+    }
+    $null = Mysql "CREATE USER '$user'@'%' IDENTIFIED BY '$password';" "create-user-$Index"
+    $resource.CreatedUser = $true
+    [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+    foreach ($database in $resource.CreatedSchemas) { $null = Mysql "GRANT ALL ON $database.* TO '$user'@'%';" "grant-$Index-$([array]::IndexOf(@($sourceDb, $rustDb), $database))" }
+    # No ownership table is inserted: initialize_empty intentionally requires
+    # a completely empty Rust schema. Only confirmed CREATE results are owned.
+    $artifacts = Join-Path $suiteDir 'dotnet-artifacts'
+    $sourceProperties = @("-p:CSharpSourceRoot=$script:SourceRoot", '-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$artifacts", '-p:NuGetAudit=false', "-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)", '-p:RestoreAdditionalProjectSources=', '-p:RestoreFallbackFolders=')
+    $sourceLock = $null
+    try {
+        $script:Stage = 'freshroot-build-lock'
+        $sourceLock = [System.IO.File]::Open($script:FreshRootLock, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $null = InvokePrivate $script:Dotnet (@('restore', $project, '--configfile', $script:NugetConfig, '--packages', $script:Environment.NUGET_PACKAGES, '--disable-parallel') + $sourceProperties) "source-restore-$Index" -ExtraEnvironment $environment
+        $null = InvokePrivate $script:Dotnet (@('build', $project, '--no-restore', '--nologo') + $sourceProperties) "source-build-$Index" -ExtraEnvironment $environment
+        $source = InvokePrivate $script:Dotnet (@('run', '--project', $project, '--no-build', '--no-restore') + $sourceProperties + @('--', $fixture)) "source-$Index" -ExtraEnvironment $environment
+    } finally { if ($sourceLock) { $sourceLock.Dispose() } }
+    foreach ($marker in $Configuration.SourceMarkers) { RequirePass $source.Output ('^' + [regex]::Escape($marker) + '\r?$'); Write-Host $marker }
+    foreach ($test in $Configuration.Tests) {
+        $arguments = @('test', '--manifest-path', 'apps/native-host/Cargo.toml', '--locked', '--offline')
+        $arguments += @('--test', $test.Target, $test.Exact, '--', '--ignored', '--exact', '--nocapture')
+        $result = InvokePrivate $script:Cargo $arguments "test-$Index-$($Configuration.Tests.IndexOf($test))" -ExtraEnvironment $environment
+        RequirePass $result.Output '^test result: ok\. 1 passed; 0 failed;'
+        RequirePass $result.Output $test.Marker
+        Write-Host ([regex]::Match($result.Output, $test.Marker, [System.Text.RegularExpressions.RegexOptions]::Multiline).Value.Trim())
+    }
+    $script:Summary.Suites += [ordered]@{ Name = $name; WorkflowSha256 = $Configuration.WorkflowSha256; Tests = @($Configuration.Tests | ForEach-Object Exact); Status = 'passed' }
+    Write-Host "LOCAL_PARITY_END suite=$name status=passed"
+}
+
+try {
+    if (-not $IsWindows) { Fail 'windows-required' }
+    if (-not $Offline) { Fail 'offline-required' }
+    $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
+    $script:SourceRoot = Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+    $names = @('gold-contract')
+    $configurations = @($names | ForEach-Object { DiscoverSuite $_ })
+    if ($Plan -or -not $Execute) {
+        foreach ($configuration in $configurations) {
+            Write-Host "LOCAL_PARITY_PLAN suite=$($configuration.Name) exacts=$($configuration.Tests.Count) source=$SourcePin rust=1.88.0 mysql=127.0.0.1:33360"
+            foreach ($test in $configuration.Tests) { Write-Host "LOCAL_PARITY_PLAN_EXACT suite=$($configuration.Name) target=$($test.Target) exact=$($test.Exact)" }
+        }
+        exit 0
+    }
+    if (-not $MysqlBin) { $MysqlBin = Join-Path $ToolRoot 'mysql/mysql-8.4.13.1-winx64/bin' }
+    if (-not $AdminDefaultsFile) { $AdminDefaultsFile = Join-Path $ToolRoot 'private/mysql-admin.cnf' }
+    PrivateDirectory (Join-Path $ToolRoot 'private-gold-contract-runs')
+    $script:LogRoot = Join-Path $ToolRoot ('private-gold-contract-runs/' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + '-' + (RandomHex 4))
+    PrivateDirectory $script:LogRoot
+    if (-not $PublicNugetFeed) { $PublicNugetFeed = Join-Path $CSharpRepo '100CN/构建支持/离线包' }
+    PrepareOfflineNuget $PublicNugetFeed
+    $null = [System.IO.Directory]::CreateDirectory((Join-Path $ToolRoot 'locks'))
+    $script:FreshRootLock = Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'
+    $lock = [System.IO.File]::Open((Join-Path $ToolRoot 'gold-contract-parity.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    $bin = Join-Path $ToolRoot "rustup/toolchains/$Toolchain/bin"
+    $script:Cargo = Join-Path $bin 'cargo.exe'; $script:Rustfmt = Join-Path $bin 'rustfmt.exe'
+    foreach ($file in @($script:Cargo, $script:Rustfmt, (Join-Path $bin 'rustc.exe'), (Join-Path $bin 'cargo-clippy.exe'), (Join-Path (FullPath $MysqlBin) 'mysql.exe'), (FullPath $AdminDefaultsFile))) { if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail 'missing-tool-or-defaults' } }
+    if (-not $DotnetExe) { $DotnetExe = (Get-Command dotnet.exe -ErrorAction Stop).Source }
+    $script:Dotnet = FullPath $DotnetExe
+    $script:MysqlExe = Join-Path (FullPath $MysqlBin) 'mysql.exe'
+    if (-not $CargoHome) { $CargoHome = Join-Path $ToolRoot 'cargo' }
+    if (-not $CargoTargetDir) { $CargoTargetDir = Join-Path $ToolRoot 'targets/gold-contract-parity' }
+    $script:Environment = @{
+        RUSTUP_HOME = (Join-Path $ToolRoot 'rustup'); CARGO_HOME = (FullPath $CargoHome)
+        RUSTUP_TOOLCHAIN = $Toolchain; CARGO_BUILD_TARGET = 'x86_64-pc-windows-msvc'
+        CARGO_TARGET_DIR = (FullPath $CargoTargetDir); RUSTC = (Join-Path $bin 'rustc.exe'); RUSTDOC = (Join-Path $bin 'rustdoc.exe')
+        PATH = ($bin + [System.IO.Path]::PathSeparator + $env:PATH); CARGO_TERM_COLOR = 'never'
+        DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; DOTNET_NOLOGO = '1'; DOTNET_CLI_UI_LANGUAGE = 'en'
+        DOTNET_ROOT = [System.IO.Path]::GetDirectoryName($script:Dotnet)
+        DOTNET_CLI_HOME = (Join-Path $script:LogRoot 'dotnet-home'); NUGET_PACKAGES = (Join-Path $script:LogRoot 'nuget-packages')
+        NUGET_PLUGIN_PATHS = ''; NUGET_FALLBACK_PACKAGES = ''
+        NUGET_HTTP_CACHE_PATH = (Join-Path $script:LogRoot 'nuget-http'); NUGET_SCRATCH = (Join-Path $script:LogRoot 'nuget-scratch')
+    }
+    $sourceHead = InvokePrivate 'git.exe' @('-C', $CSharpRepo, 'rev-parse', 'HEAD') 'source-pin'
+    if ($sourceHead.Output.Trim() -ne $SourcePin) { Fail 'source-pin' }
+    $null = InvokePrivate 'git.exe' @('-C', $CSharpRepo, 'diff', '--exit-code') 'source-clean'
+    $null = InvokePrivate 'git.exe' @('-C', $CSharpRepo, 'diff', '--cached', '--exit-code') 'source-index-clean'
+    $sourceStatus = InvokePrivate 'git.exe' @('-C', $CSharpRepo, 'status', '--porcelain=v1', '--untracked-files=normal') 'source-status'
+    if ($sourceStatus.Output.Trim().Length -ne 0) { Fail 'source-worktree-dirty' }
+    $script:Summary.SourceVerified = $true
+    $null = InvokePrivate 'git.exe' @('diff', '--exit-code') 'repo-clean'
+    $null = InvokePrivate 'git.exe' @('diff', '--cached', '--exit-code') 'repo-index-clean'
+    $repoStatus = InvokePrivate 'git.exe' @('status', '--porcelain=v1', '--untracked-files=normal') 'repo-status'
+    if ($repoStatus.Output.Trim().Length -ne 0) { Fail 'repo-worktree-dirty' }
+    $head = InvokePrivate 'git.exe' @('rev-parse', 'HEAD') 'repo-head'; $script:Summary.RepoCommit = $head.Output.Trim()
+    $rust = InvokePrivate (Join-Path $bin 'rustc.exe') @('--version') 'rust-version'
+    if ($rust.Output -notmatch '^rustc 1\.88\.0 ') { Fail 'rust-version' }
+    $dotnetVersionResult = InvokePrivate $script:Dotnet @('--version') 'dotnet-version'
+    if ($dotnetVersionResult.Output.Trim() -notmatch '^10\.[0-9]+\.[0-9]+$') { Fail 'dotnet-version' }
+    $script:Summary.Dotnet = $dotnetVersionResult.Output.Trim()
+    $defaults = [System.IO.File]::ReadAllLines((FullPath $AdminDefaultsFile)); $section = ''; $hasUser = $false
+    foreach ($line in $defaults) {
+        $value = $line.Trim(); if (-not $value -or $value.StartsWith('#') -or $value.StartsWith(';')) { continue }
+        if ($value -match '^\[([^\]]+)\]$') { $section = $Matches[1]; if ($section -ne 'client') { Fail 'admin-defaults-section' }; continue }
+        if ($section -ne 'client' -or $value -notmatch '^(user|password|host|port|protocol)\s*=\s*(.*)$') { Fail 'admin-defaults-option' }
+        $key = $Matches[1]; $entry = $Matches[2].Trim().Trim('"').Trim("'")
+        if ($key -eq 'user') { $hasUser = $entry.Length -gt 0 }
+        if ($key -eq 'password' -and $entry.Length -gt 0) { $script:Secrets.Add($entry) }
+        if ($key -eq 'host' -and $entry -notin @('127.0.0.1', 'localhost', '::1')) { Fail 'admin-defaults-endpoint' }
+        if ($key -eq 'port' -and $entry -ne '33360') { Fail 'admin-defaults-endpoint' }
+        if ($key -eq 'protocol' -and $entry -ne 'TCP') { Fail 'admin-defaults-protocol' }
+    }
+    if (-not $hasUser) { Fail 'admin-defaults-user' }
+    $script:AdminArguments = @("--defaults-file=$(FullPath $AdminDefaultsFile)", '--no-login-paths', '--protocol=TCP', '--host=127.0.0.1', '--port=33360', '--connect-timeout=5', '--batch', '--raw', '--skip-column-names', '--default-character-set=utf8mb4', '--binary-mode', '--local-infile=0', '--skip-reconnect')
+    VerifyServer
+    $fetch = @('fetch', '--manifest-path', 'apps/native-host/Cargo.toml', '--locked', '--offline')
+    $null = InvokePrivate $script:Cargo $fetch 'cargo-fetch'
+    for ($index = 0; $index -lt $configurations.Count; $index++) { RunSuite $configurations[$index] $index }
+    $script:Summary.Status = 'passed'; $exitCode = 0
+} catch {
+    $category = if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
+    if ($script:LogRoot) { [System.IO.File]::WriteAllText((Join-Path $script:LogRoot 'runner-error.log'), (Redact $_.Exception.ToString()), [System.Text.UTF8Encoding]::new($false)) }
+    $script:Summary.Status = 'failed'; $script:Summary.Failure = [ordered]@{ Category = $category; Stage = $script:Stage }
+    Write-Host "LOCAL_PARITY_FAIL category=$category stage=$script:Stage"
+} finally {
+    $cleanup = $true
+    if ($script:Owned.Count -gt 0) {
+        try {
+            VerifyServer
+            foreach ($resource in $script:Owned) {
+                if ($resource.ServerUuid -cne $script:ServerUuid) { Fail 'cleanup-instance-identity' }
+                foreach ($database in $resource.CreatedSchemas) {
+                    if ($database -notin @($resource.Source, $resource.Rust) -or $database -notmatch '^dnf100_gold_(source|rust)_[0-9]{23}$') { Fail 'cleanup-ownership' }
+                    $null = Mysql "DROP DATABASE $database;" ('cleanup-db-' + $script:Owned.IndexOf($resource) + '-' + $resource.CreatedSchemas.IndexOf($database))
+                }
+                if ($resource.CreatedUser) {
+                    if ($resource.User -notmatch '^cn100_audit_[0-9a-f]{12}$') { Fail 'cleanup-ownership' }
+                    $null = Mysql "DROP USER '$($resource.User)'@'%';" ('cleanup-user-' + $script:Owned.IndexOf($resource))
+                }
+            }
+        } catch { $cleanup = $false; $exitCode = 1; $script:Summary.Status = 'failed'; Write-Host 'LOCAL_PARITY_FAIL category=cleanup stage=owned-resources' }
+    }
+    $script:Summary.ResourcesCleaned = $cleanup
+    if ($script:LogRoot) { [System.IO.File]::WriteAllText((Join-Path $script:LogRoot 'summary.json'), ($script:Summary | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false)) }
+    if ($lock) { $lock.Dispose() }
+}
+exit $exitCode

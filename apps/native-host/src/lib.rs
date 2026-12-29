@@ -86,6 +86,7 @@ mod game_pet_artifact_ordinary_proof;
 mod game_roger_ordinary_proof;
 #[cfg(test)]
 mod game_texture_ordinary_proof;
+pub mod gold_contract_purchase;
 pub mod guild;
 pub mod guild_packets;
 mod inherit_ordinary;
