@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 
 const string sourceCommit = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
+if (args.Length == 2 && args[0] == "--source") { await NativeAmplifyBookRequestOracle.Run(args[1]); return; }
 if (args.Length != 2 || args[0] != "--metadata") throw new ArgumentException("Expected --metadata and explicit output path");
 if (Environment.GetEnvironmentVariable("SOURCE_COMMIT") != sourceCommit) throw new InvalidDataException("Amplification request source commitment");
 string rustCommit = Environment.GetEnvironmentVariable("RUST_COMMIT") ?? "";
