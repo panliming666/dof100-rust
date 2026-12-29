@@ -177,51 +177,45 @@ fn dream_existing_zero_view(snap: &Value, owner: &str) {
             )
     );
 }
-fn dream_connect(auth_addr: SocketAddr, game_addr: SocketAddr) -> Client {
-    dream_phase("auth");
-    let account = std::env::var("CN100_TEST_GAME_OWNER").unwrap();
-    let password = std::env::var("CN100_TEST_GAME_PASSWORD").unwrap();
-    let mac = std::env::var("CN100_TEST_GAME_MAC").unwrap();
-    let body =
-        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
-    let reply = http_login(auth_addr, &body);
-    assert!(reply.starts_with(b"HTTP/1.1 200 "));
-    let stream = TcpStream::connect(game_addr).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
-    stream.set_nodelay(true).unwrap();
-    let mut client = Client {
-        stream,
-        outbound: 0,
-        inbound: 0,
-    };
-    assert_eq!(client.frame()[..3], [1, 1, 0]);
-    let mut report = vec![0; 8];
-    report.extend_from_slice(mac.as_bytes());
-    client.send(585, &report);
-    let mut mid = (account.len() as u32).to_le_bytes().to_vec();
-    mid.extend_from_slice(account.as_bytes());
-    mid.push(0);
-    mid.extend_from_slice(&0u32.to_le_bytes());
-    mid.push(0);
-    mid.extend_from_slice(&512u32.to_le_bytes());
-    mid.extend_from_slice(&[0; 512 + 12 + 2]);
-    assert!(
-        client
-            .exchange(1, &mid)
-            .iter()
-            .any(|f| f[0] == 1 && op(f) == 1 && f[16] == 1)
-    );
-    assert!(
-        client
-            .exchange(8, &[])
-            .iter()
-            .any(|f| f[0] == 0 && op(f) == 2)
-    );
-    client
+// Reuse the unchanged, already independently verified normal local login
+// fixture. Its real AuthService login and native session must both succeed.
+// The Dream test retains its own business cases, selection and real clock.
+mod dream_normal_fixture {
+    include!("ordinary_avatar_c99.rs");
+
+    pub(super) struct DreamClient(C99Client);
+
+    impl DreamClient {
+        pub(super) fn exchange(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
+            self.0.exchange(opcode, body)
+        }
+
+        pub(super) fn send(&mut self, opcode: u16, body: &[u8]) {
+            self.0.send(opcode, body);
+        }
+
+        pub(super) fn frame(&mut self) -> Vec<u8> {
+            self.0.frame()
+        }
+    }
+
+    pub(super) fn connect(
+        auth: &AuthService<NativeMysqlStore>,
+        address: SocketAddr,
+        now: u64,
+    ) -> DreamClient {
+        DreamClient(c99_connect(auth, address, now))
+    }
 }
-fn dream_select(client: &mut Client, id: u16) {
+
+fn dream_connect(
+    auth: &AuthService<NativeMysqlStore>,
+    game_addr: SocketAddr,
+) -> dream_normal_fixture::DreamClient {
+    dream_phase("auth");
+    dream_normal_fixture::connect(auth, game_addr, u64::try_from(dream_now()).unwrap())
+}
+fn dream_select(client: &mut dream_normal_fixture::DreamClient, id: u16) {
     dream_phase("select");
     let frames = client.exchange(4, &[0, 0]);
     let ack = frames
@@ -595,13 +589,7 @@ fn source_ordinary_avatar_dream_eight() {
     .unwrap();
     let id = dream_prepare(&store, &mut sql, &source);
     let pending = Arc::new(PendingLogins::default());
-    let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let auth_addr = auth_listener.local_addr().unwrap();
-    let auth = AuthHttpServer::start(
-        auth_listener,
-        Arc::new(AuthService::new(store.clone(), pending.clone())),
-    )
-    .unwrap();
+    let auth = AuthService::new(store.clone(), pending.clone());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     // The actual native host uses its ordinary real system clock. Source
@@ -617,7 +605,7 @@ fn source_ordinary_avatar_dream_eight() {
         },
     )
     .unwrap();
-    let mut client = dream_connect(auth_addr, address);
+    let mut client = dream_connect(&auth, address);
     dream_select(&mut client, id);
     let initial = snapshot(&mut sql);
     dream_existing_zero_view(&initial, &owner);
@@ -684,7 +672,7 @@ fn source_ordinary_avatar_dream_eight() {
             assert_eq!(client.frame()[..3], [1, 3, 0]);
             drop(client);
             std::thread::sleep(Duration::from_millis(1200));
-            client = dream_connect(auth_addr, address);
+            client = dream_connect(&auth, address);
             dream_select(&mut client, id);
         }
         dream_phase("case-before");
@@ -722,7 +710,6 @@ fn source_ordinary_avatar_dream_eight() {
     dream_projection_match(&dream_projection(&final_role), &source["Final"], &starts);
     drop(client);
     game.stop();
-    auth.stop();
     println!(
         "NATIVE_ORDINARY_DREAM_EIGHT_PASS cases=13 success=2 rejected=11 windows=2 original-receipt=1 controlled-held=1"
     );
