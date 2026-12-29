@@ -1555,6 +1555,9 @@ fn publish_town_movement(
     .map_err(db)?;
     adopt_town_resume(session, &execution.state);
     session.room_runtime.apply_movement(execution.runtime);
+    if let Some(error) = execution.storage_error {
+        return Err(db(error));
+    }
     if let Some(error) = execution.publish_error {
         return Err(error);
     }
@@ -4558,6 +4561,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &packet.body,
                     )?;
                 }
+                continue;
+            }
+            if packet.key.opcode == 1418 {
+                let view = session.room_runtime.movement_view();
+                let current_owner = current_town_owner(&session, services)?;
+                let plan = crate::town_movement::room_exit::plan(
+                    session.selected.as_ref(),
+                    &packet.body,
+                    &crate::town_movement::TownMovementContext {
+                        current_owner,
+                        now: (now / 1000) as i64,
+                        tick: services.clock.monotonic_millis()?,
+                        runtime: &view,
+                    },
+                    town_resume_authority(services),
+                )
+                .map_err(db)?;
+                publish_town_movement(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    plan,
+                    current_owner,
+                    now,
+                )?;
                 continue;
             }
             if packet.key.opcode == 1438
