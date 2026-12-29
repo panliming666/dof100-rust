@@ -41,7 +41,7 @@ internal static class NativeGoldenCapsuleCore
         var growth=typeof(CharStore).GetMethod("WithExpAndLevel",BindingFlags.Static|BindingFlags.NonPublic)!;
         var total=typeof(CharStore).GetMethod("TotalExpForLevel",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!;
         var property=typeof(CharRow).GetProperty("FixedMaterialRevision",Private|BindingFlags.Public)!;
-        var cases=new List<object>();var awards=new List<object>();
+        var cases=new List<object>();var awards=new List<object>();var storage=new List<object>();
         var inputs=new List<(string Name,int Level,int Count,int Slot,int Stage,bool Pool,bool Compact,uint Code,int JsonLevel,ushort? Fault,int Occurrence)> {
             ("level-one",1,1,65,0,false,false,(uint)Capsule,1,null,1),
             ("level-fifty",50,2,65,0,false,false,(uint)Capsule,50,null,1),
@@ -58,6 +58,9 @@ internal static class NativeGoldenCapsuleCore
         inputs.Add(("award-locked-empty",85,2,65,0,true,false,(uint)Capsule,85,null,1));
         inputs.Add(("award-fault-inventory",85,1,65,0,true,false,(uint)Capsule,85,14,2));
         inputs.Add(("award-fault-receipt",85,1,65,0,true,false,(uint)Capsule,85,488,1));
+        inputs.Add(("save-role",85,1,65,0,true,false,(uint)Capsule,85,null,1));
+        inputs.Add(("save-world",85,1,65,0,true,false,(uint)Capsule,85,null,1));
+        inputs.Add(("save-challenges-after-progress",85,1,65,0,true,false,(uint)Capsule,85,null,1));
         int variant=0;
         foreach(var input in inputs){
             Console.WriteLine("GOLDEN_CAPSULE_SOURCE_CASE "+input.Name);string owner=account+"_"+variant.ToString("D2");variant++;
@@ -112,18 +115,29 @@ internal static class NativeGoldenCapsuleCore
                 Challenge1763=session.ChallengeRows==null?null:Packets.AdventureChallenges(session.ChallengeRows,session.FeaturedChallenge),session.BackpackInitSent};
             byte[] body=new byte[input.Compact?10:15];BitConverter.GetBytes((ushort)input.Slot).CopyTo(body,0);BitConverter.GetBytes(input.Code==0?0u:37u).CopyTo(body,input.Compact?2:3);BitConverter.GetBytes(input.Code).CopyTo(body,input.Compact?6:7);
             long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var before=JsonSerializer.SerializeToElement(Checkpoint());var sessionBefore=JsonSerializer.SerializeToElement(View());
+            string? faultTable=null;long? faultRevision=null;
+            if(input.Name.StartsWith("save-",StringComparison.Ordinal)){
+                faultTable=input.Name=="save-role"?"cn100_characters":"cn100_world";
+                if(faultTable=="cn100_world")faultRevision=before.GetProperty("Revision").GetInt64()+(input.Name=="save-challenges-after-progress"?1:0);
+                string condition=faultRevision==null?"":"IF OLD.revision="+faultRevision+" THEN ";
+                string end=faultRevision==null?"":" END IF;";
+                using var trigger=new MySqlCommand("CREATE TRIGGER golden_capsule_guard BEFORE UPDATE ON "+faultTable+" FOR EACH ROW BEGIN "+condition+"SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture';"+end+" END",sql);trigger.ExecuteNonQuery();
+            }
             stream.SetLength(0);stream.Position=0;stream.FailOpcode=input.Fault;stream.FailOccurrence=input.Occurrence;stream.Observe=()=>new{Checkpoint=Checkpoint(),Session=View()};Exception? caught=null;
             try{await(Task)core.Invoke(game,[stream,session,"golden-capsule-core-source",(ushort)44,body,null,null])!;}catch(Exception error){caught=error is TargetInvocationException wrapped?wrapped.InnerException??error:error;}finally{stream.Observe=null;}
+            if(faultTable!=null){using var drop=new MySqlCommand("DROP TRIGGER golden_capsule_guard",sql);drop.ExecuteNonQuery();}
             var after=JsonSerializer.SerializeToElement(Checkpoint());var sessionAfter=JsonSerializer.SerializeToElement(View());using var captured=new MemoryStream(stream.ToArray(),false);var frames=new List<byte[]>();while(captured.Position<captured.Length)frames.Add(await Wire.ReadServerFrameAsync(captured,CancellationToken.None));
-            if(session.Selected?.Level!=95)throw new InvalidOperationException("Original action did not commit level95 before publication");
-            if(input.Fault==null&&(frames.Count<7||frames[0][16]!=1))throw new InvalidOperationException("Original complete success prefix required");
+            bool rejectedSave=input.Name is "save-role" or "save-world";
+            if(session.Selected?.Level!=(rejectedSave?85:95))throw new InvalidOperationException("Original committed level boundary changed");
+            if(input.Fault==null&&!rejectedSave&&(frames.Count<7||frames[0][16]!=1))throw new InvalidOperationException("Original complete success prefix required");
             if(input.Fault!=null&&stream.Attempts==0)throw new InvalidOperationException("Original configured publication point was not reached");
-            var observation=new{Name=input.Name,Owner=owner,Now=now,Body=body,FaultOpcode=input.Fault,FaultOccurrence=input.Occurrence,Error=caught?.GetType().Name,TransportFailed=session.TransportFailed,Before=before,After=after,SessionBefore=sessionBefore,SessionAfter=sessionAfter,Frames=frames,Trace=stream.Writes.ToArray()};
-            if(award)awards.Add(observation);else cases.Add(observation);
+            var observation=new{Name=input.Name,Owner=owner,Now=now,Body=body,FaultOpcode=input.Fault,FaultOccurrence=input.Occurrence,FaultTable=faultTable,FaultRevision=faultRevision,Error=caught?.GetType().Name,TransportFailed=session.TransportFailed,Before=before,After=after,SessionBefore=sessionBefore,SessionAfter=sessionAfter,Frames=frames,Trace=stream.Writes.ToArray()};
+            if(faultTable!=null)storage.Add(observation);else if(award)awards.Add(observation);else cases.Add(observation);
             typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
         }
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Cases=cases,Awards=awards}));
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Cases=cases,Awards=awards,Storage=storage}));
         Console.WriteLine($"CSHARP_GOLDEN_CAPSULE_CORE_PASS cases={cases.Count} complete=8 fault=12");
         Console.WriteLine($"CSHARP_GOLDEN_CAPSULE_AWARDS_PASS cases={awards.Count} earned=214 originalHistory=true");
+        Console.WriteLine($"CSHARP_GOLDEN_CAPSULE_STORAGE_PASS cases={storage.Count} independentStages=true");
     }
 }

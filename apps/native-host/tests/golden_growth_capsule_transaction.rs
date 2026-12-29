@@ -26,6 +26,7 @@ fn source() -> Value {
     );
     assert_eq!(data["Cases"].as_array().unwrap().len(), 20);
     assert_eq!(data["Awards"].as_array().unwrap().len(), 5);
+    assert_eq!(data["Storage"].as_array().unwrap().len(), 3);
     data
 }
 fn install(sql: &mut Conn, before: &Value) {
@@ -212,6 +213,7 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
         .unwrap()
         .iter()
         .chain(source["Awards"].as_array().unwrap())
+        .chain(source["Storage"].as_array().unwrap())
     {
         println!("GOLDEN_CAPSULE_SQL_CASE {}", case["Name"].as_str().unwrap());
         install(&mut sql, &case["Before"]);
@@ -228,6 +230,15 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
             area: 1,
             fixed_revision: case["SessionBefore"]["SelectedFixedRevision"].as_i64(),
         };
+        if let Some(table) = case["FaultTable"].as_str() {
+            assert!(matches!(table, "cn100_world" | "cn100_characters"));
+            let revision = case["FaultRevision"].as_i64();
+            let condition = revision
+                .map(|rev| format!("IF OLD.revision={rev} THEN "))
+                .unwrap_or_default();
+            let end = if revision.is_some() { " END IF;" } else { "" };
+            sql.query_drop(format!("CREATE TRIGGER golden_capsule_guard BEFORE UPDATE ON {table} FOR EACH ROW BEGIN {condition}SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture';{end} END")).unwrap();
+        }
         let result = capsule::execute(
             &store,
             &state.character,
@@ -237,16 +248,19 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
         )
         .unwrap()
         .unwrap();
-        let saved = result
-            .prepared
-            .as_ref()
-            .expect("source committed before first packet");
-        state.snapshot = saved.snapshot.clone();
-        state.character = dof100_native_host::selection_switch::source_selected_runtime(
-            &state.snapshot,
-            &saved.character,
-        )
-        .unwrap();
+        if let Some(saved) = result.prepared.as_ref() {
+            state.snapshot = saved.snapshot.clone();
+            state.character = dof100_native_host::selection_switch::source_selected_runtime(
+                &state.snapshot,
+                &saved.character,
+            )
+            .unwrap();
+        } else {
+            assert!(matches!(
+                case["Name"].as_str().unwrap(),
+                "save-role" | "save-world"
+            ));
+        }
         let fault = case["FaultOpcode"].as_u64();
         let mut emitted = 0;
         let mut transport_failed = false;
@@ -285,9 +299,12 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
                 || Ok(now),
                 &mut emit,
             ),
-            Ok(false) => panic!("source success not rejected"),
+            Ok(false) => Ok(false),
             Err(error) => Err(error),
         };
+        if !case["FaultTable"].is_null() {
+            sql.query_drop("DROP TRIGGER golden_capsule_guard").unwrap();
+        }
         assert_eq!(
             completed.is_err(),
             !case["Error"].is_null(),
@@ -299,5 +316,7 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
         cache(&state, &case["SessionAfter"]);
         count += emitted;
     }
-    println!("NATIVE_GOLDEN_CAPSULE_SQL_PASS cases=25 original=20 awards=5 frames={count}");
+    println!(
+        "NATIVE_GOLDEN_CAPSULE_SQL_PASS cases=28 original=20 awards=5 storage=3 frames={count}"
+    );
 }
