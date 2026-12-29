@@ -1,7 +1,7 @@
 name: Native candidate formatting only
 on:
   push:
-    branches: ['feat/prd-format-20261229']
+    branches: ['feat/prd-format-20261229', 'feat/prd-amplify-format-20261229', 'feat/prd-native-batch-format-20261229']
     paths: ['apps/native-host/**', '.github/workflows/rust-native-format-candidate.yml']
   workflow_dispatch:
 permissions:
