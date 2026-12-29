@@ -20,8 +20,8 @@ internal static class NativeAccountCargoRosterWitness
         void Trace(string stage)=>Console.WriteLine($"FIXTURE_CHECKPOINT roster_{stage} index={variant}");
         Trace("account");
         if(!store.CreateAccount(owner,password))throw new InvalidOperationException("Isolated roster witness owner required");
-        var main=store.CreateCharacter(owner,"缓存主角",0,0,0)!;
-        var sibling=store.CreateCharacter(owner,"缓存副角",0,1,0)!;
+        var main=store.CreateCharacter(owner,"缓存主角"+variant,0,0,0)??throw new InvalidOperationException("Unique source main required");
+        var sibling=store.CreateCharacter(owner,"缓存副角"+variant,0,1,0)??throw new InvalidOperationException("Unique source sibling required");
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
         CharRow Save(CharRow row,Action<JsonObject> edit,int level){
             var state=JsonNode.Parse(row.StateJson)!.AsObject();edit(state);
