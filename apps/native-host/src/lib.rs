@@ -36,7 +36,6 @@ mod career_change;
 pub mod career_preview;
 mod carve_ordinary;
 pub mod cera_package;
-pub mod coin_cash_purchase;
 pub mod challenges;
 pub mod character_options;
 pub(crate) mod character_order;
