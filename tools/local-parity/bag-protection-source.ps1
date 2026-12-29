@@ -91,7 +91,7 @@ try {
     $sourceDb="dnf100_${prefix}_source_$suffix"
     $password=RandomHex 24; $loginSecret=RandomHex 16; $auditUser="cn100_audit_$(RandomHex 6)"; $mac=RandomHex 6
     $script:Secrets.Add($password);$script:Secrets.Add($loginSecret);$script:Secrets.Add($mac)
-    $resource=[pscustomobject]@{Databases=@($sourceDb);CreatedSchemas=[Collections.Generic.List[string]]::new();CreatedUser=$false;User=}
+    $resource=[pscustomobject]@{Databases=@($sourceDb);CreatedSchemas=[Collections.Generic.List[string]]::new();CreatedUser=$false;User=$auditUser}
     $script:Owned.Add($resource)
     $ownershipFile=Join-Path $script:LogRoot 'owned-resources.json'
     foreach ($database in $resource.Databases) {
@@ -100,10 +100,10 @@ try {
         $resource.CreatedSchemas.Add($database)
         [IO.File]::WriteAllText($ownershipFile,($resource | ConvertTo-Json -Depth 5))
     }
-    $null=Mysql "CREATE USER ''@'%' IDENTIFIED BY '$password';" 'create-user'
+    $null=Mysql "CREATE USER '$auditUser'@'%' IDENTIFIED BY '$password';" 'create-user'
     $resource.CreatedUser=$true
     [IO.File]::WriteAllText($ownershipFile,($resource | ConvertTo-Json -Depth 5))
-    foreach ($database in $resource.CreatedSchemas) {$null=Mysql "GRANT ALL ON $database.* TO ''@'%';" ('grant-'+$resource.CreatedSchemas.IndexOf($database))}
+    foreach ($database in $resource.CreatedSchemas) {$null=Mysql "GRANT ALL ON $database.* TO '$auditUser'@'%';" ('grant-'+$resource.CreatedSchemas.IndexOf($database))}
     $fixture=Join-Path $script:LogRoot 'source.json'
     $fixtureEnvironment=@{CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$auditUser;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"; CN100_SYNTHETIC_LOGIN_SECRET=$loginSecret;CN100_BAG_PROTECTION_MAC=$mac;SOURCE_COMMIT=$SourcePin}
 
@@ -144,7 +144,7 @@ try {
                     if ($database -notin $resource.Databases -or $database -notmatch '^dnf100_bag_protection_source_[0-9]{23}$') {Fail 'cleanup-ownership'}
                     $null=Mysql "DROP DATABASE $database;" ('cleanup-'+$resource.CreatedSchemas.IndexOf($database))
                 }
-                if ($resource.CreatedUser) {if ($resource.User -cnotmatch '^cn100_audit_[a-f0-9]{12}$') {Fail 'cleanup-user-ownership'};$null=Mysql "DROP USER ''@'%';" 'cleanup-user'}
+                if ($resource.CreatedUser) {if ($resource.User -cnotmatch '^cn100_audit_[a-f0-9]{12}$') {Fail 'cleanup-user-ownership'};$null=Mysql "DROP USER '$($resource.User)'@'%';" 'cleanup-user'}
             }
         } catch {$cleaned=$false;$resultCode=1;$script:Summary.Status='failed';Write-Host 'LOCAL_HOST_FAIL category=cleanup stage=owned-resources'}
     }
