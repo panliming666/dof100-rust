@@ -826,7 +826,11 @@ mod tests {
             assert!(c.thresholds[at - 3] < c.thresholds[at - 2]);
         }
         assert_eq!(
-            quest_steps.iter().map(|v| v.0).collect::<BTreeSet<_>>().len(),
+            quest_steps
+                .iter()
+                .map(|v| v.0)
+                .collect::<BTreeSet<_>>()
+                .len(),
             13
         );
         assert_eq!(quest_steps.iter().filter(|v| v.1).count(), 11);
