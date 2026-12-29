@@ -45,6 +45,21 @@ fn actual_fd72_protection_catalog_all_source_boundaries() {
     );
     assert_eq!(source.schema, 1);
     assert_eq!(source.entries.len(), 1327);
+    let production: serde_json::Value = serde_json::from_str(include_str!(
+        "../resources/native-entry/protection-category-catalog.json"
+    ))
+    .unwrap();
+    let resource_rows: Vec<[i64; 3]> =
+        serde_json::from_value(production["Entries"].clone()).unwrap();
+    assert_eq!(
+        resource_rows,
+        source
+            .entries
+            .iter()
+            .map(|entry| [entry.item, i64::from(entry.start), i64::from(entry.end)])
+            .collect::<Vec<_>>(),
+        "exact finite Source directory identities, without additions"
+    );
     assert_eq!(
         source
             .directories
