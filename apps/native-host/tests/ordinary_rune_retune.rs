@@ -107,10 +107,6 @@ impl Client {
         self.send(637, &[]);
         self.until_barrier()
     }
-    fn probe(&mut self) -> Vec<Vec<u8>> {
-        self.send(637, &[]);
-        self.until_barrier()
-    }
     fn until_barrier(&mut self) -> Vec<Vec<u8>> {
         let mut frames = Vec::new();
         for _ in 0..512 {
