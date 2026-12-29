@@ -28,3 +28,7 @@ Run目前是未路由组件输入，并未增加第二套实际Session权威。�
 ## 精确专项
 
 `.github/workflows/rust-native-wisdom-pillar-fd72.yml`仅精确本分支/候选分支。脚本`tools/csharp-wisdom-pillar-oracle/ci-component.sh`重建固定Source并导出真实元数据，再跑Native exact；全部fixture/日志私有，仅PASS/类别公开。全metadata数据强比仅排除不同平台构建DLL的AssemblySha256字段。
+
+## 入场奖励计算增量（组件）
+
+`wisdom_pillar::rewards::prepare`复用宿主可信LootRandom及原固定Rules/Pools，支持原宝戒/双倍药剂、GM Epic/Mythic比例，抽样调用的每个bound/顺序和最终奖励顺序均与原public PrepareWisdom比较。192份原Source样本涵盖两难度、两宝戒值、两药剂倍率、四组GM比例和六种注入抽样；36份条件二项式边界输入以原double位模式传递，避免JSON十进制读取改变接近1的roll。实际Source192/36与Native2 tests通过，原12计划亦通过。没有替换Random.Shared，没有将Source奖励输出用作生产输入，也不宣称两实现的独立随机位序列一致。生产入口仍待真实C16/SQL与网络证明；本增量只供该入口冻结原分布计划。
