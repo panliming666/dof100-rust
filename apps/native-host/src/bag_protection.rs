@@ -78,6 +78,9 @@ pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
     }
     Ok(match item {
         1 => Some((1, 1)),
+        // fd72 CategoryRange/PlanProtection and actual held-item dispatch:
+        // only this independently verified contract is newly classified.
+        31 => Some((65, 120)),
         // Already-held ordinary recovery/custody templates, independently
         // verified by the existing C19/C40/C44 routes. No grant occurs here.
         8 | 68 | 110 | 1065 | 1107 | 1110 | 1111 | 1113 | 1116 | 1117 | 6002 | 6004 | 8474
