@@ -28,9 +28,11 @@
 
 ### 本轮独立验收队列
 
-角色设置与技能排序从共同候选中拆为独立交付，不包含 C19 新模块或其生产接线。共同候选 `5918b23d` 的设置 run `52498213186`、技能排序 run `52498214225` 已真实通过；独立提交仍需重新运行这两个专项，验证终态后再合入。C19 的 Source27、Rust27、SQL54、并发单胜者均已通过，但真实 TCP 在两端登录后状态一致之后的 C4 世界版本比较失败，由独立选角差异任务继续处理；不把该失败改写成仓库完整通过。
+角色设置与技能排序已从共同候选拆出，经独立提交 `5e619d924b7ed9623a96eebe849973a5b4a28c92` 的设置 [52499426242](https://github.com/panliming666/dof100-rust/actions/runs/52499426242) / job162417223128、排序 [52499426162](https://github.com/panliming666/dof100-rust/actions/runs/52499426162) / job162417222866 全部通过，已由 [PR #362](https://github.com/panliming666/dof100-rust/pull/362) 合入 dev `6b24e46712989bd788b9b5b356b2deaea5ef7982`。原短期分支已自动清理。该交付不含 C19 新模块或其接线。
 
-第二批的 N1370 剧情显示、C29 技能预设、C64 账号仓库购买、C65 支付关闭响应已有各自 Actions 通过范围，仍在独立候选队列。C1418 和 C102 的实际失败正在修复。上述状态均不增加 613 叶完成数量，合入与完整卡级验收分别记账。
+C19 的 Source27、Rust27、SQL54、并发单胜者均已通过，但真实 TCP 在两端登录后状态一致之后的 C4 世界状态比较失败（仅 AdventureAccounts 分类不同，独立保存次数两端同为3），由独立选角差异任务继续处理；不把该失败改写成仓库完整通过。
+
+第二批候选的 N1370 显示 [52497338637](https://github.com/panliming666/dof100-rust/actions/runs/52497338637)、C29 预设 [52497338353](https://github.com/panliming666/dof100-rust/actions/runs/52497338353)、C64 购买 [52497336876](https://github.com/panliming666/dof100-rust/actions/runs/52497336876)、C65 支付关闭 [52495957103](https://github.com/panliming666/dof100-rust/actions/runs/52495957103)、C102 孵化 [52498657431](https://github.com/panliming666/dof100-rust/actions/runs/52498657431) 和 C1418 退出 [52500215851](https://github.com/panliming666/dof100-rust/actions/runs/52500215851) 已有各自通过范围。C64 仅实际源服务/SQL，未声称真实 NativeTCP 全面通过。C1418 保留原17组并新增6组真实 public archive 保存/触发器覆盖，23组实际源/SQL/发布边界均通过，未声称 NativeTCP 全面覆盖。仍需在独立最终候选核对实际 head 后合入，旧候选成功不自动推断新整合成功。上述状态均不增加 613 叶完成数量。
 
 本机仅静态检查和 Git。所有格式、编译、Clippy、Rust/C#、MySQL/TCP 测试均经 GitHub Actions。新专项固定本轮两端 SHA；只运行受影响目标，不使用广泛 `integration/prd-*-candidate-*` 分支名误触发大量旧专项。保持源前置、原断言及账号/角色作用域，完整 PRD 实现后才进行最终全量验收。
 
