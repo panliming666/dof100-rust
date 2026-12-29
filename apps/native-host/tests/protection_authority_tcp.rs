@@ -214,19 +214,23 @@ fn actual_fd72_protection_authority_tcp() {
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
+    eprintln!("PROTECTION_AUTHORITY_TCP_SETUP hello");
     frame(&mut stream);
     client(
         &mut stream,
         585,
         &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
     );
+    eprintln!("PROTECTION_AUTHORITY_TCP_SETUP roster");
     client(&mut stream, 8, &[]);
     barrier(&mut stream, false, true);
     check_physical(&mut sql, &data["AfterRoster"]);
+    eprintln!("PROTECTION_AUTHORITY_TCP_SETUP selection");
     client(&mut stream, 4, &[0, 0]);
     barrier(&mut stream, true, true);
     check_physical(&mut sql, &data["AfterEntry"]);
-    for step in data["Setup"].as_array().unwrap() {
+    for (index, step) in data["Setup"].as_array().unwrap().iter().enumerate() {
+        eprintln!("PROTECTION_AUTHORITY_TCP_SETUP unequip={index}");
         check_physical(&mut sql, &step["Before"]);
         client(&mut stream, 19, &decode(&step["Body"]));
         for original in step["Frames"].as_array().unwrap() {
@@ -242,6 +246,7 @@ fn actual_fd72_protection_authority_tcp() {
         if case["Reselect"] == true {
             client(&mut stream, 7, &[]);
             barrier(&mut stream, false, true);
+            eprintln!("PROTECTION_AUTHORITY_TCP_SETUP selection");
             client(&mut stream, 4, &[0, 0]);
             barrier(&mut stream, true, true);
         }
