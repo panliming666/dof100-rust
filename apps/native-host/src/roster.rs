@@ -1,6 +1,6 @@
 use crate::store::{CharacterRecord, StoreError};
 use dof100_domain::native_encoded_name::{
-    NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+    VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
 use serde_json::Value;
 
@@ -26,7 +26,10 @@ pub fn roster_body(rows: &[CharacterRecord], slots: u16, now: i64) -> Result<Vec
     body.extend(0u32.to_le_bytes());
     body.extend(count.to_le_bytes());
     for (index, row) in rows.iter().enumerate() {
-        let name = NativeEncodedRoleName::from_decoded(codec, &row.name)
+        // Source PutStr32Gbk serializes stored names without the C5/new-name
+        // byte limit. Creation and rename keep their own verified admission.
+        let name = codec
+            .encode_text(&row.name)
             .map_err(|_| StoreError::InvalidRecord)?;
         let state = row.state()?;
         let mut grow = state
@@ -45,8 +48,8 @@ pub fn roster_body(rows: &[CharacterRecord], slots: u16, now: i64) -> Result<Vec
         let mut worn = equipment_for_client(&state, now)?;
         worn.sort_by_key(|&(slot, _)| slot);
         body.extend((index as u16).to_le_bytes());
-        body.extend((name.raw().len() as u32).to_le_bytes());
-        body.extend(name.raw());
+        body.extend((name.len() as u32).to_le_bytes());
+        body.extend(name);
         body.extend([
             u8::from(rename != 0),
             u8::from(rename == 2682290),
