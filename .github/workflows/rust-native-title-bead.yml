@@ -4,6 +4,8 @@ on:
     branches: ['feat/prd-title-craft-20261229']
     paths:
       - 'tools/csharp-title-bead-oracle/**'
+      - 'apps/native-host/src/craft.rs'
+      - 'apps/native-host/tests/title_craft.rs'
       - '.github/workflows/rust-native-title-bead.yml'
   workflow_dispatch:
 permissions:
@@ -42,6 +44,18 @@ jobs:
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --metadata artifacts/title-bead/title-bead-catalog.json
           sha256sum artifacts/title-bead/title-bead-catalog.json > artifacts/title-bead/catalog.sha256
+      - name: Verify original title craft projection and legacy compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test title_craft --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test title_craft --locked --offline
+          export CSHARP_TITLE_BEAD_METADATA_JSON="$GITHUB_WORKSPACE/artifacts/title-bead/title-bead-catalog.json"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test title_craft --locked --offline \
+            actual_csharp_title_craft_core_projections -- --ignored --exact --nocapture
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: title-bead-inputs-${{ github.sha }}-${{ github.run_attempt }}
