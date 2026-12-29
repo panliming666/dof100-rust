@@ -4,10 +4,11 @@ using System.Text.Json;
 
 try
 {
-    if(args.Length!=2||args[0]!="--metadata")throw new ArgumentException("Explicit metadata output required");
+    if(args.Length!=2||args[0] is not ("--metadata" or "--store"))throw new ArgumentException("Explicit metadata/store output required");
     const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
     if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Pinned temporary relic source required");
     string output=Path.GetFullPath(args[1]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+    if(args[0]=="--store"){await NativeTemporaryRelicSaleStore.Read(output);return;}
     string client=Path.Combine(Path.GetDirectoryName(output)!,"isolated-factory-client");Directory.CreateDirectory(client);SoloLogin.ConfigureRemoteClientDirectory(client);
     if(ModCatalog.Data.Kinds.Count!=0||ModCatalog.Data.Binding.Count!=0)throw new InvalidDataException("Original factory profile required");
     var lazy=typeof(EquipmentMetadata).GetField("WearSale",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;

@@ -6,6 +6,10 @@ use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
 const SOURCE: &str = "fd72e69992bcdf9cf46257469944832420df8a28";
+#[cfg(test)]
+#[path = "temporary_relic_sale/store_tests.rs"]
+mod store_tests;
+
 const HASH: &str = "e1243a2b1a79c20499f325fca2490a663f33f1f4611d778df51959020f376c24";
 
 #[derive(Deserialize)]
