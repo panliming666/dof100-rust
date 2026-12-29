@@ -5,12 +5,14 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--pet-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){PetProgressMetadata.Read(args[1],true);return;}
+if(args.Length==2&&args[0]=="--pet-progress"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){PetProgressMetadata.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--settlement-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(SettlementMetadata.Read()));Console.WriteLine("CSHARP_FD72_WISDOM_SETTLEMENT_METADATA_PASS no-result-card=true clear-exp-zero=true no-mysql=true");return;}
 if(args.Length==2&&args[0]=="--combat-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(CombatMetadata.Read()));Console.WriteLine("CSHARP_FD72_WISDOM_COMBAT_METADATA_PASS maps=4 collection=0 hunt=0 story-drop=false mod-coins=false");return;}
 if(args.Length==2&&args[0]=="--entry-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){EntryMetadata.Read(args[1]);return;}
-if(args.Length==2&&args[0] is "--flow" or "--flow-io" or "--room-io" or "--host-flow" or "--settlement-io" or "--settlement-faults"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+if(args.Length==2&&args[0] is "--flow" or "--flow-io" or "--room-io" or "--host-flow" or "--settlement-io" or "--settlement-faults" or "--pet-flow" or "--pet-io" or "--pet-faults"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
 {
-    try {await WisdomFlow.Read(args[1],args[0]=="--flow-io",args[0]=="--room-io",args[0] is "--host-flow" or "--settlement-io" or "--settlement-faults",args[0]=="--settlement-io",args[0]=="--settlement-faults");}
+    try {await WisdomFlow.Read(args[1],args[0]=="--flow-io",args[0]=="--room-io",args[0] is "--host-flow" or "--settlement-io" or "--settlement-faults" or "--pet-flow" or "--pet-io" or "--pet-faults",args[0] is "--settlement-io" or "--pet-io",args[0] is "--settlement-faults" or "--pet-faults",args[0] is "--pet-flow" or "--pet-io" or "--pet-faults");}
     catch(Exception e){Console.Error.WriteLine("Source stage: "+WisdomFlow.Stage);Console.Error.WriteLine("Source exception type: "+e.GetBaseException().GetType().Name);File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),e.ToString());Environment.ExitCode=1;}
     return;
 }

@@ -257,18 +257,9 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
             // C46 samples wall time inside the handler. Use its actual input
             // interval and compare Source elapsed within that interval; all
             // other result bytes and every other packet remain exact.
-            let ticks = case["ClockBefore"].as_i64().unwrap_or_else(|| {
-                expected
-                    .iter()
-                    .find_map(|p| {
-                        let raw = decode(&p["Frame"]);
-                        (u16::from_le_bytes(raw[1..3].try_into().unwrap()) == 34).then(|| {
-                            u32::from_le_bytes(raw[17..21].try_into().unwrap()) as i64 * 10_000
-                                + state.runtime.dungeon_entered_at_ticks
-                        })
-                    })
-                    .unwrap_or(state.runtime.dungeon_entered_at_ticks)
-            });
+            let ticks = case["ClockBefore"]
+                .as_i64()
+                .expect("original clock input required");
             let result = dispatch::execute_factory46(
                 &store,
                 state,
@@ -304,6 +295,26 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                                         .contains(&elapsed)
                                 );
                             }
+                            assert_eq!(
+                                &original[1..5],
+                                &original[11..15],
+                                "original duplicated elapsed fields"
+                            );
+                            let elapsed_input = ticks
+                                .saturating_sub(entered)
+                                .div_euclid(10_000)
+                                .clamp(0, i64::from(i32::MAX))
+                                as u32;
+                            assert_eq!(
+                                &packet.body[1..5],
+                                &elapsed_input.to_le_bytes(),
+                                "native trusted clock result"
+                            );
+                            assert_eq!(
+                                &packet.body[11..15],
+                                &elapsed_input.to_le_bytes(),
+                                "native duplicate trusted clock result"
+                            );
                             original[1..5].copy_from_slice(&packet.body[1..5]);
                             original[11..15].copy_from_slice(&packet.body[11..15]);
                             assert_eq!(packet.body, original);
@@ -348,7 +359,13 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
             cases += 1;
         }
     }
-    let expected = if source["WisdomFlow"]["Families"].as_array().unwrap().len() == 7 {
+    let expected = if source["PetFlow"] == true && source["PublicationKind"] == "settlement-io" {
+        15
+    } else if source["PetFlow"] == true && source["PublicationKind"] == "settlement-faults" {
+        6
+    } else if source["PetFlow"] == true {
+        12
+    } else if source["WisdomFlow"]["Families"].as_array().unwrap().len() == 7 {
         7
     } else if source["WisdomFlow"]["Families"].as_array().unwrap().len() == 3 {
         6

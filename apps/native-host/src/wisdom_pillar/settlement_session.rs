@@ -18,6 +18,7 @@ pub enum Stage {
     AdventureSave,
     QuestSave,
     Quest561,
+    Pet,
     Cards,
     Result34,
     Experience37,
@@ -77,25 +78,31 @@ fn quests(state: &State, now: i64) -> Result<Vec<EntryPacket>, StoreError> {
     }
     Ok(packets)
 }
-/// Factory activity profile, solo member, no equipped pet or guild. Those
-/// additional clear owners require their own real stage before admission.
+pub struct Context<'a> {
+    pub current_owner: bool,
+    pub body: &'a [u8],
+    pub guild: (u32, u32),
+}
+/// Factory activity profile with the real same-entry pet ledger. Guild clear
+/// bookkeeping remains a separate pending stage from the profile publishers.
 pub fn execute_factory_core(
     store: &NativeMysqlStore,
     state: &mut State,
-    current_owner: bool,
-    body: &[u8],
+    context: &Context<'_>,
     random: &mut impl LootRandom,
     mut clock: impl FnMut() -> SettlementClock,
     mut publish: impl FnMut(Publication<'_>) -> Result<(), StoreError>,
 ) -> Result<Progress, Fault> {
+    let Context {
+        current_owner,
+        body,
+        guild,
+    } = *context;
     let mut progress = Progress::default();
     if !settlement::can_settle(&state.runtime, current_owner)
         .map_err(|e| fault(Stage::PieceSave, e))?
     {
         return Ok(progress);
-    }
-    if state.runtime.entry_pet_serial != 0 {
-        return Err(fault(Stage::QuestSave, invalid()));
     }
     let mut emit = |stage, state: &State, progress, packet| {
         publish(Publication {
@@ -156,6 +163,8 @@ pub fn execute_factory_core(
             .map_err(|e| fault(Stage::Piece1140, e))?;
         emit(Stage::Piece1140, state, progress, Some(packet))?;
     }
+    let pet_before =
+        super::pet_progress::equipped(&state.selected).map_err(|e| fault(Stage::QuestSave, e))?;
     state.runtime.settlement_published = true;
     emit(Stage::Published, state, progress, None)?;
     let globals = settlement::record_adventure(
@@ -180,9 +189,13 @@ pub fn execute_factory_core(
     }
     let at = clock();
     let mut changed_quest = false;
-    if let Some(candidate) =
-        settlement::quest_progress_candidate(&state.snapshot, &state.selected, at.now)
-            .map_err(|e| fault(Stage::QuestSave, e))?
+    if let Some(candidate) = settlement::settlement_progress_candidate(
+        &state.snapshot,
+        &state.selected,
+        &state.runtime,
+        at.now,
+    )
+    .map_err(|e| fault(Stage::QuestSave, e))?
     {
         if crate::ordinary3_card_session::selected_matches_current(&state.snapshot, &state.selected)
             .map_err(|e| fault(Stage::QuestSave, e))?
@@ -215,6 +228,15 @@ pub fn execute_factory_core(
     }
     if changed_quest {
         emit(Stage::QuestSave, state, progress, None)?;
+        super::pet_progress::publish_growth(
+            &state.snapshot,
+            &state.selected,
+            pet_before.as_ref(),
+            at.now,
+            guild,
+            |packet| emit(Stage::Pet, state, progress, Some(packet)).map_err(|f| f.error),
+        )
+        .map_err(|e| fault(Stage::Pet, e))?;
         for packet in quests(state, at.now).map_err(|e| fault(Stage::Quest561, e))? {
             emit(Stage::Quest561, state, progress, Some(packet))?;
         }

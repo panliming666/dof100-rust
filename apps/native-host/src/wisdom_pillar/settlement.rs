@@ -188,6 +188,14 @@ pub fn quest_progress_candidate(
     row: &CharacterRecord,
     now: i64,
 ) -> Result<Option<CharacterRecord>, StoreError> {
+    let Some(state) = quest_progress_state(row)? else {
+        return Ok(None);
+    };
+    let mut candidate = crate::ordinary3_pickup::commit_candidate(snapshot, row, state, now)?;
+    candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
+    Ok(Some(candidate))
+}
+fn quest_progress_state(row: &CharacterRecord) -> Result<Option<Value>, StoreError> {
     metadata()?;
     let mut state = row.state()?;
     let active = crate::quests::accepted_ids(&state)?;
@@ -218,7 +226,29 @@ pub fn quest_progress_candidate(
         state["quest_clear_counts"] = json!({});
     }
     state["quest_clear_counts"]["9000"] = json!(1);
-    let mut candidate = crate::ordinary3_pickup::commit_candidate(snapshot, row, state, now)?;
+    Ok(Some(state))
+}
+/// Source plans quests first, then grows the same entry pet in that state,
+/// and makes exactly one CommitCharacterState for both effects.
+pub fn settlement_progress_candidate(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let quest = quest_progress_state(row)?;
+    let state = quest.clone().unwrap_or(row.state()?);
+    let pet = super::pet_progress::grow(
+        row,
+        &state,
+        runtime.entry_pet_serial,
+        runtime.pet_fatigue_paid,
+    )?;
+    if quest.is_none() && pet.is_none() {
+        return Ok(None);
+    }
+    let mut candidate =
+        crate::ordinary3_pickup::commit_candidate(snapshot, row, pet.unwrap_or(state), now)?;
     candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
     Ok(Some(candidate))
 }

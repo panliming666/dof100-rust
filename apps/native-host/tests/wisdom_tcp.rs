@@ -76,7 +76,8 @@ fn actual_fd72_wisdom_paid_host_tcp() {
     )
     .unwrap();
     let families = source["WisdomFlow"]["Families"].as_array().unwrap();
-    assert_eq!(families.len(), 2);
+    let family_count = if source["PetFlow"] == true { 4 } else { 2 };
+    assert_eq!(families.len(), family_count);
     let mut total_kills = 0;
     for family in families {
         let select = family["Commands"]
@@ -232,6 +233,46 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                 assert!(settled.iter().any(|p| opcode(p) == op));
             }
             let after = store.account_snapshot(owner).unwrap();
+            if source["PetFlow"] == true {
+                let original = family["Commands"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c["Name"] == "settle-pieces")
+                    .unwrap();
+                let source_pet =
+                    row(&original["SelectedAfter"]).state().unwrap()["pet_inventory"].clone();
+                assert_eq!(
+                    after
+                        .characters
+                        .iter()
+                        .find(|r| r.id == id)
+                        .unwrap()
+                        .state()
+                        .unwrap()["pet_inventory"],
+                    source_pet,
+                    "actual host persisted the original pet result"
+                );
+                for opcode in [102, 105] {
+                    let got = settled
+                        .iter()
+                        .filter(|p| self::opcode(p) == opcode)
+                        .map(|p| p[16..].to_vec())
+                        .collect::<Vec<_>>();
+                    let expected = original["Frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(decode)
+                        .filter(|p| self::opcode(p) == opcode)
+                        .map(|p| p[16..].to_vec())
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        got, expected,
+                        "actual host complete pet notification {opcode}"
+                    );
+                }
+            }
             let count = |world: &Value| {
                 world["AdventureAccounts"][owner]["EpicPieces"]
                     .as_object()
@@ -268,6 +309,6 @@ fn actual_fd72_wisdom_paid_host_tcp() {
     }
     assert!(total_kills >= 40);
     println!(
-        "NATIVE_FD72_WISDOM_TCP_PASS families=2 actual-c4-entry=true original-room-bodies=true one-pillar=true explicit46=true direct42-no-fragments=true rng-independent=true"
+        "NATIVE_FD72_WISDOM_TCP_PASS families={family_count} actual-c4-entry=true original-room-bodies=true one-pillar=true explicit46=true direct42-no-fragments=true rng-independent=true"
     );
 }
