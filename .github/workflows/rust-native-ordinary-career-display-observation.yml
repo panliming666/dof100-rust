@@ -139,7 +139,9 @@ jobs:
           phase=native-direct-read
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib town_entry::ordinary_career_count_tests::actual_original_career_display_observation_response -- --ignored --exact --nocapture --test-threads=1 > "$work/native.log" 2>&1
           phase=native-marker
-          grep -qxF 'NATIVE_ORDINARY_CAREER_DISPLAY_OBSERVATION_PASS free=1 paid=1 reselect=1 nonzero=true body=6 read-only=true' "$work/native.log"
+          grep -qxF \
+            -e 'NATIVE_ORDINARY_CAREER_DISPLAY_OBSERVATION_PASS free=1 paid=1 reselect=1 nonzero=true body=6 read-only=true' \
+            -e 'test town_entry::ordinary_career_count_tests::actual_original_career_display_observation_response ... NATIVE_ORDINARY_CAREER_DISPLAY_OBSERVATION_PASS free=1 paid=1 reselect=1 nonzero=true body=6 read-only=true' "$work/native.log"
           grep -q '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"
           echo 'NATIVE_ORDINARY_CAREER_DISPLAY_OBSERVATION_PASS free=1 paid=1 reselect=1 nonzero=true body=6 read-only=true'
           phase=complete
