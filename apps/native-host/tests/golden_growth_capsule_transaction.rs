@@ -25,6 +25,7 @@ fn source() -> Value {
         "fd72e69992bcdf9cf46257469944832420df8a28"
     );
     assert_eq!(data["Cases"].as_array().unwrap().len(), 20);
+    assert_eq!(data["Awards"].as_array().unwrap().len(), 5);
     data
 }
 fn install(sql: &mut Conn, before: &Value) {
@@ -206,7 +207,12 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
     )
     .unwrap();
     let mut count = 0;
-    for case in source["Cases"].as_array().unwrap() {
+    for case in source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(source["Awards"].as_array().unwrap())
+    {
         println!("GOLDEN_CAPSULE_SQL_CASE {}", case["Name"].as_str().unwrap());
         install(&mut sql, &case["Before"]);
         let snapshot = store
@@ -244,6 +250,7 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
         let fault = case["FaultOpcode"].as_u64();
         let mut emitted = 0;
         let mut transport_failed = false;
+        let mut fault_attempts = 0;
         let trace = case["Trace"].as_array().unwrap();
         let mut emit =
             |state: &OrdinarySessionState, packet: Option<EntryPacket>| -> Result<(), StoreError> {
@@ -251,8 +258,11 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
                     return Ok(());
                 };
                 if fault == Some(u64::from(packet.opcode)) {
-                    transport_failed = true;
-                    return Err(StoreError::Unavailable);
+                    fault_attempts += 1;
+                    if fault_attempts == case["FaultOccurrence"].as_u64().unwrap() {
+                        transport_failed = true;
+                        return Err(StoreError::Unavailable);
+                    }
                 }
                 let expected = &trace[emitted];
                 frame(&packet, &expected["Frame"]);
@@ -289,5 +299,5 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
         cache(&state, &case["SessionAfter"]);
         count += emitted;
     }
-    println!("NATIVE_GOLDEN_CAPSULE_SQL_PASS cases=20 frames={count}");
+    println!("NATIVE_GOLDEN_CAPSULE_SQL_PASS cases=25 original=20 awards=5 frames={count}");
 }
