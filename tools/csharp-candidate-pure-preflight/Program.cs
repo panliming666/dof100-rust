@@ -4,6 +4,13 @@ using System.Text.Json;
 using FreshRoot;
 
 const string Pin = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+if (args.Length == 1 && args[0] == "--arad-milestone-interval")
+{
+    if (Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
+        throw new InvalidDataException("Fixed source commitment required");
+    AradMilestoneObservation.Run();
+    return;
+}
 if (args.Length == 1 && args[0] == "--arad-capsule-boundary")
 {
     if (Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
