@@ -130,7 +130,7 @@ jobs:
           if ! dotnet run --no-build --project tools/csharp-auth-oracle/Oracle.csproj \
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- --ordinary-pet-evolution-63006-native "$ORDINARY_PET_GROWTH_SOURCE_JSON" > "$work/source.log" 2>&1; then
-            grep -Ex 'CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase=(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify)|unknown)' "$work/source.log" >> "$diagnostic" || true
+            grep -Ex 'CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase=(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|evolution-refresh|evolution-repeat-refresh|evolution-other-owner|evolution-private-receipt|evolution-worn-physical|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify)|unknown)' "$work/source.log" >> "$diagnostic" || true
             exit 1
           fi
           phase=source-marker
@@ -139,6 +139,8 @@ jobs:
           grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0' "$work/source.log"
           echo 'CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0'
           grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_NATIVE_RECEIPT_PASS controlled_prior=1 other_unchanged=1' "$work/source.log"
+          grep -qxF 'CSHARP_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 wear_bound=1' "$work/source.log"
+          echo 'CSHARP_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 wear_bound=1'
           test -s "$ORDINARY_PET_GROWTH_SOURCE_JSON"
           echo 'CSHARP_ORDINARY_PET_EVOLUTION_NATIVE_RECEIPT_PASS controlled_prior=1 other_unchanged=1'
           phase=native-run
@@ -152,6 +154,8 @@ jobs:
             exit 1
           fi
           phase=native-marker
+          grep -qxF 'NATIVE_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 nonrandom_equal=1 wear_bound=1' "$work/native.log"
+          echo 'NATIVE_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 nonrandom_equal=1 wear_bound=1'
           grep -q '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"
           grep -qxF 'NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1' "$work/native.log"
           echo 'NATIVE_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 notices=9 repeat_zero_write=1 reselect=1 same_serial=1 other_unchanged=1'

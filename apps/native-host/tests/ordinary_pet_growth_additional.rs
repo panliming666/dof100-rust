@@ -203,6 +203,111 @@ fn worn_combat_durability_observation(source: &[u8], native: &[u8]) -> (bool, bo
     (true, non_durability_equal, durability_diff)
 }
 
+// A source-side private receipt supplies the fixed original max and its
+// own observed pre/post durability. Read the actual native owned physical
+// state independently; only canonical normal combat wear can differ.
+fn verify_63006_worn_combat_observation(
+    source: &[u8],
+    native: &[u8],
+    evidence: &Value,
+    native_before: &CharacterRecord,
+    native_after: &CharacterRecord,
+    now: i64,
+) {
+    let (shape, non_durability_equal, _) = worn_combat_durability_observation(source, native);
+    assert!(
+        shape && non_durability_equal,
+        "original worn nonrandom fields mismatch"
+    );
+    assert!(
+        native_before.id == native_after.id && native_before.account_id == native_after.account_id,
+        "original owned equipment identity mismatch"
+    );
+    let (own_worn, _) =
+        dof100_native_host::worn_inventory::ordinary_worn13_and_weapon14(native_after, now)
+            .unwrap();
+    assert!(
+        native == own_worn.as_slice(),
+        "native worn is not own physical projection"
+    );
+
+    fn owned_current(row: &CharacterRecord, part: i32, item: u32, maximum: u16) -> u16 {
+        let state = row.state().unwrap();
+        let equipment = state["equipment"].as_array().unwrap();
+        let mut matches = equipment
+            .iter()
+            .filter(|r| r[0].as_i64() == Some(i64::from(part)));
+        let equipped = matches.next().unwrap();
+        assert!(
+            matches.next().is_none() && equipped[1].as_u64() == Some(u64::from(item)),
+            "native physical worn template/slot mismatch"
+        );
+        let key = 65536 + part;
+        let key_string = key.to_string();
+        let mut current = maximum;
+        if let Some(raw) = state.get("durability").filter(|v| !v.is_null()) {
+            for (raw_key, value) in raw.as_object().unwrap() {
+                if raw_key.parse::<i32>().ok() == Some(key) {
+                    assert!(raw_key == &key_string, "noncanonical controlled wear key");
+                    let observed = value.as_i64().unwrap();
+                    assert!(observed >= 0, "negative controlled wear value");
+                    current = observed.min(i64::from(maximum)) as u16;
+                }
+            }
+        }
+        current
+    }
+    let facts = evidence.as_array().unwrap();
+    let mut observed_count = 0;
+    for (a, b) in source[3..]
+        .chunks_exact(153)
+        .zip(native[3..].chunks_exact(153))
+    {
+        let slot = u16::from_le_bytes([a[0], a[1]]);
+        let part = match slot {
+            12 => 11,
+            24 => 25,
+            15 => 12,
+            14 => 13,
+            18 => 14,
+            16 => 15,
+            17 => 16,
+            _ => continue,
+        };
+        let mut matching = facts
+            .iter()
+            .filter(|v| v["Slot"].as_u64() == Some(u64::from(slot)));
+        let fact = matching.next().unwrap();
+        assert!(matching.next().is_none() && fact["Part"].as_i64() == Some(i64::from(part)));
+        let item = u32::from_le_bytes(a[2..6].try_into().unwrap());
+        assert!(fact["Item"].as_u64() == Some(u64::from(item)) && a[2..6] == b[2..6]);
+        let maximum = u16::try_from(fact["Max"].as_u64().unwrap()).unwrap();
+        let source_before = u16::try_from(fact["Before"].as_u64().unwrap()).unwrap();
+        let source_after = u16::try_from(fact["After"].as_u64().unwrap()).unwrap();
+        let native_current_before = owned_current(native_before, part, item, maximum);
+        let native_current_after = owned_current(native_after, part, item, maximum);
+        assert!(
+            source_after <= source_before
+                && source_before <= maximum
+                && source_before - source_after <= 6
+                && u16::from_le_bytes([a[11], a[12]]) == source_after,
+            "original source current wear proof mismatch"
+        );
+        assert!(
+            native_current_before == source_before
+                && native_current_after <= native_current_before
+                && native_current_before - native_current_after <= 6
+                && u16::from_le_bytes([b[11], b[12]]) == native_current_after,
+            "native actual current wear proof mismatch"
+        );
+        observed_count += 1;
+    }
+    assert!(
+        observed_count > 0 && observed_count == facts.len(),
+        "original worn evidence coverage mismatch"
+    );
+}
+
 fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
     assert!(!evolution63006 || evolution);
     if evolution {
@@ -617,6 +722,7 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
     let mut growth = 0;
     let mut fault_attempts = 0;
     let mut worn = 0;
+    let mut wear_before_entry = None;
     for step in source["Steps"].as_array().unwrap() {
         let name = step["Name"].as_str().unwrap();
         eprintln!("ordinary additional pet growth stage: {name}");
@@ -645,6 +751,9 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
             db.query_drop(format!("CREATE TRIGGER ordinary_pet_growth_write_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={id} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') <> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') THEN INSERT INTO ordinary_pet_growth_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pet growth save failure'; END IF; END")).unwrap();
         }
         let before = read_row(&mut db, id);
+        if evolution63006 && name == "entry-1" {
+            wear_before_entry = Some(before.clone());
+        }
         let repeated_before = (evolution && name == "settle-repeat").then(|| physical(&mut db));
         let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
         let evolution_settle = evolution && name == "settle-1";
@@ -815,10 +924,24 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool) {
                                 "ordinary controlled pet evolution notice: ordinal={offset} check=body"
                             );
                         }
-                        assert!(
-                            frames[j + offset][16..] == source_frames[i + offset][16..],
-                            "source controlled pet notice mismatch"
-                        );
+                        if evolution63006 && evolution_settle && offset == 3 {
+                            verify_63006_worn_combat_observation(
+                                &source_frames[i + offset][16..],
+                                &frames[j + offset][16..],
+                                &step["WornDurability"],
+                                wear_before_entry.as_ref().unwrap(),
+                                &read_row(&mut db, id),
+                                i64::try_from(clock.unix_millis().unwrap() / 1000).unwrap(),
+                            );
+                            eprintln!(
+                                "NATIVE_ORDINARY_PET_EVOLUTION_WORN_PHYSICAL_PASS own_projection=1 current_durability=1 nonrandom_equal=1 wear_bound=1"
+                            );
+                        } else {
+                            assert!(
+                                frames[j + offset][16..] == source_frames[i + offset][16..],
+                                "source controlled pet notice mismatch"
+                            );
+                        }
                     } else {
                         assert_eq!(
                             &frames[j + offset][16..],
