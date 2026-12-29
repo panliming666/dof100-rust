@@ -9,7 +9,7 @@ internal static class NativeStaleGround
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
-    internal static async Task Read(string output)
+    internal static async Task Read(string output,bool network=false)
     {
         string Required(string name)=>Environment.GetEnvironmentVariable(name)??throw new InvalidDataException("Explicit stale ground environment required");
         bool Hex(string value,string prefix,int length)=>value.StartsWith(prefix,StringComparison.Ordinal)&&value.Length==prefix.Length+length&&value[prefix.Length..].All(char.IsAsciiHexDigitLower);
@@ -24,6 +24,14 @@ internal static class NativeStaleGround
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
         var state=JsonNode.Parse(main.StateJson)!.AsObject();state["tutorial_finished"]=true;state["unknown_ground_state"]=new JsonObject{["keep+"]=new JsonArray("迟到<&",7,true)};
         if(commit.Invoke(store,[main,state.ToJsonString(),5]) is not CharRow)throw new InvalidOperationException("Original seed rejected");
+        using var sql=new MySqlConnection(connection);sql.Open();
+        object Checkpoint(){
+            JsonArray Rows(string table){using var q=new MySqlCommand("SELECT snapshot_json FROM "+table+" ORDER BY ordinal_value",sql);using var r=q.ExecuteReader();var result=new JsonArray();while(r.Read())result.Add(JsonNode.Parse(r.GetString(0)));return result;}
+            long revision;JsonNode globals;using(var q=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",sql))using(var r=q.ExecuteReader()){r.Read();revision=r.GetInt64(0);globals=JsonNode.Parse(r.GetString(1))!;}
+            var documents=new JsonArray();using(var q=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",sql))using(var r=q.ExecuteReader())while(r.Read())documents.Add(new JsonObject{["Key"]=r.GetString(0),["Revision"]=r.GetInt64(1),["Payload"]=JsonNode.Parse(r.GetString(2))});
+            return new{Revision=revision,Globals=globals,Accounts=Rows("cn100_accounts"),Rows=Rows("cn100_characters"),Documents=documents};
+        }
+        long initialNow=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var initial=JsonSerializer.SerializeToElement(Checkpoint());
         var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
         var login=((int,object))typeof(AuthHttpHost).GetMethod("Login",Private)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac}),null])!;
         if(login.Item1!=200)throw new InvalidOperationException("Original HTTP login rejected");
@@ -32,6 +40,8 @@ internal static class NativeStaleGround
         async Task<byte[][]> Frames(){using var captured=new MemoryStream(stream.ToArray(),false);var frames=new List<byte[]>();while(captured.Position<captured.Length)frames.Add(await Wire.ReadServerFrameAsync(captured,CancellationToken.None));return frames.ToArray();}
         async Task<byte[][]> Call(ushort opcode,byte[] body){stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"stale-ground-source",opcode,body])!;return await Frames();}
         await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await Call(8,[]);await Call(4,[0,0]);
+        var entryWorld=JsonSerializer.SerializeToNode(Checkpoint())!;var arad=JsonNode.Parse(entryWorld["Globals"]!["AdventureAccounts"]![owner]!["AradState"]!.GetValue<string>())!["Campaign"]!;
+        var entryEntropy=new{LimitRegion=arad["LimitRegion"]!.GetValue<int>(),DailyAttributes=arad["DailyAttributes"]!.DeepClone(),Formation=arad["Formation"]!.DeepClone()};
         var area=new byte[10];BitConverter.GetBytes(38u).CopyTo(area,0);area[4]=2;BitConverter.GetBytes((ushort)300).CopyTo(area,5);BitConverter.GetBytes((ushort)250).CopyTo(area,7);area[9]=5;
         await Call(36,area);await Call(16,[3,0,0,0,0]);await Call(37,[]);
         if(session.Selected?.Id!=main.Id||session.Phase!="Dungeon"||session.DungeonId!=3||session.MapId==0||!(bool)current.Invoke(game,[session])!)throw new InvalidOperationException("Original ordinary entry required");
@@ -42,12 +52,10 @@ internal static class NativeStaleGround
         }
         var gold=session.GroundDrops.Values.FirstOrDefault(drop=>drop.Item==0&&drop.CoinSource==null)??throw new InvalidOperationException("Original C39 must publish a real gold instance");
         if(!publications.Any(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1)==38&&frame.Length>=24&&Enumerable.Range(0,BitConverter.ToUInt16(frame,18)).Any(index=>20+161*index+4<=frame.Length&&BitConverter.ToUInt32(frame,20+161*index)==gold.Key)))throw new InvalidOperationException("Original N38 publication witness required");
-        using var sql=new MySqlConnection(connection);sql.Open();
-        object Checkpoint(){
-            JsonArray Rows(string table){using var q=new MySqlCommand("SELECT snapshot_json FROM "+table+" ORDER BY ordinal_value",sql);using var r=q.ExecuteReader();var result=new JsonArray();while(r.Read())result.Add(JsonNode.Parse(r.GetString(0)));return result;}
-            long revision;JsonNode globals;using(var q=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",sql))using(var r=q.ExecuteReader()){r.Read();revision=r.GetInt64(0);globals=JsonNode.Parse(r.GetString(1))!;}
-            var documents=new JsonArray();using(var q=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",sql))using(var r=q.ExecuteReader())while(r.Read())documents.Add(new JsonObject{["Key"]=r.GetString(0),["Revision"]=r.GetInt64(1),["Payload"]=JsonNode.Parse(r.GetString(2))});
-            return new{Revision=revision,Globals=globals,Accounts=Rows("cn100_accounts"),Rows=Rows("cn100_characters"),Documents=documents};
+        if(network){
+            var result=await NativeStaleGroundNetwork.Run(game,session,store,Call,Checkpoint,gold,publications,owner,initialNow,initial,entryEntropy,area);
+            typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));return;
         }
         object View()=>new{session.Phase,session.Account,session.Selected,session.MapId,GroundDrops=session.GroundDrops.Values.ToArray()};
         var cases=new List<object>();uint map=session.MapId;var selected=session.Selected;byte[] body=BitConverter.GetBytes(gold.Key);
