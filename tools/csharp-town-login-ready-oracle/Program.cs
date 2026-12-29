@@ -11,6 +11,8 @@ const string pin="c1a8d2be81b08db83ca07f8595bc9188253f1f09";
 const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
 if(args.Length!=1)throw new ArgumentException("Explicit output path required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated source connection required");
+string loginSecret=Environment.GetEnvironmentVariable("CN100_SYNTHETIC_LOGIN_SECRET")??throw new InvalidDataException("Temporary fixture secret required");
+if(!Regex.IsMatch(loginSecret,"^[a-f0-9]{32}$"))throw new InvalidDataException("Temporary fixture secret format");
 var options=new MySqlConnectionStringBuilder(connection);
 if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||!Regex.IsMatch(options.Database,"^dnf100_town_ready_source_[0-9]+$"))throw new InvalidDataException("Dedicated source database required");
 string directory=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(directory);
@@ -37,8 +39,9 @@ object View(GameSession s)=>new{s.Phase,Selected=s.Selected?.Id,s.TownLoginReady
 var cases=new List<object>();int ordinal=0;
 async Task Scenario(string kind,int failAfter=-1,string mode="ready",bool repeat=false)
 {
+    Console.WriteLine($"FIXTURE_CHECKPOINT town_ready_source index={ordinal}");
     string owner=$"town_ready_{ordinal++}";
-    if(!store.CreateAccount(owner,"fixture-only"))throw new InvalidDataException("Source account");
+    if(!store.CreateAccount(owner,loginSecret))throw new InvalidDataException("Source account");
     var row=store.CreateCharacter(owner,$"就绪{ordinal:D2}",0,0,kind=="switch"?(byte)0x11:(byte)0)??throw new InvalidDataException("Source character");
     if(kind=="switch")
     {
@@ -68,6 +71,8 @@ async Task Scenario(string kind,int failAfter=-1,string mode="ready",bool repeat
     {
         if(!CharStore.GetSkills(s.Selected!).TryGetValue(38,out var learned)||learned.Level<1)await Call(29,[0,1,38,0,0,1,0]);
         if(!CharStore.GetSkills(s.Selected!).TryGetValue(38,out learned)||learned.Level<1)throw new InvalidDataException("Original skill training prerequisite");
+        var picked=await Call(1421,[38,0,38,49,255,255]);
+        if(!picked.Any(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==1421&&frame[16]==1))throw new InvalidDataException("Original switch skill selection prerequisite");
         var saved=await Call(1421,[38,0,12,3,12,0]);
         if(!saved.Any(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==1421&&frame[16]==1))throw new InvalidDataException("Original switch selection prerequisite");
         await Call(7,[]);selectionInput=Physical();await Call(4,[0,0]);
@@ -91,7 +96,7 @@ async Task Scenario(string kind,int failAfter=-1,string mode="ready",bool repeat
         stream.Reset(failure);string? error=null;
         try{await(Task)hook.Invoke(game,[stream,s,op,body])!;}catch(Exception ex){error=(ex is TargetInvocationException?ex.InnerException!:ex).GetType().Name;}
         string after=Physical();if(before!=after)throw new InvalidDataException("Readiness changed business storage");
-        cases.Add(new{Name=name,Kind=kind,Mode=mode,Now=now,Opcode=op,Body=body,Selected=selected,Actor=actor,Scene=scene,Details=detail,Loadout=loadout,GrowthContract=store.PremiumExpirations(owner).GetValueOrDefault((byte)22)>now,BeforeRuntime=runtime,AfterRuntime=View(s),Before=before,After=after,Globals=Globals(),SelectionInput=selectionInput,LoginBody=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password="fixture-only",mac="aabbccddeead"}),CommandFrames=commandFrames,Frames=await Frames(stream),FailAfter=failure,Error=error});
+        cases.Add(new{Name=name,Kind=kind,Mode=mode,Now=now,Opcode=op,Body=body,Selected=selected,Actor=actor,Scene=scene,Details=detail,Loadout=loadout,GrowthContract=store.PremiumExpirations(owner).GetValueOrDefault((byte)22)>now,BeforeRuntime=runtime,AfterRuntime=View(s),Before=before,After=after,Globals=Globals(),SelectionInput=selectionInput,LoginBody=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password=loginSecret,mac="aabbccddeead"}),CommandFrames=commandFrames,Frames=await Frames(stream),FailAfter=failure,Error=error});
     }
     await Capture($"{kind}-{mode}-{failAfter}",failAfter);
     if(repeat)await Capture($"{kind}-repeat",-1);

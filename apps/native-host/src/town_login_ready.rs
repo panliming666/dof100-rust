@@ -38,7 +38,7 @@ fn packet(opcode: u16, body: Vec<u8>) -> EntryPacket {
 /// Current c1 full selector: all 38 targets clear stale client references.
 /// The delta encoder is deliberately not used for this full snapshot.
 pub fn full_switch_body(view: &SwitchLoadout, clear_skill: bool) -> Vec<u8> {
-    let mut body = if clear_skill { 0u16 } else { view.skill }.to_le_bytes().to_vec();
+    let mut body = (if clear_skill { 0u16 } else { view.skill }).to_le_bytes().to_vec();
     body.push(38);
     for target in 0..38u8 {
         let part = view.parts.iter().find(|part| part.target == target);

@@ -74,6 +74,7 @@ fn actual_csharp_first_town_ready_zero_sql_and_send_boundaries() {
     let mut failures = 0;
     let mut selectors = 0;
     for (index, case) in source["Cases"].as_array().unwrap().iter().enumerate() {
+        println!("FIXTURE_CHECKPOINT town_ready_case index={index}");
         seed(&mut sql, &case["Before"]);
         let before = physical(&mut sql);
         assert_eq!(case["Before"], case["After"], "Source zero write case={index}");
@@ -159,9 +160,16 @@ impl Client {
         packet[13..].copy_from_slice(body);let checksum = dof100_wire::checksum(&packet[11..]);packet[7..11].copy_from_slice(&checksum.to_le_bytes());
         self.stream.write_all(&packet).unwrap();
     }
-    fn exchange(&mut self, opcode: u16, body: &[u8]) -> Vec<Vec<u8>> {
+    fn exchange(&mut self, opcode: u16, body: &[u8], selected: bool) -> Vec<Vec<u8>> {
         self.send(opcode, body);self.send(637, &[]);let mut frames = Vec::new();
-        for _ in 0..512 { let frame = self.frame();if frame[..3] == [1, 125, 2] { return frames; }frames.push(frame); }
+        for _ in 0..512 {
+            let frame = self.frame();
+            if frame[..3] == [1, 125, 2] {
+                assert_eq!(&frame[16..], if selected { &[0, 1, 0][..] } else { &[1, 0][..] });
+                return frames;
+            }
+            frames.push(frame);
+        }
         panic!("native first-ready barrier missing");
     }
 }
@@ -191,6 +199,7 @@ fn actual_native_first_town_ready_tcp_and_repeat() {
     for case in source["Cases"].as_array().unwrap().iter().filter(|case| {
         case["Mode"] == "ready" && case["FailAfter"] == -1 && !case["BeforeRuntime"]["TownLoginReadySince"].is_null()
     }) {
+        println!("FIXTURE_CHECKPOINT town_ready_tcp index={tested}");
         seed(&mut sql, &case["SelectionInput"]);
         let pending = Arc::new(PendingLogins::default());
         let auth = AuthService::new(store.clone(), pending.clone());
@@ -202,23 +211,23 @@ fn actual_native_first_town_ready_tcp_and_repeat() {
         let game = NativeGameServer::start_with_clock(listener, store.clone(), pending, NativeGameConfig {public_address: Ipv4Addr::LOCALHOST, relay_port: 20181, roster_slots: 50}, Arc::new(Clock(now))).unwrap();
         let stream = TcpStream::connect(address).unwrap();stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let mut client = Client {stream, outbound: 0, inbound: 0};client.frame();
-        client.exchange(585, &[&[0u8; 8][..], login_data["mac"].as_str().unwrap().as_bytes()].concat());client.exchange(8, &[]);
-        let selected = client.exchange(4, &[0, 0]);
+        client.exchange(585, &[&[0u8; 8][..], login_data["mac"].as_str().unwrap().as_bytes()].concat(), false);client.exchange(8, &[], false);
+        let selected = client.exchange(4, &[0, 0], true);
         assert!(selected.iter().any(|frame| frame[..3] == [1, 4, 0] && frame[16] == 1), "normal C4 prerequisite");
         let before = physical(&mut sql);
         let opcode = case["Opcode"].as_u64().unwrap() as u16;
         let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
-        let actual = client.exchange(opcode, &body);
+        let actual = client.exchange(opcode, &body, true);
         let expected: Vec<_> = case["CommandFrames"].as_array().unwrap().iter().chain(case["Frames"].as_array().unwrap()).collect();
         compare_tcp(&actual, &expected);
         assert_eq!(physical(&mut sql), before, "first-ready zero SQL");
-        let repeated = client.exchange(opcode, &body);
+        let repeated = client.exchange(opcode, &body, true);
         let command: Vec<_> = case["CommandFrames"].as_array().unwrap().iter().collect();
         compare_tcp(&repeated, &command);
         assert_eq!(physical(&mut sql), before, "repeated readiness zero SQL");
-        client.exchange(7, &[]);
+        client.exchange(7, &[], false);
         let before_unselected = physical(&mut sql);
-        assert!(client.exchange(1715, &[]).is_empty());
+        assert!(client.exchange(1715, &[], false).is_empty());
         assert_eq!(physical(&mut sql), before_unselected, "unselected heartbeat zero SQL");
         drop(client);game.stop();tested += 1;
     }
