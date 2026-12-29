@@ -227,8 +227,9 @@ try {
         if((Get-FileHash -LiteralPath $CSharpReferenceAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -ne $catalog.AssemblySha256){Fail 'original-source-assembly-hash'}
     }
     $formats=@('apps/native-host/src/classic_jar.rs','apps/native-host/src/game_classic_jar.rs','apps/native-host/src/classic_jar/journal.rs','apps/native-host/src/classic_jar/publication.rs','apps/native-host/src/classic_jar/session.rs','apps/native-host/src/classic_jar/transport.rs','apps/native-host/tests/classic_jar.rs','apps/native-host/tests/classic_jar_transaction.rs','apps/native-host/tests/classic_jar_tcp.rs')
+    $formats+=@('apps/native-host/tests/classic_jar_publication.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','classic_jar','--test','classic_jar_transaction','--test','classic_jar_tcp','--locked','--offline','--','-D','warnings') 'owned-clippy'
+    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','classic_jar','--test','classic_jar_transaction','--test','classic_jar_tcp','--test','classic_jar_publication','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_classic_source_$suffix"; $script:RustDb="dnf100_classic_rust_$suffix"
     $script:AuditUser='cn100_classic_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -271,15 +272,18 @@ try {
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     }
     VerifyServer
-    if(-not $SourceOnly -and $Publication){Fail 'publication-native-not-yet-registered'}
-    if(-not $SourceOnly){
+    if(-not $SourceOnly -and $Publication){
+        $faults=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_publication','--locked','--offline','actual_fd72_classic_jar_source_io_committed_prefixes','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-publication'
+        RequirePass $faults.Output '^NATIVE_FD72_CLASSIC_JAR_PUBLICATION_PASS cases=6 source-io=5 commits=6\r?$'
+    }
+    if(-not $SourceOnly -and -not $Publication){
         $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
         RequirePass $sql.Output '^NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=18 commits=5 recovery=2 zero-repeat=3\r?$'
         $tcp=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_tcp','--locked','--offline','actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp'
         RequirePass $tcp.Output '^NATIVE_FD72_CLASSIC_JAR_TCP_PASS paid=4 queued-reject=1 repeat-reject=1 c4-recoveries=2 real-system-rng=true\r?$'
     }
     $script:Summary.Status='passed'; $exitCode=0
-    if($SourceOnly){Write-Host $(if($Publication){'CLASSIC_LOCAL_PUBLICATION_SOURCE_PASS cases=6 source-io=5 no-native-claim'}else{'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'})}else{Write-Host 'CLASSIC_LOCAL_PASS source=18 sql=18 commits=5 recovery=2 tcp-paid=4 tcp-recovery=2 real-system-rng=true'}
+    if($SourceOnly){Write-Host $(if($Publication){'CLASSIC_LOCAL_PUBLICATION_SOURCE_PASS cases=6 source-io=5 no-native-claim'}else{'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'})}elseif($Publication){Write-Host 'CLASSIC_LOCAL_PUBLICATION_PASS source=6 sql-prefix=6 source-io=5'}else{Write-Host 'CLASSIC_LOCAL_PASS source=18 sql=18 commits=5 recovery=2 tcp-paid=4 tcp-recovery=2 real-system-rng=true'}
 } catch {
     $category=if ($_.Exception.Message -match '^CLASSIC_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }
