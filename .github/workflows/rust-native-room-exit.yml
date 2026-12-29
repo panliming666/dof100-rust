@@ -48,7 +48,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C .csharp-reference rev-parse HEAD)" = 'c1a8d2be81b08db83ca07f8595bc9188253f1f09'
           git -C .csharp-reference rev-parse HEAD > artifacts/room-exit/source-commit.txt
-          rustup toolchain install 1.88.0 --profile minimal
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml
+          git diff --binary -- apps/native-host > artifacts/room-exit/format.patch
+          git diff --exit-code -- apps/native-host
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test room_exit --locked --offline -- -D warnings
           image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
           label="room-exit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           root_password="$(openssl rand -hex 24)"
@@ -83,7 +88,7 @@ jobs:
           export CSHARP_ROOM_EXIT_JSON="$GITHUB_WORKSPACE/artifacts/room-exit/source.json"
           if ! dotnet run --project tools/csharp-room-exit-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ROOM_EXIT_JSON" > artifacts/room-exit/source-private.log 2>&1; then
             printf 'CSharp room exit failed; raw fixtures are excluded from published artifacts.\n' | tee -a artifacts/room-exit/summary.txt
-            grep -E 'error CS[0-9]+|Build FAILED|Unhandled exception\.' artifacts/room-exit/source-private.log | head -n 20 || true
+            grep -oE 'error CS[0-9]+' artifacts/room-exit/source-private.log | sort -u || true
             exit 1
           fi
           grep -Fx 'CSHARP_ROOM_EXIT_PASS cases=17' artifacts/room-exit/source-private.log | tee -a artifacts/room-exit/summary.txt
@@ -103,4 +108,5 @@ jobs:
             artifacts/room-exit/source.sha256
             artifacts/room-exit/rust-commit.txt
             artifacts/room-exit/source-commit.txt
+            artifacts/room-exit/format.patch
           retention-days: 7
