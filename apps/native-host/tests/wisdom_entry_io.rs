@@ -95,7 +95,7 @@ fn actual_fd72_wisdom_entry_original_send_failures_and_volatile_stages() {
         let costs = CostSettings::default();
         let body = decode(&case["Body"]);
         let context = Context {
-            members:1,
+            members: 1,
             current_owner: true,
             body: &body,
             now,
