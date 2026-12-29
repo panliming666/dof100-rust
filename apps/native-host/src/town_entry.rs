@@ -49,6 +49,9 @@ fn packet(opcode: u16, body: impl Into<Vec<u8>>) -> EntryPacket {
         compressed: false,
     }
 }
+fn ordinary_career_count_packet(row: &CharacterRecord) -> Result<EntryPacket, StoreError> {
+    Ok(packet(1141, crate::career_change::count1141(row)?))
+}
 pub(crate) fn activity_body(text: &str, short: bool) -> Result<Vec<u8>, StoreError> {
     let bytes = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID)
         .map_err(|_| invalid())?
@@ -655,7 +658,7 @@ fn guild_packets(
     }
     out.push(packet(376, options));
     out.push(packet(440, keys));
-    out.push(packet(1141, vec![0; 6]));
+    out.push(ordinary_career_count_packet(row)?);
     out.push(packet(
         402,
         include_bytes!("../resources/native-entry/Select402.bin").to_vec(),
@@ -913,4 +916,37 @@ fn guild_packets(
     out.push(packet(1606, vec![0; 12]));
     out.push(packet(1, channel1_body(99, 14, now)?));
     Ok(out)
+}
+
+#[cfg(test)]
+mod ordinary_career_count_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_entry_career_count_uses_original_own_display() {
+        // Detached display inputs only: no career operation or state save.
+        for (count, expected) in [(0, 0), (1, 1), (9, 9), (127, 127), (128, 127)] {
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "fixture".into(),
+                slot: 0,
+                favorite_slot: 0,
+                name: "fixture".into(),
+                level: 20,
+                job: 0,
+                state_json: serde_json::json!({
+                    "grow_type": 1,
+                    "low_level_career_changes": count
+                })
+                .to_string(),
+                other: Default::default(),
+            };
+            let before = row.clone();
+            validate_ordinary_entry_character(&row).unwrap();
+            let view = ordinary_career_count_packet(&row).unwrap();
+            assert_eq!((view.class, view.opcode, view.compressed), (0, 1141, false));
+            assert_eq!(view.body, [expected, 0, 0, 0, 0, 0]);
+            assert!(row == before);
+        }
+    }
 }
