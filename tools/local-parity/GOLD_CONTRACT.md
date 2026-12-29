@@ -54,3 +54,7 @@
 ## C44 原时装扩容券
 
 `-Suite avatar-expansion-coupon` 强制固定c1 Source120/45券、SQL120/236帧/并发胜者1和完整Dispatch/NativeTCP10（5成功5拒绝）三项exact。独立两库前缀 `dnf100_avatarcoupon_*`，共享FreshRoot锁、四包离线、原始私有日志和实例UUID确认后仅清理本轮资源。保留12字节带请求信息的失败回执、短请求/零码差异、原slot唯一性、锁定和剩余份数，不用C64点券购买合同代替C44消费。
+
+## C1 个人仓库扩容凭据与缓存
+
+`-Suite personal-cargo-cash` 强制c1 Source64/16商品、SQL64/152完整帧/并发胜者1、FullDispatch与NativeTCP11（6成功5拒绝）三项exact。独立前缀`dnf100_personalcash_*`，保留旧68专项pin、旧raw/hidden、原Level旧头保存、缺失切装清理与旁角色缓存全断言。仍默认Plan、固定离线包和实例确认清理；所有子进程显式`CARGO_INCREMENTAL=0`，同family复用明确指定的target。
