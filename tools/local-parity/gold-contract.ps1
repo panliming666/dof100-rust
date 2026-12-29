@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('gold-contract','bag-cash-expansion','coin-cash','stack-cash','avatar-cash-expansion','avatar-expansion-coupon','personal-cargo-cash','account-cargo-box-fd72','myth-light-fd72')][string]$Suite = 'gold-contract',
+    [ValidateSet('gold-contract','bag-cash-expansion','coin-cash','stack-cash','avatar-cash-expansion','avatar-expansion-coupon','personal-cargo-cash','account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72')][string]$Suite = 'gold-contract',
     [string]$ToolRoot = 'D:/dnf/rust-parity-audit/local-env',
     [string]$MysqlBin,
     [string]$AdminDefaultsFile,
@@ -19,8 +19,8 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$SourcePin = if($Suite -in @('account-cargo-box-fd72','myth-light-fd72')){'fd72e69992bcdf9cf46257469944832420df8a28'}else{'c1a8d2be81b08db83ca07f8595bc9188253f1f09'}
-if($Suite -in @('account-cargo-box-fd72','myth-light-fd72') -and -not $PSBoundParameters.ContainsKey('CSharpRepo')){$CSharpRepo='D:/dnf/rust-parity-audit/csharp-fd72-20261229'}
+$SourcePin = if($Suite -in @('account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72')){'fd72e69992bcdf9cf46257469944832420df8a28'}else{'c1a8d2be81b08db83ca07f8595bc9188253f1f09'}
+if($Suite -in @('account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72') -and -not $PSBoundParameters.ContainsKey('CSharpRepo')){$CSharpRepo='D:/dnf/rust-parity-audit/csharp-fd72-20261229'}
 $Toolchain = '1.88.0-x86_64-pc-windows-msvc'
 $script:Secrets = [System.Collections.Generic.List[string]]::new()
 $script:LogRoot = $null
@@ -194,6 +194,7 @@ function DiscoverSuite([string]$Name) {
     }
     if ($tests.Count -eq 0 -or $formats.Count -eq 0 -or $sourceMarkers.Count -eq 0) { Fail 'unrecognized-ci-contract' }
     $known = @{
+        actual_fd72_myth_light_repair_native_tcp = '^RUST_MYTH_LIGHT_REPAIR_FD72_TCP_PASS selections=2 frames=[0-9]+\r?$'
         actual_fd72_myth_light_repair_source_sql = '^RUST_MYTH_LIGHT_REPAIR_FD72_SQL_PASS cases=18 attempted=12 saved=10 concurrent_winners=1\r?$'
         actual_fd72_myth_light_material_classification = '^RUST_MYTH_LIGHT_FD72_METADATA_PASS items=1\r?$'
         actual_fd72_myth_light_custody_source_sql = '^RUST_MYTH_LIGHT_FD72_SQL_PASS cases=43 frames=82 concurrent_winners=1\r?$'
@@ -233,7 +234,7 @@ function DiscoverSuite([string]$Name) {
         if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) { Fail 'missing-suite-test' }
         if (-not [regex]::IsMatch([System.IO.File]::ReadAllText($testFile), ('\bfn\s+' + [regex]::Escape($test.Exact) + '\s*\('))) { Fail 'missing-ci-exact-function' }
     }
-    $required = if($Name -eq 'gold-contract') {
+    $required = if($Name -eq 'myth-light-repair-fd72') { @('actual_fd72_myth_light_repair_source_sql','actual_fd72_myth_light_repair_native_tcp') } elseif($Name -eq 'gold-contract') {
         @('actual_csharp_gold_contract_native_front_parser_boundaries', 'actual_csharp_gold_contract_catalog_plan_and_packets', 'actual_csharp_gold_contract_sql_atomicity_and_repeated_purchase', 'actual_csharp_gold_contract_late_publication_failure_keeps_commit_and_prefix', 'actual_csharp_gold_contract_positive_pool_repeats_and_late_prefix_through_tcp')
     } elseif($Name -eq 'bag-cash-expansion') {
         @('actual_csharp_bag_cash_expansion_catalog_and_legacy_stage_plan','actual_csharp_bag_cash_expansion_sql_cera_mirror_faults_and_concurrency','actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp')
@@ -257,7 +258,7 @@ function DiscoverSuite([string]$Name) {
         if (@($tests | Where-Object Exact -CEQ $exact).Count -ne 1) { Fail 'incomplete-suite-contract' }
     }
     if ($tests.Count -ne $required.Count) { Fail 'unexpected-suite-contract' }
-    $requiredSource = if($Name -eq 'gold-contract') {
+    $requiredSource = if($Name -eq 'myth-light-repair-fd72') { @('CSHARP_MYTH_LIGHT_REPAIR_FD72_PASS cases=18','CSHARP_MYTH_LIGHT_REPAIR_FD72_TCP_SOURCE_PASS selections=2') } elseif($Name -eq 'gold-contract') {
         @('CSHARP_GOLD_CONTRACT_SOURCE_PASS commands=33 offers=4', 'CSHARP_GOLD_CONTRACT_PARSER_SOURCE_PASS cases=19', 'CSHARP_GOLD_CONTRACT_PREFIX_SOURCE_PASS cases=1 frames=3', 'CSHARP_GOLD_CONTRACT_TCP_SOURCE_PASS commands=9')
     } elseif($Name -eq 'bag-cash-expansion') {
         @('CSHARP_BAG_CASH_SOURCE_PASS commands=33 offers=3','CSHARP_BAG_CASH_TCP_SOURCE_PASS commands=10')
@@ -293,10 +294,10 @@ function RunSuite($Configuration, [int]$Index) {
     $suiteDir = Join-Path $script:LogRoot $name
     PrivateDirectory $suiteDir
     $suffix = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + ([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(100000, 1000000)).ToString()
-    $schemaKind = switch($name){'gold-contract'{'gold'}'bag-cash-expansion'{'bagcash'}'coin-cash'{'coincash'}'stack-cash'{'stackcash'}'avatar-cash-expansion'{'avatarcash'}'avatar-expansion-coupon'{'avatarcoupon'}'personal-cargo-cash'{'personalcash'}'account-cargo-box-fd72'{'boxfd72'}'myth-light-fd72'{'mythfd72'}default{Fail 'unknown-suite'}}
+    $schemaKind = switch($name){'gold-contract'{'gold'}'bag-cash-expansion'{'bagcash'}'coin-cash'{'coincash'}'stack-cash'{'stackcash'}'avatar-cash-expansion'{'avatarcash'}'avatar-expansion-coupon'{'avatarcoupon'}'personal-cargo-cash'{'personalcash'}'account-cargo-box-fd72'{'boxfd72'}'myth-light-fd72'{'mythfd72'}'myth-light-repair-fd72'{'mythfd72'}default{Fail 'unknown-suite'}}
     $sourceDb = "dnf100_${schemaKind}_source_$suffix"; $rustDb = "dnf100_${schemaKind}_rust_$suffix"
     $user = 'cn100_audit_' + (RandomHex 6); $password = RandomHex 24
-    $account = $(switch($name){'gold-contract'{'contract_'}'bag-cash-expansion'{'bagcash_'}'coin-cash'{'coincash_'}'stack-cash'{'stackcash_'}'avatar-cash-expansion'{'avatarcash_'}'avatar-expansion-coupon'{'avatarcoupon_'}'personal-cargo-cash'{'personalcash_'}'account-cargo-box-fd72'{'boxfd72_'}'myth-light-fd72'{'mythfd72_'}}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
+    $account = $(switch($name){'gold-contract'{'contract_'}'bag-cash-expansion'{'bagcash_'}'coin-cash'{'coincash_'}'stack-cash'{'stackcash_'}'avatar-cash-expansion'{'avatarcash_'}'avatar-expansion-coupon'{'avatarcoupon_'}'personal-cargo-cash'{'personalcash_'}'account-cargo-box-fd72'{'boxfd72_'}'myth-light-fd72'{'mythfd72_'}'myth-light-repair-fd72'{'mythfd72_'}}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
     $reuse = $null
     if($ReuseSourceConfiguration){
         $reuse = Get-Content -LiteralPath (FullPath $ReuseSourceConfiguration) -Raw | ConvertFrom-Json -Depth 8
@@ -336,7 +337,7 @@ function RunSuite($Configuration, [int]$Index) {
         RUST_AVATAR_COUPON_SQL_USER = $user; RUST_AVATAR_COUPON_ACCOUNT = $account
         RUST_AVATAR_COUPON_LOGIN_PASSWORD = $loginPassword; RUST_AVATAR_COUPON_MAC = $mac
         RUST_AVATAR_COUPON_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
-    }}elseif($name -eq 'myth-light-fd72'){@{
+    }}elseif($name -in @('myth-light-fd72','myth-light-repair-fd72')){@{
         CN100_MYSQL_CONNECTION = "Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
         RUST_MYTH_LIGHT_FD72_SQL_USER=$user; RUST_MYTH_LIGHT_FD72_ACCOUNT=$account
         RUST_MYTH_LIGHT_FD72_LOGIN_PASSWORD=$loginPassword; RUST_MYTH_LIGHT_FD72_MAC=$mac
@@ -358,7 +359,7 @@ function RunSuite($Configuration, [int]$Index) {
         RUST_STACK_CASH_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
     }}
     $fixture = if($reuse){FullPath $reuse.Fixture}else{Join-Path $suiteDir 'source.json'}
-    $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}'avatar-expansion-coupon'{'CSHARP_AVATAR_COUPON_SOURCE_JSON'}'personal-cargo-cash'{'CSHARP_PERSONAL_CARGO_CASH_SOURCE_JSON'}'account-cargo-box-fd72'{'CSHARP_ACCOUNT_BOXES_FD72_SOURCE_JSON'}'myth-light-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}}
+    $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}'avatar-expansion-coupon'{'CSHARP_AVATAR_COUPON_SOURCE_JSON'}'personal-cargo-cash'{'CSHARP_PERSONAL_CARGO_CASH_SOURCE_JSON'}'account-cargo-box-fd72'{'CSHARP_ACCOUNT_BOXES_FD72_SOURCE_JSON'}'myth-light-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}'myth-light-repair-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}}
     $environment[$sourceVariable] = $fixture
     if($name -eq 'account-cargo-box-fd72'){$environment.CSHARP_ACCOUNT_BOXES_FD72_METADATA_JSON=$fixture}
     $null = InvokePrivate $script:Rustfmt (@('--edition', '2024', '--check') + $Configuration.Formats) "format-$Index"
@@ -371,7 +372,7 @@ function RunSuite($Configuration, [int]$Index) {
         RequirePass $pure.Output '^test result: ok\. 1 passed; 0 failed;'
         Write-Host 'LOCAL_PARITY_COIN_STRICT_API_PASS tests=1'
     }
-    $project = if($name -eq 'account-cargo-box-fd72'){Join-Path $script:RepoRoot 'tools/csharp-account-cargo-box-oracle/Oracle.csproj'}else{Join-Path $script:RepoRoot "tools/csharp-$name-oracle/Oracle.csproj"}
+    $project = if($name -eq 'myth-light-repair-fd72'){Join-Path $script:RepoRoot 'tools/csharp-myth-light-fd72-oracle/Oracle.csproj'}elseif($name -eq 'account-cargo-box-fd72'){Join-Path $script:RepoRoot 'tools/csharp-account-cargo-box-oracle/Oracle.csproj'}else{Join-Path $script:RepoRoot "tools/csharp-$name-oracle/Oracle.csproj"}
     if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { Fail 'missing-source-oracle' }
     VerifyServer
     $script:Owned.Add($resource)
@@ -408,7 +409,7 @@ function RunSuite($Configuration, [int]$Index) {
         }
         $null = InvokePrivate $script:Dotnet (@('restore', $project, '--configfile', $script:NugetConfig, '--packages', $script:Environment.NUGET_PACKAGES, '--disable-parallel') + $sourceProperties) "source-restore-$Index" -ExtraEnvironment $environment
         $null = InvokePrivate $script:Dotnet (@('build', $project, '--no-restore', '--nologo') + $sourceProperties) "source-build-$Index" -ExtraEnvironment $environment
-        $source = InvokePrivate $script:Dotnet (@('run', '--project', $project, '--no-build', '--no-restore') + $sourceProperties + @('--', $fixture)) "source-$Index" -ExtraEnvironment $environment
+        $source = InvokePrivate $script:Dotnet (@('run', '--project', $project, '--no-build', '--no-restore') + $sourceProperties + $(if($name -eq 'myth-light-repair-fd72'){@('--','--repair',$fixture)}else{@('--',$fixture)})) "source-$Index" -ExtraEnvironment $environment
     } finally { if ($sourceLock) { $sourceLock.Dispose() } }
     }
     foreach ($marker in $Configuration.SourceMarkers) { RequirePass $source.Output ('^' + [regex]::Escape($marker) + '\r?$'); Write-Host $marker }
