@@ -13,7 +13,7 @@ internal static class NativeCoinCashNetwork
         owner+="_tcp";
         if(!store.CreateAccount(owner,password))throw new InvalidOperationException("Fresh isolated TCP account required");
         var main=store.CreateCharacter(owner,"复活币网络",0,0,0)??throw new InvalidOperationException("Unique TCP main required");
-        var sibling=store.CreateCharacter(owner,"复活币网络副角",0,1,0)??throw new InvalidOperationException("Unique TCP sibling required");
+        var sibling=store.CreateCharacter(owner,"复币网络副角",0,1,0)??throw new InvalidOperationException("Unique TCP sibling required");
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
         CharRow Save(CharRow row,Action<JsonObject> change,int level){var state=JsonNode.Parse(row.StateJson)!.AsObject();change(state);return (CharRow?)commit.Invoke(store,[row,state.ToJsonString(),level])??throw new InvalidOperationException("Original TCP setup commit rejected");}
         Save(main,state=>{state["gold"]=7;state["cera"]=10000;state["tutorial_finished"]=true;state["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));},60);
