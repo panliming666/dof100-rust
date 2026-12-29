@@ -1,0 +1,122 @@
+name: Native fd72 dark remodel C160 complete chain
+on:
+  push:
+    branches: ['integration/prd-dark-remodel-fd72-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-dark-remodel-oracle/**', '.github/workflows/rust-native-dark-remodel-fd72.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-dark-remodel-fd72-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  dark-remodel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with: {dotnet-version: '10.0.100'}
+      - name: Affected formatting and strict compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/dark-remodel
+          printf 'SOURCE_PIN=%s\nRUST_HEAD=%s\n' "$SOURCE_COMMIT" "$GITHUB_SHA" > artifacts/dark-remodel/summary.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/dark_remodel.rs apps/native-host/src/dark_remodel/receipt.rs apps/native-host/src/dark_remodel/service.rs apps/native-host/src/game_dark_remodel.rs apps/native-host/tests/dark_remodel.rs apps/native-host/tests/dark_remodel_transaction.rs apps/native-host/tests/dark_remodel_edges_transaction.rs apps/native-host/tests/dark_remodel_tcp.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --bin dof100-native-host --test dark_remodel --test dark_remodel_transaction --test dark_remodel_edges_transaction --test dark_remodel_tcp -- -D warnings
+          git diff --check
+      - name: Original source, complete SQL and real C160 TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_BAG_PROTECTION_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export CN100_SYNTHETIC_LOGIN_SECRET="$(openssl rand -hex 16)"
+          export CN100_BAG_PROTECTION_MAC="$(openssl rand -hex 6)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$CN100_SYNTHETIC_LOGIN_SECRET" "$CN100_BAG_PROTECTION_MAC"; do echo "::add-mask::$secret"; done
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-dark-remodel-XXXXXX")"
+          chmod 700 "$fixture_dir"
+          label="native-dark-remodel-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+            if [[ "$fixture_dir" == "$RUNNER_TEMP"/native-dark-remodel-* && -d "$fixture_dir" ]]; then rm -rf -- "$fixture_dir"; fi
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" --memory=2g --cpus=2 -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_BAG_PROTECTION_SQL_USER" "$password"; for kind in source rust; do for part in 0 1; do database="dnf100_dark_remodel_${kind}_${suffix}${part}"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_BAG_PROTECTION_SQL_USER"; done; done; } | sql > "$fixture_dir/setup.log" 2>&1
+          export DOTNET_CLI_HOME="$fixture_dir/dotnet-home" NUGET_PACKAGES="$fixture_dir/packages" NUGET_HTTP_CACHE_PATH="$fixture_dir/nuget-http"
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 NUGET_PLUGIN_PATHS='' NUGET_FALLBACK_PACKAGES=''
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="public-offline" value="%s"/></packageSources><packageSourceCredentials/><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>\n' "$feed" > "$fixture_dir/NuGet.Config"
+          project=tools/csharp-dark-remodel-oracle/Oracle.csproj
+          props=("-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" '-p:UseArtifactsOutput=true' "-p:ArtifactsPath=$fixture_dir/build" '-p:NuGetAudit=false' "-p:RestoreConfigFile=$fixture_dir/NuGet.Config" "-p:RestorePackagesPath=$NUGET_PACKAGES" "-p:RestoreSources=$feed" '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          dotnet build "$project" "${props[@]}" > "$fixture_dir/build.log" 2>&1 || { echo 'DARK_REMODEL_CI_FAIL stage=source-build'; grep -oE 'error CS[0-9]{4}' "$fixture_dir/build.log" | sort -u || true; exit 1; }
+          original() {
+            local tag="$1" marker="$2"; shift 2
+            dotnet run --project "$project" "${props[@]}" --no-build --no-restore -- "$@" > "$fixture_dir/source-$tag.log" 2>&1 || { echo "DARK_REMODEL_CI_FAIL stage=source-$tag"; grep -E '^DARK_REMODEL_HOST_FAIL checkpoint=[a-z0-9-]+ type=[A-Za-z0-9]+$' "$fixture_dir/source-$tag.log" | tail -1 || true; exit 1; }
+            grep -Fx "$marker" "$fixture_dir/source-$tag.log" | tee -a artifacts/dark-remodel/summary.txt
+          }
+          export CSHARP_DARK_REMODEL_SOURCE_JSON="$fixture_dir/pure.json"
+          original pure 'CSHARP_FD72_DARK_REMODEL_PASS templates=35 plans=70 rejected=12 host=false no-mysql=true' "$CSHARP_DARK_REMODEL_SOURCE_JSON"
+          export CSHARP_DARK_REMODEL_NULLABLE_JSON="$fixture_dir/nullable.json"
+          original nullable 'CSHARP_FD72_DARK_REMODEL_NULLABLE_PASS cases=4 host=false no-mysql=true' --nullable "$CSHARP_DARK_REMODEL_SOURCE_JSON" "$CSHARP_DARK_REMODEL_NULLABLE_JSON"
+          export CSHARP_DARK_REMODEL_HOST_JSON="$fixture_dir/host.json"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_BAG_PROTECTION_SQL_USER;Password=$password;Database=dnf100_dark_remodel_source_${suffix}0;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          original host 'CSHARP_FD72_DARK_REMODEL_HOST_PASS templates=35 cases=70 saved=70 frames=210 opcode=160 c44-rejected=1 original-entry=true' --host "$CSHARP_DARK_REMODEL_HOST_JSON"
+          export CSHARP_DARK_REMODEL_EDGES_JSON="$fixture_dir/edges.json"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_BAG_PROTECTION_SQL_USER;Password=$password;Database=dnf100_dark_remodel_source_${suffix}1;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          original edges 'CSHARP_FD72_DARK_REMODEL_EDGES_PASS positive=2 rejected=13 io=3 boundary=16 opcode=160' --edges "$CSHARP_DARK_REMODEL_EDGES_JSON"
+          export CSHARP_DARK_REMODEL_SOURCE_SHA256="$(sha256sum "$CSHARP_DARK_REMODEL_SOURCE_JSON" | cut -d' ' -f1)"
+          export CSHARP_DARK_REMODEL_NULLABLE_SHA256="$(sha256sum "$CSHARP_DARK_REMODEL_NULLABLE_JSON" | cut -d' ' -f1)"
+          export CSHARP_DARK_REMODEL_HOST_SHA256="$(sha256sum "$CSHARP_DARK_REMODEL_HOST_JSON" | cut -d' ' -f1)"
+          export CSHARP_DARK_REMODEL_EDGES_SHA256="$(sha256sum "$CSHARP_DARK_REMODEL_EDGES_JSON" | cut -d' ' -f1)"
+          printf 'PURE_SHA256=%s\nNULLABLE_SHA256=%s\nHOST_SHA256=%s\nEDGES_SHA256=%s\n' "$CSHARP_DARK_REMODEL_SOURCE_SHA256" "$CSHARP_DARK_REMODEL_NULLABLE_SHA256" "$CSHARP_DARK_REMODEL_HOST_SHA256" "$CSHARP_DARK_REMODEL_EDGES_SHA256" >> artifacts/dark-remodel/summary.txt
+          native() {
+            local target="$1" exact="$2" marker="$3"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-$exact.log" 2>&1 || { echo "DARK_REMODEL_CI_FAIL stage=native-$target exact=$exact"; grep -E '^DARK_REMODEL_TCP_(SETUP [a-z0-9-]+|CASE index=[0-9]+)$' "$fixture_dir/native-$exact.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/native-$exact.log" 1; exit 1; }
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/native-$exact.log"
+            grep -Fx "$marker" "$fixture_dir/native-$exact.log" | tee -a artifacts/dark-remodel/summary.txt
+          }
+          native dark_remodel actual_fd72_dark_remodel_complete_plan_and_apply 'NATIVE_FD72_DARK_REMODEL_PASS templates=35 plans=70 rejected=12 raw-apply=true host=false'
+          native dark_remodel actual_fd72_dark_remodel_nullable_craft_preservation 'NATIVE_FD72_DARK_REMODEL_NULLABLE_PASS cases=4 raw-apply=true host=false'
+          native dark_remodel actual_fd72_dark_remodel_host_commit_candidates 'NATIVE_FD72_DARK_REMODEL_HOST_CANDIDATES_PASS cases=70 opcode=160 sql=false tcp=false'
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_DARK_REMODEL_DATABASE="dnf100_dark_remodel_rust_${suffix}0"
+          native dark_remodel_transaction actual_fd72_dark_remodel_atomic_store_and_publication 'NATIVE_FD72_DARK_REMODEL_SQL_PASS cases=70 saves=70 frames=210 raw-state=true current-cache-only=true'
+          export RUST_PROTECTION_AUTHORITY_LOGIN_PASSWORD="$CN100_SYNTHETIC_LOGIN_SECRET" RUST_PROTECTION_AUTHORITY_MAC="$CN100_BAG_PROTECTION_MAC"
+          native dark_remodel_tcp actual_fd72_dark_remodel_native_tcp 'NATIVE_FD72_DARK_REMODEL_TCP_PASS templates=35 cases=70 frames=210 c44-negative=1 reselections=69'
+          export RUST_DARK_REMODEL_DATABASE="dnf100_dark_remodel_rust_${suffix}1"
+          native dark_remodel_edges_transaction actual_fd72_dark_remodel_authority_and_failure_boundaries 'NATIVE_FD72_DARK_REMODEL_EDGES_SQL_PASS positive=2 rejected=13 io=3 saves=5 raw-hidden-fences=true'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dark-remodel-fd72-summary
+          path: artifacts/dark-remodel/summary.txt
+          retention-days: 7
