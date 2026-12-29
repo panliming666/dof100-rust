@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+if(args.Length==2&&args[0]=="--cases"){SelectionCases.Run(args[1]);return;}
 try{
     if(args.Length!=2||args[0]!="--metadata"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!="fd72e69992bcdf9cf46257469944832420df8a28")throw new InvalidDataException("Explicit original selection metadata required");
     if(Environment.GetEnvironmentVariable("SOURCE_REFERENCE_SHA256") is {} expected&&Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(CharStore).Assembly.Location))).ToLowerInvariant()!=expected)throw new InvalidDataException("Original reference changed");
@@ -15,6 +16,7 @@ try{
     var section=typeof(GiftCatalog).GetMethod("Section",Static)!;var categories=typeof(GiftCatalog).GetMethod("Categories",Static)!;var numbers=typeof(GiftCatalog).GetMethod("Numbers",Static)!;
     var received=typeof(CharStore).GetMethod("WriteReceivedItems",Static)!;
     string Part(string text,string key)=>(string)section.Invoke(null,[text,key])!;
+    int[] Range(long item){var range=((int,int))typeof(CharStore).GetMethod("BagRange",Static)!.Invoke(null,[new CharRow(1,"selection_reference",0,"GiftMeta",1,0,CharStore.NewState(0,1)),item])!;return [range.Item1,range.Item2];}
     var options=new List<object>();var samples=new List<object>();
     foreach(long box in new long[]{10304847,10304848,10155152}){
         string text=definitions[box];string type=Part(text,"stackable type");
@@ -36,7 +38,7 @@ try{
                         if(plan.Rewards[0].Upgrade!=0||plan.Rewards[0].Forge!=0||plan.Rewards[0].Ability!=0)throw new InvalidOperationException("Unexpected extra selection system");
                         reference??=plan;samples.Add(new{Box=box,Item=item,Job=job,Level=level,Request=request,Before=row,Rewards=plan.Rewards,Inventory=plan.Inventory.Select(v=>new long[]{v.Slot,v.ItemId,v.Count}),Written=written});
                     }
-                    options.Add(new{Box=box,Category=group,Color=color,Item=item,Count=cells[at+1],Declared=tag,Minimum=Part(text,"minimum level"),Maximum=Part(text,"maximum level"),SelectionCount=Part(text,"booster selection num"),Rewards=reference!.Rewards});
+                    options.Add(new{Box=box,Category=group,Color=color,Item=item,Count=cells[at+1],Declared=tag,StackCapacity=(long)typeof(CharStore).GetMethod("StackCapacity",Static)!.Invoke(null,[item])!,SeparateCopies=(bool)typeof(CharStore).GetMethod("SeparateCopies",Static)!.Invoke(null,[item])!,Range=Range(item),VoucherDays=(int)typeof(CharStore).GetMethod("VoucherDays",Static)!.Invoke(null,[item])!,Durability=RepairCatalog.MaxDurability((int)item),Minimum=Part(text,"minimum level"),Maximum=Part(text,"maximum level"),SelectionCount=Part(text,"booster selection num"),Rewards=reference!.Rewards});
                 }
             }
         }
