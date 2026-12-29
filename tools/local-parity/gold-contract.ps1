@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('gold-contract','bag-cash-expansion','coin-cash','stack-cash','avatar-cash-expansion','avatar-expansion-coupon','personal-cargo-cash','account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72','clone-visual-fd72','clone-visual-network-fd72','temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72','monthly-capsule-feedback-fd72','monthly-capsule-network-fd72')][string]$Suite = 'gold-contract',
+    [ValidateSet('gold-contract','bag-cash-expansion','coin-cash','stack-cash','avatar-cash-expansion','avatar-expansion-coupon','personal-cargo-cash','account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72','clone-visual-fd72','clone-visual-network-fd72','temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72','monthly-capsule-feedback-fd72','monthly-capsule-network-fd72','stale-ground-fd72')][string]$Suite = 'gold-contract',
     [string]$ToolRoot = 'D:/dnf/rust-parity-audit/local-env',
     [string]$MysqlBin,
     [string]$AdminDefaultsFile,
@@ -19,8 +19,8 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$SourcePin = if($Suite -in @('account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72','clone-visual-fd72','clone-visual-network-fd72','temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72','monthly-capsule-feedback-fd72','monthly-capsule-network-fd72')){'fd72e69992bcdf9cf46257469944832420df8a28'}else{'c1a8d2be81b08db83ca07f8595bc9188253f1f09'}
-if($Suite -in @('account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72','clone-visual-fd72','clone-visual-network-fd72','temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72','monthly-capsule-feedback-fd72','monthly-capsule-network-fd72') -and -not $PSBoundParameters.ContainsKey('CSharpRepo')){$CSharpRepo='D:/dnf/rust-parity-audit/csharp-fd72-20261229'}
+$SourcePin = if($Suite -in @('account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72','clone-visual-fd72','clone-visual-network-fd72','temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72','monthly-capsule-feedback-fd72','monthly-capsule-network-fd72','stale-ground-fd72')){'fd72e69992bcdf9cf46257469944832420df8a28'}else{'c1a8d2be81b08db83ca07f8595bc9188253f1f09'}
+if($Suite -in @('account-cargo-box-fd72','myth-light-fd72','myth-light-repair-fd72','clone-visual-fd72','clone-visual-network-fd72','temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72','monthly-capsule-feedback-fd72','monthly-capsule-network-fd72','stale-ground-fd72') -and -not $PSBoundParameters.ContainsKey('CSharpRepo')){$CSharpRepo='D:/dnf/rust-parity-audit/csharp-fd72-20261229'}
 $Toolchain = '1.88.0-x86_64-pc-windows-msvc'
 $script:Secrets = [System.Collections.Generic.List[string]]::new()
 $script:LogRoot = $null
@@ -170,6 +170,9 @@ function PrepareOfflineNuget([string]$Feed) {
     $script:Summary['OfflineNugetPackages'] = 4
 }
 function DiscoverSuite([string]$Name) {
+    if($Name -eq 'stale-ground-fd72'){
+        return [pscustomobject]@{Name=$Name;WorkflowSha256='explicit-fd72-published-ground-rejection-scope';PureCheck=$null;Formats=@('apps/native-host/src/game.rs','apps/native-host/src/stale_ground_pickup.rs','apps/native-host/tests/stale_ground_pickup.rs');SourceMarkers=@('CSHARP_STALE_GROUND_PASS cases=19 rejected=15 published=actual39 retry=original-instance');Tests=@([pscustomobject]@{Target='stale_ground_pickup';Exact='actual_fd72_stale_ground_rejections_preserve_original_instance_and_assets';Marker='^NATIVE_STALE_GROUND_PASS cases=19 rejected=15 outer20=2 published=actual39 retry=original-instance\r?$'})}
+    }
     if($Name -eq 'monthly-capsule-network-fd72'){
         return [pscustomobject]@{Name=$Name;WorkflowSha256='explicit-fd72-capsule-rejected-network-scope';PureCheck=$null;Formats=@('apps/native-host/src/game.rs','apps/native-host/src/monthly_capsule_feedback.rs','apps/native-host/tests/monthly_capsule_feedback_tcp.rs');SourceMarkers=@('CSHARP_MONTHLY_CAPSULE_FEEDBACK_TCP_SOURCE_PASS commands=17 uses=10 feedback=6');Tests=@([pscustomobject]@{Target='monthly_capsule_feedback_tcp';Exact='actual_fd72_monthly_capsule_rejections_full_login_and_reselect_tcp';Marker='^NATIVE_MONTHLY_CAPSULE_FEEDBACK_TCP_PASS commands=17 uses=10 feedback=6 frames=[0-9]+\r?$'})}
     }
@@ -316,17 +319,17 @@ function RunSuite($Configuration, [int]$Index) {
     $suiteDir = Join-Path $script:LogRoot $name
     PrivateDirectory $suiteDir
     $suffix = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + ([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(100000, 1000000)).ToString()
-    $schemaKind = switch($name){'gold-contract'{'gold'}'bag-cash-expansion'{'bagcash'}'coin-cash'{'coincash'}'stack-cash'{'stackcash'}'avatar-cash-expansion'{'avatarcash'}'avatar-expansion-coupon'{'avatarcoupon'}'personal-cargo-cash'{'personalcash'}'account-cargo-box-fd72'{'boxfd72'}'myth-light-fd72'{'mythfd72'}'myth-light-repair-fd72'{'mythfd72'}'clone-visual-fd72'{'clonefd72'}'clone-visual-network-fd72'{'clonefd72'}'temporary-relic-sale-fd72'{'relicfd72'}'temporary-relic-publication-fd72'{'relicfd72'}'temporary-relic-network-fd72'{'relicfd72'}'monthly-capsule-feedback-fd72'{'capsulefb'}'monthly-capsule-network-fd72'{'capsulefb'}default{Fail 'unknown-suite'}}
+    $schemaKind = switch($name){'gold-contract'{'gold'}'bag-cash-expansion'{'bagcash'}'coin-cash'{'coincash'}'stack-cash'{'stackcash'}'avatar-cash-expansion'{'avatarcash'}'avatar-expansion-coupon'{'avatarcoupon'}'personal-cargo-cash'{'personalcash'}'account-cargo-box-fd72'{'boxfd72'}'myth-light-fd72'{'mythfd72'}'myth-light-repair-fd72'{'mythfd72'}'clone-visual-fd72'{'clonefd72'}'clone-visual-network-fd72'{'clonefd72'}'temporary-relic-sale-fd72'{'relicfd72'}'temporary-relic-publication-fd72'{'relicfd72'}'temporary-relic-network-fd72'{'relicfd72'}'monthly-capsule-feedback-fd72'{'capsulefb'}'monthly-capsule-network-fd72'{'capsulefb'}'stale-ground-fd72'{'groundfd72'}default{Fail 'unknown-suite'}}
     $sourceDb = "dnf100_${schemaKind}_source_$suffix"; $rustDb = "dnf100_${schemaKind}_rust_$suffix"
     $user = 'cn100_audit_' + (RandomHex 6); $password = RandomHex 24
-    $account = $(switch($name){'gold-contract'{'contract_'}'bag-cash-expansion'{'bagcash_'}'coin-cash'{'coincash_'}'stack-cash'{'stackcash_'}'avatar-cash-expansion'{'avatarcash_'}'avatar-expansion-coupon'{'avatarcoupon_'}'personal-cargo-cash'{'personalcash_'}'account-cargo-box-fd72'{'boxfd72_'}'myth-light-fd72'{'mythfd72_'}'myth-light-repair-fd72'{'mythfd72_'}'clone-visual-fd72'{'clonefd72_'}'clone-visual-network-fd72'{'clonefd72_'}'temporary-relic-sale-fd72'{'relicfd72_'}'temporary-relic-publication-fd72'{'relicfd72_'}'temporary-relic-network-fd72'{'relicfd72_'}'monthly-capsule-feedback-fd72'{'capsulefb_'}'monthly-capsule-network-fd72'{'capsulefb_'}}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
+    $account = $(switch($name){'gold-contract'{'contract_'}'bag-cash-expansion'{'bagcash_'}'coin-cash'{'coincash_'}'stack-cash'{'stackcash_'}'avatar-cash-expansion'{'avatarcash_'}'avatar-expansion-coupon'{'avatarcoupon_'}'personal-cargo-cash'{'personalcash_'}'account-cargo-box-fd72'{'boxfd72_'}'myth-light-fd72'{'mythfd72_'}'myth-light-repair-fd72'{'mythfd72_'}'clone-visual-fd72'{'clonefd72_'}'clone-visual-network-fd72'{'clonefd72_'}'temporary-relic-sale-fd72'{'relicfd72_'}'temporary-relic-publication-fd72'{'relicfd72_'}'temporary-relic-network-fd72'{'relicfd72_'}'monthly-capsule-feedback-fd72'{'capsulefb_'}'monthly-capsule-network-fd72'{'capsulefb_'}'stale-ground-fd72'{'groundfd72_'}}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
     $reuse = $null
     if($ReuseSourceConfiguration){
         $reuse = Get-Content -LiteralPath (FullPath $ReuseSourceConfiguration) -Raw | ConvertFrom-Json -Depth 8
         if($reuse.Schema -ne 1 -or $reuse.SourceCommit -cne $SourcePin -or $reuse.Suite -cne $name -or $reuse.Verified -ne $true -or $reuse.FixtureSha256 -notmatch '^[0-9a-f]{64}$'){Fail 'reuse-source-contract'}
         $original=FullPath $reuse.Fixture
         if((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash.ToLowerInvariant() -cne $reuse.FixtureSha256){Fail 'reuse-source-hash'}
-        if($reuse.Account -notmatch '^(contract|bagcash|coincash|stackcash|avatarcash|avatarcoupon|personalcash|boxfd72|mythfd72|clonefd72|relicfd72|capsulefb)_[0-9a-f]{8}$' -or $reuse.LoginPassword -notmatch '^[0-9a-f]{48}$' -or $reuse.Mac -notmatch '^[0-9a-f]{12}$'){Fail 'reuse-synthetic-identity'}
+        if($reuse.Account -notmatch '^(contract|bagcash|coincash|stackcash|avatarcash|avatarcoupon|personalcash|boxfd72|mythfd72|clonefd72|relicfd72|capsulefb|groundfd72)_[0-9a-f]{8}$' -or $reuse.LoginPassword -notmatch '^[0-9a-f]{48}$' -or $reuse.Mac -notmatch '^[0-9a-f]{12}$'){Fail 'reuse-synthetic-identity'}
         if(@($reuse.SourceMarkers).Count -ne @($Configuration.SourceMarkers).Count){Fail 'reuse-source-markers'}
         foreach($marker in $Configuration.SourceMarkers){if(@($reuse.SourceMarkers) -cnotcontains $marker){Fail 'reuse-source-markers'}}
         $account=[string]$reuse.Account;$loginPassword=[string]$reuse.LoginPassword;$mac=[string]$reuse.Mac
@@ -334,7 +337,11 @@ function RunSuite($Configuration, [int]$Index) {
     }
     foreach ($secret in @($user, $password, $account, $loginPassword, $mac)) { $script:Secrets.Add($secret) }
     $resource = [pscustomobject]@{ Source = $sourceDb; Rust = $rustDb; User = $user; ServerUuid = $script:ServerUuid; CreatedSchemas = [System.Collections.Generic.List[string]]::new(); CreatedUser = $false }
-    $environment = if($name -in @('monthly-capsule-feedback-fd72','monthly-capsule-network-fd72')){@{
+    $environment = if($name -eq 'stale-ground-fd72'){@{
+        SOURCE_COMMIT=$SourcePin
+        CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
+        RUST_STALE_GROUND_SQL_USER=$user;RUST_STALE_GROUND_ACCOUNT=$account;RUST_STALE_GROUND_LOGIN_PASSWORD=$loginPassword;RUST_STALE_GROUND_MAC=$mac;RUST_STALE_GROUND_TEST_DATABASE=$rustDb;RUST_AUTH_TEST_PASSWORD=$password
+    }}elseif($name -in @('monthly-capsule-feedback-fd72','monthly-capsule-network-fd72')){@{
         SOURCE_COMMIT=$SourcePin
         CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
         RUST_CAPSULE_FEEDBACK_SQL_USER=$user;RUST_CAPSULE_FEEDBACK_ACCOUNT=$account;RUST_CAPSULE_FEEDBACK_LOGIN_PASSWORD=$loginPassword;RUST_CAPSULE_FEEDBACK_MAC=$mac;RUST_CAPSULE_FEEDBACK_TEST_DATABASE=$rustDb;RUST_AUTH_TEST_PASSWORD=$password
@@ -393,7 +400,7 @@ function RunSuite($Configuration, [int]$Index) {
         RUST_STACK_CASH_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
     }}
     $fixture = if($reuse){FullPath $reuse.Fixture}else{Join-Path $suiteDir 'source.json'}
-    $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}'avatar-expansion-coupon'{'CSHARP_AVATAR_COUPON_SOURCE_JSON'}'personal-cargo-cash'{'CSHARP_PERSONAL_CARGO_CASH_SOURCE_JSON'}'account-cargo-box-fd72'{'CSHARP_ACCOUNT_BOXES_FD72_SOURCE_JSON'}'myth-light-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}'myth-light-repair-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}'clone-visual-fd72'{'CSHARP_CLONE_VISUAL_STORE_JSON'}'clone-visual-network-fd72'{'CSHARP_CLONE_VISUAL_NETWORK_JSON'}'temporary-relic-sale-fd72'{'CSHARP_RELIC_SALE_STORE_JSON'}'temporary-relic-publication-fd72'{'CSHARP_RELIC_SALE_PUBLICATION_JSON'}'temporary-relic-network-fd72'{'CSHARP_RELIC_SALE_NETWORK_JSON'}'monthly-capsule-feedback-fd72'{'CSHARP_CAPSULE_FEEDBACK_SOURCE_JSON'}'monthly-capsule-network-fd72'{'CSHARP_CAPSULE_FEEDBACK_NETWORK_JSON'}}
+    $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}'avatar-expansion-coupon'{'CSHARP_AVATAR_COUPON_SOURCE_JSON'}'personal-cargo-cash'{'CSHARP_PERSONAL_CARGO_CASH_SOURCE_JSON'}'account-cargo-box-fd72'{'CSHARP_ACCOUNT_BOXES_FD72_SOURCE_JSON'}'myth-light-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}'myth-light-repair-fd72'{'CSHARP_MYTH_LIGHT_FD72_SOURCE_JSON'}'clone-visual-fd72'{'CSHARP_CLONE_VISUAL_STORE_JSON'}'clone-visual-network-fd72'{'CSHARP_CLONE_VISUAL_NETWORK_JSON'}'temporary-relic-sale-fd72'{'CSHARP_RELIC_SALE_STORE_JSON'}'temporary-relic-publication-fd72'{'CSHARP_RELIC_SALE_PUBLICATION_JSON'}'temporary-relic-network-fd72'{'CSHARP_RELIC_SALE_NETWORK_JSON'}'monthly-capsule-feedback-fd72'{'CSHARP_CAPSULE_FEEDBACK_SOURCE_JSON'}'monthly-capsule-network-fd72'{'CSHARP_CAPSULE_FEEDBACK_NETWORK_JSON'}'stale-ground-fd72'{'CSHARP_STALE_GROUND_SOURCE_JSON'}}
     $environment[$sourceVariable] = $fixture
     if($name -eq 'account-cargo-box-fd72'){$environment.CSHARP_ACCOUNT_BOXES_FD72_METADATA_JSON=$fixture}
     $null = InvokePrivate $script:Rustfmt (@('--edition', '2024', '--check') + $Configuration.Formats) "format-$Index"
@@ -406,14 +413,14 @@ function RunSuite($Configuration, [int]$Index) {
         RequirePass $pure.Output '^test result: ok\. 1 passed; 0 failed;'
         if($name -eq 'coin-cash'){Write-Host 'LOCAL_PARITY_COIN_STRICT_API_PASS tests=1'}else{Write-Host 'LOCAL_PARITY_STRICT_API_PASS tests=1'}
     }
-    $project = if($name -in @('monthly-capsule-feedback-fd72','monthly-capsule-network-fd72')){Join-Path $script:RepoRoot 'tools/csharp-monthly-capsule-feedback-oracle/Oracle.csproj'}elseif($name -in @('temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72')){Join-Path $script:RepoRoot 'tools/csharp-temporary-relic-sale-oracle/Oracle.csproj'}elseif($name -in @('clone-visual-fd72','clone-visual-network-fd72')){Join-Path $script:RepoRoot 'tools/csharp-clone-visual-oracle/Oracle.csproj'}elseif($name -eq 'myth-light-repair-fd72'){Join-Path $script:RepoRoot 'tools/csharp-myth-light-fd72-oracle/Oracle.csproj'}elseif($name -eq 'account-cargo-box-fd72'){Join-Path $script:RepoRoot 'tools/csharp-account-cargo-box-oracle/Oracle.csproj'}else{Join-Path $script:RepoRoot "tools/csharp-$name-oracle/Oracle.csproj"}
+    $project = if($name -eq 'stale-ground-fd72'){Join-Path $script:RepoRoot 'tools/csharp-stale-ground-oracle/Oracle.csproj'}elseif($name -in @('monthly-capsule-feedback-fd72','monthly-capsule-network-fd72')){Join-Path $script:RepoRoot 'tools/csharp-monthly-capsule-feedback-oracle/Oracle.csproj'}elseif($name -in @('temporary-relic-sale-fd72','temporary-relic-publication-fd72','temporary-relic-network-fd72')){Join-Path $script:RepoRoot 'tools/csharp-temporary-relic-sale-oracle/Oracle.csproj'}elseif($name -in @('clone-visual-fd72','clone-visual-network-fd72')){Join-Path $script:RepoRoot 'tools/csharp-clone-visual-oracle/Oracle.csproj'}elseif($name -eq 'myth-light-repair-fd72'){Join-Path $script:RepoRoot 'tools/csharp-myth-light-fd72-oracle/Oracle.csproj'}elseif($name -eq 'account-cargo-box-fd72'){Join-Path $script:RepoRoot 'tools/csharp-account-cargo-box-oracle/Oracle.csproj'}else{Join-Path $script:RepoRoot "tools/csharp-$name-oracle/Oracle.csproj"}
     if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { Fail 'missing-source-oracle' }
     VerifyServer
     $script:Owned.Add($resource)
     $ownershipFile = Join-Path $suiteDir 'owned-resources.json'
     [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
     foreach ($database in @($sourceDb, $rustDb)) {
-        if ($database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash|avatarcoupon|personalcash|boxfd72|mythfd72|clonefd72|relicfd72|capsulefb)_(source|rust)_[0-9]{23}$') { Fail 'schema-name' }
+        if ($database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash|avatarcoupon|personalcash|boxfd72|mythfd72|clonefd72|relicfd72|capsulefb|groundfd72)_(source|rust)_[0-9]{23}$') { Fail 'schema-name' }
         $null = Mysql "CREATE DATABASE $database;" "create-schema-$Index-$($resource.CreatedSchemas.Count)"
         $resource.CreatedSchemas.Add($database)
         [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
@@ -557,7 +564,7 @@ try {
             foreach ($resource in $script:Owned) {
                 if ($resource.ServerUuid -cne $script:ServerUuid) { Fail 'cleanup-instance-identity' }
                 foreach ($database in $resource.CreatedSchemas) {
-                    if ($database -notin @($resource.Source, $resource.Rust) -or $database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash|avatarcoupon|personalcash|boxfd72|mythfd72|clonefd72|relicfd72|capsulefb)_(source|rust)_[0-9]{23}$') { Fail 'cleanup-ownership' }
+                    if ($database -notin @($resource.Source, $resource.Rust) -or $database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash|avatarcoupon|personalcash|boxfd72|mythfd72|clonefd72|relicfd72|capsulefb|groundfd72)_(source|rust)_[0-9]{23}$') { Fail 'cleanup-ownership' }
                     $null = Mysql "DROP DATABASE $database;" ('cleanup-db-' + $script:Owned.IndexOf($resource) + '-' + $resource.CreatedSchemas.IndexOf($database))
                 }
                 if ($resource.CreatedUser) {
