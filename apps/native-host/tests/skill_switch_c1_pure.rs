@@ -94,7 +94,7 @@ fn actual_csharp_c1_switch_pure_serialization() {
         assert_eq!(changed.last().unwrap().body, body);
     }
     println!(
-        "NATIVE_SWITCH_C1_PURE_PASS full=43 targets=38 legacy-upgrade=true original-deltas=true mysql=false tcp=false"
+        "\nNATIVE_SWITCH_C1_PURE_PASS full=43 targets=38 legacy-upgrade=true original-deltas=true mysql=false tcp=false"
     );
 }
 
@@ -147,6 +147,6 @@ fn actual_csharp_c1_dense38_producer_boundaries() {
         );
     }
     println!(
-        "NATIVE_SWITCH_C1_DENSE_PURE_PASS cases=2 explicit-producer=true saved-max=25 active38=false"
+        "\nNATIVE_SWITCH_C1_DENSE_PURE_PASS cases=2 explicit-producer=true saved-max=25 active38=false"
     );
 }

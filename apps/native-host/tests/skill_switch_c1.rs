@@ -173,7 +173,7 @@ fn actual_csharp_c1_dense38_sender_rejects_saved_archives() {
         assert_eq!(case["Frames"].as_array().unwrap().len(), 1);
     }
     println!(
-        "NATIVE_SWITCH_C1_DENSE_SEND_PASS cases=2 original-send-empty=true saved-max=25 active38=false"
+        "\nNATIVE_SWITCH_C1_DENSE_SEND_PASS cases=2 original-send-empty=true saved-max=25 active38=false"
     );
 }
 

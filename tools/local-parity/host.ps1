@@ -46,7 +46,9 @@ $sourceMarker = if ($isSwitch) {
 $tests = if ($isSwitch) {@(
     @{Exact='actual_csharp_c1_switch_full_and_change_sequences'; Marker='NATIVE_SWITCH_C1_PROJECTION_PASS full=43 steps=17 snapshots=22 targets=38 clear-replay=true legacy-encoder-preserved=true'},
     @{Exact='actual_csharp_c1_switch_commands_sql_and_send_prefixes'; Marker='NATIVE_SWITCH_C1_SQL_PASS commands=7 writes=4 suffixes=7 send-failures=5 ack-before-replay=true unchanged=true rollback=true'},
-    @{Exact='actual_native_c1_switch_sequences_tcp'; Marker='NATIVE_SWITCH_C1_TCP_PASS commands=17 c4=2 c1421=7 suffixes=7 targets=38 repeat=true rollback=true'}
+    @{Exact='actual_native_c1_switch_sequences_tcp'; Marker='NATIVE_SWITCH_C1_TCP_PASS commands=17 c4=2 c1421=7 suffixes=7 targets=38 repeat=true rollback=true'},
+    @{Exact='actual_csharp_c1_dense38_sender_rejects_saved_archives'; Marker='NATIVE_SWITCH_C1_DENSE_SEND_PASS cases=2 original-send-empty=true saved-max=25 active38=false'},
+    @{Exact='actual_csharp_c1_dense38_producer_boundaries'; Target='skill_switch_c1_pure'; Marker='NATIVE_SWITCH_C1_DENSE_PURE_PASS cases=2 explicit-producer=true saved-max=25 active38=false'}
 )} else {@(
     @{Exact='actual_csharp_first_town_ready_zero_sql_and_send_boundaries'; Marker='NATIVE_TOWN_LOGIN_READY_SOURCE_SQL_PASS cases=21 eligible=14 send-failures=10 zero-sql=true full-targets=38'},
     @{Exact='actual_native_first_town_ready_tcp_and_repeat'; Marker='NATIVE_TOWN_LOGIN_READY_TCP_PASS cases=4 marker-from-c4=true repeat=true unselected=true zero-sql=true full-targets=38'}
@@ -59,16 +61,22 @@ try {
     $loop = [regex]::Matches($workflowText,'for exact in ([a-z0-9_ ]+); do')
     if ($loop.Count -ne 1) {Fail 'changed-host-contract'}
     $exacts = @($loop[0].Groups[1].Value.Split(' ',[StringSplitOptions]::RemoveEmptyEntries))
-    if ($exacts.Count -ne $tests.Count) {Fail 'changed-host-contract'}
-    $testText = [IO.File]::ReadAllText((Join-Path $script:RepoRoot "apps/native-host/tests/$target.rs"))
+    $loopTests = @($tests | Where-Object {-not $_.ContainsKey('Target')})
+    if ($exacts.Count -ne $loopTests.Count) {Fail 'changed-host-contract'}
     foreach ($test in $tests) {
-        if (@($exacts | Where-Object {$_ -ceq $test.Exact}).Count -ne 1 -or
+        $testTarget = if ($test.ContainsKey('Target')) {$test.Target} else {$target}
+        $testText = [IO.File]::ReadAllText((Join-Path $script:RepoRoot "apps/native-host/tests/$testTarget.rs"))
+        $listed = if ($test.ContainsKey('Target')) {$workflowText.Contains($test.Exact) -and $workflowText.Contains("--test $testTarget")} else {@($exacts | Where-Object {$_ -ceq $test.Exact}).Count -eq 1}
+        if (-not $listed -or
             -not [regex]::IsMatch($testText,('\bfn\s+'+[regex]::Escape($test.Exact)+'\s*\(')) -or
             -not $workflowText.Contains($test.Marker)) {Fail 'changed-host-contract'}
     }
     if (-not $workflowText.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan) {
-        foreach ($test in $tests) {Write-Host "LOCAL_HOST_PLAN suite=$Suite target=$target exact=$($test.Exact)"}
+        foreach ($test in $tests) {
+            $testTarget = if ($test.ContainsKey('Target')) {$test.Target} else {$target}
+            Write-Host "LOCAL_HOST_PLAN suite=$Suite target=$testTarget exact=$($test.Exact)"
+        }
         exit 0
     }
     PrivateDirectory (Join-Path $ToolRoot 'private-host-runs')
@@ -119,7 +127,9 @@ try {
     Write-Host "LOCAL_HOST_BEGIN suite=$Suite"
     $formats=@('src/game.rs','src/lib.rs','src/online_delivery.rs','src/town_login_ready.rs','src/skill_switch_c1.rs','src/switch_commands.rs','tests/town_login_ready.rs','tests/skill_switch_c1.rs','tests/skill_switch_c1_pure.rs') | ForEach-Object {"apps/native-host/$_"}
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'format'
-    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--locked','--offline','--test',$target,'--','-D','warnings') 'clippy'
+    $clippyArguments=@('clippy','--manifest-path','apps/native-host/Cargo.toml','--locked','--offline','--test',$target)
+    if ($isSwitch) {$clippyArguments+=@('--test','skill_switch_c1_pure')}
+    $null=InvokePrivate $script:Cargo ($clippyArguments+@('--','-D','warnings')) 'clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $sourceDb="dnf100_${prefix}_source_$suffix"; $rustDb="dnf100_${prefix}_rust_$suffix"; $tcpDb="dnf100_${prefix}_tcp_$suffix"
     $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -140,17 +150,28 @@ try {
     $fixture=Join-Path $script:LogRoot 'source.json'
     $fixtureEnvironment=@{CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"; RUST_AUTH_TEST_PASSWORD=$password; CN100_SYNTHETIC_LOGIN_SECRET=$loginSecret}
     $fixtureEnvironment[$sourceVariable]=$fixture;$fixtureEnvironment[$dbVariable]=$rustDb;$fixtureEnvironment[$tcpVariable]=$tcpDb
+    if ($isSwitch) {$fixtureEnvironment.CSHARP_SWITCH_C1_DENSE_JSON=Join-Path $script:LogRoot 'dense-source.json'}
     $project=Join-Path $script:RepoRoot "tools/csharp-$oracle-oracle/Oracle.csproj"
     $properties=@("-p:CSharpSourceRoot=$script:SourceRoot",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreConfigFile=$script:NugetConfig","-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)","-p:RestoreSources=$script:OfflineFeed",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
     $sourceLock=[IO.File]::Open((Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--disable-parallel','--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES)+$properties) 'source-restore' -ExtraEnvironment $fixtureEnvironment
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build' -ExtraEnvironment $fixtureEnvironment
+    if ($isSwitch) {
+        $denseResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--dense-pure',$fixtureEnvironment.CSHARP_SWITCH_C1_DENSE_JSON)) 'source-dense' -ExtraEnvironment $fixtureEnvironment
+        $denseMarker='CSHARP_SWITCH_C1_DENSE_PURE_PASS cases=2 parts=38 saved-reader-rejected=true mysql=false'
+        RequirePass $denseResult.Output ('^'+[regex]::Escape($denseMarker)+'\r?$');Write-Host $denseMarker
+    }
     $sourceResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$fixture)) 'source' -ExtraEnvironment $fixtureEnvironment
     $sourceLock.Dispose();$sourceLock=$null
     RequirePass $sourceResult.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
+    if ($isSwitch) {
+        $denseMarker='CSHARP_SWITCH_C1_DENSE_SEND_PASS cases=2 saved-reader-rejected=true actual-send-empty=true'
+        RequirePass $sourceResult.Output ('^'+[regex]::Escape($denseMarker)+'\r?$');Write-Host $denseMarker
+    }
     $testIndex=0
     foreach ($test in $tests) {
-        $testResult=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--locked','--offline','--test',$target,$test.Exact,'--','--ignored','--exact','--nocapture','--test-threads=1') ('test-'+$testIndex) -ExtraEnvironment $fixtureEnvironment
+        $testTarget = if ($test.ContainsKey('Target')) {$test.Target} else {$target}
+        $testResult=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--locked','--offline','--test',$testTarget,$test.Exact,'--','--ignored','--exact','--nocapture','--test-threads=1') ('test-'+$testIndex) -ExtraEnvironment $fixtureEnvironment
         RequirePass $testResult.Output '^test result: ok\. 1 passed; 0 failed;'
         RequirePass $testResult.Output ('^'+[regex]::Escape($test.Marker)+'\r?$');Write-Host $test.Marker
         $testIndex++

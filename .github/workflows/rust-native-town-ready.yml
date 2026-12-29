@@ -2,7 +2,7 @@ name: Native first TownReady c1 focused parity
 
 on:
   push:
-    branches: ['feat/prd-resume-town-ready-20261229']
+    branches: ['feat/prd-resume-town-ready-20261229', 'feat/prd-switch-c1-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-town-login-ready-oracle/**'

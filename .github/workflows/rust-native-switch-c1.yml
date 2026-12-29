@@ -2,7 +2,7 @@ name: Native c1 full switch snapshots and sequences
 
 on:
   push:
-    branches: ['feat/prd-resume-switch-c1-20261229']
+    branches: ['feat/prd-resume-switch-c1-20261229', 'feat/prd-switch-c1-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-switch-c1-oracle/**'
@@ -54,7 +54,7 @@ jobs:
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
           git diff --exit-code
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test skill_switch_c1 --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test skill_switch_c1 --test skill_switch_c1_pure --locked --offline -- -D warnings
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test skill_switch_c1 --locked --offline
       - name: Actual source switch-c1 and Rust SQL/TCP parity
         shell: bash
@@ -105,12 +105,23 @@ jobs:
             "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
             -- "$CSHARP_SWITCH_C1_JSON" 2>&1 | tee artifacts/switch-c1/source.log
           grep -Fx 'CSHARP_SWITCH_C1_PASS full=43 steps=17 faults=5 targets=38 clear-replay=true actual-dispatch=true' artifacts/switch-c1/source.log
+          grep -Fx 'CSHARP_SWITCH_C1_DENSE_SEND_PASS cases=2 saved-reader-rejected=true actual-send-empty=true' artifacts/switch-c1/source.log
+          export CSHARP_SWITCH_C1_DENSE_JSON="$GITHUB_WORKSPACE/artifacts/switch-c1/dense-source.json"
+          dotnet run --project tools/csharp-switch-c1-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --dense-pure "$CSHARP_SWITCH_C1_DENSE_JSON" > artifacts/switch-c1/dense-source.log 2>&1
+          grep -Fx 'CSHARP_SWITCH_C1_DENSE_PURE_PASS cases=2 parts=38 saved-reader-rejected=true mysql=false' artifacts/switch-c1/dense-source.log
           sha256sum "$CSHARP_SWITCH_C1_JSON" > artifacts/switch-c1/source.sha256
-          for exact in actual_csharp_c1_switch_full_and_change_sequences actual_csharp_c1_switch_commands_sql_and_send_prefixes actual_native_c1_switch_sequences_tcp; do
+          for exact in actual_csharp_c1_switch_full_and_change_sequences actual_csharp_c1_switch_commands_sql_and_send_prefixes actual_native_c1_switch_sequences_tcp actual_csharp_c1_dense38_sender_rejects_saved_archives; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test skill_switch_c1 \
               "$exact" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "artifacts/switch-c1/$exact.log"
             grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "artifacts/switch-c1/$exact.log"
           done
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test skill_switch_c1_pure \
+            actual_csharp_c1_dense38_producer_boundaries -- --ignored --exact --nocapture --test-threads=1 > artifacts/switch-c1/dense-pure.log 2>&1
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' artifacts/switch-c1/dense-pure.log
+          grep -Fx 'NATIVE_SWITCH_C1_DENSE_PURE_PASS cases=2 explicit-producer=true saved-max=25 active38=false' artifacts/switch-c1/dense-pure.log
+          grep -Fx 'NATIVE_SWITCH_C1_DENSE_SEND_PASS cases=2 original-send-empty=true saved-max=25 active38=false' artifacts/switch-c1/actual_csharp_c1_dense38_sender_rejects_saved_archives.log
           grep -Fx 'NATIVE_SWITCH_C1_PROJECTION_PASS full=43 steps=17 snapshots=22 targets=38 clear-replay=true legacy-encoder-preserved=true' artifacts/switch-c1/actual_csharp_c1_switch_full_and_change_sequences.log
           grep -Fx 'NATIVE_SWITCH_C1_SQL_PASS commands=7 writes=4 suffixes=7 send-failures=5 ack-before-replay=true unchanged=true rollback=true' artifacts/switch-c1/actual_csharp_c1_switch_commands_sql_and_send_prefixes.log
           grep -Fx 'NATIVE_SWITCH_C1_TCP_PASS commands=17 c4=2 c1421=7 suffixes=7 targets=38 repeat=true rollback=true' artifacts/switch-c1/actual_native_c1_switch_sequences_tcp.log
