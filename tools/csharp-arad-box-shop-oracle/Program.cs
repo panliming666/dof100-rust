@@ -20,10 +20,11 @@ bool holdingOnly=args.Length==2&&args[1]=="--ordinary-cargo-tool-holding";
 bool titleMainSortOnly=args.Length==2&&args[1]=="--ordinary-title-main-sort";
 bool legacyCargoCapacityOnly=args.Length==2&&args[1]=="--ordinary-legacy-cargo-capacity";
 bool avatarCraftOnly=args.Length==2&&args[1]=="--ordinary-avatar-c99";
+bool dreamEightOnly=args.Length==2&&args[1]=="--ordinary-dream-eight";
 bool weaponOnly=args.Length==2&&args[1]=="--ordinary-weapon-hero-power";
 bool gearOnly=weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
 bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
-if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!cargoToolsOnly&&!titleOnly&&!titleMainSortOnly&&!avatarCraftOnly&&!holdingOnly&&!titleSortOnly&&!charmOnly&&!legacyCargoCapacityOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!cargoToolsOnly&&!titleOnly&&!titleMainSortOnly&&!avatarCraftOnly&&!holdingOnly&&!titleSortOnly&&!charmOnly&&!legacyCargoCapacityOnly&&!dreamEightOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
@@ -44,13 +45,14 @@ if(store.Counts()!=(0,0))throw new InvalidDataException("Fresh isolated source")
 for(int i=0;i<owners.Length;i++)if(!store.CreateAccount(owners[i],passwords[i]))throw new InvalidDataException("Original synthetic account creation");
 // The new mode uses an original permitted normal creation choice only.
 // The existing box-shop/closed modes retain their prior creation unchanged.
-int creationJob=gearOnly?2:avatarCraftOnly?0:9;
+int creationJob=gearOnly?2:(avatarCraftOnly||dreamEightOnly)?0:9;
 byte creationGrow=CharStore.NormalizeCareer(creationJob,1);
 Exception CreationFailure(){
     if(gearOnly)Console.WriteLine("CSHARP_ARAD_GEAR_HERO_POWER_FAIL phase=ordinary-creation");
+    if(dreamEightOnly)Console.WriteLine("CSHARP_ORDINARY_DREAM_EIGHT_FAIL phase=ordinary-creation");
     return new InvalidDataException("Original own low-level role");
 }
-if((gearOnly||avatarCraftOnly)&&!SkillBranches.HasBranch(creationJob,creationGrow))throw CreationFailure();
+if((gearOnly||avatarCraftOnly||dreamEightOnly)&&!SkillBranches.HasBranch(creationJob,creationGrow))throw CreationFailure();
 var first=store.CreateCharacter(viewer,"冒险观者",creationJob,0,creationGrow)??throw CreationFailure();
 // A test-only controlled historical preholding fixture, never a natural
 // acquisition, actual account modification, production grant or qualification.
@@ -247,13 +249,24 @@ if(charmOnly){
         throw new InvalidDataException("Original isolated durable charm preholding reload");
     }
 }
+OrdinaryAvatarDreamEight.Fixture? dreamFixture=null;
+if(dreamEightOnly){
+    dreamFixture=OrdinaryAvatarDreamEight.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
+        Env("CN100_TEST_GAME_OTHER_PASSWORD"),connection);
+    store=new CharStore(cfg,log,Path.Combine(dir,"arad-box-shop-source-world"));
+    first=store.ListCharacters(viewer).Single(r=>r.Id==dreamFixture.Role.Id);
+    if(first!=dreamFixture.Role){
+        Console.WriteLine("CSHARP_ORDINARY_DREAM_EIGHT_FAIL phase=prepare-reload");
+        throw new InvalidDataException("Original isolated timed holding reload");
+    }
+}
 var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
 using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
-if((closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
-var settings=(closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
+if((closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly||dreamEightOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
+var settings=(closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly||dreamEightOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
 var entries=new List<object>();var steps=new List<object>();
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
@@ -453,6 +466,11 @@ try{
     if(avatarCraftOnly){
         await OrdinaryAvatarC99.ObserveAsync(store,game,avatarCraftFixture!,output,Pin,rust,
             ()=>Open(0,"avatar-c99"),Capture,Sql,Exit);
+        return;
+    }
+    if(dreamEightOnly){
+        await OrdinaryAvatarDreamEight.ObserveAsync(store,game,dreamFixture!,output,Pin,rust,
+            ()=>Open(0,"dream-eight"),Capture,Sql,Exit);
         return;
     }
     if(heldOnly){
