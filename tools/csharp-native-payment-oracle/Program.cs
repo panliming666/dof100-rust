@@ -8,6 +8,7 @@ using FreshRoot;
 using MySqlConnector;
 
 const string pin="c1a8d2be81b08db83ca07f8595bc9188253f1f09";
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 if(args.Length!=1)throw new ArgumentException("Explicit output path required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated source connection required");
 var options=new MySqlConnectionStringBuilder(connection);

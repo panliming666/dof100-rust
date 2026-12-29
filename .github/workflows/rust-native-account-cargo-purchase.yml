@@ -34,11 +34,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 apps/native-host/src/account_cargo.rs apps/native-host/src/account_cargo_purchase.rs apps/native-host/src/store/selection.rs apps/native-host/tests/account_cargo_purchase.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/account_cargo.rs apps/native-host/src/account_cargo_purchase.rs apps/native-host/src/store/selection.rs apps/native-host/tests/account_cargo_purchase.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test account_cargo_purchase --locked --offline -- -D warnings
           git diff --check
+          git diff --exit-code
       - name: Actual CSharp service and Rust atomic wallet-capacity SQL against separate schemas
         shell: bash
         run: |
