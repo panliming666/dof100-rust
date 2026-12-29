@@ -126,8 +126,8 @@ internal static class NativeGrowthEquipHost
     await Call(7,[]);await Boundary("unselected44",44,Body(10319001,44));await Boundary("unselected507",507,Body(10319001,507),expectedFrames:0);
     for(int fault=0;fault<10;fault++)
     {
-     if(fault!=0){var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original IO reconnect");session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
-     await Prepare();await Boundary("send-failure-"+fault,44,Body(10319001,44),true,fault,fault);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
+     if(fault!=0){checkpoint="reconnect-"+fault;var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original IO reconnect");session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
+     checkpoint="prepare-io-"+fault;await Prepare();await Boundary("send-failure-"+fault,44,Body(10319001,44),true,fault,fault);checkpoint="unregister-io-"+fault;typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
     }
    }
    if(!edges)await Call(7,[]);
@@ -135,6 +135,6 @@ internal static class NativeGrowthEquipHost
    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=main.AccountId,LoginPassword=secret,Mac=mac}));
    Console.WriteLine(edges?"CSHARP_FD72_GROWTH_EQUIP_EDGES_PASS positive=1 boundary=35 io=10 fresh507=2 original-entry=true":passFlow?"CSHARP_FD72_GROWTH_EQUIP_PASS_HOST_PASS cases=2 saves=2 repeats=2 opcodes=44,507 managed-after-entry=true":"CSHARP_FD72_GROWTH_EQUIP_TICKET_HOST_PASS rules=17 cases=34 saves=34 repeats=34 opcodes=44,507 original-entry=true");
   }
-  catch(Exception error){Console.Error.WriteLine($"GROWTH_EQUIP_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
+  catch(Exception error){Console.Error.WriteLine($"GROWTH_EQUIP_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");foreach(var frame in new System.Diagnostics.StackTrace(error.GetBaseException(),true).GetFrames().Take(5)){var method=frame.GetMethod();Console.Error.WriteLine($"GROWTH_EQUIP_HOST_STACK method={method?.DeclaringType?.FullName}.{method?.Name} line={frame.GetFileLineNumber()}");}Environment.ExitCode=1;}
  }
 }
