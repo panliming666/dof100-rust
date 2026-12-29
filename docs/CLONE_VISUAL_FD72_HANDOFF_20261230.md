@@ -40,3 +40,15 @@
 Native 同31例在独立 MySQL 库全部通过。每条导入原物理角色/世界/账户/文档及当前正固定材料池；校验实际 current view 与隐藏版本，调用现有 avatar_moves::execute，强比每个完整包 body、所有角色状态及 metadata、世界全部字段与版本、全部账户/文档。world trigger 回滚后保留原失败包并能合法重试。Source fixture SHA256 `55fd449cf6cdd7f73a09e2b368764b6326607e8d35248791ad05f3ee20b48155`；Native 复验使用冻结 fixture，没有再构建 Source。
 
 精确入口 `--lib clone_visual::store_tests::actual_fd72_clone_visual_wear_sql_and_core_packets_match_source -- --ignored --exact --nocapture`；标记 `NATIVE_CLONE_VISUAL_FD72_SQL_PASS commands=31 saved=26 frames=135`。独立本地 runner 的 `clone-visual-fd72` suite 有明确的 core scope，不将它命名为完整宿主通过。实际 TCP、完整 C4/重选与 sibling 运行时缓存仍由下一里程碑验证。
+
+## 第三里程碑：完整真实入口与重选
+
+在已合入的 `dev1c29bc20179fccc1324df3dc680503d96883f580` 上，新增独立网络证据。原源先真实 HTTP 登录，原 HandleAsync 欢迎包，585/8，之后21条完整 DispatchAsync 命令：11次C19（8成功、3拒绝）与完整C4/C7，共902帧。Source及Native实际同输入全部通过，包含染色的视觉继承/链式继承、脱下、空部位穿戴不制造donor、普通装扮清表、背包内交换不改变穿戴视觉、两角色重选后显示、正材料池同值但隐藏版本过期拒绝及重复拒绝。
+
+第一条成功穿戴前通过原保存操作改变旁角色普通库存；随后不经C7直接C4切旁角色并切回。源证明 `ApplyTicketRow` 保留其它角色的旧raw/hidden缓存。生产修复仅改变原avatar_moves成功分支：复用唯一 `gold_contract_purchase::adopt_current_cache`，只采用当前ID的物理行与逻辑凭据，并更新原AcceptedQuests；其它C19分支不变。所有C4/C7帧及全部持久化状态保留强比，未用短暂静默替代完成屏障。每条均用真实只读C637屏障，静默仅检查屏障后的额外包。
+
+网络Source fixture SHA256 `f227f3db7d068fadefe5173725b15eab0c3de8f2b54e333d53a8fe0a3092e498`。Native精确入口 `--test clone_visual_tcp actual_fd72_clone_visual_full_login_wear_and_reselect_tcp -- --ignored --exact --nocapture`，标记 `NATIVE_CLONE_VISUAL_FD72_TCP_PASS commands=21 moves=11 success=8 frames=902`。全部物理角色、metadata、世界字段/版本、账户与文档逐检查点比较；两次合法外部固定余额变更由Native原独立保存API计算执行，不导入Source后态。
+
+`.github/workflows/rust-native-clone-visual-fd72.yml` 精确触发分支 `feat/prd-clone-visual-candidate-20261230`，只跑本功能四个exact。fd72 pin独立，历史68/c1 gate未重标。本地runner分别为 `clone-visual-fd72` 与 `clone-visual-network-fd72`，两份Source独立冻结并可复用对应synthetic配置，避免为Native组合复验重建源。
+
+边界：真实宿主序列验证同职业普通可穿戴装扮、染色和两角色正材料池。16职业/8部位全部分类与继承由首组件/31条存储补足。组队广播、多客户端并发穿脱、其它异常宠物/装备存档导致的旧writer晚解析错误、合成/购买等入口不由这21条推定通过；未实施客户端/PVF改动或全PRD回归。
