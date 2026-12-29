@@ -83,11 +83,19 @@ pub(super) fn remember(
     };
     if state.runtime.phase != "Town"
         || !current_owner
-        || !authority.catalog.can_use(authority.policy, state.runtime.position.town)
+        || !authority
+            .catalog
+            .can_use(authority.policy, state.runtime.position.town)
     {
         return Ok(RememberOutcome::Skipped);
     }
-    let plan = match plan(authority.catalog, &state.snapshot, selected, state.runtime.position, now) {
+    let plan = match plan(
+        authority.catalog,
+        &state.snapshot,
+        selected,
+        state.runtime.position,
+        now,
+    ) {
         Ok(plan) => plan,
         Err(StoreError::RevisionConflict) => return Ok(RememberOutcome::WriteConflict),
         Err(StoreError::InvalidRecord) => return Ok(RememberOutcome::InvalidState),
