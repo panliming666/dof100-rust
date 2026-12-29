@@ -58,7 +58,7 @@ foreach (string kind in new[] { "change", "same", "empty", "save-failure", "raw-
     string owner = $"skill_cas_{cases.Count}";
     if (!store.CreateAccount(owner, secret)) throw new InvalidDataException("Original account creation");
     var created = store.CreateCharacter(owner, $"SkillCas{cases.Count:D2}", 0, 0, 0) ?? throw new InvalidDataException("Original character creation");
-    var peer = store.CreateCharacter(owner, $"RosterPeer{cases.Count:D2}", 0, 0, 0) ?? throw new InvalidDataException("Original peer creation");
+    var peer = store.CreateCharacter(owner, $"RosterPeer{cases.Count:D2}", 0, 1, 0) ?? throw new InvalidDataException("Original peer creation");
     string entryInput = Physical();
     var game = new GameServer(config, store, log, new AuthPending());
     using var stream = new FaultStream();
