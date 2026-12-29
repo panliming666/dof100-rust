@@ -1,7 +1,6 @@
 //! Native host services, using the actual C# dev MySQL schema and credentials.
 pub(crate) mod absolute_avatar_four;
 pub mod account_cargo;
-pub mod monthly_capsule_feedback;
 pub mod account_cargo_moves;
 pub mod account_cargo_purchase;
 pub mod activity_control;
@@ -120,6 +119,7 @@ mod medal_gem_ordinary;
 mod medal_moves_ordinary;
 pub mod medal_rune;
 mod mood;
+pub mod monthly_capsule_feedback;
 pub mod native_payment;
 pub mod npc_favor;
 mod online_delivery;
