@@ -159,6 +159,12 @@ fn actual_source_ordinary_controlled_pet_evolution_tcp() {
 }
 
 #[test]
+#[ignore = "actual ordinary owner avatar fallback after original paid return; isolated database only"]
+fn actual_source_ordinary_c31_avatar_fallback_tcp() {
+    run_source_ordinary_pet_growth_variant(true, false, None, true);
+}
+
+#[test]
 #[ignore = "actual original 63006 controlled-prior automatic evolution and normal native paid settlement; isolated database only"]
 fn actual_source_ordinary_controlled_pet_evolution_63006_tcp() {
     run_source_ordinary_pet_growth(true, true, None);
@@ -459,6 +465,16 @@ fn actual_source_ordinary_controlled_pet_evolution_batch_tcp() {
 }
 
 fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool, batch_egg: Option<u32>) {
+    run_source_ordinary_pet_growth_variant(evolution, evolution63006, batch_egg, false);
+}
+
+fn run_source_ordinary_pet_growth_variant(
+    evolution: bool,
+    evolution63006: bool,
+    batch_egg: Option<u32>,
+    avatar_fallback: bool,
+) {
+    assert!(!avatar_fallback || (evolution && !evolution63006 && batch_egg.is_none()));
     assert!(!evolution63006 || evolution);
     assert!(batch_egg.is_none() || (evolution && !evolution63006));
     // The same three source-only cases already proved their original route.
@@ -491,6 +507,11 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool, batch_e
         "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
     );
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    if avatar_fallback {
+        assert_eq!(source["AvatarFallback"], true);
+    } else {
+        assert!(source.get("AvatarFallback").is_none());
+    }
     let adult = if evolution {
         assert!(std::env::var("ORDINARY_PET_GROWTH_ADULT").is_err());
         assert_eq!(source["ControlledEvolutionPrior"], true);
@@ -895,6 +916,10 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool, batch_e
     let mut fault_attempts = 0;
     let mut worn = 0;
     let mut wear_before_entry = None;
+    let mut avatar_return_detail: Option<Vec<u8>> = None;
+    let mut avatar_stage = 0u8;
+    let avatar_notice =
+        |frame: &[u8], mode| packet_key(frame) == (0, 2) && frame.get(16) == Some(&mode);
     for step in source["Steps"].as_array().unwrap() {
         let name = step["Name"].as_str().unwrap();
         eprintln!("ordinary additional pet growth stage: {name}");
@@ -927,12 +952,67 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool, batch_e
             wear_before_entry = Some(before.clone());
         }
         let repeated_before = (evolution && name == "settle-repeat").then(|| physical(&mut db));
+        let avatar_probe = avatar_fallback
+            && (matches!(name, "avatar-fallback-first" | "avatar-fallback-repeat")
+                || (name == "town-ready" && avatar_stage == 2));
+        if avatar_probe {
+            let state = before.state().unwrap();
+            for key in ["accepted_quests", "completed_quests"] {
+                if let Some(quests) = state.get(key) {
+                    assert!(
+                        quests
+                            .as_array()
+                            .expect("ordinary private history")
+                            .iter()
+                            .all(|quest| quest.as_u64() != Some(29999))
+                    );
+                }
+            }
+        }
+        let avatar_before = avatar_probe.then(|| physical(&mut db));
         let body = STANDARD.decode(step["Body"].as_str().unwrap()).unwrap();
         let evolution_settle = evolution && name == "settle-1";
         if evolution_settle {
             eprintln!("ordinary controlled pet evolution settle: response");
         }
         let frames = peer.command(op, &body);
+        if avatar_fallback && name == "exit" {
+            let mut details = frames.iter().filter(|f| avatar_notice(f, 1));
+            avatar_return_detail =
+                Some(details.next().expect("own returned detail")[16..].to_vec());
+            assert!(details.next().is_none());
+        }
+        if let Some(expected) = avatar_before {
+            assert!(
+                physical(&mut db) == expected,
+                "ordinary avatar fallback changed physical state"
+            );
+            if name == "avatar-fallback-first" {
+                assert_eq!(avatar_stage, 0);
+                assert_eq!(frames.len(), 2);
+                assert!(avatar_notice(&frames[0], 1));
+                assert!(
+                    frames[0][16..]
+                        == *avatar_return_detail
+                            .as_deref()
+                            .expect("own returned detail")
+                );
+                assert_eq!(packet_key(&frames[1]), (1, 31));
+                assert_eq!(frames[1].get(16), Some(&0));
+                assert!(step["Frames"].as_array().is_some_and(Vec::is_empty));
+            } else if name == "avatar-fallback-repeat" {
+                assert_eq!(avatar_stage, 1);
+                assert_eq!(frames.len(), 1);
+                assert_eq!(packet_key(&frames[0]), (1, 31));
+                assert_eq!(frames[0].get(16), Some(&0));
+                assert!(step["Frames"].as_array().is_some_and(Vec::is_empty));
+            } else {
+                assert_eq!(avatar_stage, 2);
+                assert_eq!(frames.iter().filter(|f| avatar_notice(f, 0)).count(), 1);
+                assert_eq!(frames.iter().filter(|f| avatar_notice(f, 1)).count(), 1);
+            }
+            avatar_stage += 1;
+        }
         if evolution_settle {
             eprintln!("ordinary controlled pet evolution settle: growth-projection");
         }
@@ -1201,6 +1281,12 @@ fn run_source_ordinary_pet_growth(evolution: bool, evolution63006: bool, batch_e
         }
     );
     assert_eq!(worn, usize::from(zero_artifact));
+    if avatar_fallback {
+        assert_eq!(avatar_stage, 3);
+        println!(
+            "NATIVE_C31_AVATAR_FALLBACK_PASS exit=1 first-detail=1 repeat-detail=0 rejected=2 zero-write=2 later-ready=1 no-task-change=true"
+        );
+    }
     if zero_artifact {
         let mut expected = initial_artifact.unwrap();
         expected["Slot"] = 1027.into();

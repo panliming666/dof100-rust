@@ -43,6 +43,7 @@ internal static class NativeQuestAcceptProofOracle
         using var cmd = new MySqlCommand(query, db); cmd.ExecuteNonQuery();
     }
     private static byte[] Request(ushort id,bool compact=false) => compact?[(byte)id,(byte)(id>>8)]:[31,0,(byte)id,(byte)(id>>8)];
+    internal static byte[] KnownAbsentRequest()=>Request(29999);
 
     internal static async Task Run(string outputFile)
     {
