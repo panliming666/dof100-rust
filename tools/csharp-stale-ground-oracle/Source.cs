@@ -37,7 +37,7 @@ internal static class NativeStaleGround
         if(session.Selected?.Id!=main.Id||session.Phase!="Dungeon"||session.DungeonId!=3||session.MapId==0||!(bool)current.Invoke(game,[session])!)throw new InvalidOperationException("Original ordinary entry required");
         var publications=new List<byte[]>();
         foreach(var actor in Packets.BaseRoomMonsters(session.MapId)){
-            publications.AddRange(await Call(39,BitConverter.GetBytes(actor.Item1)));
+            publications.AddRange(await Call(39,BitConverter.GetBytes((uint)actor.Item1)));
             if(session.GroundDrops.Values.Any(drop=>drop.Item==0&&drop.CoinSource==null))break;
         }
         var gold=session.GroundDrops.Values.FirstOrDefault(drop=>drop.Item==0&&drop.CoinSource==null)??throw new InvalidOperationException("Original C39 must publish a real gold instance");
