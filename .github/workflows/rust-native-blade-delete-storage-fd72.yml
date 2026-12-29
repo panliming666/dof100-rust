@@ -1,7 +1,7 @@
 name: Native fd72 C6 storage rollback and zero-ACK close
 on:
   push:
-    branches: ['feat/prd-blade-delete-storage-candidate-20261230']
+    branches: ['feat/prd-blade-delete-storage-candidate-20261230', 'feat/prd-blade-delete-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-blade-delete-oracle/**'
