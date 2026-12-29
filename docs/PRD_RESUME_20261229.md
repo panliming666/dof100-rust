@@ -26,7 +26,7 @@
 
 ## 2026-12-29 本地验证授权与最新结果
 
-最新业务 dev `86a3c9e1` 已包含 PR #365 新版增幅书，通过 head a365915b / Actions52504203824。C19 新 head b2169602 已本地 Source27/Rust27/SQL54/并发1/TCP6 frames9 全过，Actions52516943957 补充验证中，尚未合入；C64 同一随机输入依赖和新增 siblings/c1schema 门禁正在本地验证。详细证据与使用方式见 [本地环境记录](LOCAL_PARITY_ENVIRONMENT_20261229.md) 及 [实时恢复快照](PRD_RESTART_STATUS.md)。下方更早候选和失败均保留其历史时点，未把早期通过升级为最终候选通过。
+最新业务 dev `86a3c9e1` 已包含 PR #365 新版增幅书，通过 head a365915b / Actions52504203824。C19 新 head b2169602 已本地 Source27/Rust27/SQL54/并发1/TCP6 frames9 全过，Actions52516943957 及设置52516943964均通过，PR #361 已合入 dev `045a212075f8aa5a4f20d896520906931e32062b`；C64 同一随机输入依赖和新增 siblings/c1schema 门禁正在本地验证。详细证据与使用方式见 [本地环境记录](LOCAL_PARITY_ENVIRONMENT_20261229.md) 及 [实时恢复快照](PRD_RESTART_STATUS.md)。下方更早候选和失败均保留其历史时点，未把早期通过升级为最终候选通过。
 
 ## 验证约束
 

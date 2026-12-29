@@ -8,11 +8,11 @@
 
 - 当前业务 dev 为 `86a3c9e1ef80b085cbf05a3d88651b8094186c9d`，包含 PR #362 设置/排序及 PR #365 新版增幅书；原功能短期分支均已自动清理。
 - PR #365 验证 head `a365915b6507917e82e88d84f93bad89d61ae12a`，[Actions52504203824](https://github.com/panliming666/dof100-rust/actions/runs/52504203824) / job162433532843 通过：Source39、SQL/完整状态、普通与黄金书 NativeTCP、CP936 单字节/双字节/请求形状。随机分支证明为相容抽样映射，不宣称隐藏 RNG 位序列相同。
-- PR #361 新 head `b2169602871ae5c2002784addc5216e3fd935e86` 本地全专项通过：Source27/Rust27、SQL54/并发1、TCP6/frames9，临时资源清理完成；[Actions52516943957](https://github.com/panliming666/dof100-rust/actions/runs/52516943957) 补充验证中，尚未合入。此前 C4 随机选择差异已按真实输入依赖处理，完整断言保留。
+- PR #361 新 head `b2169602871ae5c2002784addc5216e3fd935e86` 本地全专项通过：Source27/Rust27、SQL54/并发1、TCP6/frames9，临时资源清理完成；[Actions52516943957](https://github.com/panliming666/dof100-rust/actions/runs/52516943957) 及设置52516943964均通过，PR #361 已合入 dev `045a212075f8aa5a4f20d896520906931e32062b`。此前 C4 随机选择差异已按真实输入依赖处理，完整断言保留。
 - PR #364 五项曾在 c5b04df2 通过，C64 原 TCP 在独立随机 C4 状态比较失败；已同步 dev 并接入同一可信随机输入依赖，新增 siblings2/c1schema3，当前本地验证中，尚未合入。
 - 三个子 agent 继续 c1 技能切换/进城就绪、C272 称号附魔、金币契约。环境与使用入口见 [本地验证记录](LOCAL_PARITY_ENVIRONMENT_20261229.md)。下方较早记录保留其当时状态，以上事实优先。
 
-## 当前已核交付与继续队列
+## 较早恢复记录（保留当时结论）
 
 - 最新业务 dev：`6b24e46712989bd788b9b5b356b2deaea5ef7982`，PR [#362](https://github.com/panliming666/dof100-rust/pull/362) 已合入，原短期分支已自动清理。
 - 已交付 c1 角色选项 C1417/C498/C1438 与 C778 技能快捷栏排序。独立验证提交 `5e619d924b7ed9623a96eebe849973a5b4a28c92`，设置 [52499426242](https://github.com/panliming666/dof100-rust/actions/runs/52499426242) / job162417223128、排序 [52499426162](https://github.com/panliming666/dof100-rust/actions/runs/52499426162) / job162417222866 全部通过。
