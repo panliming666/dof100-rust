@@ -3,10 +3,10 @@ using System.Text.Json;
 using FreshRoot;
 
 const string Pin = "68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
-if (args.Length != 1 || args[0] != "--pure" ||
+if (args.Length != 1 || args[0] is not ("--pure" or "--horn-text") ||
     Environment.GetEnvironmentVariable("SOURCE_COMMIT") != Pin)
 {
-    Console.Error.WriteLine("Use --pure with the verified pinned C# checkout (see README).");
+    Console.Error.WriteLine("Use --pure or --horn-text with the verified pinned C# checkout (see README).");
     return 2;
 }
 
@@ -15,6 +15,41 @@ Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 static void Require(bool ok, string description)
 {
     if (!ok) throw new InvalidDataException(description);
+}
+
+// Detached text-only reference from the fixed source NativeSocialText.Write
+// and the original horn text checks. No request or message is sent.
+static string? NormalizeHornText(string value)
+{
+    using var stream = new MemoryStream();
+    using var writer = new BinaryWriter(stream);
+    if (!NativeSocialText.Write(writer, value, 511) || value.Length >= 255)
+        return null;
+    string normalized = value.Replace('%', ' ');
+    return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
+}
+
+if (args[0] == "--horn-text")
+{
+    static string Rep(string value, int count) => string.Concat(Enumerable.Repeat(value, count));
+    string longBmp = Rep("\u1e00", 127);
+    string astral = Rep("\U00010000", 127);
+    var cases = new (string Input, string? Expected)[]
+    {
+        ("a%b", "a b"), ("", null), ("% \u3000", null), ("\u00a0", null),
+        ("a\n", null), ("a\u007f", null),
+        (Rep("a", 254), Rep("a", 254)), (Rep("a", 255), null),
+        (Rep("中", 254), Rep("中", 254)), (Rep("中", 255), null),
+        (astral, astral), (astral + "a", null),
+        (longBmp + "abc", longBmp + "abc"), (longBmp + "abcd", null),
+    };
+    Require(Encoding.GetEncoding(54936).GetByteCount("\u1e00") == 4, "four-byte fixture");
+    Require(Encoding.GetEncoding(54936).GetByteCount("中") == 2, "two-byte fixture");
+    foreach (var test in cases)
+        Require(NormalizeHornText(test.Input) == test.Expected, "horn text boundary");
+    Require(NormalizeHornText("%") is null, "percent-only blank");
+    Console.WriteLine("CSHARP_HORN_TEXT_PURE_PASS cases=15 detached=1");
+    return 0;
 }
 
 // A synthetic public message only. The source text codec constructs the
