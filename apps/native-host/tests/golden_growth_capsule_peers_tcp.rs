@@ -121,6 +121,16 @@ fn checkpoint(sql: &mut Conn, expected: &Value) {
             expected.state().unwrap(),
             "complete physical state"
         );
+        if actual.state_json != expected.state_json {
+            println!(
+                "GOLDEN_PEER_RAW_DIAGNOSTIC slot={} literalNonAscii={} sourceLiteralNonAscii={} literalPlus={} sourceLiteralPlus={}",
+                actual.slot,
+                actual.state_json.contains("旧视图"),
+                expected.state_json.contains("旧视图"),
+                actual.state_json.contains("keep+"),
+                expected.state_json.contains("keep+")
+            );
+        }
         assert_eq!(
             actual.state_json, expected.state_json,
             "physical raw Source encoding"
