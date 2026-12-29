@@ -4,6 +4,7 @@ use super::*;
 use crate::{auth::AuthService, store::NativeMysqlConfig};
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::json;
+use std::io::Read;
 
 fn confirmation(id: u16, name: &str) -> Vec<u8> {
     let mut body = id.to_le_bytes().to_vec();
@@ -155,7 +156,19 @@ fn native_role_delete_tcp() {
     );
     sql.query_drop("CREATE TRIGGER role_delete_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated rollback proof'").unwrap();
     let body = confirmation(target.id, &target.name);
-    removal(&mut stream, &mut seq, &body, None, true);
+    // Actual fd72 HandleAsync evidence: SaveRosterRemoval propagates the
+    // failed world save, so no ACK/roster is sent before the socket closes.
+    request(&mut stream, &mut seq, 6, &body);
+    let mut byte = [0u8];
+    match stream.read(&mut byte) {
+        Ok(0) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+            ) => {}
+        other => panic!("original deletion SQL close has no response prefix: {other:?}"),
+    }
     assert_eq!(
         store.account_snapshot(owner).unwrap().characters,
         unchanged.characters
@@ -165,9 +178,21 @@ fn native_role_delete_tcp() {
         unchanged.globals
     );
     sql.query_drop("DROP TRIGGER role_delete_fault").unwrap();
+    drop(stream);
+    let joined = join(addr, store.clone(), pending.clone(), "aabbccdeda03", now);
+    stream = joined.0;
+    seq = joined.1;
+    let before_retry = store.account_snapshot(owner).unwrap();
+    assert_eq!(before_retry.characters, unchanged.characters);
+    assert_eq!(before_retry.globals, unchanged.globals);
+    assert_eq!(
+        before_retry.revision,
+        unchanged.revision + 1,
+        "independent normal reconnect login save"
+    );
     removal(&mut stream, &mut seq, &body, Some(target.id), true);
     let removed = store.account_snapshot(owner).unwrap();
-    assert_eq!(removed.revision, unchanged.revision + 1);
+    assert_eq!(removed.revision, before_retry.revision + 1);
     assert_eq!(removed.characters, vec![first.clone(), blocked.clone()]);
     assert_eq!(removed.globals["AdventureAccounts"][owner]["Retired"], 1234);
     assert_eq!(removed.globals["AdventureAccounts"][owner]["TreeQuests"], 1);

@@ -7935,7 +7935,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                         "role removal commit outcome unknown",
                                     ));
                                 }
-                                Err(_) => false,
+                                // DeleteCharacterByIdentity/SaveRosterRemoval
+                                // does not catch SaveFile failures. Preserve
+                                // the original zero-ACK transport close and
+                                // transaction rollback; only a declined bool
+                                // is the normal fail-delete response.
+                                Err(error) => return Err(db(error)),
                             }
                         } else {
                             false
