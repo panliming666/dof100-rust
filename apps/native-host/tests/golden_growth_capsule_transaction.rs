@@ -11,7 +11,7 @@ use dof100_native_host::{
 };
 use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
 use serde_json::Value;
-use std::io::Read;
+use std::{io::Read, sync::Barrier};
 
 fn bytes(v: &Value) -> Vec<u8> {
     STANDARD.decode(v.as_str().unwrap()).unwrap()
@@ -316,7 +316,51 @@ fn actual_fd72_golden_capsule_sql_and_every_publication_boundary() {
         cache(&state, &case["SessionAfter"]);
         count += emitted;
     }
+    let case = source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["Name"] == "positive-fixed-pool")
+        .unwrap();
+    install(&mut sql, &case["Before"]);
+    let row: CharacterRecord =
+        serde_json::from_value(case["SessionBefore"]["Selected"].clone()).unwrap();
+    let gate = Barrier::new(2);
+    let winners = std::thread::scope(|scope| {
+        let mut threads = vec![];
+        for _ in 0..2 {
+            let row = &row;
+            let gate = &gate;
+            let store = &store;
+            threads.push(scope.spawn(move || {
+                let context = Context {
+                    current_owner: true,
+                    phase: "Town",
+                    town: 38,
+                    area: 1,
+                    fixed_revision: case["SessionBefore"]["SelectedFixedRevision"].as_i64(),
+                };
+                let body = bytes(&case["Body"]);
+                let now = case["Now"].as_i64().unwrap();
+                gate.wait();
+                capsule::execute(store, row, &body, &context, || Ok(now))
+                    .unwrap()
+                    .unwrap()
+                    .prepared
+                    .is_some()
+            }));
+        }
+        threads
+            .into_iter()
+            .filter_map(|thread| thread.join().unwrap().then_some(()))
+            .count()
+    });
+    assert_eq!(
+        winners, 1,
+        "one original-role credential can commit the consumption once"
+    );
+    checkpoint(&mut sql, &case["Trace"][0]["State"]["Checkpoint"]);
     println!(
-        "NATIVE_GOLDEN_CAPSULE_SQL_PASS cases=28 original=20 awards=5 storage=3 frames={count}"
+        "NATIVE_GOLDEN_CAPSULE_SQL_PASS cases=28 original=20 awards=5 storage=3 frames={count} roleRace=1"
     );
 }

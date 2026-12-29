@@ -255,8 +255,10 @@ pub fn publish(
         let body = detailed_actor(&state.character, &actor, true, clock()?)?;
         // Source RefreshAdventureRoleLevelAsync calls SendToSessionAsync,
         // which catches IOException and leaves the durable/cache work intact.
-        if publish(state, Some(packet(2, body))).is_err() {
-            return Ok(true);
+        match publish(state, Some(packet(2, body))) {
+            Err(StoreError::Unavailable) => return Ok(true),
+            Err(error) => return Err(error),
+            Ok(()) => {}
         }
     }
     Ok(false)
