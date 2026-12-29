@@ -120,7 +120,23 @@ foreach (string kind in new[] { "change", "same", "empty", "save-failure", "raw-
     if (write ? afterPhysical.Name != selected.Name || s.Selected!.Name != selected.Name : Physical() != before || s.Selected != selected)
         throw new InvalidDataException("Original old Selected header adoption / zero-write preservation");
     if (write) writes++; if (!success) rejected++; if (sendFault) sendFailures++;
-    cases.Add(new { Name = $"{opcode}-{kind}", Owner = owner, Opcode = opcode, Kind = kind, Body = body, Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Fault = fault, SendFault = sendFault, Error = error, Write = write, Success = success, EntryInput = entryInput, Setup = setup, RosterBefore = rosterBefore, Roster = s.Roster.ToArray(), PeerBefore = cachedPeer, PeerPhysical = changedPeer, SelectedBefore = selected, Selected = s.Selected, PhysicalBefore = physical, PhysicalAfter = afterPhysical, Before = before, After = Physical(), BeforePanel = panel, AfterPanel = (byte[])render.Invoke(game, [s])!, Frames = frames, LoginBody = JsonSerializer.SerializeToUtf8Bytes(new { account = owner, password = secret, mac = "aabbccddeeca" }) });
+    string after = Physical(); var resultSelected = s.Selected; var resultRoster = s.Roster.ToArray();
+    byte[] afterPanel = (byte[])render.Invoke(game, [s])!;
+    object? follow = null;
+    if (!sendFault)
+    {
+        // Directly choose the cached sibling. C7 would deliberately refresh
+        // the roster and would erase precisely the stale-cache distinction.
+        stream.Reset(false); long followRevision = Revision();
+        await Call(4, BitConverter.GetBytes(checked((ushort)Array.FindIndex(resultRoster, value => value.Id == peer.Id))));
+        var followFrames = await Frames(stream);
+        var names = followFrames.Where(frame => frame.Length >= 167 && frame[0] == 0 && BitConverter.ToUInt16(frame, 1) == 2 && frame[16] == 0 && BitConverter.ToUInt16(frame, 161) == peer.Id)
+            .Select(frame => Encoding.GetEncoding(54936).GetString(frame, 167, checked((int)BitConverter.ToUInt32(frame, 163)))).ToArray();
+        if (s.Selected?.Id != peer.Id || s.Selected.Name != cachedPeer.Name || names.Length == 0 || names.Any(name => name != cachedPeer.Name))
+            throw new InvalidDataException("Original direct C4 uses cached sibling name");
+        follow = new { Selected = s.Selected, Physical = store.ListCharacters(owner).Single(value => value.Id == peer.Id), Names = names, RevisionDelta = Revision() - followRevision, Frames = followFrames };
+    }
+    cases.Add(new { Name = $"{opcode}-{kind}", Owner = owner, Opcode = opcode, Kind = kind, Body = body, Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Fault = fault, SendFault = sendFault, Error = error, Write = write, Success = success, EntryInput = entryInput, Setup = setup, RosterBefore = rosterBefore, Roster = resultRoster, PeerBefore = cachedPeer, PeerPhysical = changedPeer, SelectedBefore = selected, Selected = resultSelected, PhysicalBefore = physical, PhysicalAfter = afterPhysical, Before = before, After = after, BeforePanel = panel, AfterPanel = afterPanel, Frames = frames, Follow = follow, LoginBody = JsonSerializer.SerializeToUtf8Bytes(new { account = owner, password = secret, mac = "aabbccddeeca" }) });
 }
 if (cases.Count != 12 || writes != 5 || rejected != 4 || sendFailures != 2) throw new InvalidDataException("Source CAS coverage");
 File.WriteAllBytes(args[0], JsonSerializer.SerializeToUtf8Bytes(new { SourceCommit = pin, Cases = cases }));
