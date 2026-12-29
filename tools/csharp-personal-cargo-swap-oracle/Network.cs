@@ -1,0 +1,93 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FreshRoot;
+using MySqlConnector;
+
+internal static class NativePersonalCargoSwapNetwork
+{
+    private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
+    internal static async Task<object> Read(AppConfig config,CharStore store,FileLog log,string connection,string owner,string password)
+    {
+        owner+="_tcp";
+        if(!store.CreateAccount(owner,password))throw new InvalidOperationException("New isolated TCP fixture account required");
+        var role=store.CreateCharacter(owner,"仓库网络",0,0,0)!;
+        var sibling=store.CreateCharacter(owner,"仓库同户",0,1,0)!;
+        var state=JsonNode.Parse(role.StateJson)!.AsObject();
+        state["tutorial_finished"]=true;
+        state["inventory"]!.AsArray().Add(new JsonArray(363,3033,23));
+        state["personal_cargo_items"]=new JsonArray(new JsonArray(0,10401,1),new JsonArray(3,6002,5));
+        state["durability"]=new JsonObject{["131072"]=10};
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+        if(commit.Invoke(store,[role,state.ToJsonString(),60])==null)throw new InvalidOperationException("Original TCP fixture commit rejected");
+        using var sql=new MySqlConnection(connection);sql.Open();
+        object Checkpoint(){
+            JsonArray Rows(string table,string order){
+                using var q=new MySqlCommand("SELECT snapshot_json FROM "+table+" ORDER BY "+order,sql);using var r=q.ExecuteReader();
+                var result=new JsonArray();while(r.Read())result.Add(JsonNode.Parse(r.GetString(0)));return result;
+            }
+            JsonArray Documents(){
+                using var q=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",sql);using var r=q.ExecuteReader();
+                var result=new JsonArray();while(r.Read())result.Add(new JsonObject{["Key"]=r.GetString(0),["Revision"]=r.GetInt64(1),["Payload"]=JsonNode.Parse(r.GetString(2))});return result;
+            }
+            long revision;JsonNode globals;
+            using(var q=new MySqlCommand("SELECT revision,globals_json FROM cn100_world WHERE singleton=1",sql))using(var r=q.ExecuteReader()){r.Read();revision=r.GetInt64(0);globals=JsonNode.Parse(r.GetString(1))!;}
+            return new{Revision=revision,Globals=globals,Accounts=Rows("cn100_accounts","ordinal_value"),Rows=Rows("cn100_characters","ordinal_value"),Documents=Documents()};
+        }
+        long initialNow=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var initial=Checkpoint();
+        var game=new GameServer(config,store,log,new AuthPending());using var stream=new MemoryStream();
+        var session=new GameSession{Authed=true,Account=owner,Roster=store.ListCharacters(owner),Phase="Roster",Stream=stream,GamePort=10019,Perks=SoloPerks.Legacy,IsLoopback=true};
+        var dispatch=typeof(GameServer).GetMethod("DispatchAsync",Private)!;
+        var current=typeof(GameServer).GetMethod("CurrentPlayer",Private)!;
+        async Task<byte[][]> Call(ushort opcode,byte[] body){
+            stream.SetLength(0);stream.Position=0;await(Task)dispatch.Invoke(game,[stream,session,"cargo-swap-network",opcode,body])!;
+            stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return frames.ToArray();
+        }
+        async Task Barrier(bool selected){
+            var before=JsonSerializer.SerializeToNode(Checkpoint());var frames=await Call(637,[]);
+            byte[] expected=selected?new byte[]{0,1,0}:new byte[]{1,0};
+            if(frames.Length!=1||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=637||!frames[0].AsSpan(16).SequenceEqual(expected)||
+               !JsonNode.DeepEquals(before,JsonSerializer.SerializeToNode(Checkpoint())))
+                throw new InvalidOperationException("Original C637 read-only completion barrier changed");
+        }
+        Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE entry-c4");
+        await Call(4,[0,0]);
+        await Barrier(true);
+        if(!(bool)current.Invoke(game,[session])!||session.Phase!="Town")throw new InvalidOperationException("Original TCP C4 setup failed");
+        var afterEntry=Checkpoint();var commands=new List<object>();
+        var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
+        async Task Check(string name,ushort opcode,byte[] body,bool success,bool reselect=false,bool external=false){
+            Console.WriteLine("PERSONAL_CARGO_SWAP_NETWORK_CASE "+name);
+            if(reselect){await Call(7,[]);await Barrier(false);await Call(4,[0,0]);await Barrier(true);}
+            long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var beforeExternal=Checkpoint();var externalSteps=new List<object>();
+            if(external){
+                foreach(int delta in new[]{1,-1}){
+                    var fresh=store.FindCharacter(sibling.Id)!;var next=JsonNode.Parse(fresh.StateJson)!.AsObject();
+                    var material=next["inventory"]!.AsArray().First(node=>node![0]!.GetValue<int>()==363)!;
+                    material[2]=checked(material[2]!.GetValue<long>()+delta);
+                    if(commit.Invoke(store,[fresh,next.ToJsonString(),fresh.Level])==null)throw new InvalidOperationException("Original external fixed-material commit failed");
+                    externalSteps.Add(new{Delta=delta,Character=sibling.Id,After=Checkpoint()});
+                }
+            }
+            bool rawMatchesCurrent=store.FindCharacter(role.Id)!.StateJson==session.Selected!.StateJson;
+            var selectedFixedRevision=fixedProperty.GetValue(session.Selected);var currentFixedRevision=fixedProperty.GetValue(store.FindCharacter(role.Id));
+            if(external&&(!rawMatchesCurrent||Equals(selectedFixedRevision,currentFixedRevision)))throw new InvalidOperationException("Original full-dispatch stale fixed-version witness required");
+            var before=Checkpoint();
+            var frames=await Call(opcode,body);var after=Checkpoint();
+            var ack=frames.FirstOrDefault(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==opcode);
+            if(ack==null||ack[16]!=(success?1:0))throw new InvalidOperationException("Original full C19 command outcome changed "+name);
+            commands.Add(new{Name=name,Opcode=opcode,Body=body,NowMillis=now,Reselect=reselect,BeforeExternal=beforeExternal,ExternalSteps=externalSteps,RawMatchesCurrent=rawMatchesCurrent,SelectedFixedRevision=selectedFixedRevision,CurrentFixedRevision=currentFixedRevision,Before=before,After=after,Frames=frames});
+        }
+        var swap=new byte[28];swap[0]=swap[11]=2;BitConverter.GetBytes(10401u).CopyTo(swap,3);BitConverter.GetBytes(1u).CopyTo(swap,7);BitConverter.GetBytes((ushort)3).CopyTo(swap,12);BitConverter.GetBytes(6002u).CopyTo(swap,14);
+        var reverse=(byte[])swap.Clone();BitConverter.GetBytes((ushort)3).CopyTo(reverse,1);BitConverter.GetBytes((ushort)0).CopyTo(reverse,12);
+        await Check("swap-positive-pool",19,swap,true);
+        await Check("repeat-swap-positive-pool",19,swap,false);
+        await Check("reselect-swap-positive-pool",19,reverse,true,true);
+        await Check("stale-fixed-version",19,swap,false,external:true);
+        await Check("repeat-stale-fixed-version",19,swap,false);
+        await Check("reselect-fresh-fixed-version",19,swap,true,true);
+        typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
+        Console.WriteLine("CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6");
+        return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterEntry=afterEntry,Commands=commands};
+    }
+}

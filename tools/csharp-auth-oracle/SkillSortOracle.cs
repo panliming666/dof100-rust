@@ -163,23 +163,39 @@ internal static class NativeSkillSortOracle
                 throw new InvalidDataException("Unexpected original sort response shape: " + spec.Name);
             var after = Read(sql, "SELECT snapshot_json FROM cn100_characters");
             long afterRevision = Revision(sql); var selectedAfter = session.Selected; var rosterAfter = session.Roster.ToArray();
+            var afterGlobals = Read(sql, "SELECT globals_json FROM cn100_world");
             object? repeated = null;
+            object? followup = null;
             if (spec.Name == "swap")
             {
                 stream.SetLength(0); stream.Position = 0; await Dispatch();
                 repeated = new { Frames = await Frames(stream), PhysicalAfter = Read(sql, "SELECT snapshot_json FROM cn100_characters"),
                     AfterRevision = Revision(sql), SelectedAfter = session.Selected, RosterAfter = session.Roster.ToArray() };
                 if (Revision(sql) != afterRevision) throw new InvalidDataException("Original repeated sorting wrote again");
+                stream.SetLength(0); stream.Position = 0;
+                var resetBody = new byte[] { 0, 0 };
+                var arguments = new object?[core.GetParameters().Length]; arguments[0] = stream; arguments[1] = session;
+                arguments[2] = "skill-sort-followup-reset"; arguments[3] = (ushort)483; arguments[4] = resetBody;
+                await (Task)core.Invoke(game, arguments)!;
+                var resetFrames = await Frames(stream);
+                if (resetFrames.Length != 2 || resetFrames[0][0] != 0 || BitConverter.ToUInt16(resetFrames[0], 1) != 19 ||
+                    resetFrames[1][0] != 1 || BitConverter.ToUInt16(resetFrames[1], 1) != 483 || resetFrames[1][16] != 1)
+                    throw new InvalidDataException("Original sorting did not permit its subsequent reset");
+                if (Revision(sql) != afterRevision + 1) throw new InvalidDataException("Original reset must retain its independent commit");
+                followup = new { Opcode = 483, Body = resetBody, Frames = resetFrames, BeforeRevision = afterRevision,
+                    AfterRevision = Revision(sql), PhysicalAfter = Read(sql, "SELECT snapshot_json FROM cn100_characters"),
+                    SelectedAfter = session.Selected, RosterAfter = session.Roster.ToArray(),
+                    AfterGlobals = Read(sql, "SELECT globals_json FROM cn100_world") };
             }
             cases.Add(new { spec.Name, Body = body, spec.Phase, spec.Fault, CurrentOwner = valid, SelectedBefore = spec.Context == 1 ? null : row,
                 Owner = session.Account, SelectedAfter = selectedAfter, PhysicalBefore = before, PhysicalAfter = after,
                 RosterBefore = rosterBefore, RosterAfter = rosterAfter,
-                BeforeGlobals = globals, AfterGlobals = Read(sql, "SELECT globals_json FROM cn100_world"),
-                BeforeRevision = revision, AfterRevision = afterRevision, Frames = frames, Repeated = repeated,
+                BeforeGlobals = globals, AfterGlobals = afterGlobals,
+                BeforeRevision = revision, AfterRevision = afterRevision, Frames = frames, Repeated = repeated, Followup = followup,
                 Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
             session.Stream = null; unregister.Invoke(game, [session]);
         }
         System.IO.File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, SourceCommit, RustCommit = rustCommit, Account = account, Cases = cases }));
-        Console.WriteLine($"CSHARP_SKILL_SORT_SOURCE_PASS cases={cases.Count} opcode=778 handler=actual-dispatch-core noop=zero-write header-cas=raw-state");
+        Console.WriteLine($"CSHARP_SKILL_SORT_SOURCE_PASS cases={cases.Count} opcode=778 handler=actual-dispatch-core noop=zero-write header-cas=raw-state followup=repeat-reset483");
     }
 }

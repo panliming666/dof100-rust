@@ -241,8 +241,16 @@ fn actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency() {
         }
         same_packets(&result.packets, &case["Frames"]);
         if let Some(prepared) = result.prepared {
-            same_row(&prepared.character, &case["After"]["Role"], "physical host adoption");
-            selected = dof100_native_host::selection_switch::source_selected_runtime(&prepared.snapshot, &prepared.character).unwrap();
+            same_row(
+                &prepared.character,
+                &case["After"]["Role"],
+                "physical host adoption",
+            );
+            selected = dof100_native_host::selection_switch::source_selected_runtime(
+                &prepared.snapshot,
+                &prepared.character,
+            )
+            .unwrap();
         }
         same_row(&selected, &case["SelectedAfter"], "returned Selected");
         checkpoint(&store, owner, &case["After"]);
