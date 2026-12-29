@@ -33,7 +33,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/main_bag_sort.rs apps/native-host/tests/sort_replay_tcp.rs apps/native-host/tests/sort_encoding.rs apps/native-host/tests/sort_encoding_tcp.rs apps/native-host/tests/support/sort_encoding.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test sort_encoding --test sort_encoding_tcp --test sort_encoding_tcp --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test sort_encoding --test sort_encoding_tcp --test sort_replay_tcp --locked --offline -- -D warnings
           git diff --check
       - name: Original alias save and native SQL TCP
         shell: bash
@@ -80,21 +80,21 @@ jobs:
           printf '<configuration><packageSources><clear/><add key="public-offline" value="%s"/></packageSources><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>' "$feed" > "$fixture_dir/NuGet.Config"
           project='tools/csharp-sort-replay-oracle/Oracle.csproj'
           properties=("-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" '-p:UseArtifactsOutput=true' "-p:ArtifactsPath=$fixture_dir/dotnet-artifacts" '-p:NuGetAudit=false' "-p:RestoreConfigFile=$fixture_dir/NuGet.Config" "-p:RestorePackagesPath=$NUGET_PACKAGES" "-p:RestoreSources=$feed" '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
-          if ! dotnet restore "$project" --configfile "$fixture_dir/NuGet.Config" "${properties[@]}" > "$fixture_dir/restore.log" 2>&1; then echo 'SORT_REPLAY_SOURCE_FAIL stage=restore private-log-withheld=true'; exit 1; fi
+          if ! dotnet restore "$project" --configfile "$fixture_dir/NuGet.Config" "${properties[@]}" > "$fixture_dir/restore.log" 2>&1; then echo 'SORT_ENCODING_SOURCE_FAIL stage=restore private-log-withheld=true'; exit 1; fi
           if ! dotnet run --project "$project" --no-restore "${properties[@]}" -- "$CSHARP_SORT_ENCODING_JSON" --encoding > "$fixture_dir/source.log" 2>&1; then
-            echo 'SORT_REPLAY_SOURCE_FAIL stage=source private-log-withheld=true'
+            echo 'SORT_ENCODING_SOURCE_FAIL stage=source private-log-withheld=true'
             grep -E '^CSHARP_SORT_REPLAY_FAIL checkpoint=[a-z0-9-]+ type=[A-Za-z0-9]+$' "$fixture_dir/source.log" || true
             grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true
             exit 1
           fi
           grep -qx 'CSHARP_SORT_ENCODING_PASS cases=1 saves=1 actual-http=true' "$fixture_dir/source.log"
           echo 'CSHARP_SORT_ENCODING_PASS cases=1 saves=1 actual-http=true' | tee -a artifacts/sort-encoding/summary.txt
-          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test sort_encoding --locked --offline actual_fd72_sort_saved_state_encoding_sql -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/sql.log" 2>&1; then echo 'SORT_REPLAY_NATIVE_FAIL stage=sql private-log-withheld=true'; exit 1; fi
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test sort_encoding --locked --offline actual_fd72_sort_saved_state_encoding_sql -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/sql.log" 2>&1; then echo 'SORT_ENCODING_NATIVE_FAIL stage=sql private-log-withheld=true'; exit 1; fi
           grep -q '^test result: ok\. 1 passed; 0 failed;' "$fixture_dir/sql.log"
           grep -qx 'NATIVE_SORT_ENCODING_SQL_PASS cases=1 saves=1 frames=6 raw=true' "$fixture_dir/sql.log"
           echo 'NATIVE_SORT_ENCODING_SQL_PASS cases=1 saves=1 frames=6 raw=true' | tee -a artifacts/sort-encoding/summary.txt
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test sort_encoding_tcp --locked --offline actual_fd72_sort_saved_state_encoding_tcp -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/tcp.log" 2>&1; then
-            echo 'SORT_REPLAY_NATIVE_FAIL stage=tcp private-log-withheld=true'
+            echo 'SORT_ENCODING_NATIVE_FAIL stage=tcp private-log-withheld=true'
             grep -E '^SORT_REPLAY_TCP_CASE index=[0-9]+$' "$fixture_dir/tcp.log" | tail -1 || true
             exit 1
           fi
