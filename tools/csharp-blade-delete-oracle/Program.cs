@@ -2,6 +2,12 @@ using FreshRoot;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+if(args.Length==2&&args[0]=="--network"){
+    try{await NativeBladeDeleteNetwork.Read(Path.GetFullPath(args[1]));}
+    catch(Exception error){Console.Error.WriteLine("CSHARP_BLADE_DELETE_FAILURE type="+error.GetType().Name);Console.Error.WriteLine(error);Environment.ExitCode=1;return;}
+    args=[Path.GetFullPath(args[1])+".guard.json"];
+}
+
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
 if(args.Length!=1 || Environment.Version.Major!=10 || Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)
     throw new InvalidDataException("Explicit fixed original BladeSong deletion guard");

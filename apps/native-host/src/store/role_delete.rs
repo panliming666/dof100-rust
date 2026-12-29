@@ -65,9 +65,10 @@ pub(crate) fn plan_removal(
     }
     let owner = &snapshot.account.id;
     let raw = row.state()?;
-    // Conversion of growth characters is not authorized by removal. Refuse
-    // any not-yet-verified activity record or ambiguous legacy fixed material.
-    if raw.get("blade_song").is_some_and(|x| !x.is_null())
+    // Read an existing conversion or level exactly; removal never converts a
+    // role. The separate account-growth guard below remains independently
+    // conservative until its original activity/registration path is verified.
+    if crate::blade_delete::legacy_blocks_delete(row)
         || snapshot.globals["BladeSong"]
             .get(owner)
             .is_some_and(|x| !x.is_null())
