@@ -34,3 +34,11 @@
 主控审查指出新reader对数字键使用trim会放宽原 `GetCraftState` 的 Dictionary<int,CraftState> 读取。本补充仅移除fd72新reader的trim，历史reader保持原pin行为。新增实际原Source27条与Native逐项完整类型化字典对照，已全部通过：正负号/前导零/-0/Int32边界、空白/NUL/全角数字/溢出拒绝、转义键、null记录、数字别名最后值覆盖及null前后覆盖。不会因为键别名复制或丢失craft记录。
 
 独立fixture SHA256 `442f7e049a47fb430d1ed9726c8360874d5bfbd46e42ea5c66813dcad40bb493`，无MySQL/Socket。精确入口 `--lib sale::craft_key_tests::actual_fd72_relic_craft_dictionary_keys_match_source -- --ignored --exact --nocapture`；标记 `NATIVE_TEMPORARY_RELIC_CRAFT_KEYS_PASS cases=27 mysql=false tcp=false`。原51/7冻结证据保持，未重建Source。
+
+## 独立发送失败及存储并发
+
+在 `dev effef67728e8b6633f8f41f00078a7211f5e7797` 组合上新增独立Source7条发送故障，不重跑原51。每次重新经过真正HTTP/585/8/C4，本人新会话合法前置；不会手动清除旧TransportFailed标记复用断开的会话。成功保存路径在ACK22/N13/N251/N705四处分别失败，准备拒绝在ACK22/长488/短488三处分别失败，实际Source全部IOException/TransportFailed，4次保存、9个保留前缀帧。
+
+Native同7例真实SQL与完整前缀全部通过，逐次强比全部角色/metadata、世界/版本、账户/文档，保存后的任何发送错误不回滚或重新执行保存；准备拒绝始终零资产变化。另从一份真实已准入输入同时发起两次存储调用，严格只有一胜者/一次提交；败者按实际读取时点为保存冲突ACK或新鲜缺物反馈，不据此声明允许两个在线会话越过CurrentPlayer。
+
+精确入口：`--lib temporary_relic_sale::publication_tests::actual_fd72_temporary_relic_sale_publication_prefixes_and_concurrency -- --ignored --exact --nocapture`。标记 `NATIVE_TEMPORARY_RELIC_SALE_FD72_PUBLICATION_PASS cases=7 saves=4 frames=9 concurrent_winners=1`。此阶段仍不是完整网络验收；后续TCP独立继续。
