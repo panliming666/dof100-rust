@@ -111,6 +111,13 @@ fn actual_fd72_classic_jar_existing_batch_level100_grave_and_c4_tcp() {
     request(&mut socket, &mut sequence, 4, &[0, 0]);
     let frames = barrier(&mut socket, &mut sequence);
     let expected = case["SelectFrames"].as_array().unwrap();
+    if frames.len() != expected.len() {
+        let kinds = frames
+            .iter()
+            .map(|f| (f[0], u16::from_le_bytes([f[1], f[2]])))
+            .collect::<Vec<_>>();
+        eprintln!("CLASSIC_LEGACY_ACTUAL_KINDS {kinds:?}");
+    }
     assert_eq!(
         frames.len(),
         expected.len(),
