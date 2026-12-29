@@ -71,6 +71,13 @@ internal static class NativeAccountCargoPurchaseNetwork
         var afterEntry=Checkpoint();
         if(JsonSerializer.SerializeToNode(afterEntry)!["Globals"]!["AdventureAccounts"]![owner]!["UniqueGauge"]!.GetValue<int>()!=0)
             throw new InvalidOperationException("Original C4 AdventureAccount default gauge changed");
+        var beforeArad=JsonSerializer.SerializeToNode(afterRoster)!["Globals"]!["AdventureAccounts"]?[owner]?["AradState"]?.GetValue<string>();
+        var beforeCampaign=string.IsNullOrEmpty(beforeArad)?new AradAccount().Campaign:JsonSerializer.Deserialize<AradAccount>(beforeArad)!.Campaign;
+        var afterArad=JsonSerializer.SerializeToNode(afterEntry)!["Globals"]!["AdventureAccounts"]![owner]!["AradState"]!.GetValue<string>();
+        var campaign=JsonNode.Parse(afterArad)!["Campaign"]!;
+        bool newDay=campaign["Day"]!.GetValue<int>()>beforeCampaign.Day,newWeek=campaign["Week"]!.GetValue<int>()>beforeCampaign.Week;
+        if(!newDay||!newWeek)throw new InvalidOperationException("Original fresh-account C4 random rollover witness required");
+        var entryEntropy=new{NewDay=newDay,NewWeek=newWeek,LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
         var commands=new List<object>();
         var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
         async Task Check(string name,ushort opcode,byte[] body,bool success,int capacity,int cera,bool reselect=false,bool external=false){
@@ -117,6 +124,6 @@ internal static class NativeAccountCargoPurchaseNetwork
         await Check("reselect-fresh-purchase",64,Purchase(second),true,40,46000,reselect:true);
         typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
         Console.WriteLine("CSHARP_ACCOUNT_CARGO_PURCHASE_NETWORK_SOURCE_PASS commands=10");
-        return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,Commands=commands};
+        return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entryEntropy,Commands=commands};
     }
 }
