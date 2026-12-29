@@ -111,14 +111,22 @@ pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<i32, Vec<
         .get("skill_commands")
         .filter(|v| !v.is_null())
         .map(|v| {
-            serde_json::from_value::<BTreeMap<i32, String>>(v.clone())
+            serde_json::from_value::<BTreeMap<i32, Option<String>>>(v.clone())
                 .map_err(|_| StoreError::InvalidRecord)?
                 .into_iter()
                 .map(|(id, keys)| {
-                    STANDARD
-                        .decode(keys)
-                        .map(|keys| (id, keys))
-                        .map_err(|_| StoreError::InvalidRecord)
+                    let keys = keys
+                        .map(|encoded| {
+                            STANDARD
+                                .decode(encoded)
+                                .map_err(|_| StoreError::InvalidRecord)
+                        })
+                        .transpose()?
+                        .unwrap_or_default();
+                    // Submitted entries are always nonempty. A typed null
+                    // previous array cannot compare equal to any such entry;
+                    // retaining its key with [] preserves that comparison.
+                    Ok::<_, StoreError>((id, keys))
                 })
                 .collect()
         })
@@ -144,10 +152,20 @@ fn decode_display_commands(value: Option<&Value>) -> Result<BTreeMap<u32, Vec<u8
     let Some(value) = value.filter(|value| !value.is_null()) else {
         return Ok(BTreeMap::new());
     };
-    let stored = serde_json::from_value::<BTreeMap<i32, String>>(value.clone())
+    let stored = serde_json::from_value::<BTreeMap<i32, Option<String>>>(value.clone())
         .map_err(|_| StoreError::InvalidRecord)?;
     let mut visible = BTreeMap::new();
     for (id, encoded) in stored {
+        let Some(encoded) = encoded else {
+            // Dictionary<int,byte[]> accepts null. The original panel never
+            // indexes a non-positive detached key, so that reference is unread.
+            // A positive null retains the existing unsupported archive guard:
+            // source foreach(null) can fail for a displayed learned skill.
+            if id <= 0 {
+                continue;
+            }
+            return Err(StoreError::InvalidRecord);
+        };
         // The original typed dictionary parses every byte array, even when
         // the corresponding key cannot match any known learned skill.
         let keys = STANDARD
@@ -459,5 +477,18 @@ mod display_command_getter_tests {
         ] {
             assert!(decode_display_commands(Some(&raw)).is_err());
         }
+    }
+
+    #[test]
+    fn null_nonpositive_legacy_values_do_not_create_a_visible_command() {
+        let raw = json!({"-2147483648":null,"-7":null,"0":null,"5":"BA=="});
+        let unchanged = raw.clone();
+        assert_eq!(
+            decode_display_commands(Some(&raw)).unwrap(),
+            BTreeMap::from([(5, vec![4])])
+        );
+        assert_eq!(raw, unchanged);
+        assert!(decode_display_commands(Some(&json!({"5":null}))).is_err());
+        assert!(decode_display_commands(Some(&json!({"-7":null,"-8":"!"}))).is_err());
     }
 }

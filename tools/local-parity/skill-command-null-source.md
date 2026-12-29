@@ -17,4 +17,13 @@ source-only runner默认Plan，显式Execute复用同一隔离环境、公开离
 仅清理本次成功创建的资源。原signed-key20门禁和断言完全保留，此增量不替换它们。
 
 预期：CSHARP_SKILL_COMMAND_NULL_PASS cases=14 writes=8 rejected=2 send-failures=1 original-c4=true nonpositive-null=true。
-当前为源候选，业务通过以实际执行结果记录。
+Source103f9dc9已实际执行通过14/8/2/1，资源清理完成。生产候选的saved_commands按原
+Dictionary<int,byte[]>接收null引用：已提交的changed项从不为空数组，所以null旧值按
+空数组保留键即可严格保持“previous与changed不相等”的原比较，不制造额外no-op。
+N19读取只忽略非正键null；正键null仍报InvalidRecord，非法base64仍完整解析后报错。
+
+Rust14 SQL与13 TCP（8个owner，6次退出重选）保持完整物理、Selected、N19、ACK、
+重复、回滚、守恒和保存后ACK故障合同；原signed-key20及其全部断言保留。
+三个getter单元测试含原两个和新非正null/正null拒绝对照。
+完整skill-command-null.ps1默认Plan；显式Execute可用已通过私有SourceFixture及SHA256
+跳过重复源编译，仍验证源pin、14/8/2/1合同并执行原Rust全部验收。
