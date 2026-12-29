@@ -143,6 +143,9 @@ fn source_depth(raw: &str) -> bool {
     true
 }
 fn replay_slot(key: &str) -> Option<u16> {
+    // Number.TryParse permits terminating NULs after its numeric/whitespace
+    // tail. A whitespace character after a NUL remains invalid.
+    let key = key.trim_end_matches('\0');
     let key = key.trim_matches(|c: char| c == ' ' || ('\t'..='\r').contains(&c));
     let key = key.strip_prefix('+').unwrap_or(key);
     if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_digit()) {
