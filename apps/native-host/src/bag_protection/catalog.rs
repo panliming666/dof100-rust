@@ -14,12 +14,13 @@ struct Catalog {
 }
 static CATALOG: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
 static GIFTS: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+static SPECIAL_KINDS: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
 
 fn load(
     input: &str,
     directories: BTreeMap<String, usize>,
     count: usize,
-    gifts: bool,
+    ranges: &[(i64, i64)],
 ) -> Result<Catalog, StoreError> {
     let data: Catalog = serde_json::from_str(input).map_err(|_| StoreError::InvalidRecord)?;
     if data.schema != 1
@@ -29,10 +30,7 @@ fn load(
         || data.directories != directories
         || data.entries.len() != count
         || data.entries.iter().any(|row| {
-            row[0] <= 0
-                || row[0] >= i64::from(u32::MAX)
-                || !matches!((row[1], row[2]), (65, 120) | (233, 288))
-                || gifts && (row[1], row[2]) != (65, 120)
+            row[0] <= 0 || row[0] >= i64::from(u32::MAX) || !ranges.contains(&(row[1], row[2]))
         })
         || data.entries.windows(2).any(|rows| rows[0][0] >= rows[1][0])
     {
@@ -51,7 +49,7 @@ pub(super) fn lookup(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
                     ("PremiumContracts.Rules".into(), 55),
                 ]),
                 1327,
-                false,
+                &[(65, 120), (233, 288)],
             )
         })
         .as_ref()
@@ -73,17 +71,46 @@ pub(super) fn lookup(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
                 include_str!("../../resources/native-entry/protection-gift-definitions.json"),
                 BTreeMap::from([("GiftCatalog.Definitions".into(), 23559)]),
                 23559,
-                true,
+                &[(65, 120)],
             )
         })
         .as_ref()
         .map_err(|_| StoreError::InvalidRecord)?;
-    Ok(gifts
+    let gift = gifts
         .entries
         .binary_search_by_key(&item, |row| row[0])
         .ok()
         .map(|index| {
             let row = gifts.entries[index];
+            (row[1] as i32, row[2] as i32)
+        });
+    if gift.is_some() {
+        return Ok(gift);
+    }
+    let kinds = SPECIAL_KINDS
+        .get_or_init(|| {
+            load(
+                include_str!("../../resources/native-entry/protection-special-kinds.json"),
+                BTreeMap::from([
+                    ("GiftCatalog.Kinds/[artifact blue]".into(), 44),
+                    ("GiftCatalog.Kinds/[artifact green]".into(), 42),
+                    ("GiftCatalog.Kinds/[artifact red]".into(), 59),
+                    ("GiftCatalog.Kinds/[creature]".into(), 938),
+                    ("GiftCatalog.Kinds/[odd]".into(), 9),
+                    ("GiftCatalog.Kinds/[talisman]".into(), 1071),
+                ]),
+                2163,
+                &[(9, 64), (65, 120)],
+            )
+        })
+        .as_ref()
+        .map_err(|_| StoreError::InvalidRecord)?;
+    Ok(kinds
+        .entries
+        .binary_search_by_key(&item, |row| row[0])
+        .ok()
+        .map(|index| {
+            let row = kinds.entries[index];
             (row[1] as i32, row[2] as i32)
         }))
 }
