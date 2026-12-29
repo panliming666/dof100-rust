@@ -1,7 +1,7 @@
 name: Native c1 shared aurora qualification and C19 parity
 on:
   push:
-    branches: ['feat/prd-aura-candidate-20261229']
+    branches: ['feat/prd-aura-candidate-20261229', 'feat/prd-aurora-post-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-aurora-rules-oracle/**'
@@ -45,7 +45,7 @@ jobs:
             rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
             rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/skill_switch_projection.rs apps/native-host/src/avatar_moves.rs apps/native-host/src/game.rs apps/native-host/tests/aurora_rules.rs
             cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test aurora_rules --locked --offline -- -D warnings
+            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test aurora_rules --test aurora_post_failure --locked --offline -- -D warnings
             git diff --check
           } > "$private/build.log" 2>&1 || { echo 'AURORA_CI_FAIL category=rust-build'; exit 1; }
           echo 'AURORA_CI_BUILD_PASS rust=1.88.0'
@@ -95,3 +95,7 @@ jobs:
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test aurora_rules --locked --offline actual_csharp_c1_aurora_moves_tcp -- --ignored --exact --nocapture --test-threads=1 > "$fixture/tcp.log" 2>&1 || { echo 'AURORA_CI_FAIL category=rust-sql-tcp'; exit 1; }
           grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/tcp.log" && grep -qx 'NATIVE_C1_AURORA_MOVES_TCP_PASS families=16 steps=352 commits=160' "$fixture/tcp.log" || { echo 'AURORA_CI_FAIL category=rust-sql-tcp-marker'; exit 1; }
           echo 'NATIVE_C1_AURORA_MOVES_TCP_PASS families=16 steps=352 commits=160'
+          grep -qx 'CSHARP_C1_AURORA_POST_FAILURE_PASS cases=1 core-committed=true hero-rolled-back=true prefix=5 repeat=zero-write' "$fixture/source.log" || { echo 'AURORA_CI_FAIL category=source-post-failure-marker'; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test aurora_post_failure --locked --offline actual_csharp_aurora_post_hero_failure_keeps_core_prefix -- --ignored --exact --nocapture --test-threads=1 > "$fixture/failure.log" 2>&1 || { echo 'AURORA_CI_FAIL category=rust-post-failure'; exit 1; }
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/failure.log" && grep -qx 'NATIVE_C1_AURORA_POST_FAILURE_PASS cases=1 core-committed=true hero-rolled-back=true prefix=5 repeat=zero-write' "$fixture/failure.log" || { echo 'AURORA_CI_FAIL category=rust-post-failure-marker'; exit 1; }
+          echo 'NATIVE_C1_AURORA_POST_FAILURE_PASS cases=1 core-committed=true hero-rolled-back=true prefix=5 repeat=zero-write'
