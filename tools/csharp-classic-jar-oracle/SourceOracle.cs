@@ -58,6 +58,10 @@ internal static class NativeClassicJarSourceOracle
             if(stale){var row=store.FindCharacter(created.Id)!;var file=typeof(CharStore).GetField("_file",Private)!.GetValue(store)!;var rows=(System.Collections.IList)file.GetType().GetProperty("Characters")!.GetValue(file)!;int index=Enumerable.Range(0,rows.Count).First(i=>((CharRow)rows[i]!).Id==row.Id);saveRow.Invoke(store,[index,row with{StateJson=JsonSerializer.Serialize(JsonSerializer.Deserialize<JsonElement>(row.StateJson),new JsonSerializerOptions{WriteIndented=true})}]);if(store.FindCharacter(row.Id)!.StateJson==actor.Selected!.StateJson)throw new InvalidDataException("Original stale raw witness");}
             var timer=clock.Invoke(game,[actor,created.Id])!;timer.GetType().GetField("ClassicBeforeReply")!.SetValue(timer,beforeReply);
             var before=Snapshot();var cacheBefore=Cache();var rowBefore=actor.Selected!;Sql("DELETE FROM classic_doc_trace");
+            CharRow? cost=null;
+            if(body.Length==20&&body[13]<=1&&BitConverter.ToUInt32(body,16)==DanjinClassic.Jar)
+                cost=store.FestivalExchange(rowBefore,[(DanjinClassic.Jar,body[13]==0?1:10,(int?)BitConverter.ToUInt16(body,14))])?.After;
+            if(JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(Snapshot()))throw new InvalidDataException("Classic direct cost must remain read-only");
             if(fault=="document")Sql("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic document failure'");
             if(fault=="role")Sql("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic role failure'");
             if(fault=="flatten")Sql("CREATE TRIGGER classic_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' AND JSON_EXTRACT(NEW.payload,'$.Pending') IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated classic flatten failure'; END IF; END");
@@ -71,7 +75,7 @@ internal static class NativeClassicJarSourceOracle
             bool saved=result[16]==1;
             if(fault=="flatten"&&!saved||fault is "document" or "role"&&saved||stale&&saved||beforeReply&&saved)throw new InvalidDataException("Classic failure committed prefix");
             if(saved&&(result.Length!=192||cacheAfter==null))throw new InvalidDataException("Classic fixed native result body");
-            cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=checkpoint,CacheBefore=cacheBefore,CacheAfter=cacheAfter,Row=rowBefore,SelectedAfter=actor.Selected,FixedRevision=rowBefore.FixedMaterialRevision,Fault=fault,Stale=stale,BeforeReply=beforeReply,Saved=saved,Trace=traces,Frames=frames,Error=error});
+            cases.Add(new{Name=name,Body=body,Now=now,ClockAfter=after,Before=before,After=checkpoint,CacheBefore=cacheBefore,CacheAfter=cacheAfter,Row=rowBefore,SelectedAfter=actor.Selected,FixedRevision=rowBefore.FixedMaterialRevision,Cost=cost,Fault=fault,Stale=stale,BeforeReply=beforeReply,Saved=saved,Trace=traces,Frames=frames,Error=error});
         }
         Action<JsonObject> full=s=>{var bag=s["inventory"]!.AsArray();for(int i=66;i<=96;i++)bag.Add(new JsonArray(i,8474,1));for(int i=3;i<=8;i++)bag.Add(new JsonArray(i,8474,1));for(int i=121;i<=152;i++)bag.Add(new JsonArray(i,8474,1));};
         await Step("single",Body());await Step("repeat-single",Body(),reset:false);
@@ -88,11 +92,14 @@ internal static class NativeClassicJarSourceOracle
         await Step("initial-document-fault",Body(),fault:"document");await Step("receipt-role-fault",Body(),fault:"role");
         await Step("final-flatten-fault",Body(1),mutate:full,fault:"flatten");
         var recoveryBefore=Snapshot();var recoveryCacheBefore=Cache();game=new GameServer(config,store,log,new AuthPending());
+        typeof(GameServer).GetMethod("RegisterOnline",Private)!.Invoke(game,[actor]);
         await(Task)ensure.Invoke(game,[])!;var recoveryAfter=Snapshot();var recoveryCacheAfter=Cache();
         wire.SetLength(0);wire.Position=0;await(Task)remind.Invoke(game,[wire,actor])!;var reminder=await Frames();var reminderAfter=Snapshot();
+        wire.SetLength(0);wire.Position=0;await(Task)remind.Invoke(game,[wire,actor])!;var repeatReminder=await Frames();
+        if(reminder.Length==0||repeatReminder.Length!=0||JsonSerializer.Serialize(reminderAfter)!=JsonSerializer.Serialize(Snapshot()))throw new InvalidDataException("Classic read-only reminder/repeat witness");
         if(cases.Count!=17)throw new InvalidDataException("Classic source case accounting");
         Console.WriteLine("CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=17 recovery=1 reminder=1");
         return new{Owner=owner,Peer=peer.Id,Settings=settings,Initial=initial,Entry=entry,Selected=selected,Cases=cases,
-            Recovery=new{Before=recoveryBefore,After=recoveryAfter,CacheBefore=recoveryCacheBefore,CacheAfter=recoveryCacheAfter},Reminder=new{Frames=reminder,After=reminderAfter}};
+            Recovery=new{Before=recoveryBefore,After=recoveryAfter,CacheBefore=recoveryCacheBefore,CacheAfter=recoveryCacheAfter},Reminder=new{Frames=reminder,RepeatedFrames=repeatReminder,After=reminderAfter}};
     }
 }

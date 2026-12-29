@@ -2,6 +2,41 @@ use dof100_native_host::{classic_jar, store::CharacterRecord};
 use serde_json::Value;
 
 #[test]
+#[ignore = "actual original fd72 FestivalExchange costs from isolated full-dispatch source"]
+fn actual_fd72_classic_jar_source_selected_stack_and_ten_spread_costs() {
+    let path = std::env::var("CSHARP_CLASSIC_SOURCE_JSON").unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    let cases = source["Classic"]["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 17);
+    let mut qualified = 0;
+    for case in cases {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
+        let Some(request) = classic_jar::read(&body) else {
+            assert!(case["Cost"].is_null());
+            continue;
+        };
+        let before = serde_json::from_value(case["Row"].clone()).unwrap();
+        let actual = classic_jar::debit(&before, request, case["Now"].as_i64().unwrap()).unwrap();
+        let expected =
+            serde_json::from_value::<Option<CharacterRecord>>(case["Cost"].clone()).unwrap();
+        assert_eq!(
+            actual, expected,
+            "entire original direct FestivalExchange {}",
+            case["Name"]
+        );
+        qualified += usize::from(actual.is_some());
+    }
+    assert!(qualified >= 8);
+    println!("\nNATIVE_FD72_CLASSIC_JAR_COST_PASS cases=17 qualified={qualified}");
+}
+
+#[test]
 #[ignore = "actual .NET10 original TryPlaceJarReward input/output; no DB"]
 fn actual_fd72_classic_jar_all_reward_partial_and_full_bag_placement() {
     let path = std::env::var("CSHARP_CLASSIC_PLACEMENT_JSON").unwrap();

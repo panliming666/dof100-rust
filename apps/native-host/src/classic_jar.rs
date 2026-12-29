@@ -12,6 +12,100 @@ use std::{collections::BTreeSet, sync::OnceLock};
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
+
+pub const JAR: i64 = 490_711_015;
+pub const EVENT: u16 = 2636;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Request {
+    pub mode: u8,
+    pub slot: u16,
+}
+pub fn read(body: &[u8]) -> Option<Request> {
+    (body.len() == 20
+        && body[13] <= 1
+        && u32::from_le_bytes(body[16..20].try_into().ok()?) == JAR as u32)
+        .then(|| Request {
+            mode: body[13],
+            slot: u16::from_le_bytes([body[14], body[15]]),
+        })
+}
+impl Request {
+    pub fn count(self) -> usize {
+        if self.mode == 0 { 1 } else { 10 }
+    }
+}
+/// Original FestivalExchange's exact classic cost, including the selected
+/// source stack first and a ten-jar price spread across other unlocked stacks.
+/// This is a receipt plan; it does not save, prune switch state, or draw.
+pub fn debit(
+    row: &CharacterRecord,
+    request: Request,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    if request.mode > 1 {
+        return Ok(None);
+    }
+    let mut state = row.state()?;
+    let original = state.clone();
+    let end = 96 + tutorial_flags::expansion(&state);
+    let allowed = |slot| (3..=8).contains(&slot) || (65..=end).contains(&slot);
+    let slot = i32::from(request.slot);
+    if !allowed(slot) || tutorial_flags::locked(&state, slot) {
+        return Ok(None);
+    }
+    let mut bag = period_inventory::effective_inventory(&state, now);
+    if bag.iter().filter(|old| old.0 == slot).count() != 1
+        || !bag
+            .iter()
+            .any(|old| old.0 == slot && old.1 == JAR && old.2 > 0)
+    {
+        return Ok(None);
+    }
+    let mut sources = bag
+        .iter()
+        .filter(|old| old.1 == JAR && old.2 > 0 && (request.mode == 1 || old.0 == slot))
+        .copied()
+        .collect::<Vec<_>>();
+    sources.sort_by_key(|old| (old.0 != slot, old.0));
+    let mut need = request.count() as i64;
+    let mut lines = Vec::new();
+    for old in sources {
+        if tutorial_flags::locked(&state, old.0) || !allowed(old.0) {
+            continue;
+        }
+        let take = need.min(old.2);
+        lines.push((old.0, take));
+        need -= take;
+        if need == 0 {
+            break;
+        }
+    }
+    if need != 0 {
+        return Ok(None);
+    }
+    let mut seen = BTreeSet::new();
+    for (slot, take) in lines {
+        if !seen.insert(slot) || bag.iter().filter(|old| old.0 == slot).count() != 1 {
+            return Ok(None);
+        }
+        let Some(index) = bag
+            .iter()
+            .position(|old| old.0 == slot && old.1 == JAR && old.2 >= take)
+        else {
+            return Ok(None);
+        };
+        bag[index].2 -= take;
+        if bag[index].2 == 0 {
+            bag.remove(index);
+            if !tutorial_flags::clear_position(&mut state, &original, slot, false, now) {
+                return Ok(None);
+            }
+        }
+    }
+    // No new item can enter through this debit; every remaining copy already
+    // belongs to GetInventory(row). The original receipt roundtrip is strict.
+    tutorial_flags::write_received_untimed(row, state, &bag, now, |_| None)
+}
 fn catalog() -> Result<&'static Value, StoreError> {
     static TABLE: OnceLock<Result<Value, StoreError>> = OnceLock::new();
     TABLE
