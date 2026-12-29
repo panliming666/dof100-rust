@@ -8,6 +8,8 @@ param(
     [string]$CSharpRepo = 'D:/dnf/rust-parity-audit/csharp-dev-20261229',
     [string]$DotnetExe = 'C:/Program Files/dotnet/dotnet.exe',
     [string]$CargoTargetDir,
+    [string]$SourceFixture,
+    [string]$SourceFixtureSha256,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -47,6 +49,19 @@ $tests = @(
 )
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
+    if ([bool]$SourceFixture -ne [bool]$SourceFixtureSha256) {Fail 'paired-source-fixture-required'}
+    if ($SourceFixture) {
+        $SourceFixture=FullPath $SourceFixture
+        if ($SourceFixtureSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            (Get-Item -LiteralPath $SourceFixture).Length -gt 67108864 -or
+            (Get-FileHash -LiteralPath $SourceFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $SourceFixtureSha256) {Fail 'source-fixture-hash'}
+        $sourceInput=[IO.File]::ReadAllText($SourceFixture) | ConvertFrom-Json
+        if ($sourceInput.SourceCommit -cne $SourcePin -or $sourceInput.Cases.Count -ne 12 -or
+            @($sourceInput.Cases | Where-Object Write).Count -ne 5 -or
+            @($sourceInput.Cases | Where-Object {-not $_.Success}).Count -ne 4 -or
+            @($sourceInput.Cases | Where-Object SendFault).Count -ne 2) {Fail 'source-fixture-contract'}
+        $script:Summary['SourceFixtureSha256']=$SourceFixtureSha256
+    }
     $workflow = Join-Path $script:RepoRoot ".github/workflows/rust-native-$Suite.yml"
     $workflowText = [IO.File]::ReadAllText($workflow)
     if ($workflowText -notmatch ('(?m)^\s*ref: '+[regex]::Escape($SourcePin)+'\s*$')) {Fail 'suite-source-pin'}
@@ -135,17 +150,19 @@ try {
     $resource.CreatedUser=$true
     [IO.File]::WriteAllText($ownershipFile,($resource | ConvertTo-Json -Depth 5))
     foreach ($database in $resource.CreatedSchemas) {$null=Mysql "GRANT ALL ON $database.* TO 'cn100_audit'@'%';" ('grant-'+$resource.CreatedSchemas.IndexOf($database))}
-    $fixture=Join-Path $script:LogRoot 'source.json'
+    $fixture=if ($SourceFixture) {$SourceFixture} else {Join-Path $script:LogRoot 'source.json'}
     $fixtureEnvironment=@{CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"; RUST_AUTH_TEST_PASSWORD=$password; CN100_SYNTHETIC_LOGIN_SECRET=$loginSecret}
     $fixtureEnvironment[$sourceVariable]=$fixture;$fixtureEnvironment[$dbVariable]=$rustDb;$fixtureEnvironment[$tcpVariable]=$tcpDb
     $project=Join-Path $script:RepoRoot "tools/csharp-$oracle-oracle/Oracle.csproj"
     $properties=@("-p:CSharpSourceRoot=$script:SourceRoot",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreConfigFile=$script:NugetConfig","-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)","-p:RestoreSources=$script:OfflineFeed",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
+    if (-not $SourceFixture) {
     $sourceLock=[IO.File]::Open((Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--disable-parallel','--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES)+$properties) 'source-restore' -ExtraEnvironment $fixtureEnvironment
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build' -ExtraEnvironment $fixtureEnvironment
     $sourceResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$fixture)) 'source' -ExtraEnvironment $fixtureEnvironment
     $sourceLock.Dispose();$sourceLock=$null
     RequirePass $sourceResult.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
+    } else {Write-Host "LOCAL_SKILL_EDIT_CAS_SOURCE_REUSE sha256=$SourceFixtureSha256 cases=12"}
     $testIndex=0
     foreach ($test in $tests) {
         $testResult=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--locked','--offline','--test',$target,$test.Exact,'--','--ignored','--exact','--nocapture','--test-threads=1') ('test-'+$testIndex) -ExtraEnvironment $fixtureEnvironment
