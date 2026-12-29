@@ -10736,6 +10736,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )? {
                         continue;
                     }
+                    if let Some(packets) = crate::monthly_capsule_feedback::rejected(
+                        command_selected_view(&session).map_err(db)?.as_ref(),
+                        &packet.body,
+                        &crate::monthly_capsule_feedback::Context {
+                            current_owner: current_town_owner(&session, services)?,
+                            phase: &session.room_runtime.phase,
+                            town: session.room_runtime.town,
+                            area: session.room_runtime.area,
+                            now: (now / 1000) as i64,
+                        },
+                    )
+                    .map_err(db)?
+                    {
+                        for packet in packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::avatar_expansion_coupon::recognize(
                         command_selected_view(&session).map_err(db)?.as_ref(),
                         &packet.body,
