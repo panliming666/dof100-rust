@@ -52,6 +52,7 @@ fn actual_fd72_mail_extract_cold_defaults_foreign_and_invalid_records_zero_write
                 dof100_native_host::classic_jar::session::initialize_auction_cache(
                     &store, &snapshot, &mut cache,
                 )
+                .map(|caught| assert!(caught.is_empty()))
             } else {
                 dof100_native_host::ordinary3_session::initialize_shared_auction_cache(
                     &store, &snapshot, &mut cache,
@@ -62,8 +63,7 @@ fn actual_fd72_mail_extract_cold_defaults_foreign_and_invalid_records_zero_write
                 case["Error"].is_null(),
                 "actual Source cold read {index} receipt-aware={receipt_aware}"
             );
-            if let Ok(caught) = actual {
-                assert!(caught.is_empty());
+            if actual.is_ok() {
                 assert_eq!(
                     cache.as_ref().unwrap().document.as_ref(),
                     Some(&case["Cache"]),
