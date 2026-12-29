@@ -26,11 +26,11 @@ impl LootRandom for Random {
 fn piece_index(case: &Value, owner: &str) -> i64 {
     let before = &case["Before"]["Globals"]["AdventureAccounts"][owner]["EpicPieces"];
     let after = &case["After"]["Globals"]["AdventureAccounts"][owner]["EpicPieces"];
-    let piece = after
-        .as_object()
-        .unwrap()
-        .iter()
-        .find(|(key, count)| before.get(*key) != Some(*count));
+    let piece = after.as_object().and_then(|pieces| {
+        pieces
+            .iter()
+            .find(|(key, count)| before.get(*key) != Some(*count))
+    });
     piece.map_or(0, |(piece, _)| {
         settlement::metadata().unwrap()["Pieces"]
             .as_array()
