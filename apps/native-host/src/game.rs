@@ -48,6 +48,8 @@ mod private_chat_delivery;
 mod rest_registration;
 #[path = "game_role_friends.rs"]
 mod role_friend_delivery;
+#[path = "game_title_bead.rs"]
+mod title_bead_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -10345,19 +10347,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    let dialog_phase = session.room_runtime.phase.clone();
                     let rename = crate::pet_rename::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &dialog_phase,
                         now_ms: now as i64,
                         guild: (session.scene_guild, session.scene_circle),
                     };
                     let bead = crate::pet_bead::Context {
                         current_owner: owner,
-                        phase: &session.room_runtime.phase,
+                        phase: &dialog_phase,
                         now_ms: now as i64,
                         guild: (session.scene_guild, session.scene_circle),
                     };
-                    if let Some(reply) = crate::pet_rename::open_dialog(
+                    if title_bead_delivery::open(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        // Source adjustment=true opens the title window with
+                        // the same Selected and does not spend or store it.
+                    } else if let Some(reply) = crate::pet_rename::open_dialog(
                         session.selected.as_ref(),
                         &packet.body,
                         &rename,
@@ -11107,44 +11119,52 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 272 => {
-                    let owner = session.selected.as_ref().is_some_and(|row| {
-                        session.account.as_deref() == Some(row.account_id.as_str())
-                    });
-                    // Retired owners already take the original generic Fail20 above.
-                    let phase = session.room_runtime.phase.clone();
-                    let context = crate::pet_bead::Context {
-                        current_owner: owner,
-                        phase: &phase,
-                        now_ms: now as i64,
-                        guild: (session.scene_guild, session.scene_circle),
-                    };
-                    let outcome = crate::pet_bead::execute(
-                        &services.store,
-                        session.selected.as_ref(),
+                    if !title_bead_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
                         &packet.body,
-                        &context,
-                    )
-                    .map_err(db)?;
-                    if let Some(prepared) = outcome.prepared.as_ref() {
-                        session.selected = Some(prepared.character.clone());
-                        session.owner_snapshot = Some(prepared.snapshot.clone());
-                        session.adopt_roster_snapshot(&prepared.snapshot);
+                        now,
+                    )? {
+                        let owner = session.selected.as_ref().is_some_and(|row| {
+                            session.account.as_deref() == Some(row.account_id.as_str())
+                        });
+                        // Retired owners already take the original generic Fail20 above.
+                        let phase = session.room_runtime.phase.clone();
+                        let context = crate::pet_bead::Context {
+                            current_owner: owner,
+                            phase: &phase,
+                            now_ms: now as i64,
+                            guild: (session.scene_guild, session.scene_circle),
+                        };
+                        let outcome = crate::pet_bead::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &packet.body,
+                            &context,
+                        )
+                        .map_err(db)?;
+                        if let Some(prepared) = outcome.prepared.as_ref() {
+                            session.selected = Some(prepared.character.clone());
+                            session.owner_snapshot = Some(prepared.snapshot.clone());
+                            session.adopt_roster_snapshot(&prepared.snapshot);
+                        }
+                        crate::pet_bead::publish(outcome, &context, |packet| {
+                            observe_full_rest_profile(&mut session, services, &packet)
+                                .map_err(|_| StoreError::Unavailable)?;
+                            writer
+                                .write_packet(
+                                    MessageKey {
+                                        class: packet.class,
+                                        opcode: packet.opcode,
+                                    },
+                                    &packet.body,
+                                    packet.compressed,
+                                )
+                                .map_err(|_| StoreError::Unavailable)
+                        })
+                        .map_err(db)?;
                     }
-                    crate::pet_bead::publish(outcome, &context, |packet| {
-                        observe_full_rest_profile(&mut session, services, &packet)
-                            .map_err(|_| StoreError::Unavailable)?;
-                        writer
-                            .write_packet(
-                                MessageKey {
-                                    class: packet.class,
-                                    opcode: packet.opcode,
-                                },
-                                &packet.body,
-                                packet.compressed,
-                            )
-                            .map_err(|_| StoreError::Unavailable)
-                    })
-                    .map_err(db)?;
                 }
                 204 => {
                     let owner = session.selected.as_ref().is_some_and(|row| {
