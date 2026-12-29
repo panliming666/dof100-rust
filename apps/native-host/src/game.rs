@@ -40,6 +40,8 @@ mod guild_application_delivery;
 mod guild_creation_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
+#[path = "ordinary_quality_window.rs"]
+mod ordinary_quality_window;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 #[path = "game_rest_registration.rs"]
@@ -9637,6 +9639,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 44 => {
+                    if let Some(request) =
+                        ordinary_quality_window::recognize(session.selected.as_ref(), &packet.body)
+                    {
+                        let context = ordinary_quality_window::Context {
+                            current: story3147_current_town_owner(&session, services)?,
+                            ordinary: session.room_runtime.phase == "Town"
+                                && session.room_runtime.active_dungeon_route.is_none()
+                                && session.room_runtime.pending_story_walk.is_none()
+                                && session.room_runtime.siroco_chain_quest == 0
+                                && !session.room_runtime.player_dead,
+                            now: (now / 1000) as i64,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|view| view.fixed_revision),
+                        };
+                        let replies = ordinary_quality_window::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            &packet.body,
+                            context,
+                        )
+                        .map_err(db)?;
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::ordinary_fatigue_416::parse(&packet.body) {
                         let context = crate::ordinary_fatigue_416::Context {
                             current: story3147_current_town_owner(&session, services)?,

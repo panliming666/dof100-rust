@@ -17,13 +17,20 @@ internal static class OrdinaryQualityWindowSource
         if(!condition)throw new InvalidDataException("Original ordinary quality window observation");
     }
     private sealed record Physical(string[] Accounts,string[] Characters,long Revision,string Globals,string[] Documents);
-    internal static async Task Run()
+    internal static async Task Run(string? privateReceipt=null)
     {
         string? temp=null;
         try
         {
             Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")=="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"&&
                 Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[a-f0-9]{40}$"));
+            if(privateReceipt!=null)
+            {
+                string root=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")!)+Path.DirectorySeparatorChar;
+                privateReceipt=Path.GetFullPath(privateReceipt);
+                Need(privateReceipt.StartsWith(root,StringComparison.Ordinal)&&!File.Exists(privateReceipt)&&
+                    Directory.Exists(Path.GetDirectoryName(privateReceipt)!));
+            }
             var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
             var options=new MySqlConnectionStringBuilder(connection);
             Need(options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID=="cn100_audit"&&
@@ -78,6 +85,17 @@ internal static class OrdinaryQualityWindowSource
                 CharStore.LockedInBag(held,66)&&!CharStore.LockedInBag(held,65)&&
                 !CharStore.GetInventory(held).Any(v=>v.Slot==67));
 
+            // Runner-private synthetic business projection only. Account,
+            // character identity, credential and physical SQL rows never leave this process.
+            var nativeCases=new List<object>();
+            object Projection(CharRow row)
+            {
+                var current=JsonNode.Parse(row.StateJson)!.AsObject();
+                return new{Bag=current["inventory"]?.DeepClone(),Locks=current["inventory_locks"]?.DeepClone(),
+                    Gold=CharStore.GetGold(row)};
+            }
+            object PriorReceipt(CharRow row)=>new{row.Level,row.Job,Grow=CharStore.GetGrowType(row),Held=Projection(row)};
+            var siblingPrior=store.FindCharacter(sibling.Id)!;
             using var sql=new MySqlConnection(connection);sql.Open();
             string[] Rows(string command)
             {
@@ -134,6 +152,9 @@ internal static class OrdinaryQualityWindowSource
                 Phase=name;var before=Capture();int id=session.Selected!.Id;
                 var actual=await Request(44,Open(slot,instance,code));
                 var after=Capture();
+                if(privateReceipt!=null)nativeCases.Add(new{Name=name,Slot=session.Selected!.Slot,Body=Open(slot,instance,code),
+                    Success=success,Before=Projection(Own(before,id)),After=Projection(Own(after,id)),
+                    Frames=actual.Select(f=>new{Class=f[0],Opcode=Op(f),Body=f[16..]}).ToArray()});
                 Need(Same(before,after)&&actual.Length==(success?2:1)&&actual[0][0]==1&&Op(actual[0])==44);
                 byte[] ack=new byte[12];
                 if(success)
@@ -171,6 +192,15 @@ internal static class OrdinaryQualityWindowSource
             Need(store.FindCharacter(first.Id)!.StateJson==prior);
             await Step("reselect-open",65,49,Tool,true);
             Need(cases==8&&successes==3&&rejected==5);
+            if(privateReceipt!=null)
+            {
+                Phase="receipt";
+                Need(nativeCases.Count==cases);
+                File.WriteAllBytes(privateReceipt,JsonSerializer.SerializeToUtf8Bytes(new{
+                    SourceCommit=Environment.GetEnvironmentVariable("SOURCE_COMMIT"),RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),
+                    OrdinaryQualityWindow=true,ControlledPrior=true,Complete=true,
+                    Primary=PriorReceipt(held),Sibling=PriorReceipt(siblingPrior),Cases=nativeCases}));
+            }
             Console.WriteLine("CSHARP_ORDINARY_QUALITY_WINDOW_SOURCE_PASS tool=15 cases=8 success=3 rejected=5 consumed=0 writes=0 reselect=1 controlled_prior=1");
         }
         catch
