@@ -17,21 +17,45 @@ pub struct ObservedArad {
 }
 impl ObservedArad {
     pub fn new(owner: &str, primitives: &Value) -> Result<Self, StoreError> {
-        let limit_region = primitives.get("LimitRegion")
+        let limit_region = primitives
+            .get("LimitRegion")
             .and_then(Value::as_i64)
             .and_then(|value| i32::try_from(value).ok())
             .ok_or(StoreError::InvalidRecord)?;
-        let daily_attributes = serde_json::from_value(primitives.get("DailyAttributes")
-            .ok_or(StoreError::InvalidRecord)?.clone()).map_err(|_| StoreError::InvalidRecord)?;
-        let formation = serde_json::from_value(primitives.get("Formation")
-            .ok_or(StoreError::InvalidRecord)?.clone()).map_err(|_| StoreError::InvalidRecord)?;
-        Ok(Self { owner: owner.to_owned(), limit_region, daily_attributes, formation })
+        let daily_attributes = serde_json::from_value(
+            primitives
+                .get("DailyAttributes")
+                .ok_or(StoreError::InvalidRecord)?
+                .clone(),
+        )
+        .map_err(|_| StoreError::InvalidRecord)?;
+        let formation = serde_json::from_value(
+            primitives
+                .get("Formation")
+                .ok_or(StoreError::InvalidRecord)?
+                .clone(),
+        )
+        .map_err(|_| StoreError::InvalidRecord)?;
+        Ok(Self {
+            owner: owner.to_owned(),
+            limit_region,
+            daily_attributes,
+            formation,
+        })
     }
 }
 impl NativeAradCampaignEntropy for ObservedArad {
-    fn observe(&self, snapshot: &NativeAccountSnapshot, now: i64) -> Result<Option<ObservedAradCampaignEntropy>, StoreError> {
-        if snapshot.account.id != self.owner { return Ok(None); }
-        let raw = snapshot.globals.get("AdventureAccounts")
+    fn observe(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        now: i64,
+    ) -> Result<Option<ObservedAradCampaignEntropy>, StoreError> {
+        if snapshot.account.id != self.owner {
+            return Ok(None);
+        }
+        let raw = snapshot
+            .globals
+            .get("AdventureAccounts")
             .and_then(|accounts| accounts.get(&snapshot.account.id))
             .and_then(|account| account.get("AradState"));
         let text = match raw {
@@ -47,11 +71,21 @@ impl NativeAradCampaignEntropy for ObservedArad {
         let day = i32::try_from(day).map_err(|_| StoreError::InvalidRecord)?;
         let new_day = day > saved.campaign.day;
         let new_week = day / 7 > saved.campaign.week;
-        if !new_day && !new_week { return Ok(None); }
+        if !new_day && !new_week {
+            return Ok(None);
+        }
         Ok(Some(ObservedAradCampaignEntropy {
             limit_region: new_day.then_some(self.limit_region),
-            daily_attributes: if new_day { self.daily_attributes.clone() } else { BTreeMap::new() },
-            formation: if new_week { self.formation.clone() } else { BTreeMap::new() },
+            daily_attributes: if new_day {
+                self.daily_attributes.clone()
+            } else {
+                BTreeMap::new()
+            },
+            formation: if new_week {
+                self.formation.clone()
+            } else {
+                BTreeMap::new()
+            },
         }))
     }
 }
