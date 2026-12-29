@@ -38,6 +38,12 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
+      - name: Initialize bounded source receipt
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/private-quest-isolation-receipt"
+          printf 'result=not-run\nphase=not-run\n' > "$RUNNER_TEMP/private-quest-isolation-receipt/phase.txt"
       - name: Compile the exact source fixture
         run: |
           set -euo pipefail
@@ -61,6 +67,8 @@ jobs:
           done
           export MYSQL_ROOT_PASSWORD="$root_password"
           phase=isolated-db
+          receipt="$RUNNER_TEMP/private-quest-isolation-receipt/phase.txt"
+          printf 'result=not-run\nphase=isolated-db\n' > "$receipt"
           cid=''
           cleanup() {
             local status=$?
@@ -97,7 +105,58 @@ jobs:
           phase=source-private-quest-isolation
           source_status=0
           dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --private-quest-isolation >"$evidence/source.log" 2>&1 || source_status=$?
-          grep -Ex 'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=[a-z0-9-]{1,80}|CSHARP_PRIVATE_QUEST_ISOLATION_PASS roles=2 natural-handin=1 switches=4 private-history=true sync-no-write=true next-accepted=0' "$evidence/source.log" || true
+          source_phase=prior-or-unclassified
+          source_result=failed
+          if [[ "$source_status" == 0 ]] && grep -qxF 'CSHARP_PRIVATE_QUEST_ISOLATION_PASS roles=2 natural-handin=1 switches=4 private-history=true sync-no-write=true next-accepted=0' "$evidence/source.log"; then
+            source_phase=private-quest-isolation-summary
+            source_result=pass-marker
+          else
+            source_failure="$(grep -Ex 'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=[a-z0-9-]{1,80}' "$evidence/source.log" || true)"
+            case "$source_failure" in
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-natural-checkpoint') source_phase='private-quest-isolation-natural-checkpoint' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-return-roster') source_phase='private-quest-isolation-return-roster' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-create-second') source_phase='private-quest-isolation-create-second' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-summary') source_phase='private-quest-isolation-summary' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-1-leave') source_phase='private-quest-isolation-switch-1-leave' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-1-select') source_phase='private-quest-isolation-switch-1-select' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-1-selected') source_phase='private-quest-isolation-switch-1-selected' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-1-selection-physical') source_phase='private-quest-isolation-switch-1-selection-physical' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-1-ready') source_phase='private-quest-isolation-switch-1-ready' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-1-snapshot') source_phase='private-quest-isolation-switch-1-snapshot' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-1-ready-physical') source_phase='private-quest-isolation-switch-1-ready-physical' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-2-leave') source_phase='private-quest-isolation-switch-2-leave' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-2-select') source_phase='private-quest-isolation-switch-2-select' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-2-selected') source_phase='private-quest-isolation-switch-2-selected' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-2-selection-physical') source_phase='private-quest-isolation-switch-2-selection-physical' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-2-ready') source_phase='private-quest-isolation-switch-2-ready' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-2-snapshot') source_phase='private-quest-isolation-switch-2-snapshot' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-2-ready-physical') source_phase='private-quest-isolation-switch-2-ready-physical' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-3-leave') source_phase='private-quest-isolation-switch-3-leave' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-3-select') source_phase='private-quest-isolation-switch-3-select' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-3-selected') source_phase='private-quest-isolation-switch-3-selected' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-3-selection-physical') source_phase='private-quest-isolation-switch-3-selection-physical' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-3-ready') source_phase='private-quest-isolation-switch-3-ready' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-3-snapshot') source_phase='private-quest-isolation-switch-3-snapshot' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-3-ready-physical') source_phase='private-quest-isolation-switch-3-ready-physical' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-4-leave') source_phase='private-quest-isolation-switch-4-leave' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-4-select') source_phase='private-quest-isolation-switch-4-select' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-4-selected') source_phase='private-quest-isolation-switch-4-selected' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-4-selection-physical') source_phase='private-quest-isolation-switch-4-selection-physical' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-4-ready') source_phase='private-quest-isolation-switch-4-ready' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-4-snapshot') source_phase='private-quest-isolation-switch-4-snapshot' ;;
+              'CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=private-quest-isolation-switch-4-ready-physical') source_phase='private-quest-isolation-switch-4-ready-physical' ;;
+            esac
+          fi
+          # The only persisted and displayed diagnostics are fixed enums.
+          printf 'result=%s\nphase=%s\n' "$source_result" "$source_phase" > "$receipt"
+          cat "$receipt"
           test "$source_status" = 0
           grep -qxE 'CSHARP_PRIVATE_QUEST_ISOLATION_PASS roles=2 natural-handin=1 switches=4 private-history=true sync-no-write=true next-accepted=0' "$evidence/source.log"
           test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: private-quest-isolation-phase-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/private-quest-isolation-receipt/phase.txt
+          if-no-files-found: warn
+          retention-days: 3
