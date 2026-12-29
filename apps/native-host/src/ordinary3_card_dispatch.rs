@@ -378,6 +378,31 @@ where
             adopt_common(result, next)?;
             false
         }
+        43 if ctx.fd72_stale_ground_feedback
+            && crate::stale_ground_pickup::rejected(
+                &result.state.ordinary.runtime,
+                Some(&result.state.ordinary.character),
+                Some(&result.state.ordinary.snapshot.account.id),
+                ctx.body,
+            )
+            .is_some() =>
+        {
+            let packet = crate::stale_ground_pickup::rejected(
+                &result.state.ordinary.runtime,
+                Some(&result.state.ordinary.character),
+                Some(&result.state.ordinary.snapshot.account.id),
+                ctx.body,
+            )
+            .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+            publish(
+                result,
+                CardDispatchStage::Common(OrdinaryStage::Core43),
+                vec![packet],
+                clock,
+                publisher,
+            )?;
+            false
+        }
         39 | 43 => {
             let next = ordinary3_session::execute_core(
                 store,
