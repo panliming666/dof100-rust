@@ -154,6 +154,7 @@ fn checkpoint(sql: &mut Conn, expected: &Value) {
 #[test]
 #[ignore = "full actual C# C19 dispatch versus native TCP; run after swap SQL schema setup, Actions only"]
 fn actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp() {
+    println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=0");
     let raw =
         std::fs::read(std::env::var("CSHARP_PERSONAL_CARGO_SWAP_SOURCE_JSON").unwrap()).unwrap();
     assert!(raw.len() <= 67_108_864);
@@ -201,6 +202,7 @@ fn actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp()
     )
     .unwrap();
     install(&mut sql, &fixture["Initial"]);
+    println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=1");
     let now = fixture["InitialNowMillis"].as_u64().unwrap();
     let clock = Arc::new(Clock(AtomicU64::new(now)));
     let pending = Arc::new(PendingLogins::default());
@@ -218,6 +220,7 @@ fn actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp()
         200
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=2");
     let address = listener.local_addr().unwrap();
     let server = NativeGameServer::start_with_clock(
         listener,
@@ -232,17 +235,22 @@ fn actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp()
     )
     .unwrap();
     let mut stream = TcpStream::connect(address).unwrap();
+    println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=3");
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     frame(&mut stream).unwrap();
+    println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=4");
     client(
         &mut stream,
         585,
         &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
     );
     client(&mut stream, 8, &[]);
+    println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=5");
     barrier(&mut stream, false, true);
+    println!("FIXTURE_CHECKPOINT cargo_swap_tcp index=6");
+    checkpoint(&mut sql, &fixture["AfterRoster"]);
     println!("PERSONAL_CARGO_SWAP_TCP_CASE entry-c4");
     client(&mut stream, 4, &[0, 0]);
     barrier(&mut stream, true, true);
