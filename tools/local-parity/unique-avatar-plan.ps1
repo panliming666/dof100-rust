@@ -230,7 +230,7 @@ try {
     VerifyServer
     $formats=@('apps/native-host/src/unique_avatar.rs','apps/native-host/src/unique_avatar/plan.rs','apps/native-host/tests/unique_avatar.rs','apps/native-host/tests/unique_avatar_transaction.rs','apps/native-host/src/unique_avatar/service.rs','apps/native-host/src/game_unique_avatar.rs','apps/native-host/tests/unique_avatar_network.rs')
     $null=InvokePrivate $script:Rustfmt (@('--edition','2024','--check')+$formats) 'owned-format'
-    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','unique_avatar','--test','unique_avatar_transaction','--test','unique_avatar_network','--locked','--offline','--','-D','warnings') 'owned-clippy'
+    $null=InvokePrivate $script:Cargo @('clippy','--manifest-path','apps/native-host/Cargo.toml','--lib','--test','unique_avatar','--test','unique_avatar_transaction','--test','unique_avatar_network','--test','bag_protection_replay','--locked','--offline','--','-D','warnings') 'owned-clippy'
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $script:SourceDb="dnf100_unique_source_$suffix"; $script:RustDb="dnf100_unique_rust_$suffix"
     $script:AuditUser='cn100_unique_'+(RandomHex 6); $password=RandomHex 24; $loginSecret=RandomHex 16
@@ -269,6 +269,18 @@ try {
         RequirePass $source.Output '^CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40\r?$'
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     } else {Write-Host "UNIQUE_AVATAR_LOCAL_SOURCE_REUSE sha256=$SourceFixtureSha256 cases=121 network=40"}
+    # Reuse the original already-built fd72 assembly; this project has no
+    # ProjectReference and never recompiles FreshRoot or touches a database.
+    $sourceAssembly=Join-Path ([IO.Path]::GetDirectoryName($script:Environment.CSHARP_UNIQUE_AVATAR_SOURCE_JSON)) 'dotnet-artifacts/bin/Oracle/debug/FreshRoot.dll'
+    if (-not (Test-Path -LiteralPath $sourceAssembly -PathType Leaf)) {Fail 'original-replay-assembly-missing'}
+    $script:Environment.CSHARP_BAG_REPLAY_JSON=Join-Path $script:LogRoot 'bag-replay.json'
+    $replayProject=Join-Path $script:RepoRoot 'tools/csharp-bag-replay-oracle/Oracle.csproj'
+    $replayProperties=@("-p:CSharpReferenceAssembly=$sourceAssembly",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'replay-artifacts')",'-p:NuGetAudit=false',"-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
+    $replay=InvokePrivate $script:Dotnet (@('run','--project',$replayProject)+$replayProperties+@('--',$script:Environment.CSHARP_BAG_REPLAY_JSON)) 'source-pure-replay'
+    RequirePass $replay.Output '^CSHARP_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 no-mysql=true\r?$'
+    $pureReplay=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','bag_protection_replay','--locked','--offline','actual_fd72_ordered_bag_replay_number_keys_and_lazy_errors','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-pure-replay'
+    RequirePass $pureReplay.Output '^test result: ok\. 1 passed; 0 failed;'
+    RequirePass $pureReplay.Output '^NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true\r?$'
     VerifyServer
     $core=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','unique_avatar','--locked','--offline','--','--nocapture') 'native-core'
     RequirePass $core.Output '^test result: ok\. 5 passed; 0 failed;'

@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-unique-avatar-oracle/**'
+      - 'tools/csharp-bag-replay-oracle/**'
       - '.github/workflows/rust-native-unique-avatar.yml'
   workflow_dispatch:
 permissions:
@@ -46,7 +47,7 @@ jobs:
             rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
             rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/bag_protection_replay.rs apps/native-host/src/unique_avatar.rs apps/native-host/src/unique_avatar/plan.rs apps/native-host/src/unique_avatar/service.rs apps/native-host/src/game_unique_avatar.rs apps/native-host/tests/unique_avatar.rs apps/native-host/tests/unique_avatar_transaction.rs apps/native-host/tests/unique_avatar_network.rs
             cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test unique_avatar --test unique_avatar_transaction --test unique_avatar_network --locked --offline -- -D warnings
+            cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test unique_avatar --test unique_avatar_transaction --test unique_avatar_network --test bag_protection_replay --locked --offline -- -D warnings
             git diff --check
           } > "$private/build.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=rust-build'; exit 1; }
           echo 'UNIQUE_AVATAR_CI_BUILD_PASS rust=1.88.0'
@@ -87,6 +88,14 @@ jobs:
           grep -qx 'CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40' "$fixture/source.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-network-marker'; exit 1; }
           echo 'CSHARP_FD72_UNIQUE_AVATAR_STORE_PASS cases=121 commits=98 failures=32'
           echo 'CSHARP_FD72_UNIQUE_AVATAR_NETWORK_PASS families=4 steps=40'
+          export CSHARP_BAG_REPLAY_JSON="$fixture/bag-replay.json"
+          original="$GITHUB_WORKSPACE/tools/csharp-unique-avatar-oracle/bin/Debug/net10.0/FreshRoot.dll"
+          test -f "$original" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-replay-assembly'; exit 1; }
+          dotnet run --project tools/csharp-bag-replay-oracle/Oracle.csproj "-p:CSharpReferenceAssembly=$original" -- "$CSHARP_BAG_REPLAY_JSON" > "$fixture/source-replay.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-pure-replay'; exit 1; }
+          grep -qx 'CSHARP_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 no-mysql=true' "$fixture/source-replay.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=source-pure-replay-marker'; exit 1; }
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test bag_protection_replay --locked --offline actual_fd72_ordered_bag_replay_number_keys_and_lazy_errors -- --ignored --exact --nocapture > "$fixture/native-replay.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-pure-replay'; exit 1; }
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/native-replay.log" && grep -qx 'NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true' "$fixture/native-replay.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-pure-replay-marker'; exit 1; }
+          echo 'NATIVE_FD72_BAG_REPLAY_PURE_PASS cases=30 number-keys=24 lazy-errors=3 frames=18 no-mysql=true'
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test unique_avatar --locked --offline -- --nocapture > "$fixture/core.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-core'; exit 1; }
           grep -q '^test result: ok. 5 passed; 0 failed;' "$fixture/core.log" || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-core-marker'; exit 1; }
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib unique_avatar::tests --locked --offline -- --nocapture > "$fixture/model.log" 2>&1 || { echo 'UNIQUE_AVATAR_CI_FAIL category=native-model'; exit 1; }
