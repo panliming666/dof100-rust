@@ -127,7 +127,7 @@ impl ChallengeCatalog {
             .unwrap_or_default();
         let recommended = (96..=100).contains(&level);
         let at = i32::try_from(now).map_err(|_| invalid())?;
-        let mut changed = false;
+        let mut ledger_changed = false;
         for rule in &self.rules {
             let applies = match rule.kind.as_str() {
                 "profer dungeon clear" => recommended,
@@ -143,7 +143,7 @@ impl ChallengeCatalog {
             let prior = state.counts.get(&rule.id).copied().unwrap_or(0);
             let next = (i64::from(prior) + 1).min(i64::from(rule.goal)) as i32;
             if observe(&mut state, rule, next, at) {
-                changed = true;
+                ledger_changed = true;
                 let key = rule.id.to_string();
                 if let Some(value) = state.counts.get(&rule.id) {
                     counts.insert(key.clone(), json!(value));
@@ -167,9 +167,8 @@ impl ChallengeCatalog {
             .ok_or_else(invalid)?;
         if recommended && old < i32::MAX {
             record.insert("Recommended".to_owned(), json!(old + 1));
-            changed = true;
         }
-        if changed {
+        if ledger_changed {
             let defaults = serde_json::to_value(&state).map_err(|_| invalid())?;
             let fields = encoded.as_object_mut().ok_or_else(invalid)?;
             for (key, value) in defaults.as_object().ok_or_else(invalid)? {
