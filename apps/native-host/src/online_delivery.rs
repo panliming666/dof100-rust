@@ -16,6 +16,8 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+mod adventure_share;
+pub(crate) use adventure_share::AdventureActorView;
 
 #[derive(Clone)]
 pub(crate) struct SharedWriter {
@@ -196,6 +198,10 @@ struct PeerState {
     chat_ready: bool,
     guild_update: Option<GuildPeerUpdate>,
     beast: Option<crate::town_beast::Active>,
+    // Read-only actor inputs, bound to the existing transport generation.
+    // They never grant commit authority or replace the owner's Selected.
+    adventure_actor: Option<AdventureActorView>,
+    adventure_group_update: Option<String>,
 }
 pub(crate) struct PeerEndpoint {
     pub writer: SharedWriter,
@@ -337,6 +343,8 @@ impl PeerEndpoint {
         state.chat_ready = false;
         state.guild_update = None;
         state.beast = None;
+        state.adventure_actor = None;
+        state.adventure_group_update = None;
         state.binding = offered.map(|(account, character)| OwnerBinding {
             account: account.to_owned(),
             character,
@@ -354,6 +362,8 @@ impl PeerEndpoint {
             state.chat_ready = false;
             state.guild_update = None;
             state.beast = None;
+            state.adventure_actor = None;
+            state.adventure_group_update = None;
         }
     }
     /// Visual actions are bound to the currently selected owner generation.
@@ -565,6 +575,7 @@ impl PeerEndpoint {
     /// Only an unchanged-level account profile (including C4 and Journey coin
     /// materials) is admitted here. A changed adventure level needs the separate actor/
     /// skill publication and must not be misrepresented as this narrow flow.
+    #[cfg(test)]
     pub(crate) fn share_materials(
         &self,
         binding: &OwnerBinding,

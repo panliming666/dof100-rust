@@ -211,9 +211,10 @@ pub fn publish(
     }
     // RememberAdventure runs before N1331, even when that write fails.
     state.adventure.owner = state.character.id;
-    state.adventure.day =
-        i32::try_from(dof100_domain::FatigueDay::from_unix_seconds(now).ordinal() + 719_162)
-            .map_err(|_| invalid())?;
+    state.adventure.day = account(state, now)?["LoginDay"]
+        .as_i64()
+        .and_then(|day| i32::try_from(day).ok())
+        .ok_or_else(invalid)?;
     state.adventure.progress = next;
     publish(state, None)?;
     publish(
@@ -228,7 +229,10 @@ pub fn publish(
             characters: &state.snapshot.characters,
             team_level: i32::from(profile.level),
             team_coins: state.adventure.progress.coins,
-            today: state.adventure.day,
+            today: i32::try_from(
+                dof100_domain::FatigueDay::from_unix_seconds(now).ordinal() + 719_162,
+            )
+            .map_err(|_| invalid())?,
             region: 99,
         };
         publish(state, Some(packet(1878, overview.skills()?)))?;
