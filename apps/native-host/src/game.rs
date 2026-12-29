@@ -4551,6 +4551,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 send(&mut writer, 1, packet.key.opcode, &denial)?;
                 continue;
             }
+            if packet.key.opcode == 65
+                && let Some(reply) = crate::native_payment::unavailable(&packet.body)
+            {
+                send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                continue;
+            }
             // A roster socket has released its selected character. The
             // source trade pre-dispatch still rejects these requests with
             // their own wire failures; it must never touch the new owner.
@@ -6052,13 +6058,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
-                    if let Some(result) = crate::personal_cargo_expansion::execute(
-                        &services.store,
-                        session.selected.as_ref(),
-                        &packet.body,
-                    )
-                    .map_err(db)?
+                    let result = if let Some(request) =
+                        crate::account_cargo_purchase::parse_request(&packet.body)
                     {
+                        let selected_view = command_selected_view(&session).map_err(db)?;
+                        Some(
+                            crate::account_cargo_purchase::execute(
+                                &services.store,
+                                selected_view.as_ref(),
+                                session
+                                    .selected
+                                    .as_ref()
+                                    .and_then(|row| session.roster_authority.get(&row.id)),
+                                &session.room_runtime.phase,
+                                current_town_owner(&session, services)?,
+                                request,
+                                (now / 1000) as i64,
+                            )
+                            .map_err(db)?,
+                        )
+                    } else {
+                        crate::personal_cargo_expansion::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &packet.body,
+                        )
+                        .map_err(db)?
+                    };
+                    if let Some(result) = result {
                         if let Some(saved) = result.prepared {
                             session.selected = Some(saved.character);
                             session.owner_snapshot = Some(saved.snapshot.clone());

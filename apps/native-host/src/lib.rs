@@ -2,6 +2,7 @@
 pub(crate) mod absolute_avatar_four;
 pub mod account_cargo;
 pub mod account_cargo_moves;
+pub mod account_cargo_purchase;
 pub mod activity_control;
 pub mod activity_routes;
 pub mod adventure;
@@ -97,6 +98,7 @@ pub mod legacy_expedition;
 mod legacy_fixed;
 pub mod live_activity_schedule;
 pub mod mailbox;
+pub mod native_payment;
 pub mod mailbox_commands;
 pub mod main_bag_moves;
 pub mod main_bag_sort;
