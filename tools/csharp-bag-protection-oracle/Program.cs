@@ -11,11 +11,12 @@ try
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
 const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
-if(args.Length!=1)throw new ArgumentException("Private output required");
+if(args.Length!=1||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new ArgumentException("Explicit fd72 private output required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
 string secret=Environment.GetEnvironmentVariable("CN100_SYNTHETIC_LOGIN_SECRET")??"";
 var options=new MySqlConnectionStringBuilder(connection);
-if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||!Regex.IsMatch(options.Database,"^dnf100_bag_protection_source_[0-9]+$")||!Regex.IsMatch(secret,"^[a-f0-9]{32}$"))throw new InvalidDataException("Dedicated fd72 source boundary");
+string mac=Environment.GetEnvironmentVariable("CN100_BAG_PROTECTION_MAC")??"";
+if(options.Server!="127.0.0.1"||options.Port!=33360||!Regex.IsMatch(options.UserID,"^cn100_audit_[a-f0-9]{12}$")||!Regex.IsMatch(options.Database,"^dnf100_bag_protection_source_[0-9]+$")||!Regex.IsMatch(secret,"^[a-f0-9]{32}$")||!Regex.IsMatch(mac,"^[a-f0-9]{12}$"))throw new InvalidDataException("Dedicated fd72 source boundary");
 string directory=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(directory);
 var config=new AppConfig();CharStore.InitializeMySql(config);var log=new FileLog(Path.Combine(directory,"bag-protection-source-log"));
 var store=new CharStore(config,log,Path.Combine(directory,"bag-protection-world"));
@@ -25,19 +26,29 @@ using var sql=new MySqlConnection(connection);sql.Open();
 string Physical(){string[] Read(string query){using var command=new MySqlCommand(query,sql);using var reader=command.ExecuteReader();var output=new List<string>();while(reader.Read())output.Add(reader.GetString(0));return output.ToArray();}return JsonSerializer.Serialize(new{Accounts=Read("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id"),Characters=Read("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id"),World=Read("SELECT CONCAT(revision,':',globals_json) FROM cn100_world"),Documents=Read("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key")});}
 long Revision(){using var command=new MySqlCommand("SELECT revision FROM cn100_world",sql);return Convert.ToInt64(command.ExecuteScalar());}
 async Task<byte[][]> Frames(MemoryStream output){using var input=new MemoryStream(output.ToArray());var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();}
-string entryInput=Physical();var game=new GameServer(config,store,log,new AuthPending());using var stream=new FaultStream();
-var s=new GameSession{Authed=true,Account=created.AccountId,Roster=store.ListCharacters(created.AccountId),Phase="CharacterList",Stream=stream,NativeOptionsAccount=created.AccountId,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};
-var dispatch=typeof(GameServer).GetMethod("DispatchAsync",hidden)!;
-var daily=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",hidden)!;
-var tickets=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",hidden)!;
-async Task Call(ushort opcode,byte[] body){await(Task)daily.Invoke(game,[stream,s])!;await(Task)tickets.Invoke(game,[stream,s,opcode])!;await(Task)dispatch.Invoke(game,[stream,s,"bag-protection",opcode,body])!;}
+string entryInput=Physical();long entryMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);
+var login=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=created.AccountId,password=secret,mac}),null])!;
+if(login.Item1!=200)throw new InvalidDataException("Actual original HTTP proof");
+var game=new GameServer(config,store,log,pending);using var stream=new FaultStream();
+var s=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};
+var dispatch=typeof(GameServer).GetMethod("DispatchTestSerializedAsync",hidden)!;
+async Task Call(ushort opcode,byte[] body){var call=new object?[dispatch.GetParameters().Length];call[0]=stream;call[1]=s;call[2]="bag-protection";call[3]=opcode;call[4]=body;await(Task)dispatch.Invoke(game,call)!;}
+await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());await Call(8,[]);await Call(637,[]);
+string afterRoster=Physical();
 checkpoint="original-c4";await Call(4,[0,0]);if(s.Selected==null||s.Phase!="Town")throw new InvalidDataException("Original C4 prerequisite");
+await Call(637,[]);string afterEntry=Physical();
+var db=JsonSerializer.Deserialize<JsonElement>(afterEntry);
+string worldRaw=db.GetProperty("World")[0].GetString()!;
+var globals=JsonSerializer.Deserialize<JsonElement>(worldRaw[(worldRaw.IndexOf(':')+1)..]);
+var campaign=JsonSerializer.Deserialize<JsonElement>(globals.GetProperty("AdventureAccounts").GetProperty(created.AccountId).GetProperty("AradState").GetString()!).GetProperty("Campaign");
+var entropy=new{LimitRegion=campaign.GetProperty("LimitRegion").GetInt32(),DailyAttributes=campaign.GetProperty("DailyAttributes"),Formation=campaign.GetProperty("Formation")};
 var setup=new List<object>();
 foreach(var source in new[]{12,13}){
     checkpoint=$"original-c19-{source}";
     var worn=CharStore.GetEquipment(s.Selected!).Single(value=>value.EquipSlot==source);
     ushort target=(ushort)(source-3);byte[] move=new byte[28];move[0]=3;BitConverter.GetBytes((ushort)CharStore.ActorSlotForEquipSlot(source)).CopyTo(move,1);BitConverter.GetBytes((uint)worn.ItemId).CopyTo(move,3);BitConverter.GetBytes(1u).CopyTo(move,7);BitConverter.GetBytes(target).CopyTo(move,12);
-    stream.Reset(-1);await Call(19,move);setup.Add(new{Opcode=19,Body=move});
+    string beforeSetup=Physical();stream.Reset(-1);await Call(19,move);setup.Add(new{Opcode=19,Body=move,Before=beforeSetup,After=Physical(),Frames=await Frames(stream)});
     if(!CharStore.GetInventory(s.Selected!).Any(value=>value.Slot==target&&value.ItemId==worn.ItemId))throw new InvalidDataException("Actual existing creation armor must reach bag through C19");
 }
 var cases=new List<object>();
@@ -63,7 +74,8 @@ for(int failAt=0;failAt<4;failAt++){
     if(error==null||prefix.Length!=failAt||prefix.Where((frame,index)=>!frame.AsSpan(16).SequenceEqual(restored[index].AsSpan(16))).Any()||Revision()!=beforeReplay)throw new InvalidDataException("Source replay send-failure prefix");
     replayInputs.Add(new{FailAt=failAt,Frames=prefix,Error=error});
 }
-File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs}}));
+File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,EntryInput=entryInput,EntryMillis=entryMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases,Replay=new{Row=s.Selected,Frames=restored,Faults=replayInputs}}));
+File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=created.AccountId,LoginPassword=secret,Mac=mac}));
 Console.WriteLine("CSHARP_BAG_PROTECTION_SOURCE_PASS cases=15 writes=10 replay=4 send-failures=4 original-c4=true original-c19=true");
 }
 catch(Exception failure){Console.Error.WriteLine($"CSHARP_BAG_PROTECTION_SOURCE_FAIL checkpoint={checkpoint} type={failure.GetBaseException().GetType().Name}");Environment.ExitCode=1;}

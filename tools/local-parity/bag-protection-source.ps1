@@ -7,6 +7,8 @@ param(
     [string]$ToolRoot = 'D:/dnf/rust-parity-audit/local-env',
     [string]$CSharpRepo = 'D:/dnf/rust-parity-audit/csharp-fd72-20261229',
     [string]$DotnetExe = 'C:/Program Files/dotnet/dotnet.exe',
+    [string]$OriginalAssembly,
+    [string]$OriginalAssemblySha256,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -87,9 +89,9 @@ try {
     Write-Host "LOCAL_HOST_BEGIN suite=$Suite"
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $sourceDb="dnf100_${prefix}_source_$suffix"
-    $password=RandomHex 24; $loginSecret=RandomHex 16
-    $script:Secrets.Add($password);$script:Secrets.Add($loginSecret)
-    $resource=[pscustomobject]@{Databases=@($sourceDb);CreatedSchemas=[Collections.Generic.List[string]]::new();CreatedUser=$false;User='cn100_audit'}
+    $password=RandomHex 24; $loginSecret=RandomHex 16; $auditUser="cn100_audit_$(RandomHex 6)"; $mac=RandomHex 6
+    $script:Secrets.Add($password);$script:Secrets.Add($loginSecret);$script:Secrets.Add($mac)
+    $resource=[pscustomobject]@{Databases=@($sourceDb);CreatedSchemas=[Collections.Generic.List[string]]::new();CreatedUser=$false;User=}
     $script:Owned.Add($resource)
     $ownershipFile=Join-Path $script:LogRoot 'owned-resources.json'
     foreach ($database in $resource.Databases) {
@@ -98,20 +100,27 @@ try {
         $resource.CreatedSchemas.Add($database)
         [IO.File]::WriteAllText($ownershipFile,($resource | ConvertTo-Json -Depth 5))
     }
-    $null=Mysql "CREATE USER 'cn100_audit'@'%' IDENTIFIED BY '$password';" 'create-user'
+    $null=Mysql "CREATE USER ''@'%' IDENTIFIED BY '$password';" 'create-user'
     $resource.CreatedUser=$true
     [IO.File]::WriteAllText($ownershipFile,($resource | ConvertTo-Json -Depth 5))
-    foreach ($database in $resource.CreatedSchemas) {$null=Mysql "GRANT ALL ON $database.* TO 'cn100_audit'@'%';" ('grant-'+$resource.CreatedSchemas.IndexOf($database))}
+    foreach ($database in $resource.CreatedSchemas) {$null=Mysql "GRANT ALL ON $database.* TO ''@'%';" ('grant-'+$resource.CreatedSchemas.IndexOf($database))}
     $fixture=Join-Path $script:LogRoot 'source.json'
-    $fixtureEnvironment=@{CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"; CN100_SYNTHETIC_LOGIN_SECRET=$loginSecret}
+    $fixtureEnvironment=@{CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$auditUser;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"; CN100_SYNTHETIC_LOGIN_SECRET=$loginSecret;CN100_BAG_PROTECTION_MAC=$mac;SOURCE_COMMIT=$SourcePin}
 
     $project=Join-Path $script:RepoRoot "tools/csharp-$oracle-oracle/Oracle.csproj"
     $properties=@("-p:CSharpSourceRoot=$script:SourceRoot",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreConfigFile=$script:NugetConfig","-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)","-p:RestoreSources=$script:OfflineFeed",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
-    $sourceLock=[IO.File]::Open((Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    if ($OriginalAssembly) {
+        $OriginalAssembly=FullPath $OriginalAssembly
+        if ($OriginalAssemblySha256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $OriginalAssembly -Algorithm SHA256).Hash.ToLowerInvariant() -cne $OriginalAssemblySha256) {Fail 'original-assembly-hash'}
+        $script:Summary['OriginalAssemblySha256']=$OriginalAssemblySha256
+        $properties += "-p:CSharpReferenceAssembly=$OriginalAssembly"
+    } else {
+        $sourceLock=[IO.File]::Open((Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    }
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--disable-parallel','--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES)+$properties) 'source-restore' -ExtraEnvironment $fixtureEnvironment
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build' -ExtraEnvironment $fixtureEnvironment
     $sourceResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$fixture)) 'source' -ExtraEnvironment $fixtureEnvironment
-    $sourceLock.Dispose();$sourceLock=$null
+    if ($sourceLock) {$sourceLock.Dispose();$sourceLock=$null}
     RequirePass $sourceResult.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
@@ -135,7 +144,7 @@ try {
                     if ($database -notin $resource.Databases -or $database -notmatch '^dnf100_bag_protection_source_[0-9]{23}$') {Fail 'cleanup-ownership'}
                     $null=Mysql "DROP DATABASE $database;" ('cleanup-'+$resource.CreatedSchemas.IndexOf($database))
                 }
-                if ($resource.CreatedUser) {if ($resource.User -cne 'cn100_audit') {Fail 'cleanup-user-ownership'};$null=Mysql "DROP USER 'cn100_audit'@'%';" 'cleanup-user'}
+                if ($resource.CreatedUser) {if ($resource.User -cnotmatch '^cn100_audit_[a-f0-9]{12}$') {Fail 'cleanup-user-ownership'};$null=Mysql "DROP USER ''@'%';" 'cleanup-user'}
             }
         } catch {$cleaned=$false;$resultCode=1;$script:Summary.Status='failed';Write-Host 'LOCAL_HOST_FAIL category=cleanup stage=owned-resources'}
     }
