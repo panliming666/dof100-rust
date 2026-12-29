@@ -1150,9 +1150,9 @@ mod source_display_slot_tests {
             "13\u{2003}",
             "13\u{200b}",
             "13\u{3000}",
-            "\013",
+            "\x0013",
             "13\0 ",
-            "1\03",
+            "1\x003",
             "13\0x",
             "2147483648",
         ] {
@@ -1601,7 +1601,7 @@ mod source_auto_withdraw_tests {
             destination: 2,
             target: 0,
             count: 1,
-            item: item,
+            item,
         };
         let planned = plan_plain_move(&snapshot, &snapshot.characters[0], deposit, now)
             .unwrap()
@@ -1623,7 +1623,7 @@ mod source_auto_withdraw_tests {
             destination: 0,
             target: 65,
             count: 1,
-            item: item,
+            item,
         };
         let returned = plan_plain_move(
             &stored_snapshot,
