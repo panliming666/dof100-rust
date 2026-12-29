@@ -37,6 +37,6 @@
 
 ## 复活币专项
 
-`-Suite coin-cash` 强制Source48/五商品、SQL48/464帧/并发胜者1和完整Dispatch/NativeTCP10（6成功4拒绝）三项exact；另从同一CI合同读取并执行coin专用writer的独立纯单位门禁，验证原默认严格API仍拒重复槽。该纯门禁不替代任何Source、SQL或TCP断言。
+`-Suite coin-cash` 强制Source48/五商品（37成功）、SQL48/463帧/并发胜者1和完整Dispatch/NativeTCP10（6成功4拒绝）三项exact；另从同一CI合同执行coin writer独立纯门禁，验证两入口均拒非币重复槽，旧币聚合后仍过唯一槽检查。Source实际非币重复槽拒绝用例保留，该纯门禁不替代任何Source、SQL或TCP断言。
 
 使用独立 `dnf100_coincash_source_数字` / `dnf100_coincash_rust_数字`、`targets/coin-cash-parity`、`coin-cash-parity.lock`、`private-coin-cash-runs`。仍默认Plan、显式Execute，同一实例UUID和本轮确认CREATE清理，仍只离线四包与共享FreshRoot锁。扩展交付仅做语法检查、三个family Plan；数据库与Source统一由主控执行。
