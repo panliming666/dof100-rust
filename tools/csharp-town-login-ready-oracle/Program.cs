@@ -29,6 +29,8 @@ string Physical()
 JsonElement Globals(){using var command=new MySqlCommand("SELECT globals_json FROM cn100_world WHERE singleton=1",sql);return JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);}
 async Task<byte[][]> Frames(MemoryStream stream){using var capture=new MemoryStream(stream.ToArray(),writable:false);var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));return frames.ToArray();}
 var dispatch=typeof(GameServer).GetMethod("DispatchAsync",hidden)!;
+var refreshDaily=typeof(GameServer).GetMethod("RefreshDailyFatigueAsync",hidden)!;
+var reconcileTicket=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",hidden)!;
 var hook=typeof(GameServer).GetMethod("CompleteInitialTownAppearanceAsync",hidden)!;
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",hidden,null,[typeof(CharRow),typeof(string)],null)!;
 var summary=typeof(GameServer).GetMethod("UserInfo637For",hidden)!;
@@ -64,7 +66,7 @@ async Task Scenario(string kind,int failAfter=-1,string mode="ready",bool repeat
     }
     var game=new GameServer(config,store,log,new AuthPending());using var stream=new FailStream();
     var s=new GameSession{Authed=true,Account=owner,Roster=store.ListCharacters(owner),Phase="CharacterList",NativeOptionsAccount=owner,Stream=stream,Perks=SoloPerks.Legacy,GamePort=10019,IsLoopback=true};
-    async Task<byte[][]> Call(ushort op,byte[] body){stream.Reset(-1);await(Task)dispatch.Invoke(game,[stream,s,"town-ready-setup",op,body])!;return await Frames(stream);}
+    async Task<byte[][]> Call(ushort op,byte[] body){stream.Reset(-1);await(Task)refreshDaily.Invoke(game,[stream,s])!;await(Task)reconcileTicket.Invoke(game,[stream,s,op])!;await(Task)dispatch.Invoke(game,[stream,s,"town-ready-setup",op,body])!;return await Frames(stream);}
     string selectionInput=Physical();
     await Call(4,[0,0]);
     if(kind=="switch")
