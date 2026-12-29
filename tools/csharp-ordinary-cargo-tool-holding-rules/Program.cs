@@ -10,6 +10,124 @@ const BindingFlags Private=BindingFlags.Static|BindingFlags.NonPublic;
 string phase="source-pin";
 void Need(bool ok){if(!ok)throw new InvalidDataException();}
 T Read<T>(Type type,string name,long item)=>(T)type.GetMethod(name,Private)!.Invoke(null,[item])!;
+// Separate detached compaction observation: one previously validated
+// ordinary material and the two existing ordinary standalone tools.
+// Legacy slot evidence is tested only to observe fallback, never written.
+if(args.Length==1&&args[0]=="--material-coalesce-boundary-only"){
+  try{
+    Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin);
+    const long material=3027,gold=68,silver=110;
+    phase="known-material-metadata";
+    Need(CharStore.CategoryRange(material)==(121,176)&&!CharStore.SeparateCopies(material)&&
+        Read<long>(typeof(CharStore),"StackCapacity",material)==int.MaxValue&&
+        Read<bool>(typeof(CharStore),"PlainSortMaterial",material)&&
+        AccountCargoPolicy.Binding(material)=="[free]"&&CharStore.VoucherDays(material)==0);
+    foreach(long item in new long[]{gold,silver}){
+        Need(CharStore.CategoryRange(item)==(65,120)&&!CharStore.SeparateCopies(item)&&
+            Read<long>(typeof(CharStore),"StackCapacity",item)==int.MaxValue&&
+            !Read<bool>(typeof(CharStore),"PlainSortMaterial",item)&&
+            AccountCargoPolicy.Binding(item)=="[trade]"&&CharStore.VoucherDays(item)==0);
+    }
+    var compact=typeof(CharStore).GetMethod("CoalescePlainSortRows",Private)!;
+    var safe=typeof(CharStore).GetMethod("SafeCompactedSortMapping",Private)!;
+    var attributes=typeof(CharStore).GetMethod("MoveSortedAttributes",Private)!;
+    var locked=typeof(CharStore).GetMethod("LockedForCraft",Private)!;
+    bool Locked(JsonObject state,int slot)=>(bool)locked.Invoke(null,[state,131072+slot])!;
+    int compactCases=0,fallbackCases=0,sourceRows=0;
+    foreach(string kind in new[]{"merge","cap","fallback"}){
+        phase="known-material-"+kind;
+        long first=kind=="cap"?int.MaxValue-1L:2L;
+        var raw=JsonNode.Parse(CharStore.NewState(0))!.AsObject();
+        raw["inventory"]=new JsonArray(new JsonArray(65,1107,1));
+        raw["personal_cargo_items"]=new JsonArray(new JsonArray(7,gold,1),new JsonArray(6,gold,2),
+            new JsonArray(5,silver,4),new JsonArray(4,material,1),new JsonArray(3,material,4),
+            new JsonArray(2,material,3),new JsonArray(1,material,first));
+        raw["inventory_locks"]=new JsonObject{["131075"]=true};
+        if(kind=="fallback")
+            raw["durability"]=new JsonObject{["131076"]=0};
+        var row=new CharRow(1,"",0,"",1,0,raw.ToJsonString());
+        string prior=row.StateJson;
+        raw=JsonNode.Parse(row.StateJson)!.AsObject();
+        int capacity=CharStore.GetCargoCapacity(row);
+        Need(capacity==8&&Enumerable.Range(0,capacity).Where(slot=>Locked(raw,slot)).SequenceEqual(new[]{3}));
+        var ordered=CharStore.GetPersonalCargo(row).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+        Need(ordered.SequenceEqual(new[]{(6,gold,2L),(7,gold,1L),(5,silver,4L),(1,material,first),(2,material,3L),(3,material,4L),(4,material,1L)}));
+        Dictionary<int,int> Map(List<(int Slot,long ItemId,long Count)> rows){
+            var available=new Queue<int>(Enumerable.Range(0,capacity).Where(slot=>!Locked(raw,slot)));
+            return rows.ToDictionary(r=>131072+r.Slot,r=>Locked(raw,r.Slot)?131072+r.Slot:131072+available.Dequeue());
+        }
+        var oldMap=Map(ordered);
+        Need(oldMap.Count==7&&oldMap[131078]==131072&&oldMap[131079]==131073&&oldMap[131077]==131074&&
+            oldMap[131073]==131076&&oldMap[131074]==131077&&oldMap[131075]==131075&&oldMap[131076]==131078);
+        object?[] argsForCompact=[row,raw,ordered,true,0,capacity-1,false];
+        var coalesced=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,argsForCompact)!;
+        Need(argsForCompact[6] is true&&!ReferenceEquals(ordered,coalesced));
+        var expected=kind=="cap"?new[]{(6,gold,2L),(7,gold,1L),(5,silver,4L),(1,material,(long)int.MaxValue),(2,material,2L),(3,material,4L),(4,material,1L)}:
+            new[]{(6,gold,2L),(7,gold,1L),(5,silver,4L),(1,material,5L),(3,material,4L),(4,material,1L)};
+        Need(coalesced.SequenceEqual(expected)&&
+            coalesced.GroupBy(r=>r.ItemId).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(x=>x.Key)
+                    .SequenceEqual(ordered.GroupBy(r=>r.ItemId).Select(g=>(g.Key,Count:g.Sum(r=>r.Count))).OrderBy(x=>x.Key)));
+        var newMap=Map(coalesced);
+        Need(newMap[131075]==131075&&newMap[131076]==(kind=="cap"?131078:131077));
+        bool accepted=(bool)safe.Invoke(null,[raw,ordered,coalesced,oldMap,newMap,131072])!;
+        Need(accepted==(kind!="fallback"));
+        if(!accepted){
+            // Original source selects its unmerged original rows/map here.
+            // Do not apply any mapping or interpret the opaque legacy key.
+            Need(kind=="fallback"&&oldMap[131076]!=newMap[131076]&&
+                raw["durability"]!["131076"]!.GetValue<int>()==0&&raw.ToJsonString()==prior);
+            fallbackCases++;
+        }else{
+            var candidate=JsonNode.Parse(prior)!.AsObject();
+            candidate["personal_cargo_items"]=new JsonArray(coalesced.Select(r=>(JsonNode)new JsonArray(newMap[131072+r.Slot]-131072,r.ItemId,r.Count)).ToArray());
+            Need((bool)attributes.Invoke(null,[row,candidate,newMap])!);
+            var after=row with{StateJson=candidate.ToJsonString()};
+            var actual=CharStore.GetPersonalCargo(after).OrderBy(r=>r.Slot).ToArray();
+            Need(actual.SequenceEqual(kind=="cap"?new[]{(0,gold,2L),(1,gold,1L),(2,silver,4L),(3,material,4L),(4,material,(long)int.MaxValue),(5,material,2L),(6,material,1L)}:
+                new[]{(0,gold,2L),(1,gold,1L),(2,silver,4L),(3,material,4L),(4,material,5L),(5,material,1L)}));
+            Need(CharStore.GetInventory(after).SequenceEqual(CharStore.GetInventory(row))&&
+                CharStore.GetCargoCapacity(after)==capacity&&Locked(candidate,3));
+            var beforeRest=JsonNode.Parse(prior)!.AsObject();var afterRest=JsonNode.Parse(after.StateJson)!.AsObject();
+            beforeRest.Remove("personal_cargo_items");afterRest.Remove("personal_cargo_items");
+            Need(JsonNode.DeepEquals(beforeRest,afterRest));
+            // Re-read the saved order as the source does. The first
+            // stable pass can put two unmerged material stacks adjacent
+            // on the same side of the original locked slot.
+            var secondRaw=JsonNode.Parse(after.StateJson)!.AsObject();
+            var secondOrdered=CharStore.GetPersonalCargo(after).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+            var secondOldMap=Map(secondOrdered);
+            object?[] secondArgs=[after,secondRaw,secondOrdered,true,0,capacity-1,false];
+            var secondCompact=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,secondArgs)!;
+            Need(secondArgs[6] is true);
+            var secondMap=Map(secondCompact);
+            Need((bool)safe.Invoke(null,[secondRaw,secondOrdered,secondCompact,secondOldMap,secondMap,131072])!);
+            secondRaw["personal_cargo_items"]=new JsonArray(secondCompact.Select(r=>(JsonNode)new JsonArray(secondMap[131072+r.Slot]-131072,r.ItemId,r.Count)).ToArray());
+            Need((bool)attributes.Invoke(null,[after,secondRaw,secondMap])!);
+            var second=after with{StateJson=secondRaw.ToJsonString()};
+            Need(CharStore.GetPersonalCargo(second).OrderBy(r=>r.Slot).SequenceEqual(kind=="cap"?
+                new[]{(0,gold,2L),(1,gold,1L),(2,silver,4L),(3,material,4L),(4,material,(long)int.MaxValue),(5,material,3L)}:
+                new[]{(0,gold,2L),(1,gold,1L),(2,silver,4L),(3,material,4L),(4,material,6L)}));
+            var thirdRaw=JsonNode.Parse(second.StateJson)!.AsObject();
+            var thirdOrdered=CharStore.GetPersonalCargo(second).OrderBy(r=>r.ItemId).ThenBy(r=>r.Slot).ToList();
+            object?[] thirdArgs=[second,thirdRaw,thirdOrdered,true,0,capacity-1,false];
+            var third=(List<(int Slot,long ItemId,long Count)>)compact.Invoke(null,thirdArgs)!;
+            Need(thirdArgs[6] is false&&third.SequenceEqual(thirdOrdered)&&Map(third).All(x=>x.Key==x.Value));
+            var secondRest=JsonNode.Parse(second.StateJson)!.AsObject();secondRest.Remove("personal_cargo_items");
+            Need(JsonNode.DeepEquals(beforeRest,secondRest));
+            compactCases++;
+        }
+        Need(row.StateJson==prior&&raw.ToJsonString()==prior);
+        sourceRows+=ordered.Count;
+    }
+    Need(compactCases==2&&fallbackCases==1&&sourceRows==21);
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_MATERIAL_COALESCE_BOUNDARY_PASS templates=3 groups=3 source-rows=21 compaction=2 fallback=1 locked=3 second-compaction=2 repeat=2 cap=2147483647 writes=0");
+    return 0;
+  }catch{
+    Console.WriteLine("CSHARP_ORDINARY_CARGO_MATERIAL_COALESCE_BOUNDARY_FAIL phase="+phase);
+    return 1;
+  }
+}
+
 // Entire already observed ordinary personal-cargo set, using two detached
 // stage-zero layouts. This observes the original sort components only.
 if(args.Length==1&&args[0]=="--all-known-mixed-sort-only"){

@@ -215,13 +215,21 @@ fn cargo_tool_sort_safe(
     }
     if merged
         || ordered.iter().any(|r| !ordinary_cargo_tool_mixed_sort(r.1))
-        || state
-            .get("personal_cargo_expansion_stage")
-            .is_some_and(|value| {
-                value
-                    .as_i64()
-                    .is_none_or(|stage| !(0..=16).contains(&stage))
-            })
+        || !tool_sort_metadata_safe(state)
+    {
+        return false;
+    }
+    exact_ordinary_stack_sort_safe(state, ordered, mapping, ordinary_cargo_tool_sort)
+}
+
+fn tool_sort_metadata_safe(state: &Value) -> bool {
+    if state
+        .get("personal_cargo_expansion_stage")
+        .is_some_and(|value| {
+            value
+                .as_i64()
+                .is_none_or(|stage| !(0..=16).contains(&stage))
+        })
     {
         return false;
     }
@@ -242,7 +250,60 @@ fn cargo_tool_sort_safe(
             return false;
         }
     }
-    exact_ordinary_stack_sort_safe(state, ordered, mapping, ordinary_cargo_tool_sort)
+    true
+}
+
+// A separate source-proven combination. Never broaden the previous twelve
+// template scope or permit metadata on merged/deleted material positions.
+fn tool_material_sort_safe(
+    state: &Value,
+    ordered: &[ItemStack],
+    compact: &[ItemStack],
+    prior: &Mapping,
+    mapping: &Mapping,
+) -> bool {
+    if !tool_sort_metadata_safe(state)
+        || ordered
+            .iter()
+            .any(|r| r.1 != 3027 && !ordinary_cargo_tool_sort(r.1))
+        || !exact_ordinary_stack_sort_safe(state, ordered, prior, |_| true)
+        || ordered
+            .iter()
+            .filter(|r| r.1 == 3027)
+            .any(|r| r.2 > material_stack_capacity(r.1))
+    {
+        return false;
+    }
+    let mut opaque = state.clone();
+    let Some(root) = opaque.as_object_mut() else {
+        return false;
+    };
+    for name in ["inventory_locks", "equipment_lock", "sort_lock"] {
+        root.shift_remove(name);
+    }
+    for &(from, to) in mapping {
+        if slot_evidence(&opaque, from)
+            || slot_evidence(&opaque, to)
+            || (crate::tutorial_flags::locked(state, from) && from != to)
+        {
+            return false;
+        }
+    }
+    // Only confirmed material3027 may coalesce; the two tools retain their
+    // exact old rows/quantities, and locked material rows remain untouched.
+    if ordered.iter().any(|old| {
+        (ordinary_cargo_tool_sort(old.1) || crate::tutorial_flags::locked(state, 131072 + old.0))
+            && !compact.contains(old)
+    }) {
+        return false;
+    }
+    let total = |rows: &[ItemStack]| {
+        rows.iter()
+            .filter(|r| r.1 == 3027)
+            .map(|r| i128::from(r.2))
+            .sum::<i128>()
+    };
+    total(ordered) == total(compact)
 }
 
 // The ordinary bare title is independent of the worn/other instance
@@ -734,6 +795,7 @@ pub fn plan(
         return Ok(Plan::Unsupported);
     }
     let tool_sort = ordered.iter().any(|r| ordinary_cargo_tool_sort(r.1));
+    let mixed_tool_material = tool_sort && ordered.iter().any(|r| r.1 == 3027);
     let charm_sort = ordered
         .iter()
         .any(|r| crate::main_bag_moves::durable_charm(r.1));
@@ -748,7 +810,13 @@ pub fn plan(
             }))
             || (!mixed_charm
                 && tool_sort
-                && ordered.iter().any(|r| !ordinary_cargo_tool_mixed_sort(r.1)))
+                && ordered.iter().any(|r| {
+                    if mixed_tool_material {
+                        r.1 != 3027 && !ordinary_cargo_tool_sort(r.1)
+                    } else {
+                        !ordinary_cargo_tool_mixed_sort(r.1)
+                    }
+                }))
             || row.account_id != snapshot.account.id
             || snapshot
                 .characters
@@ -776,9 +844,13 @@ pub fn plan(
     if merged && !safe_compacted(&state, &ordered, &compact, &prior, &mapping)? {
         merged = false;
         compact = ordered.clone();
-        mapping = prior;
+        mapping = prior.clone();
     }
-    if mixed_charm {
+    if mixed_tool_material {
+        if !tool_material_sort_safe(&state, &ordered, &compact, &prior, &mapping) {
+            return Ok(Plan::Unsupported);
+        }
+    } else if mixed_charm {
         if !mixed_known_charm_sort_safe(&state, &ordered, &mapping, merged) {
             return Ok(Plan::Unsupported);
         }
@@ -851,7 +923,7 @@ pub fn plan(
         }
     }
     let candidate = crate::ordinary3_pickup::commit_candidate(snapshot, row, next, now)?;
-    if charm_sort && personal_cargo_body(&candidate, now).is_err() {
+    if (charm_sort || mixed_tool_material) && personal_cargo_body(&candidate, now).is_err() {
         return Ok(Plan::Rejected);
     }
     Ok(Plan::Save(candidate))
@@ -1192,7 +1264,7 @@ mod ordinary_gear_sort_tests {
         for (key, value) in [
             (
                 "personal_cargo_items",
-                json!([[6, 110, 1], [5, 68, 1], [3, 3027, 1]]),
+                json!([[6, 110, 1], [5, 68, 1], [3, 3028, 1]]),
             ),
             (
                 "personal_cargo_items",
@@ -1250,6 +1322,157 @@ mod ordinary_gear_sort_tests {
         assert_eq!(snapshot.characters, original.characters);
         assert_eq!(snapshot.globals, original.globals);
         assert_eq!(snapshot.revision, original.revision);
+    }
+
+    #[test]
+    fn known_material_tools_sort_matches_source_merge_and_cap() {
+        use crate::store::AccountRecord;
+        use std::collections::BTreeMap;
+        let now = 1_800_000_000;
+        let owner = "material-tool-sort-fixture".to_owned();
+        for (first, expected) in [
+            (
+                2i64,
+                json!([
+                    [0, 68, 2],
+                    [1, 68, 1],
+                    [2, 110, 4],
+                    [4, 3027, 5],
+                    [3, 3027, 4],
+                    [5, 3027, 1]
+                ]),
+            ),
+            (
+                i64::from(i32::MAX) - 1,
+                json!([
+                    [0, 68, 2],
+                    [1, 68, 1],
+                    [2, 110, 4],
+                    [4, 3027, i32::MAX],
+                    [5, 3027, 2],
+                    [3, 3027, 4],
+                    [6, 3027, 1]
+                ]),
+            ),
+        ] {
+            let state = json!({
+                "inventory":[[65,1107,1]],
+                "personal_cargo_expansion_stage":0,
+                "personal_cargo_items":[[7,68,1],[6,68,2],[5,110,4],[4,3027,1],[3,3027,4],[2,3027,3],[1,3027,first]],
+                "inventory_locks":{"131075":true},
+                "gold":7,"cera":0
+            });
+            let snapshot = NativeAccountSnapshot {
+                revision: 1,
+                globals: json!({"AccountFixedMaterials":{(owner.clone()):{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
+                account: AccountRecord {
+                    id: owner.clone(),
+                    created: 0,
+                    password_hash: None,
+                    other: BTreeMap::new(),
+                },
+                characters: vec![CharacterRecord {
+                    id: 1,
+                    account_id: owner.clone(),
+                    slot: 0,
+                    favorite_slot: 0,
+                    name: "fixture".into(),
+                    level: 1,
+                    job: 0,
+                    state_json: state.to_string(),
+                    other: BTreeMap::new(),
+                }],
+            };
+            let original = snapshot.clone();
+            let Plan::Save(sorted) = plan(&snapshot, &snapshot.characters[0], 0, now).unwrap()
+            else {
+                panic!("expected exact original material-tool source sorting")
+            };
+            let result = sorted.state().unwrap();
+            assert_eq!(result["personal_cargo_items"], expected);
+            let mut rest = result.clone();
+            rest["personal_cargo_items"] = state["personal_cargo_items"].clone();
+            assert_eq!(rest, state);
+            assert_eq!(cargo_capacity(&result), 8);
+            assert!(personal_cargo_body(&sorted, now).is_ok());
+            let mut saved = snapshot.clone();
+            saved.characters[0] = sorted;
+            let Plan::Save(second) = plan(&saved, &saved.characters[0], 0, now).unwrap() else {
+                panic!("expected the original second-pass material coalescing")
+            };
+            let second_state = second.state().unwrap();
+            assert_eq!(
+                second_state["personal_cargo_items"],
+                if first == 2 {
+                    json!([
+                        [0, 68, 2],
+                        [1, 68, 1],
+                        [2, 110, 4],
+                        [3, 3027, 4],
+                        [4, 3027, 6]
+                    ])
+                } else {
+                    json!([
+                        [0, 68, 2],
+                        [1, 68, 1],
+                        [2, 110, 4],
+                        [3, 3027, 4],
+                        [4, 3027, i32::MAX],
+                        [5, 3027, 3]
+                    ])
+                }
+            );
+            let mut second_rest = second_state.clone();
+            second_rest["personal_cargo_items"] = state["personal_cargo_items"].clone();
+            assert_eq!(second_rest, state);
+            assert!(personal_cargo_body(&second, now).is_ok());
+            saved.characters[0] = second;
+            assert!(matches!(
+                plan(&saved, &saved.characters[0], 0, now),
+                Ok(Plan::NoChange)
+            ));
+            for (field, value) in [
+                ("durability", json!({"131076":0})),
+                ("unknown_slot_metadata", json!({"131074":1})),
+                ("inventory_locks", json!({" +131075\\0":true})),
+                (
+                    "personal_cargo_items",
+                    json!([[6, 68, 1], [5, 110, 1], [4, 3028, 2]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[6, 68, 1], [5, 110, 1], [4, 3027, 2], [3, 1107, 1]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[6, 68, 1], [5, 110, 1], [4, 3027, 2147483648i64]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[6, 68, 1], [5, 110, 1], [4, 3027, 2, "legacy"]]),
+                ),
+                (
+                    "personal_cargo_items",
+                    json!([[6, 68, 1], [5, 110, 1], [8, 3027, 2]]),
+                ),
+            ] {
+                let mut bad = snapshot.clone();
+                let mut raw = state.clone();
+                raw[field] = value;
+                bad.characters[0].state_json = raw.to_string();
+                let unchanged = bad.clone();
+                assert!(!matches!(
+                    plan(&bad, &bad.characters[0], 0, now),
+                    Ok(Plan::Save(_) | Plan::NoChange)
+                ));
+                assert_eq!(bad.characters, unchanged.characters);
+                assert_eq!(bad.globals, unchanged.globals);
+                assert_eq!(bad.revision, unchanged.revision);
+            }
+            assert_eq!(snapshot.characters, original.characters);
+            assert_eq!(snapshot.globals, original.globals);
+            assert_eq!(snapshot.revision, original.revision);
+        }
     }
 
     #[test]
@@ -1969,7 +2192,7 @@ mod ordinary_gear_sort_tests {
         for (key, value) in [
             (
                 "personal_cargo_items",
-                json!([[6, 68, 1], [5, 110, 1], [4, 3027, 2]]),
+                json!([[6, 68, 1], [5, 110, 1], [4, 3028, 2]]),
             ),
             (
                 "personal_cargo_items",
