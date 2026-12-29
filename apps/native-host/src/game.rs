@@ -10383,6 +10383,56 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 44 => {
+                    if let Some(request) = crate::avatar_expansion_coupon::recognize(
+                        command_selected_view(&session).map_err(db)?.as_ref(),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)?
+                    {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let outcome = crate::avatar_expansion_coupon::execute(
+                            &services.store,
+                            logical.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
+                            &session.room_runtime.phase,
+                            &request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.room_runtime.accepted_quests =
+                                crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
+                                    .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for packet in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        if let Some(error) = outcome.publication_failure {
+                            return Err(db(error));
+                        }
+                        continue;
+                    }
                     if let Some(request) =
                         ordinary_quality_window::recognize(session.selected.as_ref(), &packet.body)
                             .or_else(|| {

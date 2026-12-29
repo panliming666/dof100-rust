@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('gold-contract','bag-cash-expansion','coin-cash','stack-cash','avatar-cash-expansion')][string]$Suite = 'gold-contract',
+    [ValidateSet('gold-contract','bag-cash-expansion','coin-cash','stack-cash','avatar-cash-expansion','avatar-expansion-coupon')][string]$Suite = 'gold-contract',
     [string]$ToolRoot = 'D:/dnf/rust-parity-audit/local-env',
     [string]$MysqlBin,
     [string]$AdminDefaultsFile,
@@ -81,8 +81,8 @@ function SafeDetails([string]$Text) {
         ForEach-Object Value | Sort-Object -Unique
     foreach ($location in @($locations | Select-Object -First 10)) { Write-Host "LOCAL_PARITY_ASSERT location=$location" }
     foreach ($match in @([regex]::Matches($Text, '(?m)^FIXTURE_CHECKPOINT [a-z0-9_]{1,40} index=[0-9]{1,6}\r?$') | Select-Object -Last 5)) { Write-Host $match.Value.Trim() }
-    foreach ($match in @([regex]::Matches($Text, '(?m)^(?:GOLD_CONTRACT|BAG_CASH|COIN_CASH|STACK_CASH|AVATAR_CASH)_(?:TCP_)?CASE [a-z0-9-]{1,80}\r?$') | Select-Object -Last 1)) { Write-Host $match.Value.Trim() }
-    foreach ($match in @([regex]::Matches($Text, '(?m)^CSHARP_(?:GOLD_CONTRACT|BAG_CASH|COIN_CASH|STACK_CASH|AVATAR_CASH)_ORACLE_FAILURE type=[A-Za-z0-9]{1,64}\r?$') | Select-Object -Last 1)) { Write-Host $match.Value.Trim() }
+    foreach ($match in @([regex]::Matches($Text, '(?m)^(?:GOLD_CONTRACT|BAG_CASH|COIN_CASH|STACK_CASH|AVATAR_CASH|AVATAR_COUPON)_(?:TCP_)?CASE [a-z0-9-]{1,80}\r?$') | Select-Object -Last 1)) { Write-Host $match.Value.Trim() }
+    foreach ($match in @([regex]::Matches($Text, '(?m)^CSHARP_(?:GOLD_CONTRACT|BAG_CASH|COIN_CASH|STACK_CASH|AVATAR_CASH|AVATAR_COUPON)_ORACLE_FAILURE type=[A-Za-z0-9]{1,64}\r?$') | Select-Object -Last 1)) { Write-Host $match.Value.Trim() }
 }
 function InvokePrivate {
     param([string]$Exe, [string[]]$Arguments, [ValidatePattern('^[a-z0-9-]+$')][string]$Name,
@@ -203,6 +203,9 @@ function DiscoverSuite([string]$Name) {
         actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows = '^RUST_COIN_CASH_SOURCE_PASS commands=48 successes=37 offers=5\r?$'
         actual_csharp_coin_cash_purchase_sql_cera_mirror_faults_and_concurrency = '^RUST_COIN_CASH_SQL_SOURCE_PASS commands=48 frames=463 concurrent_winners=1\r?$'
         actual_csharp_coin_cash_purchase_positive_pool_repeats_and_sibling_cache_through_tcp = '^RUST_COIN_CASH_TCP_SOURCE_PASS commands=10 success=6 rejected=4 frames=[0-9]+\r?$'
+        actual_csharp_avatar_expansion_coupon_catalog_and_legacy_stage_plan = '^RUST_AVATAR_COUPON_SOURCE_PASS commands=120 successes=58 coupons=45\r?$'
+        actual_csharp_avatar_expansion_coupon_sql_capacity_inventory_atomicity_and_concurrency = '^RUST_AVATAR_COUPON_SQL_SOURCE_PASS commands=120 frames=236 concurrent_winners=1\r?$'
+        actual_csharp_avatar_expansion_coupon_positive_pool_repeats_and_sibling_cache_through_tcp = '^RUST_AVATAR_COUPON_TCP_SOURCE_PASS commands=10 success=5 rejected=5 frames=[0-9]+\r?$'
         actual_csharp_avatar_cash_expansion_catalog_and_legacy_stage_plan = '^RUST_AVATAR_CASH_SOURCE_PASS commands=114 successes=52 offers=45\r?$'
         actual_csharp_avatar_cash_expansion_sql_cera_mirror_faults_and_concurrency = '^RUST_AVATAR_CASH_SQL_SOURCE_PASS commands=114 frames=166 concurrent_winners=1\r?$'
         actual_csharp_avatar_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp = '^RUST_AVATAR_CASH_TCP_SOURCE_PASS commands=10 success=5 rejected=5 frames=[0-9]+\r?$'
@@ -223,6 +226,8 @@ function DiscoverSuite([string]$Name) {
         @('actual_csharp_bag_cash_expansion_catalog_and_legacy_stage_plan','actual_csharp_bag_cash_expansion_sql_cera_mirror_faults_and_concurrency','actual_csharp_bag_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp')
     } elseif($Name -eq 'coin-cash') {
         @('actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows','actual_csharp_coin_cash_purchase_sql_cera_mirror_faults_and_concurrency','actual_csharp_coin_cash_purchase_positive_pool_repeats_and_sibling_cache_through_tcp')
+    } elseif($Name -eq 'avatar-expansion-coupon') {
+        @('actual_csharp_avatar_expansion_coupon_catalog_and_legacy_stage_plan','actual_csharp_avatar_expansion_coupon_sql_capacity_inventory_atomicity_and_concurrency','actual_csharp_avatar_expansion_coupon_positive_pool_repeats_and_sibling_cache_through_tcp')
     } elseif($Name -eq 'avatar-cash-expansion') {
         @('actual_csharp_avatar_cash_expansion_catalog_and_legacy_stage_plan','actual_csharp_avatar_cash_expansion_sql_cera_mirror_faults_and_concurrency','actual_csharp_avatar_cash_expansion_positive_pool_repeats_and_sibling_cache_through_tcp')
     } else {
@@ -238,6 +243,8 @@ function DiscoverSuite([string]$Name) {
         @('CSHARP_BAG_CASH_SOURCE_PASS commands=33 offers=3','CSHARP_BAG_CASH_TCP_SOURCE_PASS commands=10')
     } elseif($Name -eq 'coin-cash') {
         @('CSHARP_COIN_CASH_SOURCE_PASS commands=48 offers=5','CSHARP_COIN_CASH_TCP_SOURCE_PASS commands=10')
+    } elseif($Name -eq 'avatar-expansion-coupon') {
+        @('CSHARP_AVATAR_COUPON_SOURCE_PASS commands=120 coupons=45','CSHARP_AVATAR_COUPON_TCP_SOURCE_PASS commands=10')
     } elseif($Name -eq 'avatar-cash-expansion') {
         @('CSHARP_AVATAR_CASH_SOURCE_PASS commands=114 offers=45','CSHARP_AVATAR_CASH_TCP_SOURCE_PASS commands=10')
     } else {
@@ -259,10 +266,10 @@ function RunSuite($Configuration, [int]$Index) {
     $suiteDir = Join-Path $script:LogRoot $name
     PrivateDirectory $suiteDir
     $suffix = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + ([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(100000, 1000000)).ToString()
-    $schemaKind = switch($name){'gold-contract'{'gold'}'bag-cash-expansion'{'bagcash'}'coin-cash'{'coincash'}'stack-cash'{'stackcash'}'avatar-cash-expansion'{'avatarcash'}default{Fail 'unknown-suite'}}
+    $schemaKind = switch($name){'gold-contract'{'gold'}'bag-cash-expansion'{'bagcash'}'coin-cash'{'coincash'}'stack-cash'{'stackcash'}'avatar-cash-expansion'{'avatarcash'}'avatar-expansion-coupon'{'avatarcoupon'}default{Fail 'unknown-suite'}}
     $sourceDb = "dnf100_${schemaKind}_source_$suffix"; $rustDb = "dnf100_${schemaKind}_rust_$suffix"
     $user = 'cn100_audit_' + (RandomHex 6); $password = RandomHex 24
-    $account = $(switch($name){'gold-contract'{'contract_'}'bag-cash-expansion'{'bagcash_'}'coin-cash'{'coincash_'}'stack-cash'{'stackcash_'}'avatar-cash-expansion'{'avatarcash_'}}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
+    $account = $(switch($name){'gold-contract'{'contract_'}'bag-cash-expansion'{'bagcash_'}'coin-cash'{'coincash_'}'stack-cash'{'stackcash_'}'avatar-cash-expansion'{'avatarcash_'}'avatar-expansion-coupon'{'avatarcoupon_'}}) + (RandomHex 4); $loginPassword = RandomHex 24; $mac = RandomHex 6
     foreach ($secret in @($user, $password, $account, $loginPassword, $mac)) { $script:Secrets.Add($secret) }
     $resource = [pscustomobject]@{ Source = $sourceDb; Rust = $rustDb; User = $user; ServerUuid = $script:ServerUuid; CreatedSchemas = [System.Collections.Generic.List[string]]::new(); CreatedUser = $false }
     $environment = if($name -eq 'gold-contract'){@{
@@ -285,6 +292,11 @@ function RunSuite($Configuration, [int]$Index) {
         RUST_AVATAR_CASH_SQL_USER = $user; RUST_AVATAR_CASH_ACCOUNT = $account
         RUST_AVATAR_CASH_LOGIN_PASSWORD = $loginPassword; RUST_AVATAR_CASH_MAC = $mac
         RUST_AVATAR_CASH_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
+    }}elseif($name -eq 'avatar-expansion-coupon'){@{
+        CN100_MYSQL_CONNECTION = "Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
+        RUST_AVATAR_COUPON_SQL_USER = $user; RUST_AVATAR_COUPON_ACCOUNT = $account
+        RUST_AVATAR_COUPON_LOGIN_PASSWORD = $loginPassword; RUST_AVATAR_COUPON_MAC = $mac
+        RUST_AVATAR_COUPON_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
     }}else{@{
         CN100_MYSQL_CONNECTION = "Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$sourceDb;SSL Mode=None;AllowPublicKeyRetrieval=true"
         RUST_STACK_CASH_SQL_USER = $user; RUST_STACK_CASH_ACCOUNT = $account
@@ -292,7 +304,7 @@ function RunSuite($Configuration, [int]$Index) {
         RUST_STACK_CASH_DATABASE = $rustDb; RUST_AUTH_TEST_PASSWORD = $password
     }}
     $fixture = Join-Path $suiteDir 'source.json'
-    $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}}
+    $sourceVariable = switch($name){'gold-contract'{'CSHARP_GOLD_CONTRACT_SOURCE_JSON'}'bag-cash-expansion'{'CSHARP_BAG_CASH_SOURCE_JSON'}'coin-cash'{'CSHARP_COIN_CASH_SOURCE_JSON'}'stack-cash'{'CSHARP_STACK_CASH_SOURCE_JSON'}'avatar-cash-expansion'{'CSHARP_AVATAR_CASH_SOURCE_JSON'}'avatar-expansion-coupon'{'CSHARP_AVATAR_COUPON_SOURCE_JSON'}}
     $environment[$sourceVariable] = $fixture
     $null = InvokePrivate $script:Rustfmt (@('--edition', '2024', '--check') + $Configuration.Formats) "format-$Index"
     $testTargets = @($Configuration.Tests | ForEach-Object Target | Select-Object -Unique)
@@ -311,7 +323,7 @@ function RunSuite($Configuration, [int]$Index) {
     $ownershipFile = Join-Path $suiteDir 'owned-resources.json'
     [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
     foreach ($database in @($sourceDb, $rustDb)) {
-        if ($database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash)_(source|rust)_[0-9]{23}$') { Fail 'schema-name' }
+        if ($database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash|avatarcoupon)_(source|rust)_[0-9]{23}$') { Fail 'schema-name' }
         $null = Mysql "CREATE DATABASE $database;" "create-schema-$Index-$($resource.CreatedSchemas.Count)"
         $resource.CreatedSchemas.Add($database)
         [System.IO.File]::WriteAllText($ownershipFile, ($resource | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
@@ -382,7 +394,7 @@ try {
     $script:Environment = @{
         RUSTUP_HOME = (Join-Path $ToolRoot 'rustup'); CARGO_HOME = (FullPath $CargoHome)
         RUSTUP_TOOLCHAIN = $Toolchain; CARGO_BUILD_TARGET = 'x86_64-pc-windows-msvc'
-        CARGO_TARGET_DIR = (FullPath $CargoTargetDir); RUSTC = (Join-Path $bin 'rustc.exe'); RUSTDOC = (Join-Path $bin 'rustdoc.exe')
+        CARGO_TARGET_DIR = (FullPath $CargoTargetDir); CARGO_INCREMENTAL = '0'; RUSTC = (Join-Path $bin 'rustc.exe'); RUSTDOC = (Join-Path $bin 'rustdoc.exe')
         PATH = ($bin + [System.IO.Path]::PathSeparator + $env:PATH); CARGO_TERM_COLOR = 'never'
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; DOTNET_NOLOGO = '1'; DOTNET_CLI_UI_LANGUAGE = 'en'
         DOTNET_ROOT = [System.IO.Path]::GetDirectoryName($script:Dotnet)
@@ -439,7 +451,7 @@ try {
             foreach ($resource in $script:Owned) {
                 if ($resource.ServerUuid -cne $script:ServerUuid) { Fail 'cleanup-instance-identity' }
                 foreach ($database in $resource.CreatedSchemas) {
-                    if ($database -notin @($resource.Source, $resource.Rust) -or $database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash)_(source|rust)_[0-9]{23}$') { Fail 'cleanup-ownership' }
+                    if ($database -notin @($resource.Source, $resource.Rust) -or $database -notmatch '^dnf100_(gold|bagcash|coincash|stackcash|avatarcash|avatarcoupon)_(source|rust)_[0-9]{23}$') { Fail 'cleanup-ownership' }
                     $null = Mysql "DROP DATABASE $database;" ('cleanup-db-' + $script:Owned.IndexOf($resource) + '-' + $resource.CreatedSchemas.IndexOf($database))
                 }
                 if ($resource.CreatedUser) {

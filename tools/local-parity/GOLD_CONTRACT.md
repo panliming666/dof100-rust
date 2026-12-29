@@ -50,3 +50,7 @@
 ## 时装背包45档扩容
 
 `-Suite avatar-cash-expansion` 强制固定c1 Source114/45商品、SQL114/166帧/并发胜者1和完整Dispatch/NativeTCP10（5成功5拒绝）三项exact。资源前缀 `dnf100_avatarcash_*`，其余私有日志、独立target、默认Plan和实例清理保持同一规则。覆盖单次购买成功无C64 ACK、拒绝无钱包通知、旧时装容量推导、损坏档位、当前ID缓存和正池凭据；不把普通背包扩容的回包合同套用于时装购买。
+
+## C44 原时装扩容券
+
+`-Suite avatar-expansion-coupon` 强制固定c1 Source120/45券、SQL120/236帧/并发胜者1和完整Dispatch/NativeTCP10（5成功5拒绝）三项exact。独立两库前缀 `dnf100_avatarcoupon_*`，共享FreshRoot锁、四包离线、原始私有日志和实例UUID确认后仅清理本轮资源。保留12字节带请求信息的失败回执、短请求/零码差异、原slot唯一性、锁定和剩余份数，不用C64点券购买合同代替C44消费。
