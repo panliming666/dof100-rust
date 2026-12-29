@@ -45,6 +45,16 @@ internal static class NativeMythLightFd72Network
             stream.Position=0;var frames=new List<byte[]>();while(stream.Position<stream.Length)frames.Add(await Wire.ReadServerFrameAsync(stream,CancellationToken.None));return(frames.ToArray(),error);
         }
         async Task Barrier(bool selected){var before=JsonSerializer.SerializeToNode(Checkpoint());var result=await Call(637,[]);byte[] body=selected?[0,1,0]:[1,0];if(result.Error!=null||result.Frames.Length!=1||result.Frames[0][0]!=1||BitConverter.ToUInt16(result.Frames[0],1)!=637||!result.Frames[0].AsSpan(16).SequenceEqual(body)||!JsonNode.DeepEquals(before,JsonSerializer.SerializeToNode(Checkpoint())))throw new InvalidOperationException("Original read-only C637 barrier changed");}
+        if(repairOnly){
+            // The production HandleAsync sends this original greeting before
+            // authentication; include it when comparing full transport headers.
+            var field=typeof(GameServer).GetField("_peerCounter",Private)!;
+            int peer=(int)field.GetValue(game)!+1;field.SetValue(game,peer);session.Peer=peer;
+            var channel=typeof(GameServer).GetMethod("LoginChannelType",BindingFlags.Instance|BindingFlags.Static|BindingFlags.NonPublic)!;
+            var channelType=channel.Invoke(channel.IsStatic?null:game,[session]);
+            var body=(byte[])typeof(Packets).GetMethod("LoginBody",BindingFlags.Static|BindingFlags.Public)!.Invoke(null,[peer,config.PublicAddress,config.RelayPort,channelType])!;
+            await(Task)typeof(GameServer).GetMethod("SendAsync",Private)!.Invoke(game,[stream,session,(byte)1,(ushort)1,body,"login54-connect",false])!;
+        }
         var confirmation=await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());if(confirmation.Error!=null||!session.Authed)throw new InvalidOperationException("Original C585 confirmation failed");
         var roster=await Call(8,[]);if(roster.Error!=null)throw new InvalidOperationException("Original C8 failed");await Barrier(false);var afterRoster=Checkpoint();
         var entry=await Call(4,[0,0]);if(entry.Error!=null||session.Phase!="Town"||session.Selected?.Id!=main.Id)throw new InvalidOperationException("Original C4 failed");await Barrier(true);var afterEntry=Checkpoint();
