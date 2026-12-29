@@ -127,6 +127,20 @@ fn reject() -> Outcome {
         packets: vec![packet(1, 22, vec![0, 20, 0])],
     }
 }
+fn preparation_rejected(fd72: bool) -> Result<Outcome, StoreError> {
+    let mut outcome = reject();
+    if fd72 {
+        let message = "本次未出售任何物品，请检查物品锁、可出售状态及数量。";
+        for short in [false, true] {
+            outcome.packets.push(packet(
+                0,
+                488,
+                crate::town_entry::activity_body(message, short)?,
+            ));
+        }
+    }
+    Ok(outcome)
+}
 fn terranium_denied() -> Result<Outcome, StoreError> {
     let mut o = reject();
     let message = "时空石未售出。请在交易窗口单独出售，检查道具锁和每日 80 个的账号额度。";
@@ -160,6 +174,26 @@ fn crafting(state: &Value) -> Result<Vec<(i32, CraftState)>, StoreError> {
         })
         .collect()
 }
+fn source_crafting(state: &Value) -> Result<Vec<(i32, Option<CraftState>)>, StoreError> {
+    let Some(raw) = state
+        .get("equipment_craft")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(Vec::new());
+    };
+    let mut rows: Vec<(i32, Option<CraftState>)> = Vec::new();
+    for (key, value) in raw.as_object().ok_or_else(invalid)? {
+        let key = key.trim().parse::<i32>().map_err(|_| invalid())?;
+        let value =
+            serde_json::from_value::<Option<CraftState>>(value.clone()).map_err(|_| invalid())?;
+        if let Some((_, previous)) = rows.iter_mut().find(|(position, _)| *position == key) {
+            *previous = value;
+        } else {
+            rows.push((key, value));
+        }
+    }
+    Ok(rows)
+}
 /// The source JSON object removes an entry without swapping a survivor.
 pub(crate) fn preserve_order(before: &Value, after: &mut Value) {
     if let (Some(old), Some(new)) = (before.as_object(), after.as_object_mut()) {
@@ -184,6 +218,7 @@ pub(crate) fn execute(
 ) -> Result<Outcome, StoreError> {
     execute_with_terranium(store, selected, current_owner, body, now, None)
 }
+#[cfg(test)]
 pub(crate) fn execute_with_terranium(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
@@ -191,6 +226,27 @@ pub(crate) fn execute_with_terranium(
     body: &[u8],
     now: i64,
     terranium: Option<&crate::terranium_sale::Context<'_>>,
+) -> Result<Outcome, StoreError> {
+    execute_inner(store, selected, current_owner, body, now, terranium, false)
+}
+pub(crate) fn execute_fd72_with_terranium(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    current_owner: bool,
+    body: &[u8],
+    now: i64,
+    terranium: Option<&crate::terranium_sale::Context<'_>>,
+) -> Result<Outcome, StoreError> {
+    execute_inner(store, selected, current_owner, body, now, terranium, true)
+}
+fn execute_inner(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    current_owner: bool,
+    body: &[u8],
+    now: i64,
+    terranium: Option<&crate::terranium_sale::Context<'_>>,
+    fd72: bool,
 ) -> Result<Outcome, StoreError> {
     let Some(selected) = selected.filter(|_| current_owner) else {
         return Ok(reject());
@@ -238,9 +294,16 @@ pub(crate) fn execute_with_terranium(
         }
         return terranium_denied();
     }
-    let crafts = match crafting(&state) {
-        Ok(c) => c,
-        Err(_) => return Ok(reject()),
+    let crafts = if fd72 {
+        source_crafting(&state)?
+    } else {
+        match crafting(&state) {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|(key, value)| (key, Some(value)))
+                .collect(),
+            Err(_) => return Ok(reject()),
+        }
     };
     let gold = state["gold"]
         .as_i64()
@@ -262,10 +325,10 @@ pub(crate) fn execute_with_terranium(
                 })
             || bag.iter().filter(|i| i.0 == slot).count() != 1
         {
-            return Ok(reject());
+            return preparation_rejected(fd72);
         }
         let Some(index) = bag.iter().position(|i| i.0 == slot) else {
-            return Ok(reject());
+            return preparation_rejected(fd72);
         };
         let (_, item, held) = bag[index];
         if held < i64::from(line.count)
@@ -273,22 +336,35 @@ pub(crate) fn execute_with_terranium(
                 && crafts
                     .iter()
                     .find(|(key, _)| *key == slot)
-                    .is_some_and(|(_, v)| v.fusion.is_some())
+                    .is_some_and(|(_, value)| {
+                        value.as_ref().is_some_and(|craft| craft.fusion.is_some())
+                    })
         {
-            return Ok(reject());
+            return preparation_rejected(fd72);
         }
         let Some(rule) = rule(item)? else {
-            return Ok(reject());
+            return preparation_rejected(fd72);
         };
-        if rule.price <= 0
+        let free_relic = fd72
+            && crate::temporary_relic_sale::free_relic(
+                item,
+                rule.gear,
+                rule.price,
+                crafts
+                    .iter()
+                    .find(|(key, _)| *key == slot)
+                    .and_then(|(_, craft)| craft.as_ref()),
+                now,
+            )?;
+        if (!free_relic && rule.price <= 0)
             || rule.legacy_only && !(121..=176).contains(&slot)
             || rule.gear && (line.count != 1 || held != 1)
         {
-            return Ok(reject());
+            return preparation_rejected(fd72);
         }
-        let credit = i64::from(rule.price) * i64::from(line.count);
+        let credit = i64::from(if free_relic { 0 } else { rule.price }) * i64::from(line.count);
         if credit > i64::from(i32::MAX) - gold - total {
-            return Ok(reject());
+            return preparation_rejected(fd72);
         }
         total += credit;
         if held > i64::from(line.count) {
@@ -314,7 +390,19 @@ pub(crate) fn execute_with_terranium(
     // the empty map. Preserve original insertion order of surviving keys.
     let mut kept = serde_json::Map::new();
     for (key, craft) in crafts {
-        if key >= 65536 || bag.iter().any(|i| i.0 == key && i.1 == craft.item) {
+        let keep = if key >= 65536 {
+            true
+        } else {
+            let mut keep = false;
+            for item in bag.iter().filter(|item| item.0 == key) {
+                if item.1 == craft.as_ref().ok_or_else(invalid)?.item {
+                    keep = true;
+                    break;
+                }
+            }
+            keep
+        };
+        if keep {
             kept.insert(
                 key.to_string(),
                 serde_json::to_value(craft).map_err(|_| invalid())?,
@@ -325,7 +413,11 @@ pub(crate) fn execute_with_terranium(
     next["equipment_craft"] = Value::Object(kept);
     next["gold"] = json!(gold + total);
     let mut row = fresh.clone();
-    row.state_json = next.to_string();
+    row.state_json = if fd72 {
+        crate::source_state_json::state(&next)?
+    } else {
+        next.to_string()
+    };
     // The ordinary baseline cannot consume account fixed cubes/souls; only
     // a real legacy gold cube at its historical material slot is eligible.
     let row = match crate::selection_switch::source_selected_physical(&snapshot, &row)
@@ -369,9 +461,25 @@ pub(crate) fn refresh(saved: &PreparedSessionCommand, now: i64) -> Result<EntryP
 
 /// Publish the exact source post-commit prefix. Callers adopt Selected before
 /// this function; no failed send can retry a storage commit.
+#[cfg(test)]
 pub(crate) fn publish(
     outcome: Outcome,
     now: i64,
+    send: impl FnMut(EntryPacket) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    publish_inner(outcome, now, false, send)
+}
+pub(crate) fn publish_fd72(
+    outcome: Outcome,
+    now: i64,
+    send: impl FnMut(EntryPacket) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    publish_inner(outcome, now, true, send)
+}
+fn publish_inner(
+    outcome: Outcome,
+    now: i64,
+    fd72: bool,
     mut send: impl FnMut(EntryPacket) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     for packet in outcome.packets {
@@ -379,6 +487,9 @@ pub(crate) fn publish(
     }
     if let Some(saved) = outcome.saved.as_ref() {
         send(refresh(saved, now)?)?;
+        if fd72 {
+            crate::bag_protection_replay::replay::<StoreError>(&saved.character.state_json, send)?;
+        }
     }
     Ok(())
 }
