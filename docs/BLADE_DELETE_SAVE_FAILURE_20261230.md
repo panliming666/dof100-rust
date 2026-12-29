@@ -8,6 +8,8 @@
 
 生产者69c85ea96a。证据目录 D:/dnf/rust-parity-audit/local-env/private-blade-delete-save-fd72-runs/20261229224721407-cd031238；summary passed/ResourcesCleaned=true。固定Source和复用配置位于其 blade-delete-save-fd72 子目录；配置保持私有。
 
+source.json SHA256 7793d64718d6a47ce64d24cf1bb216ab95d005df441238ef6246750d101ac68f；synthetic-replay.json SHA256 6719b53f3069337d48fc08682ee8d4d61a950294e00e36404ac2b4b843dad724。
+
 runner suite blade-delete-save-fd72；exact与首批同名，夹具明确 ConversionFailure=true，旧Source缺此字段仍严格走原16组。CI rust-native-blade-delete-save-fd72.yml，精确分支 feat/prd-blade-delete-save-candidate-20261230。
 
 此项不外推删除本身SQL异常的ACK/断线规则，也不外推活动开放时的账号注册保护；这些要沿原入口另证。
