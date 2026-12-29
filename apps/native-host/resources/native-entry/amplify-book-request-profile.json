@@ -1,0 +1,10 @@
+{
+  "SourceCommit": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
+  "CodePage": 936,
+  "Run": 52496378700,
+  "Artifact": 18133662442,
+  "MetadataSha256": "6c365492076049b5b2609f7fc53eeb96675837d20aeb8077876a199651116053",
+  "ProfileSha256": "0e5081552b362dd6f992eaa686cb8ce78fc14c7d2722f7a496e6e18f5c1e56bf",
+  "ProfileBytes": 8224,
+  "Layout": "Singles[32] followed by Pairs[8192]; first*256+second; least-significant bit first"
+}
