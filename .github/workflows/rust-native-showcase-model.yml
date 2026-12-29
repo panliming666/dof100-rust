@@ -1,0 +1,54 @@
+name: Native fd72 detached avatar showcase model
+on:
+  push:
+    branches: ['feat/prd-showcase-model-fd72-20261229']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      RUST_COMMIT: ${{ github.sha }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Source and native model parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          fixture="$(mktemp -d "$RUNNER_TEMP/showcase-model-XXXXXX")"
+          chmod 700 "$fixture"
+          trap 'rm -rf -- "$fixture"' EXIT
+          export CSHARP_SHOWCASE_MODEL_JSON="$fixture/source.json"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/avatar_showcase.rs apps/native-host/src/lib.rs apps/native-host/tests/avatar_showcase_model.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test avatar_showcase_model --locked --offline -- -D warnings
+          dotnet run --project tools/csharp-avatar-showcase-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_SHOWCASE_MODEL_JSON" > "$fixture/source.log" 2>&1
+          grep -qx 'CSHARP_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true' "$fixture/source.log"
+          echo 'CSHARP_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test avatar_showcase_model --locked --offline actual_csharp_fd72_showcase_read_project_and_metadata_plan -- --ignored --exact --nocapture > "$fixture/native.log" 2>&1
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/native.log"
+          grep -qx 'NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true' "$fixture/native.log"
+          echo 'NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true'
+          git diff --check
