@@ -24,8 +24,8 @@ fn install(sql: &mut Conn, source: &Value) {
         sql.query_drop(format!("DELETE FROM {table}")).unwrap();
     }
     for (index, account) in source["Accounts"].as_array().unwrap().iter().enumerate() {
-        sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,password_salt,password_hash,snapshot_json) VALUES(:id,:ordinal,:salt,:hash,:snapshot)",params!{
-            "id"=>account["Id"].as_str().unwrap(),"ordinal"=>index as i32,"salt"=>account["PasswordSalt"].as_str().unwrap(),"hash"=>account["PasswordHash"].as_str().unwrap(),"snapshot"=>account.to_string(),
+        sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:snapshot)",params!{
+            "id"=>account["Id"].as_str().unwrap(),"ordinal"=>index as i32,"snapshot"=>account.to_string(),
         }).unwrap();
     }
     for (index, row) in source["Rows"].as_array().unwrap().iter().enumerate() {
