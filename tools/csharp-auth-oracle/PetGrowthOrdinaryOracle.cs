@@ -76,6 +76,56 @@ internal static class NativeOrdinaryPetGrowthOracle
         }
         Console.WriteLine("CSHARP_ORDINARY_PET_GROWTH_PURE_PASS forms=112 thresholds=55");
     }
+    // Read-only source metadata. No pet instance, character, account, paid
+    // settlement, quest completion, eligibility or persistence is constructed.
+    // An automatic-form boundary and a quest Step are different observations;
+    // neither result authorizes an evolution or awards experience.
+    internal static void EvolutionCatalogPure()
+    {
+        static void Need(bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("Original pet evolution metadata mismatch");
+        }
+        Need(Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Source);
+        const BindingFlags Flags=BindingFlags.Static|BindingFlags.NonPublic;
+        var forms=(Dictionary<uint,PetProgress.Form>)typeof(PetProgress).GetField("Forms",Flags)!.GetValue(null)!;
+        var thresholds=(uint[])typeof(PetProgress).GetField("Thresholds",Flags)!.GetValue(null)!;
+        var floor=typeof(PetProgress).GetMethod("Floor",Flags)!;
+        uint ReadFloor(int level)=>(uint)floor.Invoke(null,[level])!;
+        Need(thresholds.Length==55&&thresholds[0]==2&&
+            thresholds.Zip(thresholds.Skip(1),(a,b)=>a<b).All(x=>x));
+        (uint Item,uint Next,int At,uint Threshold)[] expected=[
+            (63000,63001,20,315),(63019,63020,20,315),(63027,63029,22,388),
+            (63032,63033,20,315),(63036,63037,10,71),(63188,63189,3,5)
+        ];
+        var automatic=forms.Where(p=>!p.Value.Egg&&p.Value.Max>0&&!p.Value.Quest&&
+            p.Value.At>0&&p.Value.Output>0).OrderBy(p=>p.Key).ToArray();
+        Need(automatic.Select(p=>p.Key).SequenceEqual(expected.Select(p=>p.Item)));
+        foreach(var (item,next,at,threshold) in expected)
+        {
+            var form=PetProgress.Definition(item);
+            var target=PetProgress.Definition(next);
+            Need(form is {Egg:false,Quest:false,Start:1,Max:50}&&
+                form.Output==next&&form.At==at&&at>form.Start&&at<=form.Max&&
+                target is {Egg:false,Quest:true,Max:50}&&target.Start<=at&&
+                !ModCatalog.Data.Pets.ContainsKey(item)&&!ModCatalog.Data.Pets.ContainsKey(next));
+            Need(ReadFloor(at)==threshold&&thresholds[at-2]==threshold&&
+                ReadFloor(at-1)<threshold);
+        }
+        var quests=forms.Where(p=>!p.Value.Egg&&p.Value.Quest).OrderBy(p=>p.Key).ToArray();
+        Need(quests.Select(p=>p.Key).SequenceEqual(new uint[]
+            {63001,63003,63020,63029,63033,63037,63189,63190}));
+        Need(quests.All(p=>p.Value.At>0&&p.Value.At<=p.Value.Max&&
+            p.Value.Start<=p.Value.At&&ReadFloor(p.Value.At)==thresholds[p.Value.At-2]));
+        var steps=PetProgress.Steps.OrderBy(p=>p.Key).ToArray();
+        Need(steps.Length==13&&steps.Count(p=>p.Value.Next>0)==11&&
+            steps.Count(p=>p.Value.Next==0)==2&&
+            steps.Count(p=>p.Value.Material>0)==6&&steps.Count(p=>p.Value.Dungeon>0)==5);
+        Need(steps.All(p=>PetProgress.Evolves(p.Key)==(p.Value.Next>0)));
+        Need(!PetProgress.Evolves(0)&&!PetProgress.Evolves(uint.MaxValue)&&
+            PetProgress.Definition(0)==null&&PetProgress.Definition(uint.MaxValue)==null);
+        Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CATALOG_PASS automatic=6 quest_forms=8 steps=13 quest_evolves=11 no_evolve=2 material_steps=6 dungeon_steps=5 thresholds=55 unknown=2 read_only=1");
+    }
     internal static async Task Run(string output)
     {
         string phase="metadata";
