@@ -728,6 +728,8 @@ fn guild_packets(
         body: quests.completed342_body(row)?,
         compressed: true,
     });
+    // Preserve the staged row here. The actual native writer applies the
+    // current client-view policy and saved story receipt immediately on send.
     out.push(packet(1370, u32::from(row.level).to_le_bytes().to_vec()));
     out.push(packet(21, quest_view.available_quest21().to_vec()));
     out.push(packet(124, u32::from(row.id).to_le_bytes().to_vec()));

@@ -238,6 +238,39 @@ pub struct TrainingPlan {
     mode: u8,
     changed: Vec<(u32, u16, u32)>,
 }
+
+/// C# dev c1a8d2 permits a multi-skill preset to straddle the current
+/// class floor or cap. Clamp only the requested direction, never award a
+/// missing floor, reduce an over-cap legacy rank, or relax single-skill edits.
+pub fn planned_rank(
+    current: i32,
+    requested: i32,
+    refund: bool,
+    floor: i32,
+    cap: i32,
+    batch: bool,
+) -> Option<i32> {
+    let target = current.wrapping_add(if refund {
+        requested.wrapping_neg()
+    } else {
+        requested
+    });
+    if target >= floor && (refund || target <= cap) {
+        return Some(target);
+    }
+    if !batch {
+        return None;
+    }
+    if refund {
+        return Some(current.min(floor));
+    }
+    Some(if cap >= floor && cap > current && target >= floor {
+        cap
+    } else {
+        current
+    })
+}
+
 pub fn plan(
     row: &CharacterRecord,
     body: &[u8],
@@ -307,20 +340,21 @@ pub fn plan(
         }
         let old = source.iter().find(|r| r.0 == key);
         let rank = old.map_or(0, |r| r.1);
-        let target = i64::from(rank)
-            + if direction == 1 {
-                -i64::from(n)
-            } else {
-                i64::from(n)
-            };
         let floor = floors.get(&key).copied().unwrap_or(0);
-        if target < i64::from(floor)
-            || target < 0
-            || (direction == 0 && target > def.cap_at(effective))
-        {
+        let Some(target) = planned_rank(
+            i32::try_from(rank).map_err(|_| invalid())?,
+            i32::from(n),
+            direction == 1,
+            i32::try_from(floor).map_err(|_| invalid())?,
+            i32::try_from(def.cap_at(effective)).map_err(|_| invalid())?,
+            count > 1,
+        ) else {
             return Ok(None);
-        }
+        };
         let target = u32::try_from(target).map_err(|_| invalid())?;
+        if target == rank {
+            continue;
+        }
         let mut cost = 0;
         for r in rank.min(target) + 1..=rank.max(target) {
             cost += def.cost(row, id, r, discount);
@@ -349,6 +383,9 @@ pub fn plan(
             used.insert(slot);
         }
         changed.push((slot, id, target));
+    }
+    if changed.is_empty() {
+        return Ok(None);
     }
     for (&id, &(rank, _)) in &planned {
         let Some(def) = u16::try_from(id)

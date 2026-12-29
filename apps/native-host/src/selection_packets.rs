@@ -292,6 +292,8 @@ pub fn select_burst(
         compressed: true,
     });
     out.extend([
+        // The original SendAsync overrides this digest at its actual send
+        // boundary, using the live display document and current store options.
         packet(1370, u32::from(row.level).to_le_bytes().to_vec()),
         packet(21, quest_view.available_quest21().to_vec()),
         packet(124, u32::from(row.id).to_le_bytes().to_vec()),
