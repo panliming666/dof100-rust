@@ -294,8 +294,7 @@ impl NativeMysqlStore {
             .iter()
             .find(|row| row.id == next.id && row.account_id == expected.account.id)
             .ok_or(StoreError::InvalidRecord)?;
-        if before.level < 60
-            || next.level != before.level
+        if next.level < 60
             || crate::legacy_fixed::blocked(&expected.globals, &next.account_id)
         {
             return Err(StoreError::InvalidRecord);
