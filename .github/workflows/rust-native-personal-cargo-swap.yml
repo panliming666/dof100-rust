@@ -36,9 +36,9 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap.rs apps/native-host/tests/personal_cargo_swap_tcp.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test personal_cargo_swap --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test personal_cargo_swap --test personal_cargo_swap_tcp --locked --offline -- -D warnings
           git diff --check
           git diff --exit-code
       - name: Actual CSharp dispatch and Rust SQL cargo swap against separate schemas
@@ -80,11 +80,16 @@ jobs:
           export RUST_PERSONAL_CARGO_TEST_DATABASE="$rust_db"
           export RUST_AUTH_TEST_PASSWORD="$password"
           export CSHARP_PERSONAL_CARGO_SWAP_SOURCE_JSON="$fixture_dir/source.json"
-          dotnet run --project tools/csharp-personal-cargo-swap-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_PERSONAL_CARGO_SWAP_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
+          dotnet run --project tools/csharp-personal-cargo-swap-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_PERSONAL_CARGO_SWAP_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo "C# source parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_(NETWORK_)?CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27$' "$fixture_dir/source.log"
           echo 'CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27'
           for target in actual_csharp_personal_cargo_swap_plan_and_metadata actual_csharp_personal_cargo_swap_sql_failures_retries_and_concurrency; do
-            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_swap "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo "Rust swap parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; exit 1; }
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_swap "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo "Rust swap parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_(NETWORK_)?CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
             grep -E '^RUST_PERSONAL_CARGO_SWAP_(SQL_)?SOURCE_PASS ' "$fixture_dir/$target.log"
           done
+          grep -q '^CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6$' "$fixture_dir/source.log"
+          echo 'CSHARP_PERSONAL_CARGO_SWAP_NETWORK_SOURCE_PASS commands=6'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test personal_cargo_swap_tcp actual_csharp_personal_cargo_swap_positive_pool_and_stale_token_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo "Rust TCP swap parity failed (private fixture log withheld)"; grep -E '^PERSONAL_CARGO_SWAP_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
+          grep -E '^RUST_PERSONAL_CARGO_SWAP_TCP_SOURCE_PASS commands=6 frames=[0-9]+$' "$fixture_dir/tcp.log"

@@ -135,5 +135,6 @@ for(int variant=0;variant<27;variant++){
 unregister.Invoke(game,[session]);
 JsonNode account;
 using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",owner);account=JsonNode.Parse((string)q.ExecuteScalar()!)!;}
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Account=account,Cases=cases}));
+var network=await NativePersonalCargoSwapNetwork.Read(config,store,log,connection,owner,Required("RUST_PERSONAL_CARGO_LOGIN_PASSWORD"));
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Account=account,Cases=cases,Network=network}));
 Console.WriteLine("CSHARP_PERSONAL_CARGO_SWAP_SOURCE_PASS cases=27");
