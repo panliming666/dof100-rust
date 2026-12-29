@@ -100,6 +100,7 @@ mod inherit_ordinary;
 pub(crate) mod instant_emotes;
 pub mod inventory;
 pub mod journey;
+pub mod jar_contract;
 pub mod journey_rewards;
 pub mod journey_schedule;
 mod land_assembly_ordinary;

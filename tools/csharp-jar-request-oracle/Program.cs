@@ -4,6 +4,24 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--source")
+{
+    if(Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)
+        throw new InvalidDataException("Explicit fd72 .NET10 jar source required");
+    try
+    {
+        var source=await NativeJarContractSourceOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+        File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Contract=source}));
+    }
+    catch(Exception failure)
+    {
+        Console.Error.WriteLine("Source stage: "+NativeJarContractSourceOracle.Stage);
+        Console.Error.WriteLine("Source exception type: "+failure.GetBaseException().GetType().Name);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),failure.ToString());
+        Environment.ExitCode=1;
+    }
+    return;
+}
 if(args.Length!=2||args[0]!="--metadata"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)
     throw new InvalidDataException("Explicit fd72 .NET10 jar metadata required");
 const BindingFlags statics=BindingFlags.Static|BindingFlags.NonPublic;
@@ -43,7 +61,14 @@ var rewards=FestivalRules.Goods.Concat(FestivalRules.Lucky.SelectMany(grade=>gra
         Box=DanjinClassic.Box(item),GiftKnown=GiftCatalog.Contains(item),Placements=placements};
 }).ToArray();
 string assembly=typeof(CharStore).Assembly.Location;
+var byteKeys=new[]{"22","022","+22"," 22 ","22\0","-0","0","255","256","２２"}.Select(key=>
+{
+    byte? value=null;string? error=null;
+    try{value=JsonSerializer.Deserialize<Dictionary<byte,long>>(JsonSerializer.Serialize(new Dictionary<string,long>{{key,1}}))!.Keys.Single();}
+    catch(Exception failure){error=failure.GetType().Name;}
+    return new{Key=key,Value=value,Error=error};
+}).ToArray();
 File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Framework=Environment.Version.ToString(),
-    AssemblySha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(assembly))).ToLowerInvariant(),Contracts=contracts,
+    AssemblySha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(assembly))).ToLowerInvariant(),Contracts=contracts,ByteKeys=byteKeys,
     Classic=new{DanjinClassic.Event,DanjinClassic.Jar,Goods=FestivalRules.Goods,Grades=FestivalRules.Lucky,Rewards=rewards}}));
 Console.WriteLine($"CSHARP_FD72_JAR_METADATA_PASS contracts={contracts.Length} goods={FestivalRules.Goods.Length} grades={FestivalRules.Lucky.Length} rewards={rewards.Length} no-mysql=true");
