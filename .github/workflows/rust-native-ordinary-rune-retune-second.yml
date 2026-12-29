@@ -1,0 +1,224 @@
+name: Native original ordinary owned rune retune
+
+on:
+  push:
+    branches: ['feat/prd-ordinary-rune-retune-second']
+    paths:
+      - 'tools/csharp-rune-moves-oracle/**'
+      - 'apps/native-host/src/rune_moves.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/tests/ordinary_rune_retune.rs'
+      - '.github/workflows/rust-native-ordinary-rune-retune-second.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-rune-retune-second-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  ordinary-rune-retune-second:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare private runner workspace and fixed pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/ordinary-retune.XXXXXXXX")"
+          printf 'RETUNE_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+      - name: Build exact scoped Rust target
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${RETUNE_WORK:?}"
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-retune.* && -d "$work" && ! -L "$work" && "$(realpath -- "$work")" == "$work" ]]
+          rustup toolchain install 1.88.0 --profile minimal --component clippy > "$work/rustup.log" 2>&1
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$work/rust-fetch.log" 2>&1
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --test ordinary_rune_retune -- -D warnings > "$work/rust-clippy.log" 2>&1
+      - name: Build exact fixed original CSharp oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${RETUNE_WORK:?}"
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-retune.* && -d "$work" && ! -L "$work" && "$(realpath -- "$work")" == "$work" ]]
+          dotnet build tools/csharp-rune-moves-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$work/csharp-build.log" 2>&1
+      - name: Prepare exact isolated source and native SQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${RETUNE_WORK:?}"
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-retune.* && -d "$work" && ! -L "$work" && "$(realpath -- "$work")" == "$work" ]]
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-ordinary-rune-retune-second-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$work/docker.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$work/docker-start.log")"
+          printf '%s\n' "$cid" > "$work/container"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          rust_db="dnf100_rune_retune_rust_$suffix"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$preview_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql > "$work/sql-source.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export TMPDIR="$work"
+          export CSHARP_ORDINARY_RUNE_RETUNE_JSON="$work/source.json"
+          export RUST_ORDINARY_RUNE_RETUNE_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="fixture_$(openssl rand -hex 6)"
+          export CN100_TEST_GAME_OTHER_OWNER="fixture_$(openssl rand -hex 6)"
+          export CN100_TEST_GAME_PASSWORD="$(openssl rand -hex 24)"
+          export CN100_TEST_GAME_OTHER_PASSWORD="$(openssl rand -hex 24)"
+          export CN100_TEST_GAME_MAC="$(openssl rand -hex 6)"
+          for secret in "$CN100_MYSQL_CONNECTION" "$CN100_TEST_GAME_OWNER" "$CN100_TEST_GAME_OTHER_OWNER" "$CN100_TEST_GAME_PASSWORD" "$CN100_TEST_GAME_OTHER_PASSWORD" "$CN100_TEST_GAME_MAC"; do
+            echo "::add-mask::$secret"
+          done
+          # Runtime-generated shell-safe names and values only, mode 0600.
+          # Do not put connection details or credentials in GitHub outputs.
+          for key in TMPDIR CN100_MYSQL_CONNECTION CSHARP_GAME_PREVIEW_DATABASE CSHARP_ORDINARY_RUNE_RETUNE_JSON RUST_ORDINARY_RUNE_RETUNE_DATABASE RUST_AUTH_TEST_PASSWORD CN100_TEST_GAME_OWNER CN100_TEST_GAME_OTHER_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_OTHER_PASSWORD CN100_TEST_GAME_MAC; do
+            printf 'export %s=%q\n' "$key" "${!key}"
+          done > "$work/private-env"
+      - name: Actual original CSharp retune and hard source assertions
+        id: source_actual
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${RETUNE_WORK:?}"
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-retune.* && -d "$work" && ! -L "$work" && "$(realpath -- "$work")" == "$work" ]]
+          [[ -f "$work/private-env" && ! -L "$work/private-env" ]]
+          source "$work/private-env"
+          if ! dotnet run --no-build --project tools/csharp-rune-moves-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --ordinary-rune-retune-second-native "$CSHARP_ORDINARY_RUNE_RETUNE_JSON" > "$work/source.log" 2>&1; then
+            fixed="$(grep -Ex 'CSHARP_ORDINARY_RUNE_RETUNE_SECOND_SOURCE_FAIL phase=(configuration|fixture|selection|malformed|stale-stone|missing-slot|wrong-career|missing-tool|locked-tool|rollback|first|cooldown|second|empty-tool|reselect|low-level|receipt|cleanup)' "$work/source.log" | tail -n 1 || true)"
+            phase=unavailable
+            if [[ -n "$fixed" ]]; then phase="${fixed##*=}"; fi
+            printf 'phase=%s\n' "$phase" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          marker='CSHARP_ORDINARY_RUNE_RETUNE_SECOND_SOURCE_PASS template=100400003 cases=12 success=2 rejected=10 consumed=2 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2'
+          if ! grep -qxF "$marker" "$work/source.log" || ! test -s "$CSHARP_ORDINARY_RUNE_RETUNE_JSON"; then
+            printf 'phase=marker\n' >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "$marker"
+      - name: Source diagnostic phase - ${{ steps.source_actual.outputs.phase }}
+        if: failure() && steps.source_actual.outcome == 'failure'
+        shell: bash
+        run: echo 'Source actual failed; bounded phase in step name.'
+      - name: Native scoped pure guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${RETUNE_WORK:?}"
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-retune.* && -d "$work" && ! -L "$work" && "$(realpath -- "$work")" == "$work" ]]
+          [[ -f "$work/private-env" && ! -L "$work/private-env" ]]
+          source "$work/private-env"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib rune_moves::retune_tests > "$work/native-pure.log" 2>&1
+          grep -Eq '^test result: ok\. 3 passed; 0 failed;' "$work/native-pure.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib rune_moves::retune_second_tests > "$work/native-second-pure.log" 2>&1
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$work/native-second-pure.log"
+      - name: Actual native C1818 retune and physical conservation
+        id: native_actual
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${RETUNE_WORK:?}"
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-retune.* && -d "$work" && ! -L "$work" && "$(realpath -- "$work")" == "$work" ]]
+          [[ -f "$work/private-env" && ! -L "$work/private-env" ]]
+          source "$work/private-env"
+          test -s "$CSHARP_ORDINARY_RUNE_RETUNE_JSON"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test ordinary_rune_retune actual_source_ordinary_rune_retune_second_tcp -- --ignored --exact --nocapture --test-threads=1 > "$work/native.log" 2>&1; then
+            fixed="$(grep -Ex 'NATIVE_ORDINARY_RUNE_RETUNE_FAIL phase=(receipt|database|register|create|prior|host|auth|select|before|exchange|physical|frames|reselect)' "$work/native.log" | tail -n 1 || true)"
+            phase=unavailable
+            if [[ -n "$fixed" ]]; then phase="${fixed##*=}"; fi
+            printf 'phase=%s\n' "$phase" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          marker='NATIVE_ORDINARY_RUNE_RETUNE_SECOND_PASS template=100400003 cases=12 success=2 rejected=10 consumed=2 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2'
+          if ! grep -qxF -e "$marker" -e "test actual_source_ordinary_rune_retune_second_tcp ... $marker" "$work/native.log" || ! grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$work/native.log"; then
+            printf 'phase=marker\n' >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "$marker"
+      - name: Native diagnostic phase - ${{ steps.native_actual.outputs.phase }}
+        if: failure() && steps.native_actual.outcome == 'failure'
+        shell: bash
+        run: echo 'Native actual failed; bounded phase in step name.'
+      - name: Always remove dedicated private SQL and evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          work="${RETUNE_WORK:-}"
+          if [[ -z "$work" ]]; then exit 0; fi
+          [[ "$work" == "$RUNNER_TEMP"/ordinary-retune.* && -d "$work" && ! -L "$work" && "$(realpath -- "$work")" == "$work" ]]
+          label="native-ordinary-rune-retune-second-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          status=0
+          cid=""
+          if [[ -f "$work/container" && ! -L "$work/container" ]]; then
+            cid="$(cat "$work/container")"
+          elif [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            cid="$(docker inspect --format '{{.Id}}' "$label" 2>/dev/null)"
+          fi
+          if [[ -n "$cid" ]]; then
+            if ! [[ "$cid" =~ ^[0-9a-f]{64}$ ]] ||
+               ! [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$label" ]] ||
+               ! docker rm -f "$cid" >/dev/null 2>&1; then
+              status=1
+            fi
+          fi
+          rm -rf -- "$work"
+          exit "$status"

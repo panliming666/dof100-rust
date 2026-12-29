@@ -640,6 +640,7 @@ pub(crate) fn execute(
 }
 
 const RETUNE_STONE: u32 = 100400002;
+const RETUNE_SECOND_STONE: u32 = 100400003;
 const RETUNE_TOOL: i64 = 10317421;
 pub(crate) const RETUNE_TIMER_KEY: i64 = -2000001818;
 const RETUNE_FEEDBACK: &str = "重调未执行。请核对本职业护石与重调器的背包位置。";
@@ -678,7 +679,8 @@ fn retune_plan(
     random: &mut impl crate::ordinary3_combat::LootRandom,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     use dof100_domain::native_rune_reroll_observation::{RerollShape, observe_reroll_shape};
-    if request.stone != RETUNE_STONE
+    if !(request.stone == RETUNE_STONE
+        || (request.stone == RETUNE_SECOND_STONE && request.stone_slot == 0))
         || request.stone_slot >= 80
         || !(65..=96).contains(&request.tool_slot)
         || !(1..i64::from(u32::MAX)).contains(&now)
@@ -1397,12 +1399,12 @@ mod retune_tests {
     use crate::ordinary3_combat::{DrawKind, LootRandom};
     use serde_json::json;
 
-    struct Draws {
+    pub(super) struct Draws {
         next: [i64; 3],
-        used: usize,
+        pub(super) used: usize,
     }
     impl Draws {
-        fn new(next: [i64; 3]) -> Self {
+        pub(super) fn new(next: [i64; 3]) -> Self {
             Self { next, used: 0 }
         }
     }
@@ -1415,7 +1417,7 @@ mod retune_tests {
             Ok(value)
         }
     }
-    fn prior() -> CharacterRecord {
+    pub(super) fn prior() -> CharacterRecord {
         // Detached copy of the already source-validated ordinary shape.
         CharacterRecord {
             id: 1,
@@ -1442,14 +1444,14 @@ mod retune_tests {
             other: Default::default(),
         }
     }
-    fn request(stone_slot: u16, stone: u32, tool_slot: u16) -> RetuneRequest {
+    pub(super) fn request(stone_slot: u16, stone: u32, tool_slot: u16) -> RetuneRequest {
         RetuneRequest {
             stone_slot,
             stone,
             tool_slot,
         }
     }
-    const NOW: i64 = 1798300000;
+    pub(super) const NOW: i64 = 1798300000;
 
     #[test]
     fn source_retune_all_sixty_draws_preserve_exact_same_existing_copy() {
@@ -1607,5 +1609,78 @@ mod retune_tests {
         assert_eq!(timers[&-2000001766], 99999);
         assert_eq!(timers[&0], 88888);
         assert_eq!(timers[&-400], 77777);
+    }
+}
+
+#[cfg(test)]
+mod retune_second_tests {
+    use super::retune_tests::{Draws, NOW, prior, request};
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn source_second_retune_same_instance_all_sixty_draws_and_original_denials() {
+        let mut original = prior();
+        let mut state = original.state().unwrap();
+        state["talisman_inventory"][0]["Item"] = json!(RETUNE_SECOND_STONE);
+        state["talisman_inventory"][1]["Item"] = json!(RETUNE_STONE);
+        original.state_json = state.to_string();
+        let mut outputs = BTreeSet::new();
+        for a in 0..5 {
+            for b in 1..5 {
+                for c in 2..5 {
+                    let mut rng = Draws::new([a, b, c]);
+                    let next = retune_plan(
+                        &original,
+                        request(0, RETUNE_SECOND_STONE, 65),
+                        NOW,
+                        &mut rng,
+                    )
+                    .unwrap()
+                    .unwrap();
+                    assert_eq!(rng.used, 3);
+                    let observed = next.state().unwrap();
+                    let stone = read(&observed, "talisman_inventory").unwrap().remove(0);
+                    assert_eq!((stone.slot, stone.item), (0, RETUNE_SECOND_STONE));
+                    let colors = stone.bytes().unwrap();
+                    assert!(outputs.insert(colors.clone()));
+                    assert_eq!(colors.len(), 3);
+                    assert!(colors.iter().all(|&v| (1..=5).contains(&v)));
+                    assert_eq!(colors.iter().collect::<BTreeSet<_>>().len(), 3);
+                    let mut expected = state.clone();
+                    expected["inventory"][0][2] = json!(1);
+                    expected["talisman_inventory"][0]["Sockets"] = json!(STANDARD.encode(colors));
+                    assert_eq!(observed, expected);
+                }
+            }
+        }
+        assert_eq!(outputs.len(), 60);
+        for req in [
+            request(0, RETUNE_STONE, 65),
+            request(79, RETUNE_SECOND_STONE, 65),
+            request(0, RETUNE_SECOND_STONE, 66),
+            request(0, RETUNE_SECOND_STONE, 67),
+            request(0, RETUNE_SECOND_STONE, 3),
+            request(0, RETUNE_SECOND_STONE, 97),
+            request(2, 100400107, 65),
+        ] {
+            let mut rng = Draws::new([0, 1, 2]);
+            assert!(
+                retune_plan(&original, req, NOW, &mut rng)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(rng.used, 0);
+        }
+        let mut low = original.clone();
+        low.level = 90;
+        let mut rng = Draws::new([0, 1, 2]);
+        assert!(
+            retune_plan(&low, request(0, RETUNE_SECOND_STONE, 65), NOW, &mut rng)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(rng.used, 0);
+        assert_eq!(original.state().unwrap(), state);
     }
 }

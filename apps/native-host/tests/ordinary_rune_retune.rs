@@ -25,6 +25,7 @@ use std::{
     time::Duration,
 };
 const STONE: u32 = 100400002;
+const SECOND_STONE: u32 = 100400003;
 const TOOL: i64 = 10317421;
 const NAMES: [&str; 12] = [
     "malformed",
@@ -221,10 +222,10 @@ fn projection(row: &CharacterRecord) -> Value {
     let s = row.state().unwrap();
     json!({"Bag":s["inventory"],"Stones":s["talisman_inventory"],"Locks":s["inventory_locks"],"Worn":s["worn_talisman"],"Gold":s["gold"].as_i64().unwrap_or(0)})
 }
-fn colors(projection: &Value) -> Vec<u8> {
+fn colors(projection: &Value, stone: u32) -> Vec<u8> {
     let rows = projection["Stones"].as_array().unwrap();
     let target = rows.iter().find(|r| r["Slot"] == 0).unwrap();
-    assert!(target["Item"] == STONE && rows.iter().filter(|r| r["Slot"] == 0).count() == 1);
+    assert!(target["Item"] == stone && rows.iter().filter(|r| r["Slot"] == 0).count() == 1);
     let colors = decode(&target["Sockets"]);
     assert!(
         colors.len() == 3
@@ -235,8 +236,8 @@ fn colors(projection: &Value) -> Vec<u8> {
     );
     colors
 }
-fn without_target_colors(mut p: Value) -> Value {
-    colors(&p);
+fn without_target_colors(mut p: Value, stone: u32) -> Value {
+    colors(&p, stone);
     let target = p["Stones"]
         .as_array_mut()
         .unwrap()
@@ -246,10 +247,13 @@ fn without_target_colors(mut p: Value) -> Value {
     target["Sockets"] = Value::Null;
     p
 }
-fn same_source_projection(actual: &Value, source: &Value) {
-    assert!(without_target_colors(actual.clone()) == without_target_colors(source.clone()));
+fn same_source_projection(actual: &Value, source: &Value, stone: u32) {
+    assert!(
+        without_target_colors(actual.clone(), stone)
+            == without_target_colors(source.clone(), stone)
+    );
 }
-fn same_physical(a: &Value, b: &Value, id: u16, success: bool) {
+fn same_physical(a: &Value, b: &Value, id: u16, success: bool, stone: u32) {
     if !success {
         assert!(
             a == b,
@@ -280,7 +284,7 @@ fn same_physical(a: &Value, b: &Value, id: u16, success: bool) {
     assert!(after["inventory"] == json!(expected));
     let mut stones = before["talisman_inventory"].clone();
     let actual = projection(&saved);
-    let new_colors = colors(&actual);
+    let new_colors = colors(&actual, stone);
     let target = stones
         .as_array_mut()
         .unwrap()
@@ -332,7 +336,7 @@ fn choose(client: &mut Client, slot: u8, id: u16, sql: &mut Conn) {
         .collect::<Vec<_>>();
     assert!(matching.len() == 1 && matching[0][16..] == list);
 }
-fn exact_frames(frames: &[Vec<u8>], case: &Value, current: &Value) {
+fn exact_frames(frames: &[Vec<u8>], case: &Value, current: &Value, stone: u32) {
     let source = case["Frames"].as_array().unwrap();
     assert_eq!(frames.len(), source.len());
     assert_eq!(frames.len(), 3);
@@ -359,13 +363,13 @@ fn exact_frames(frames: &[Vec<u8>], case: &Value, current: &Value) {
             assert!(
                 got[3..5] == [0, 0]
                     && expected[3..5] == [0, 0]
-                    && got[5..9] == STONE.to_le_bytes()
-                    && expected[5..9] == STONE.to_le_bytes()
+                    && got[5..9] == stone.to_le_bytes()
+                    && expected[5..9] == stone.to_le_bytes()
             );
             let at = 3 + 114;
             assert!(
-                got[at..at + 3] == colors(current)
-                    && expected[at..at + 3] == colors(&case["After"])
+                got[at..at + 3] == colors(current, stone)
+                    && expected[at..at + 3] == colors(&case["After"], stone)
             );
             expected[at..at + 3].copy_from_slice(&got[at..at + 3]);
             assert!(got == expected, "every other actual source body byte");
@@ -384,6 +388,21 @@ fn generated(s: &str, prefix: &str, len: usize) -> bool {
 #[test]
 #[ignore = "actual original isolated C1818 same legitimate controlled prior; focused source/native only"]
 fn actual_source_ordinary_rune_retune_tcp() {
+    run_retune(false);
+}
+
+#[test]
+#[ignore = "actual original isolated C1818 second fixed legitimate held stone; focused source/native only"]
+fn actual_source_ordinary_rune_retune_second_tcp() {
+    run_retune(true);
+}
+
+fn run_retune(second: bool) {
+    let (stone, other_stone) = if second {
+        (SECOND_STONE, STONE)
+    } else {
+        (STONE, SECOND_STONE)
+    };
     install_diagnostic();
     phase("receipt");
     let path = std::env::var("CSHARP_ORDINARY_RUNE_RETUNE_JSON").unwrap();
@@ -394,6 +413,11 @@ fn actual_source_ordinary_rune_retune_tcp() {
             && source["OrdinaryRuneRetune"] == true
             && source["ControlledPrior"] == true
             && source["Complete"] == true
+            && if second {
+                source["Target"] == SECOND_STONE
+            } else {
+                source.get("Target").is_none()
+            }
     );
     let cases = source["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 12);
@@ -520,15 +544,15 @@ fn actual_source_ordinary_rune_retune_tcp() {
             held["Locks"].is_null() || held["Locks"] == json!({})
         });
         assert!(held["Worn"] == json!([]));
-        assert_eq!(colors(held), [1, 2, 3]);
+        assert_eq!(colors(held, stone), [1, 2, 3]);
         let expected = if index == 0 {
             json!([
-                {"Slot":0,"Item":STONE,"Sockets":STANDARD.encode([1,2,3])},
-                {"Slot":1,"Item":100400003,"Sockets":STANDARD.encode([3,4,5])},
+                {"Slot":0,"Item":stone,"Sockets":STANDARD.encode([1,2,3])},
+                {"Slot":1,"Item":other_stone,"Sockets":STANDARD.encode([3,4,5])},
                 {"Slot":2,"Item":100400107,"Sockets":STANDARD.encode([2,3,4])}
             ])
         } else {
-            json!([{"Slot":0,"Item":STONE,"Sockets":STANDARD.encode([1,2,3])}])
+            json!([{"Slot":0,"Item":stone,"Sockets":STANDARD.encode([1,2,3])}])
         };
         assert!(held["Stones"] == expected);
         row.level = level;
@@ -635,7 +659,7 @@ fn actual_source_ordinary_rune_retune_tcp() {
         phase("before");
         let before = physical(&mut sql);
         zero_view(&before, &owner);
-        same_source_projection(&projection(&role(&before, id)), &case["Before"]);
+        same_source_projection(&projection(&role(&before, id)), &case["Before"], stone);
         if index == 6 {
             sql.query_drop("CREATE TRIGGER retune_rust_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated retune failure'").unwrap();
         }
@@ -647,11 +671,11 @@ fn actual_source_ordinary_rune_retune_tcp() {
         phase("physical");
         let after = physical(&mut sql);
         let succeeded = case["Success"] == true;
-        same_physical(&before, &after, id, succeeded);
+        same_physical(&before, &after, id, succeeded, stone);
         let actual = projection(&role(&after, id));
-        same_source_projection(&actual, &case["After"]);
+        same_source_projection(&actual, &case["After"], stone);
         phase("frames");
-        exact_frames(&frames, case, &actual);
+        exact_frames(&frames, case, &actual, stone);
         successes += usize::from(succeeded);
     }
     phase("reselect");
@@ -669,7 +693,13 @@ fn actual_source_ordinary_rune_retune_tcp() {
     assert_eq!(successes, 2);
     drop(client);
     host.stop();
-    println!(
-        "NATIVE_ORDINARY_RUNE_RETUNE_PASS cases=12 success=2 rejected=10 consumed=2 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2"
-    );
+    if second {
+        println!(
+            "NATIVE_ORDINARY_RUNE_RETUNE_SECOND_PASS template=100400003 cases=12 success=2 rejected=10 consumed=2 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2"
+        );
+    } else {
+        println!(
+            "NATIVE_ORDINARY_RUNE_RETUNE_PASS cases=12 success=2 rejected=10 consumed=2 rollback=1 cooldown=1 reselect=1 controlled_prior=1 actual_draws=2"
+        );
+    }
 }
