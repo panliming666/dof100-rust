@@ -7,7 +7,7 @@ param(
     [string]$MysqlBin,[string]$AdminDefaultsFile,[string]$DotnetExe,
     [string]$PublicNugetFeed,[string]$CSharpReferenceAssembly,[string]$TargetDirectory,
     [ValidateRange(1,600)][int]$SourceLockWaitSeconds=180,
-    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication,[switch]$HostFlow
+    [switch]$Execute,[switch]$Plan,[switch]$Native,[switch]$Publication,[switch]$RoomPublication,[switch]$HostFlow,[switch]$FullDispatch
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -188,7 +188,10 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($HostFlow){
+        if($HostFlow -and $FullDispatch){
+            $dispatchResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_dispatch_sql','--locked','--offline','actual_fd72_wisdom_full_kill_dispatch_sql_and_frames','--','--ignored','--exact','--nocapture') 'native-dispatch-sql'
+            RequirePass $dispatchResult.Output '^NATIVE_FD72_WISDOM_DISPATCH_SQL_PASS families=2 full-frames=true full-sql=true cached-hud=true host=false\r?$'
+        }elseif($HostFlow){
             $battleResult=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_battle_sql','--locked','--offline','actual_fd72_wisdom_kill_sql_and_source_publication_stages','--','--ignored','--exact','--nocapture') 'native-battle-sql'
             RequirePass $battleResult.Output '^NATIVE_FD72_WISDOM_BATTLE_SQL_PASS families=2 source-publication=true source-sql=true independent-xp-wear=true host=false\r?$'
         }elseif($RoomPublication){

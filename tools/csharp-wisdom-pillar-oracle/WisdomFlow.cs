@@ -34,6 +34,7 @@ internal static class WisdomFlow
         string Scalar(string command){using var q=new MySqlCommand(command,sql);return Convert.ToString(q.ExecuteScalar())!;}
         JsonElement[] Rows(string command){using var q=new MySqlCommand(command,sql);using var r=q.ExecuteReader();var result=new List<JsonElement>();while(r.Read())result.Add(JsonSerializer.Deserialize<JsonElement>(r.GetString(0)));return result.ToArray();}
         object Snapshot()=>new{Accounts=Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value"),Characters=Rows("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value"),Revision=long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1")),Globals=JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1")),Documents=Rows("SELECT JSON_OBJECT('Key',document_key,'Revision',revision,'Payload',CAST(payload AS JSON)) FROM cn100_documents ORDER BY document_key")};
+        JsonElement Adventure(GameSession s)=>JsonSerializer.SerializeToElement(new{s.AdventureOwner,s.AdventureDay,s.Adventure,s.LastMasteryExperience,s.ChallengeMasteryLevel,s.LastChallengeState,s.ChallengeAwardPending,AradRefreshAt=s.AradRefreshAt==default?0:s.AradRefreshAt.ToUnixTimeSeconds(),Challenge1763=s.ChallengeRows==null?null:Packets.AdventureChallenges(s.ChallengeRows,s.FeaturedChallenge)});
         var dispatch=typeof(GameServer).GetMethod("DispatchTestSerializedAsync",Instance)!;
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Instance,null,[typeof(CharRow),typeof(string)],null)!;
         var save=typeof(CharStore).GetMethod("SaveRosterRow",Instance)!;
@@ -67,17 +68,17 @@ internal static class WisdomFlow
             async Task<byte[][]> Step(string name,ushort op,byte[] body)
             {
                 Stage=name;
-                var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeRow=actor.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeAdventure=Adventure(actor);var beforeRow=actor.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 wire.SetLength(0);wire.Position=0;
                 wire.Published.Clear();
-                wire.Observe=hostFlow?()=>new{Sql=Snapshot(),Selected=actor.Selected,Runtime=Runtime(actor)}:null;
+                wire.Observe=hostFlow?()=>new{Sql=Snapshot(),Selected=actor.Selected,Runtime=Runtime(actor),Adventure=Adventure(actor)}:null;
                 if((publication||roomPublication)&&name==scenario.Target){wire.Armed=true;wire.Stop=scenario.Stop;wire.Written=0;}
                 var a=new object?[dispatch.GetParameters().Length];a[0]=wire;a[1]=actor;a[2]="wisdom-source-flow";a[3]=op;a[4]=body;
                 string? error=null;
                 try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!(publication||roomPublication)||name!=scenario.Target)throw;}
                 finally{wire.Observe=null;}
                 using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));
-                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),Frames=frames,Published=wire.Published.ToArray()});
+                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),AdventureBefore=beforeAdventure,AdventureAfter=Adventure(actor),Frames=frames,Published=wire.Published.ToArray()});
                 return frames.ToArray();
             }
             await Step("select",4,[0,0]);if(actor.Selected?.Id!=created.Id)throw new InvalidDataException("Original Wisdom C4");

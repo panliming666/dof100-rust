@@ -7,6 +7,7 @@ use std::{collections::BTreeSet, sync::OnceLock};
 
 pub mod battle;
 pub mod combat;
+pub mod dispatch;
 pub mod entry;
 pub mod loading;
 pub mod movement;
