@@ -101,6 +101,18 @@ fn legal_command(keys: &[u8]) -> bool {
             .all(|&key| key != 7 && key <= 12)
 }
 
+/// Original System.Text.Json byte[] accepts four ASCII whitespace characters.
+/// Alphabet, padding and unused bits remain strict; reading preserves raw JSON.
+pub fn decode_command_bytes(encoded: &str) -> Result<Vec<u8>, StoreError> {
+    let compact: Vec<u8> = encoded
+        .bytes()
+        .filter(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        .collect();
+    STANDARD
+        .decode(compact)
+        .map_err(|_| StoreError::InvalidRecord)
+}
+
 pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<i32, Vec<u8>>, StoreError> {
     // The original getter first checks the literal key before parsing;
     // an escaped-key old save is therefore not silently rewritten on a read.
@@ -116,11 +128,7 @@ pub(crate) fn saved_commands(row: &CharacterRecord) -> Result<BTreeMap<i32, Vec<
                 .into_iter()
                 .map(|(id, keys)| {
                     let keys = keys
-                        .map(|encoded| {
-                            STANDARD
-                                .decode(encoded)
-                                .map_err(|_| StoreError::InvalidRecord)
-                        })
+                        .map(|encoded| decode_command_bytes(&encoded))
                         .transpose()?
                         .unwrap_or_default();
                     // Submitted entries are always nonempty. A typed null
@@ -168,9 +176,7 @@ fn decode_display_commands(value: Option<&Value>) -> Result<BTreeMap<u32, Vec<u8
         };
         // The original typed dictionary parses every byte array, even when
         // the corresponding key cannot match any known learned skill.
-        let keys = STANDARD
-            .decode(encoded)
-            .map_err(|_| StoreError::InvalidRecord)?;
+        let keys = decode_command_bytes(&encoded)?;
         if id > 0 {
             visible.insert(id as u32, keys);
         }
