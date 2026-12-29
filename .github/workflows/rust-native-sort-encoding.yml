@@ -1,7 +1,7 @@
 name: Native fd72 saved sort state encoding
 on:
   push:
-    branches: ['integration/prd-bag-sort-encoding-20261230']
+    branches: ['feat/prd-sort-encoding-integration-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-sort-replay-oracle/**', '.github/workflows/rust-native-sort-encoding.yml']
   workflow_dispatch:
 permissions:
