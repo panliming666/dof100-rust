@@ -141,7 +141,24 @@ fn claimed_data(data: &Value, state: &ChallengeLedger, id: i32) -> Result<Value,
     // ClaimAdventureChallenge serializes the typed ledger, so unknown ledger
     // properties are dropped. Outer AdventureAccount unknown fields survive.
     let mut encoded = serde_json::to_value(state).map_err(|_| invalid())?;
-    for name in ["Counts", "Finished", "Distinct"] {
+    encoded
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .retain(|name, _| {
+            matches!(
+                name.as_str(),
+                "Counts"
+                    | "Finished"
+                    | "Claimed"
+                    | "Distinct"
+                    | "DailyDay"
+                    | "DailyStreak"
+                    | "GatheringTeams"
+                    | "GatheringWeek"
+                    | "GatheringStreak"
+            )
+        });
+    for name in ["Counts", "Finished", "Distinct", "GatheringTeams"] {
         let mut ordered = serde_json::Map::new();
         let values = encoded[name].as_object().ok_or_else(invalid)?;
         if let Some(old) = original[name].as_object() {
@@ -156,7 +173,7 @@ fn claimed_data(data: &Value, state: &ChallengeLedger, id: i32) -> Result<Value,
         for (key, value) in values {
             ordered.entry(key.clone()).or_insert_with(|| value.clone());
         }
-        if name == "Distinct" {
+        if matches!(name, "Distinct" | "GatheringTeams") {
             for (key, value) in &mut ordered {
                 let Some(previous) = original[name]
                     .as_object()

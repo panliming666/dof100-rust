@@ -543,6 +543,8 @@ mod synthetic_card_publication_test {
                 character,
                 runtime: RoomRuntime::default(),
                 adventure: AdventureSession {
+                    challenge_award_pending: false,
+                    last_challenge_state: String::new(),
                     owner: 1,
                     day: 0,
                     progress: AdventureProgress {
