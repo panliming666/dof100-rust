@@ -37,7 +37,7 @@ foreach ($helperName in $helperNames) {
 }
 $prefix = 'growth_equip'
 $oracle = 'growth-equip-ticket'
-$sourceMarker = 'CSHARP_FD72_GROWTH_EQUIP_PASS_STORE_PASS rules=17 cases=34 saves=34 atomic=true host=false'
+$sourceMarker = 'CSHARP_FD72_GROWTH_EQUIP_PASS_STORE_PASS rules=17 cases=34 saves=34 rollback=1 atomic=true host=false'
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-growth-equip-ticket-oracle/Program.cs'))

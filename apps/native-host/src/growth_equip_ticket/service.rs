@@ -215,12 +215,28 @@ pub fn execute(
     let Some(plan) = plan(&source_row, i32::from(request.slot), held.1, now)? else {
         return Ok(Some(rejected(request, false)));
     };
+    let snapshot = if let Some(snapshot) = current_snapshot {
+        snapshot
+    } else {
+        match store.account_snapshot(&source_row.account_id) {
+            Ok(snapshot) => snapshot,
+            Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                return Ok(Some(rejected(request, false)));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    // CopyPass/ApplyCommittedPassFact precede CommitCharacterState's own
+    // rollback catch. A malformed ledger therefore propagates without ACK;
+    // its local candidate is never installed if the raw/hidden CAS rejects.
+    let globals = super::pass::stage(
+        &snapshot.globals,
+        &source_row.account_id,
+        plan.newly_completed,
+        context.battle_pass_open,
+        now,
+    )?;
     let saved = (|| {
-        let snapshot = if let Some(snapshot) = current_snapshot {
-            snapshot
-        } else {
-            store.account_snapshot(&source_row.account_id)?
-        };
         if opcode == 44
             && (crate::selection_session::fixed_view_revision(&snapshot, &source_row.account_id)?
                 != context.fixed_revision
@@ -241,13 +257,6 @@ pub fn execute(
         let mut physical =
             crate::selection_switch::commit_projection(&snapshot, before, &physical, now)?;
         physical.state_json = crate::source_state_json::state(&physical.state()?)?;
-        let globals = super::pass::stage(
-            &snapshot.globals,
-            &source_row.account_id,
-            plan.newly_completed,
-            context.battle_pass_open,
-            now,
-        )?;
         store.save_native_world_no_cera_delta_stage(&snapshot, &physical, &globals, true)
     })();
     let prepared = match saved {

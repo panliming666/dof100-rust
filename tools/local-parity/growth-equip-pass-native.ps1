@@ -38,7 +38,7 @@ foreach ($helperName in $helperNames) {
 }
 $prefix = 'growth_equip'
 $oracle = 'growth-equip-ticket'
-$sourceMarker = 'NATIVE_FD72_GROWTH_EQUIP_PASS_SQL_PASS rules=17 cases=34 saves=34 atomic=true host=false'
+$sourceMarker = 'NATIVE_FD72_GROWTH_EQUIP_PASS_SQL_PASS rules=17 cases=34 saves=34 rollback=1 atomic=true host=false'
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'apps/native-host/tests/growth_equip_pass_transaction.rs'))
