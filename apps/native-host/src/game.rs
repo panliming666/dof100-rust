@@ -8054,6 +8054,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if packet.key.opcode == 43
+                        && session.selected.is_some()
+                        && !current_town_owner(&session, services)?
+                    {
+                        send(&mut writer, 1, 43, &[0, 20, 0])?;
+                        continue;
+                    }
+                    if packet.key.opcode == 43
+                        && let Some(rejection) = crate::stale_ground_pickup::rejected(
+                            &session.room_runtime,
+                            session.selected.as_ref(),
+                            session.account.as_deref(),
+                            &packet.body,
+                        )
+                    {
+                        send(
+                            &mut writer,
+                            rejection.class,
+                            rejection.opcode,
+                            &rejection.body,
+                        )?;
+                        continue;
+                    }
                     if packet.key.opcode == 39
                         && run_gate19_power_object(
                             &mut writer,
