@@ -162,17 +162,20 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
                                 (raw[0], u16::from_le_bytes(raw[1..3].try_into().unwrap()))
                             );
                             let mut body = raw[16..].to_vec();
+                            let mut actual = packet.body.clone();
                             if packet.compressed {
                                 let mut inflated = Vec::new();
                                 flate2::read::ZlibDecoder::new(body.as_slice())
                                     .read_to_end(&mut inflated)
                                     .unwrap();
                                 body = inflated;
+                                let mut inflated = Vec::new();
+                                flate2::read::ZlibDecoder::new(actual.as_slice())
+                                    .read_to_end(&mut inflated)
+                                    .unwrap();
+                                actual = inflated;
                             }
-                            assert_eq!(
-                                packet.body, body,
-                                "direct C42 original body index={delivered}"
-                            );
+                            assert_eq!(actual, body, "direct C42 original body index={delivered}");
                             compare(
                                 &mut sql,
                                 &expected["State"]["Sql"],
