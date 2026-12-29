@@ -15,6 +15,7 @@ param(
     [string]$SourceFixtureSha256,
     [string]$SourceFixtureProducer,
     [switch]$SourceOnly,
+    [switch]$Publication,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -217,7 +218,7 @@ try {
         if($SourceFixtureSha256 -notmatch '^[a-f0-9]{64}$' -or $SourceFixtureProducer -notmatch '^[a-f0-9]{40}$' -or -not (Test-Path -LiteralPath $SourceFixture -PathType Leaf)){Fail 'source-fixture-input'}
         if((Get-FileHash -LiteralPath $SourceFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $SourceFixtureSha256){Fail 'source-fixture-integrity'}
         $fixture=Get-Content -LiteralPath $SourceFixture -Raw|ConvertFrom-Json -AsHashtable
-        if($fixture.Schema -ne 1 -or $fixture.SourceCommit -cne $SourcePin -or $fixture.RustCommit -cne $SourceFixtureProducer -or $fixture.Classic.Cases.Count -ne 18 -or -not $fixture.Classic.ContainsKey('UnpaidRecovery')){Fail 'source-fixture-authority'}
+        if($fixture.Schema -ne 1 -or $fixture.SourceCommit -cne $SourcePin -or $fixture.RustCommit -cne $SourceFixtureProducer -or $fixture.Classic.Cases.Count -ne $(if($Publication){6}else{18}) -or (-not $Publication -and -not $fixture.Classic.ContainsKey('UnpaidRecovery'))){Fail 'source-fixture-authority'}
         $script:Environment.RUST_COMMIT=$SourceFixtureProducer;$script:Summary.SourceFixtureSha256=$SourceFixtureSha256;$script:Summary.SourceFixtureProducer=$SourceFixtureProducer
     }else{
         if($SourceFixtureSha256 -or $SourceFixtureProducer){Fail 'source-fixture-input'}
@@ -249,7 +250,7 @@ try {
     $properties=@("-p:CSharpReferenceAssembly=$CSharpReferenceAssembly",'-p:UseArtifactsOutput=true',"-p:ArtifactsPath=$(Join-Path $script:LogRoot 'dotnet-artifacts')",'-p:NuGetAudit=false',"-p:RestoreSources=$script:OfflineFeed", "-p:RestoreConfigFile=$script:NugetConfig", "-p:RestorePackagesPath=$($script:Environment.NUGET_PACKAGES)",'-p:RestoreAdditionalProjectSources=','-p:RestoreFallbackFolders=')
     if($reuse){
         [IO.File]::Copy((FullPath $SourceFixture),$script:Environment.CSHARP_CLASSIC_SOURCE_JSON,$false)
-        Write-Host 'CLASSIC_LOCAL_SOURCE_REUSED cases=18 integrity=sha256 producer=verified'
+        Write-Host ('CLASSIC_LOCAL_SOURCE_REUSED cases='+$fixture.Classic.Cases.Count+' integrity=sha256 producer=verified')
     }else{
     $script:Stage='freshroot-c1-lock'
     $lockWait=[Diagnostics.Stopwatch]::StartNew()
@@ -264,11 +265,13 @@ try {
         $null = InvokePrivate $script:Dotnet (@('restore',$project,'--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES,'--disable-parallel')+$properties) 'source-restore'
         $null = InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build'
         VerifyServer
-        $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--source',$script:Environment.CSHARP_CLASSIC_SOURCE_JSON)) 'source-requests'
-        RequirePass $source.Output '^CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=18 recovery=2 reminder=1\r?$'
+        $sourceMode=if($Publication){'--publication'}else{'--source'}
+        $source=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--',$sourceMode,$script:Environment.CSHARP_CLASSIC_SOURCE_JSON)) 'source-requests'
+        RequirePass $source.Output $(if($Publication){'^CSHARP_FD72_CLASSIC_JAR_PUBLICATION_PASS cases=6 source-io=5\r?$'}else{'^CSHARP_FD72_CLASSIC_JAR_SOURCE_PASS cases=18 recovery=2 reminder=1\r?$'})
     } finally { if ($sourceLock) { $sourceLock.Dispose(); $sourceLock=$null } }
     }
     VerifyServer
+    if(-not $SourceOnly -and $Publication){Fail 'publication-native-not-yet-registered'}
     if(-not $SourceOnly){
         $sql=InvokePrivate $script:Cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','classic_jar_transaction','--locked','--offline','actual_fd72_classic_jar_pending_receipt_flatten_and_reopened_recovery','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql'
         RequirePass $sql.Output '^NATIVE_FD72_CLASSIC_JAR_SQL_PASS cases=18 commits=5 recovery=2 zero-repeat=3\r?$'
@@ -276,7 +279,7 @@ try {
         RequirePass $tcp.Output '^NATIVE_FD72_CLASSIC_JAR_TCP_PASS paid=4 queued-reject=1 repeat-reject=1 c4-recoveries=2 real-system-rng=true\r?$'
     }
     $script:Summary.Status='passed'; $exitCode=0
-    if($SourceOnly){Write-Host 'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'}else{Write-Host 'CLASSIC_LOCAL_PASS source=18 sql=18 commits=5 recovery=2 tcp-paid=4 tcp-recovery=2 real-system-rng=true'}
+    if($SourceOnly){Write-Host $(if($Publication){'CLASSIC_LOCAL_PUBLICATION_SOURCE_PASS cases=6 source-io=5 no-native-claim'}else{'CLASSIC_LOCAL_SOURCE_PASS cases=18 recovery=2 reminder=1 no-native-claim'})}else{Write-Host 'CLASSIC_LOCAL_PASS source=18 sql=18 commits=5 recovery=2 tcp-paid=4 tcp-recovery=2 real-system-rng=true'}
 } catch {
     $category=if ($_.Exception.Message -match '^CLASSIC_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'runner-exception' }
     $script:Summary.Status='failed'; $script:Summary.Failure=[ordered]@{ Category=$category; Stage=$script:Stage }

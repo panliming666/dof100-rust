@@ -15,10 +15,10 @@ if(args.Length==2&&args[0]=="--names"&&Environment.Version.Major==10&&Environmen
         AssemblySha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(CharStore).Assembly.Location))).ToLowerInvariant(),MailExpireDays=days,Names=names}));
     Console.WriteLine($"CSHARP_FD72_CLASSIC_JAR_NAMES_PASS rewards={names.Length} mail-days={days} no-mysql=true");return;
 }
-if(args.Length==2&&args[0]=="--source"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+if(args.Length==2&&args[0] is "--source" or "--publication"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
 {
     try{
-        var source=await NativeClassicJarSourceOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+        var source=await NativeClassicJarSourceOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,args[0]=="--publication");
         File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Classic=source}));
     }catch(Exception failure){
         Console.Error.WriteLine("Source stage: "+NativeClassicJarSourceOracle.Stage);
