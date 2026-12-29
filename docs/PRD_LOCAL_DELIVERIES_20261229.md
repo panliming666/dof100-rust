@@ -1,5 +1,23 @@
 # 本地优先验证后的交付
 
+## 2026-12-30补充
+
+最新业务dev为`175a492889a89d45f275615d63ea6a502c25b3db`。C#目标仍为fd72；以下c1专项保留原源pin。本地验证优先，最终Actions补充。当前两名agent持续开发，第三名负责候选整合，主控独立审查与合入；队列变化时调整分工。
+
+| PR | 实际交付与证据范围 | 最终Actions |
+| --- | --- | --- |
+| 386 | fd72只读装扮预设模型；Source/Native35，不添加客户端激活入口 | [52544936846](https://github.com/panliming666/dof100-rust/actions/runs/52544936846) |
+| 388 | c1个人仓库C64扩容；Source64/16商品/24成功、SQL152帧/并发单胜者、TCP11/6成功5拒绝/28帧；旧68 TCP30保留 | [52549269501](https://github.com/panliming666/dof100-rust/actions/runs/52549269501)、[52549269496](https://github.com/panliming666/dof100-rust/actions/runs/52549269496) |
+| 389 | fd72本人只读装扮观察；Source/Native模型35＋观察96，角色/期限/坏行/实际穿戴和独立装备时钟 | [52549750026](https://github.com/panliming666/dof100-rust/actions/runs/52549750026) |
+| 390 | fd72账号仓库三箱；Source60/策略54、Native计划60/SQL60/114帧/并发单胜者、TCP12/7成功5拒绝/28帧 | [52556894677](https://github.com/panliming666/dof100-rust/actions/runs/52556894677) |
+| 392 | fd72 C1787三模式；Source121/网络40/发布7，Native计划121/SQL121/98保存/490发送故障、TCP40/28完整命令批次、原锁reader30及染色字典39 | [52560924317](https://github.com/panliming666/dof100-rust/actions/runs/52560924317) |
+
+C1787完整本地组合对应a6cf19ccf；最终生产差异只去除染色键trim，d96ce76e4再次通过strict Clippy、原Source39对照的Native39及计划121。最终head926ef4131的完整Actions通过后合入。40步TCP主要为保底链，不声称两种概率模式隐藏随机序列相同；普通频道证据不代替特殊频道。旧C99和新C1787分别记在F-144范围，不重复增加613叶。
+
+MythLight分类/C19候选#391在9cfaee806通过本地43/12及[Actions52560618051](https://github.com/panliming666/dof100-rust/actions/runs/52560618051)，但审查确认与其它旧锁共存时缺少恢复通知，暂缓合入。第390项同类恢复调用也在补；C4旧消耗栏迁移、四种背包保护编辑入口及其它全局重放调用点均另验。新完整Source fixture采用私有合成重放配置复用，保留原pin/内容SHA与原输入，最终Native资源已清理。
+
+## 2026-12-29较早批次
+
 业务dev：`bbab4c2c2f85f4dbafd698554c1952533894ca5c`。新功能源固定c1a8d2be；历史68专项保留原pin。用户已授权本地完整验证，Actions补充；三个子agent持续开发，主控负责组合验证与合入。
 
 | PR | 实现效果与本地实际证据 | 补充Actions |
