@@ -20,7 +20,7 @@ foreach(uint map in maps)
     var enemies=room.GetProperty("Enemies").EnumerateArray().Select(v=>v.GetUInt32()).ToArray();
     var start=Packets.StartMap(map,523124044u);
     rooms.Add(new{Map=map,RewardActor=actor,Room=room,RoomMonsterCount=Packets.RoomMonsterCount(map),StartMap=start,IsBossRoom=Packets.IsBossRoom(map),PillarPhase=Packets.WisdomPhase(map,(ushort)actor),PillarTeam=Packets.NativeMonsterTeam(map,(ushort)actor)});
-    var samples=new List<uint[]>{[],[actor],enemies,enemies.Concat([actor,uint.MaxValue]).ToArray()};
+    var samples=new List<uint[]>{Array.Empty<uint>(),new uint[]{actor},enemies,enemies.Concat(new uint[]{actor,uint.MaxValue}).ToArray()};
     samples.AddRange(enemies.Select(absent=>enemies.Where(id=>id!=absent).ToArray()));
     foreach(var killed in samples)clears.Add(new{Map=map,Killed=killed,Count=Packets.ClearedEnemyCount(map,killed.ToHashSet())});
 }
