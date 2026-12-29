@@ -6272,6 +6272,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 20 => {
+                    let main_sort = crate::main_bag_sort::request(&packet.body).is_some();
                     let result = if let Some(request) = crate::main_bag_sort::request(&packet.body)
                     {
                         let selected = if matches!(request, Some((1, _)))
@@ -6339,6 +6340,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &response.body,
                                 response.compressed,
                             )?;
+                            // C20 differs from C19: restore only after the main
+                            // sort's successful ACK, before any merged quest561.
+                            let mut send_failure = None;
+                            let replay = crate::bag_sort_replay::after_ack::<StoreError>(
+                                main_sort,
+                                &response,
+                                || {
+                                    command_selected_view(&session)?
+                                        .ok_or(StoreError::InvalidRecord)
+                                },
+                                |restored| {
+                                    writer
+                                        .write_packet(
+                                            MessageKey {
+                                                class: restored.class,
+                                                opcode: restored.opcode,
+                                            },
+                                            &restored.body,
+                                            restored.compressed,
+                                        )
+                                        .map_err(|error| {
+                                            send_failure = Some(error);
+                                            StoreError::Unavailable
+                                        })
+                                },
+                            );
+                            if let Some(error) = send_failure {
+                                return Err(error);
+                            }
+                            replay.map_err(db)?;
                         }
                     }
                 }
