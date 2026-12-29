@@ -7,13 +7,12 @@ param(
     [string]$ToolRoot = 'D:/dnf/rust-parity-audit/local-env',
     [string]$CSharpRepo = 'D:/dnf/rust-parity-audit/csharp-fd72-20261229',
     [string]$DotnetExe = 'C:/Program Files/dotnet/dotnet.exe',
-    [string]$BaseSource,
-    [string]$BaseSourceSha256,
-    [string]$SyntheticConfiguration,
-    [string]$OriginalAssembly,
     [string]$SourceFixture,
     [string]$SourceFixtureSha256,
     [string]$TargetDir='D:/dnf/rust-parity-audit/local-env/target-unique-avatar',
+    [string]$LoginProof,
+    [string]$LoginProofSha256,
+    [switch]$IncludeTcp,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -126,11 +125,25 @@ try {
     RequirePass $replay.Output '^test result: ok\. 1 passed; 0 failed;'
     $replayMarker='NATIVE_BAG_PROTECTION_REPLAY_PASS frames=4 send-failures=4 order=source values=ignored'
     RequirePass $replay.Output ('^'+[regex]::Escape($replayMarker)+'\r?$');Write-Host $replayMarker
+    if ($IncludeTcp) {
+        if (-not $LoginProof -or $LoginProofSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $LoginProof -Algorithm SHA256).Hash.ToLowerInvariant() -cne $LoginProofSha256) {Fail 'source-login-proof-hash'}
+        $proof=Get-Content -LiteralPath $LoginProof -Raw | ConvertFrom-Json
+        if ($proof.LoginPassword -cnotmatch '^[a-f0-9]{32}$' -or $proof.Mac -cnotmatch '^[a-f0-9]{12}$' -or $proof.Account -cne 'bag_protection') {Fail 'source-login-proof-shape'}
+        $script:Secrets.Add($proof.LoginPassword);$script:Secrets.Add($proof.Mac)
+        $envs.RUST_BAG_PROTECTION_ACCOUNT=$proof.Account
+        $envs.RUST_BAG_PROTECTION_LOGIN_PASSWORD=$proof.LoginPassword
+        $envs.RUST_BAG_PROTECTION_MAC=$proof.Mac
+        $tcp=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','bag_protection_tcp','--locked','--offline','actual_fd72_bag_protection_native_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp' -ExtraEnvironment $envs
+        RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
+        $tcpMarker='NATIVE_BAG_PROTECTION_TCP_PASS auth=1 original-unequip=2 commands=15 frames=23 c7-c4-locks=4'
+        RequirePass $tcp.Output ('^'+[regex]::Escape($tcpMarker)+'\r?$');Write-Host $tcpMarker
+        $script:Summary['LoginProofSha256']=$LoginProofSha256
+    }
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
     }
-    $script:Summary.Status='passed';$script:Summary['Tests']=@('native-sql-15','shared-replay-4-faults4')
+    $script:Summary.Status='passed';$script:Summary['Tests']=@('native-sql-15','shared-replay-4-faults4',$IncludeTcp)
     $resultCode=0;Write-Host "LOCAL_HOST_END suite=$Suite status=passed"
 } catch {
     $category=if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') {$Matches[1]} else {'runner-exception'}

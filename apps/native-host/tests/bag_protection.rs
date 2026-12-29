@@ -87,6 +87,10 @@ fn seed(sql: &mut Conn, input: &Value) {
 }
 fn same_row(actual: &CharacterRecord, expected: &CharacterRecord) {
     assert_eq!(actual.state().unwrap(), expected.state().unwrap());
+    assert_eq!(
+        actual.state_json, expected.state_json,
+        "exact physical and selected source raw strings"
+    );
     let mut actual = actual.clone();
     let mut expected = expected.clone();
     actual.state_json.clear();
