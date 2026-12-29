@@ -1,7 +1,7 @@
 name: Native fd72 detached avatar showcase model
 on:
   push:
-    branches: ['feat/prd-showcase-model-fd72-20261229']
+    branches: ['feat/prd-showcase-model-fd72-20261229', 'feat/prd-showcase-observation-fd72-20261229']
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,4 +51,9 @@ jobs:
           grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/native.log"
           grep -qx 'NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true' "$fixture/native.log"
           echo 'NATIVE_FD72_SHOWCASE_MODEL_PASS cases=35 no-mysql=true no-asset-operations=true'
+          grep -qx 'CSHARP_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true' "$fixture/source.log"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test avatar_showcase_model --locked --offline actual_csharp_fd72_showcase_owned_observation_reader -- --ignored --exact --nocapture > "$fixture/observations.log" 2>&1
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/observations.log"
+          grep -qx 'NATIVE_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true' "$fixture/observations.log"
+          echo 'NATIVE_FD72_SHOWCASE_OBSERVATION_PASS cases=96 jobs=16 pandas=42 no-mysql=true'
           git diff --check
