@@ -1,7 +1,7 @@
 name: Native backpack cash expansion c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-bag-cash-expansion-20261229', 'feat/prd-resume-bag-cash-host-20261229']
+    branches: ['feat/prd-resume-bag-cash-expansion-20261229', 'feat/prd-resume-bag-cash-host-20261229', 'feat/prd-bag-candidate-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-bag-cash-expansion-oracle/**'
