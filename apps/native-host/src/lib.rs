@@ -31,6 +31,7 @@ pub mod avatar_expansion_coupon;
 pub mod avatar_inventory;
 mod avatar_moves;
 pub(crate) mod avatar_option_change;
+pub mod avatar_showcase;
 pub mod bag_cash_expansion;
 pub mod bag_delete;
 mod branch_select;
