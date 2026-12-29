@@ -1,7 +1,7 @@
 name: Native revival coin cash purchase c1 source parity
 on:
   push:
-    branches: ['feat/prd-resume-coin-cash-20261229']
+    branches: ['feat/prd-resume-coin-cash-20261229', 'feat/prd-resume-coin-cash-host-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-coin-cash-oracle/**'
@@ -35,9 +35,9 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/coin_cash_purchase.rs apps/native-host/src/tutorial_flags.rs apps/native-host/tests/coin_cash_purchase.rs
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/coin_cash_purchase.rs apps/native-host/src/tutorial_flags.rs apps/native-host/tests/coin_cash_purchase.rs apps/native-host/tests/coin_cash_tcp.rs
           cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
-          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test coin_cash_purchase --locked --offline -- -D warnings
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test coin_cash_purchase --test coin_cash_tcp --locked --offline -- -D warnings
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib tutorial_flags::cash_coin_writer_tests::strict_received_items_stays_strict_while_cash_coin_scope_preserves_legacy_rows --locked --offline -- --exact
           git diff --check
       - name: Original CSharp expansion and Rust independent wallet-coin SQL
@@ -75,8 +75,13 @@ jobs:
           dotnet run --project tools/csharp-coin-cash-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_COIN_CASH_SOURCE_JSON" 2>&1 | redact > "$fixture_dir/source.log" || { echo 'Original revival coin purchase oracle failed (private fixture log withheld)'; grep -E '^COIN_CASH_CASE [a-z0-9-]+$' "$fixture_dir/source.log" | tail -1 || true; grep -oE 'error CS[0-9]{4}' "$fixture_dir/source.log" | sort -u || true; exit 1; }
           grep -q '^CSHARP_COIN_CASH_SOURCE_PASS commands=48 offers=5$' "$fixture_dir/source.log"
           echo 'CSHARP_COIN_CASH_SOURCE_PASS commands=48 offers=5'
+          grep -q '^CSHARP_COIN_CASH_TCP_SOURCE_PASS commands=10$' "$fixture_dir/source.log"
+          echo 'CSHARP_COIN_CASH_TCP_SOURCE_PASS commands=10'
           for target in actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows actual_csharp_coin_cash_purchase_sql_cera_mirror_faults_and_concurrency; do
             cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test coin_cash_purchase "$target" -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/$target.log" || { echo 'Rust revival coin purchase parity failed (private fixture log withheld)'; grep -E '^COIN_CASH_CASE [a-z0-9-]+$' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
             grep -q 'test result: ok. 1 passed' "$fixture_dir/$target.log"
             grep -E '^RUST_COIN_CASH_(SQL_)?SOURCE_PASS ' "$fixture_dir/$target.log"
           done
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test coin_cash_tcp actual_csharp_coin_cash_purchase_positive_pool_repeats_and_sibling_cache_through_tcp -- --ignored --exact --nocapture 2>&1 | redact > "$fixture_dir/tcp.log" || { echo 'Rust coin purchase TCP failed (private fixture log withheld)'; grep -E '^COIN_CASH_TCP_CASE [a-z0-9-]+$' "$fixture_dir/tcp.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/tcp.log" 1; exit 1; }
+          grep -q 'test result: ok. 1 passed' "$fixture_dir/tcp.log"
+          grep -E '^RUST_COIN_CASH_TCP_SOURCE_PASS commands=10 success=6 rejected=4 frames=[0-9]+$' "$fixture_dir/tcp.log"

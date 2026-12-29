@@ -73,7 +73,9 @@ if(cases.Count!=48)throw new InvalidOperationException("Complete coin fixture re
 JsonElement account;using(var q=new MySqlCommand("SELECT snapshot_json FROM cn100_accounts WHERE account_id=@owner",sql)){q.Parameters.AddWithValue("@owner",owner);account=JsonSerializer.Deserialize<JsonElement>((string)q.ExecuteScalar()!);}
 typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);
 var offers=products.Select(product=>new{Product=product,Offer=CashShopCatalog.Offers[product]}).ToArray();
-File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.DispatchCoreAsync:64",Owner=owner,Account=account,Offers=offers,Cases=cases}));
+var network=await NativeCoinCashNetwork.Read(config,store,log,connection,owner,password,mac);
+var coinRule=new{CharStore.BagRange(main,1).Start,CharStore.BagRange(main,1).End,Separate=CharStore.SeparateCopies(1),StackCapacity=(long)typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[1L])!,Durability=RepairCatalog.MaxDurability(1)};
+File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit="c1a8d2be81b08db83ca07f8595bc9188253f1f09",Entry="GameServer.DispatchCoreAsync:64",Owner=owner,Account=account,Offers=offers,CoinRule=coinRule,Cases=cases,Network=network}));
 Console.WriteLine("CSHARP_COIN_CASH_SOURCE_PASS commands=48 offers=5");
 } catch(Exception failure) {
     // Oracle failures exit normally, so an unattended Windows error dialog

@@ -94,6 +94,11 @@ fn checkpoint(store: &NativeMysqlStore, source: &Value, expected: &Value) {
 #[ignore = "actual c1 original C64 coins, stable duplicate non-coin rows and canonical limit plan; supervisor source runner"]
 fn actual_csharp_coin_cash_purchase_catalog_and_legacy_coin_rows() {
     let source = fixture();
+    assert_eq!(source["CoinRule"]["Start"], 1);
+    assert_eq!(source["CoinRule"]["End"], 1);
+    assert_eq!(source["CoinRule"]["Separate"], false);
+    assert_eq!(source["CoinRule"]["StackCapacity"], i32::MAX);
+    assert_eq!(source["CoinRule"]["Durability"], 0);
     assert_eq!(source["Offers"].as_array().unwrap().len(), 5);
     for value in source["Offers"].as_array().unwrap() {
         let offer = expansion::offer(value["Product"].as_u64().unwrap() as u32).unwrap();
