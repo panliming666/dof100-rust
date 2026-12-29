@@ -1,7 +1,7 @@
 name: Native fd72 temporary relic sale and failure feedback parity
 on:
   push:
-    branches: ['feat/prd-relic-sale-candidate-20261230']
+    branches: ['feat/prd-temporary-relic-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-temporary-relic-sale-oracle/**'
