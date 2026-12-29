@@ -571,6 +571,104 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The two exact forms observed by the fixed-source detached boundary
+    // oracle. This test-local enum cannot be used to grant or select a pet.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum BoundaryForm {
+        Automatic63036,
+        Quest63037,
+    }
+
+    // Numerical observation only: no owner, serial value, pet instance,
+    // session, inventory or persistent state. The production normal-growth
+    // catalog and its acceptance guards are not connected to this function.
+    fn observe_original_automatic_boundary(
+        form: BoundaryForm,
+        old: Growth,
+        same_serial_observed: bool,
+        satiety: u8,
+        fatigue: i32,
+    ) -> Result<(BoundaryForm, Growth), StoreError> {
+        // Only the already measured zero-rate, zero-carry, single-unit
+        // boundary domain. No inference about special forms or other rates.
+        if !(0..=1).contains(&fatigue)
+            || old.remainder != 0
+            || (form == BoundaryForm::Automatic63036 && old.level >= 10)
+        {
+            return Err(invalid());
+        }
+        let _ = observed_growth_candidate(old, satiety, 0, 0)?;
+        if !same_serial_observed || fatigue == 0 || satiety == 0 {
+            return Ok((form, old));
+        }
+        let after = observed_growth_candidate(old, satiety, fatigue, 0)?;
+        // The original fixed automatic target has Start=1 and Max=50;
+        // hence ChangeForm adds no extra level or floor at this boundary.
+        let observed_form = if form == BoundaryForm::Automatic63036 && after.level >= 10 {
+            BoundaryForm::Quest63037
+        } else {
+            form
+        };
+        Ok((observed_form, after))
+    }
+
+    #[test]
+    fn original_detached_evolution_boundary_math_only() {
+        use BoundaryForm::{Automatic63036, Quest63037};
+        let before = Growth {
+            level: 9,
+            exp: 69,
+            remainder: 0,
+        };
+        let edge = Growth { exp: 70, ..before };
+        let crossed = Growth {
+            level: 10,
+            exp: 71,
+            ..before
+        };
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, before, true, 100, 1).unwrap(),
+            (Automatic63036, edge)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, true, 100, 1).unwrap(),
+            (Quest63037, crossed)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, false, 100, 1).unwrap(),
+            (Automatic63036, edge)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, true, 100, 0).unwrap(),
+            (Automatic63036, edge)
+        );
+        assert_eq!(
+            observe_original_automatic_boundary(Automatic63036, edge, true, 0, 1).unwrap(),
+            (Automatic63036, edge)
+        );
+        let quest_edge = Growth {
+            level: 29,
+            exp: 784,
+            remainder: 0,
+        };
+        assert_eq!(
+            observe_original_automatic_boundary(Quest63037, quest_edge, true, 100, 1).unwrap(),
+            (
+                Quest63037,
+                Growth {
+                    level: 30,
+                    exp: 785,
+                    ..quest_edge
+                },
+            )
+        );
+        // These remain unobserved input shapes, not widened production rules.
+        assert!(
+            observe_original_automatic_boundary(Automatic63036, crossed, true, 100, 1).is_err()
+        );
+        assert!(observe_original_automatic_boundary(Automatic63036, edge, true, 100, 2).is_err());
+    }
+
     #[test]
     fn source_cumulative_thresholds_and_no_artifact_earned_fraction() {
         let start = Growth {
@@ -766,6 +864,77 @@ mod tests {
         own.characters[0] = locked.clone();
         assert!(plan_current_owned_change(&own, &locked, &locked, 101).is_err());
     }
+    // Fixed source-only F139 observation from the actual C# catalog probe.
+    // This never constructs a pet, grants EXP, evaluates quest eligibility,
+    // calls a growth planner, or admits another form to the ordinary catalog.
+    #[test]
+    fn original_evolution_catalog_boundaries_remain_observation_only() {
+        let c = catalog().unwrap();
+        let automatic = [
+            (63000, 63001, 20, 315),
+            (63019, 63020, 20, 315),
+            (63027, 63029, 22, 388),
+            (63032, 63033, 20, 315),
+            (63036, 63037, 10, 71),
+            (63188, 63189, 3, 5),
+        ];
+        let quest_forms = [
+            (63001, 32),
+            (63003, 15),
+            (63020, 35),
+            (63029, 36),
+            (63033, 35),
+            (63037, 30),
+            (63189, 10),
+            (63190, 15),
+        ];
+        // The source uses a positive transition in the quest Step table for
+        // Evolves; these IDs are metadata only, not completed or open quests.
+        let quest_steps = [
+            (2102, true),
+            (2104, true),
+            (2105, true),
+            (2108, true),
+            (2109, false),
+            (2110, false),
+            (2111, true),
+            (2112, true),
+            (20624, true),
+            (20625, true),
+            (20626, true),
+            (20627, true),
+            (20628, true),
+        ];
+        let ordinary: BTreeSet<_> = c.forms.iter().map(|f| f[0]).collect();
+        let auto_ids: BTreeSet<_> = automatic.iter().map(|v| v.0).collect();
+        let quest_ids: BTreeSet<_> = quest_forms.iter().map(|v| v.0).collect();
+        assert_eq!(ordinary.len(), 112);
+        assert_eq!(auto_ids.len(), 6);
+        assert_eq!(quest_ids.len(), 8);
+        assert!(ordinary.is_disjoint(&auto_ids));
+        assert!(ordinary.is_disjoint(&quest_ids));
+        assert!(auto_ids.is_disjoint(&quest_ids));
+        assert_eq!(c.thresholds.len(), 55);
+        for (_, next, at, threshold) in automatic {
+            assert!(quest_ids.contains(&next));
+            assert_eq!(c.thresholds[at - 2], threshold);
+            assert!(c.thresholds[at - 3] < threshold);
+        }
+        for (_, at) in quest_forms {
+            assert!(c.thresholds[at - 3] < c.thresholds[at - 2]);
+        }
+        assert_eq!(
+            quest_steps
+                .iter()
+                .map(|v| v.0)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            13
+        );
+        assert_eq!(quest_steps.iter().filter(|v| v.1).count(), 11);
+        assert_eq!(quest_steps.iter().filter(|v| !v.1).count(), 2);
+    }
+
     #[test]
     fn additional_ordinary_old_forms_keep_same_growth_and_rejections() {
         assert_eq!(catalog().unwrap().forms.len(), 112);

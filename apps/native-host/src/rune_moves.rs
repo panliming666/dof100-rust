@@ -913,3 +913,97 @@ mod ordinary_sort_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod source_type_tests {
+    use super::*;
+
+    #[test]
+    fn original_complete_known_rune_and_talisman_type_observation() {
+        // Static type-only classification, not possession, usable slot,
+        // learning/skill qualification or a new equipment item. Legacy holes
+        // remain absent from the actual RuneBook entry lookup.
+        fn mix(digest: &mut u64, value: u32) {
+            for byte in value.to_le_bytes() {
+                *digest = (*digest ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+            }
+        }
+        let catalogue = Catalog::pinned().unwrap();
+        let medal = crate::medal_rune::MedalRuneCatalog::pinned().unwrap();
+        let expected_modern =
+            crate::medal_rune::MedalRuneCatalog::metadata().unwrap()["ModernTalismans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| u32::try_from(item.as_u64().unwrap()).unwrap())
+                .collect::<BTreeSet<_>>();
+        assert_eq!(expected_modern.len(), 48);
+        assert_eq!(catalogue.data.entries.len(), 17_972);
+        let ranges = [
+            (10_321_814, 10_321_833),
+            (10_324_860, 10_324_899),
+            (10_600_191, 10_601_510),
+            (10_601_706, 10_607_570),
+            (10_607_586, 10_612_565),
+            (10_612_806, 10_616_875),
+            (10_616_896, 10_617_155),
+            (10_617_436, 10_617_695),
+            (100_400_000, 100_400_000),
+            (100_400_002, 100_400_611),
+            (100_400_617, 100_401_470),
+            (400_400_000, 400_400_999),
+        ];
+        let mut probes: BTreeSet<u32> = catalogue.data.entries.iter().map(|row| row[0]).collect();
+        for (start, end) in ranges {
+            probes.extend(start..=end);
+            probes.insert(start - 1);
+            probes.insert(end + 1);
+        }
+        probes.extend([0, u32::MAX, 399_999_999, 400_000_000, 400_000_001]);
+        assert_eq!(probes.len(), 19_328);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        let mut known_rune = 0;
+        let mut known_stone = 0;
+        let mut known_other = 0;
+        let mut type_only_rune = 0;
+        let mut type_only_stone = 0;
+        let mut unknown_neither = 0;
+        let mut actual_modern = BTreeSet::new();
+        for item in probes {
+            let entry = catalogue.entry(item);
+            let rune = catalogue.rune(item);
+            let stone = catalogue.stone(item);
+            assert_eq!(stone, medal.source_type_talisman_for_test(item));
+            assert!(!(rune && stone));
+            match (entry.is_some(), rune, stone) {
+                (true, true, false) => known_rune += 1,
+                (true, false, true) => known_stone += 1,
+                (true, false, false) => known_other += 1,
+                (false, true, false) => type_only_rune += 1,
+                (false, false, true) => type_only_stone += 1,
+                (false, false, false) => unknown_neither += 1,
+                _ => unreachable!("original mutually exclusive observations"),
+            }
+            if stone && (400_400_000..400_401_000).contains(&item) {
+                actual_modern.insert(item);
+            }
+            for value in [
+                item,
+                u32::from(entry.is_some()),
+                entry.map_or(u32::MAX, |row| row[1]),
+                u32::from(rune),
+                u32::from(stone),
+            ] {
+                mix(&mut digest, value);
+            }
+        }
+        assert_eq!(known_rune, 16_460);
+        assert_eq!(known_stone, 1_512);
+        assert_eq!(known_other, 0);
+        assert_eq!(type_only_rune, 375);
+        assert_eq!(type_only_stone, 1);
+        assert_eq!(unknown_neither, 980);
+        assert_eq!(actual_modern, expected_modern);
+        assert_eq!(format!("{digest:016x}"), "f4abe56f49e31cb6");
+    }
+}

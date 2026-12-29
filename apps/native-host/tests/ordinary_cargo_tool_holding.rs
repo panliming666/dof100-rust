@@ -649,3 +649,345 @@ fn actual_csharp_ordinary_cargo_tool_holding_only() {
         "NATIVE_ORDINARY_CARGO_TOOL_HOLDING_PASS templates=2 cases=26 success=16 rejected=10 rollback=3 controlled-held=1"
     );
 }
+
+// Native-only continuation of the independently passed fixed-source legacy
+// capacity observation. The source receipt is the public aggregate, NOT a
+// copied source wire capture. Only isolated, prior existing ordinary rows.
+#[test]
+#[ignore = "dedicated isolated native ordinary legacy cargo capacity regression"]
+fn actual_native_ordinary_legacy_cargo_capacity_only() {
+    const ITEMS: [i64; 4] = [8474, 1107, 1113, 8];
+    let name = std::env::var("RUST_CARGO_TOOL_HOLD_TEST_DATABASE").unwrap();
+    assert!(
+        name.strip_prefix("dnf100_legacy_cargo_rust_")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let user = std::env::var("RUST_CARGO_TOOL_HOLD_SQL_USER").unwrap();
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let owner = std::env::var("RUST_CARGO_TOOL_HOLD_TEST_ACCOUNT").unwrap();
+    let owner_password = std::env::var("RUST_CARGO_TOOL_HOLD_LOGIN_PASSWORD").unwrap();
+    let device = std::env::var("RUST_CARGO_TOOL_HOLD_TEST_MAC").unwrap();
+    let foreign = std::env::var("RUST_CARGO_TOOL_HOLD_OTHER_ACCOUNT").unwrap();
+    let foreign_password = std::env::var("RUST_CARGO_TOOL_HOLD_OTHER_PASSWORD").unwrap();
+    assert!(
+        random_suffix(&user, "audit_", 12)
+            && random_suffix(&password, "", 48)
+            && random_suffix(&owner, "fixture_", 12)
+            && random_suffix(&owner_password, "", 48)
+            && random_suffix(&device, "", 12)
+            && random_suffix(&foreign, "fixture_", 12)
+            && random_suffix(&foreign_password, "", 48)
+            && owner != foreign
+    );
+    println!("LEGACY_CARGO_CHECK normal-create");
+    let config = NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &name,
+        &user,
+        password.clone(),
+    )
+    .unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
+    let clock = Arc::new(dof100_native_host::auth_http::SystemHostClock);
+    let created = (clock.unix_millis().unwrap() / 1000) as i64;
+    let codec = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+    for (account, secret) in [(&owner, &owner_password), (&foreign, &foreign_password)] {
+        assert!(
+            store
+                .create_account(account, &hash_csharp_password(secret).unwrap(), created)
+                .unwrap()
+        );
+    }
+    // Original normal source creation for this already-passed source mode:
+    // job9 NormalizeCareer(9,1) == 0. Native's existing normal constructor
+    // must accept this branch without any modification; otherwise stop.
+    let make = |account: &str, name: &str| {
+        let role_name = NativeEncodedRoleName::from_decoded(codec, name).unwrap();
+        store
+            .create_character(account, &role_name, 9, 0, 50, created)
+            .unwrap()
+            .unwrap()
+    };
+    let original = make(&owner, "冒险观者");
+    let sibling = make(&owner, "仓储同户");
+    let other = make(&foreign, "仓储异户");
+    assert!(
+        original.slot == 0
+            && sibling.slot == 1
+            && other.slot == 0
+            && original.account_id == owner
+            && sibling.account_id == owner
+            && other.account_id == foreign
+            && original.id != sibling.id
+            && original.id != other.id
+    );
+    for row in [&original, &sibling, &other] {
+        assert!(row.job == 9 && row.level == 1);
+        assert_eq!(row.state().unwrap()["grow_type"].as_u64(), Some(0));
+    }
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(name))
+            .user(Some(user))
+            .pass(Some(password)),
+    )
+    .unwrap();
+    println!("LEGACY_CARGO_CHECK prior-held");
+    let prior_physical = physical(&mut sql);
+    let prior = store.account_snapshot(&owner).unwrap();
+    assert!(
+        prior.revision == prior_physical["Revision"].as_i64().unwrap()
+            && selected(&prior_physical, original.id) == original
+            && selected(&prior_physical, sibling.id) == sibling
+            && selected(&prior_physical, other.id) == other
+            && prior.characters.iter().any(|r| r == &original)
+            && prior.characters.iter().any(|r| r == &sibling)
+    );
+    let mut held = original.clone();
+    let mut state = original.state().unwrap();
+    assert_eq!(
+        dof100_native_host::personal_cargo::cargo_capacity(&state),
+        8
+    );
+    assert!(
+        dof100_native_host::personal_cargo::rows(&state, created)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!bag_rows(&state).iter().any(|r| (80..=84).contains(&r.0)));
+    for slot in 80..=84 {
+        for field in [
+            "inventory_locks",
+            "unsealed",
+            "durability",
+            "equipment_craft",
+            "change_ability",
+            "adventure_item_expiry",
+        ] {
+            assert!(
+                state[field].is_null()
+                    || state[field]
+                        .as_object()
+                        .is_some_and(|m| !m.contains_key(&slot.to_string()))
+            );
+        }
+    }
+    let mut old_rows = Vec::new();
+    for (i, item) in ITEMS.into_iter().enumerate() {
+        old_rows.push(json!([8 + i, item, 2]));
+        old_rows.push(json!([i, item, 3]));
+    }
+    // Controlled old custody only in the dedicated isolated empty database.
+    // No bag item, capacity, qualification, persistent entitlement, or
+    // production grant is changed. The original current prior CAS is used.
+    state["personal_cargo_items"] = json!(old_rows);
+    held.state_json = state.to_string();
+    let mut expected_globals: Value =
+        serde_json::from_str(prior_physical["Globals"].as_str().unwrap()).unwrap();
+    assert_eq!(expected_globals, prior.globals);
+    let wallets = expected_globals
+        .as_object_mut()
+        .unwrap()
+        .entry("AccountCera")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .unwrap();
+    for row in characters(&prior_physical) {
+        assert_eq!(row.state().unwrap()["cera"].as_i64(), Some(0));
+        assert_eq!(
+            wallets.entry(row.account_id).or_insert(json!(0)).as_i64(),
+            Some(0)
+        );
+    }
+    assert!(wallets.len() == 2 && wallets.contains_key(&owner) && wallets.contains_key(&foreign));
+    let setup = store
+        .save_native_character_no_cera_delta_stage(&prior, &held)
+        .unwrap();
+    let established = physical(&mut sql);
+    assert!(
+        setup.snapshot.revision == prior.revision + 1
+            && setup.character == held
+            && setup.snapshot.globals == expected_globals
+            && established["Revision"].as_i64() == Some(prior.revision + 1)
+            && serde_json::from_str::<Value>(established["Globals"].as_str().unwrap()).unwrap()
+                == expected_globals
+            && established["Accounts"] == prior_physical["Accounts"]
+            && established["Documents"] == prior_physical["Documents"]
+            && selected(&established, held.id) == held
+            && selected(&established, sibling.id) == sibling
+            && selected(&established, other.id) == other
+    );
+    let pending = Arc::new(PendingLogins::default());
+    let auth = AuthService::new(store.clone(), pending.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    let open = || {
+        assert_eq!(
+            auth.login(
+                &serde_json::to_vec(
+                    &json!({"account":owner,"password":owner_password,"mac":device})
+                )
+                .unwrap(),
+                clock.unix_millis().unwrap(),
+            )
+            .unwrap()
+            .status,
+            200
+        );
+        open_tcp(address, &device)
+    };
+    // Compare actual current owner-visible cargo display with the original
+    // strict serializer, never a permissive read that could alter authority.
+    let view = |row: &CharacterRecord| {
+        let state = row.state().unwrap();
+        let now = (clock.unix_millis().unwrap() / 1000) as i64;
+        assert_eq!(
+            dof100_native_host::personal_cargo::cargo_capacity(&state),
+            8
+        );
+        assert_eq!(
+            state.get("personal_cargo_expansion_stage"),
+            held.state().unwrap().get("personal_cargo_expansion_stage")
+        );
+        let mut cargo = dof100_native_host::personal_cargo::rows(&state, now).unwrap();
+        cargo.sort_unstable();
+        assert_eq!(cargo.len(), 8);
+        for (i, item) in ITEMS.into_iter().enumerate() {
+            assert!(cargo.contains(&(8 + i as i32, item, 2)));
+        }
+        json!({"Bag":bag_rows(&state),"Cargo":cargo})
+    };
+    let verify_cargo_frame = |frames: &[Vec<u8>], row: &CharacterRecord| {
+        let expected = dof100_native_host::personal_cargo::personal_cargo_body(
+            row,
+            (clock.unix_millis().unwrap() / 1000) as i64,
+        )
+        .unwrap();
+        assert_eq!(&expected[..5], &[2, 8, 0, 8, 0]);
+        assert!(
+            frames
+                .iter()
+                .any(|f| key(f, 0, 13) && f.get(16..) == Some(expected.as_slice()))
+        );
+    };
+    let mut stream = open();
+    println!("LEGACY_CARGO_CHECK selection");
+    let frames = exchange(&mut stream, 4, &[0, 0]);
+    assert!(frames.iter().any(|f| key(f, 1, 4) && f.get(16) == Some(&1)));
+    let initial = physical(&mut sql);
+    let current = selected(&initial, held.id);
+    verify_cargo_frame(&frames, &current);
+    let initial_view = view(&current);
+    assert_eq!(initial_view, view(&held));
+    let initial_totals = totals(&initial_view);
+    let mut expected_bag = bag_rows(&current.state().unwrap());
+    let mut expected_cargo =
+        dof100_native_host::personal_cargo::rows(&current.state().unwrap(), created).unwrap();
+    expected_bag.sort_unstable();
+    expected_cargo.sort_unstable();
+    let mut successes = 0;
+    let mut rejects = 0;
+    let mut faults = 0;
+    // Source proof aggregate: eight invalid old-slot attempts, four genuine
+    // in-range moves, one rollback, and two old-slot attempts after reselect
+    // and reconnect. No private source frame was retained or reconstructed.
+    let mut cases = Vec::new();
+    for (i, item) in ITEMS.into_iter().enumerate() {
+        cases.push((i, item, 8 + i as u16, 80 + i as u16, false, false, 0u8));
+        cases.push((i, item, 8 + i as u16, u16::MAX, false, false, 1u8));
+        if i == 0 {
+            cases.push((i, item, i as u16, 80, false, true, 2));
+        }
+        cases.push((i, item, i as u16, 80 + i as u16, true, false, 3));
+    }
+    cases.push((0, ITEMS[0], 8, 84, false, false, 4));
+    cases.push((3, ITEMS[3], 11, 84, false, false, 5));
+    assert_eq!(cases.len(), 15);
+    for (i, item, from, to, success, fault, kind) in cases {
+        let phase = [
+            "old-explicit",
+            "old-auto",
+            "normal-rollback",
+            "normal-in-range",
+            "old-reselect",
+            "old-reconnect",
+        ][usize::from(kind)];
+        println!("LEGACY_CARGO_CASE {phase}");
+        if kind == 4 {
+            let list = exchange(&mut stream, 7, &[]);
+            assert!(list.iter().any(|f| key(f, 1, 7) && f.get(16) == Some(&1)));
+            select(&mut stream);
+        } else if kind == 5 {
+            retire(stream);
+            stream = open();
+            select(&mut stream);
+        }
+        let before = physical(&mut sql);
+        let prior = selected(&before, held.id);
+        assert_eq!(
+            view(&prior),
+            json!({"Bag":expected_bag,"Cargo":expected_cargo})
+        );
+        let mut body = vec![2];
+        body.extend(from.to_le_bytes());
+        body.extend(u32::try_from(item).unwrap().to_le_bytes());
+        body.extend(1u32.to_le_bytes());
+        body.push(0);
+        body.extend(to.to_le_bytes());
+        body.extend([0u8; 14]);
+        if fault {
+            sql.query_drop("CREATE TRIGGER legacy_cargo_capacity_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated custody rollback'").unwrap();
+        }
+        let frames = exchange(&mut stream, 19, &body);
+        if fault {
+            sql.query_drop("DROP TRIGGER legacy_cargo_capacity_fault")
+                .unwrap();
+            faults += 1;
+        }
+        let ack = frames.iter().filter(|f| key(f, 1, 19)).collect::<Vec<_>>();
+        assert!(ack.len() == 1 && ack[0].get(16) == Some(&u8::from(success)));
+        let after = physical(&mut sql);
+        let current = selected(&after, held.id);
+        check_physical(&before, &after, held.id, success);
+        if success {
+            successes += 1;
+            let slot = i as i32;
+            let index = expected_cargo
+                .iter()
+                .position(|r| *r == (slot, item, 3))
+                .unwrap();
+            expected_cargo[index].2 = 2;
+            expected_bag.push((i32::from(to), item, 1));
+            expected_bag.sort_unstable();
+            verify_cargo_frame(&frames, &current);
+        } else {
+            rejects += 1;
+        }
+        let now = view(&current);
+        assert_eq!(now, json!({"Bag":expected_bag,"Cargo":expected_cargo}));
+        assert_eq!(totals(&now), initial_totals);
+    }
+    assert_eq!((successes, rejects, faults), (4, 11, 1));
+    assert_eq!(selected(&physical(&mut sql), sibling.id), sibling);
+    assert_eq!(selected(&physical(&mut sql), other.id), other);
+    retire(stream);
+    server.stop();
+    println!(
+        "NATIVE_ORDINARY_LEGACY_CARGO_CAPACITY_ACTUAL_PASS templates=4 cases=15 success=4 rejected=11 rollback=1 old-visible=4 controlled-held=1"
+    );
+}

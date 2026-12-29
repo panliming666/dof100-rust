@@ -232,8 +232,9 @@ pub fn runtime_row(
 }
 
 /// Source sends one bare UpdateItem14 per current quickbar row after N733.
-/// Seal/durability are not supplied on this path; the common craft projection
-/// is applied by the packet publisher, as for the original SendAsync.
+/// No seal or current-durability map is supplied. For the original verified
+/// ordinary item, source serialization still emits its catalog default.
+/// The common craft projection remains the packet publisher's concern.
 pub fn quickbar_updates(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -246,12 +247,25 @@ pub fn quickbar_updates(
         .into_iter()
         .map(|(slot, item, count)| {
             let mut body = vec![0, 1, 0];
+            let template = item.clamp(0, i64::from(u32::MAX)) as u32;
+            let mut attributes = [0; 143];
+            // Exact source-proven ordinary singleton only. This is not a
+            // repair, a current durability read, or a movement/eligibility
+            // check. Preserve this serializer's original Result on any
+            // catalog lookup failure (the strict main bag already checks
+            // its source catalog in both actual entry packet callers).
+            if item == 10401
+                && count == 1
+                && let Ok(maximum) = max_durability(template)
+            {
+                attributes[1..3].copy_from_slice(&maximum.to_le_bytes());
+            }
             body.extend(
                 InventoryRow153 {
                     slot: slot as u16,
-                    template: item.clamp(0, i64::from(u32::MAX)) as u32,
+                    template,
                     quantity: count.clamp(0, i64::from(u32::MAX)) as u32,
-                    attributes: [0; 143],
+                    attributes,
                 }
                 .encode(),
             );
@@ -384,6 +398,99 @@ mod synthetic_fixed_projection_defense_test {
             },
             characters: vec![character],
         }
+    }
+
+    // Fixed original ordinary reconciliation display, not repair or wear.
+    // Existing UpdateItem14 has no supplied durability dictionary here:
+    // source reports catalog maximum for a repairable quickbar item.
+    #[test]
+    fn ordinary_quickbar_reconcile_retains_original_default_durability() {
+        let gear = 10401u32;
+        let title = 400330062u32;
+        let stock = 1107u32;
+        let maximum = crate::repair_catalog::max_durability(gear).unwrap();
+        assert_eq!(maximum, 33);
+        assert_eq!(crate::repair_catalog::max_durability(title).unwrap(), 0);
+        assert_eq!(crate::repair_catalog::max_durability(stock).unwrap(), 0);
+        let mut digest = 14_695_981_039_346_656_037u64;
+        for recorded in [None, Some(0), Some(maximum / 2)] {
+            let mut snapshot = synthetic_snapshot();
+            snapshot.globals["AccountFixedMaterials"]["synthetic-owner"]["Counts"] =
+                json!(vec![0; 12]);
+            let mut state = json!({
+                "inventory_expansion_stage": 0,
+                "inventory": [[8,stock,3],[3,gear,1],[65,stock,2],[4,title,1]]
+            });
+            if let Some(recorded) = recorded {
+                state["durability"] = json!({"3": recorded});
+            }
+            snapshot.characters[0].state_json = state.to_string();
+            let before = snapshot.clone();
+            let row = &snapshot.characters[0];
+            let quick = super::quickbar_updates(&snapshot, row, 0).unwrap();
+            assert_eq!(quick.len(), 3);
+            for (actual, (slot, item, count)) in
+                quick
+                    .iter()
+                    .zip([(3u16, gear, 1u32), (4, title, 1), (8, stock, 3)])
+            {
+                assert_eq!(actual.len(), 156);
+                assert_eq!(&actual[..3], &[0, 1, 0]);
+                assert_eq!(u16::from_le_bytes(actual[3..5].try_into().unwrap()), slot);
+                assert_eq!(u32::from_le_bytes(actual[5..9].try_into().unwrap()), item);
+                assert_eq!(u32::from_le_bytes(actual[9..13].try_into().unwrap()), count);
+                assert_eq!(
+                    u16::from_le_bytes(actual[14..16].try_into().unwrap()),
+                    if slot == 3 { maximum } else { 0 },
+                    "source quickbar reconciliation uses original catalog default"
+                );
+                for b in actual {
+                    digest = (digest ^ u64::from(*b)).wrapping_mul(1_099_511_628_211);
+                }
+            }
+            assert_eq!(snapshot.characters, before.characters);
+            assert_eq!(snapshot.globals, before.globals);
+            assert_eq!(snapshot.revision, before.revision);
+        }
+        assert_eq!(digest, 0x75ea9c18903c1f39);
+        println!(
+            "NATIVE_ORDINARY_QUICKBAR_DISPLAY_PASS templates=3 cases=3 rows=9 repair-max={maximum} aggregate={digest:016x} writes=0"
+        );
+    }
+
+    #[test]
+    fn ordinary_quickbar_default_durability_keeps_strict_projection_boundaries() {
+        let initial = synthetic_snapshot();
+        let original = initial.clone();
+        for inventory in [
+            json!([[3, 10401, 1, "legacy"]]),
+            json!([[3, "unsupported", 1]]),
+            json!([[3, 10401, 1], [363, 10401, 1]]),
+        ] {
+            let mut snapshot = initial.clone();
+            snapshot.characters[0].state_json = json!({"inventory": inventory}).to_string();
+            let before = snapshot.clone();
+            assert!(super::quickbar_updates(&snapshot, &snapshot.characters[0], 0).is_err());
+            assert_eq!(snapshot.characters, before.characters);
+            assert_eq!(snapshot.globals, before.globals);
+            assert_eq!(snapshot.revision, before.revision);
+        }
+        let mut foreign = initial.characters[0].clone();
+        foreign.account_id = "independent-owner".into();
+        assert!(super::quickbar_updates(&initial, &foreign, 0).is_err());
+        // Existing valid non-target rows have exactly the old zero-filled
+        // image. No interpretation, eligibility or broader template change.
+        let mut other = initial.clone();
+        other.characters[0].state_json = json!({"inventory":[[3,10000,1],[4,10401,2]]}).to_string();
+        let rows = super::quickbar_updates(&other, &other.characters[0], 0).unwrap();
+        assert_eq!(rows.len(), 2);
+        for body in rows {
+            assert_eq!(body.len(), 156);
+            assert!(body[13..].iter().all(|&byte| byte == 0));
+        }
+        assert_eq!(initial.characters, original.characters);
+        assert_eq!(initial.globals, original.globals);
+        assert_eq!(initial.revision, original.revision);
     }
 
     #[test]

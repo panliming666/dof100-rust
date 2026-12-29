@@ -12,6 +12,26 @@ const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException("Missing isolated test environment");
 bool Temporary(string value,string prefix,int count)=>value.StartsWith(prefix)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
 if(args.Length!=1||Required("SOURCE_COMMIT")!=Pin)throw new InvalidDataException("Pinned source required");
+// Original metadata observation only. Keep is a stored cooldown flag,
+// not permission to activate, acquire, or apply a future combat effect.
+if(args[0]=="--keep-rules-only"){
+    var regular=RegularPotions.Items.ToArray();
+    var kept=regular.Where(p=>p.Value.Keep).ToArray();
+    var named=new HashSet<long>{SummerFruit.Elixir,SummerFruit.EpicElixir};
+    int titles=kept.Count(p=>p.Value.Title!=0||p.Value.Second!=0);
+    int namedEffects=kept.Count(p=>named.Contains(p.Key));
+    int remaining=kept.Count(p=>p.Value.Title==0&&p.Value.Second==0&&!named.Contains(p.Key));
+    int bagCategory=kept.Count(p=>CharStore.CategoryRange(p.Key).Start==65);
+    int separate=kept.Count(p=>RegularPotions.RequiresSeparateAction(p.Key));
+    if(regular.Length!=83||kept.Length!=6||titles!=3||named.Count!=2||namedEffects!=2||
+        remaining!=1||separate!=0||kept.Any(p=>p.Value.Delay<=0||p.Value.Level<=0)||
+        kept.Any(p=>named.Contains(p.Key)&&(p.Value.Title!=0||p.Value.Second!=0)))
+        throw new InvalidDataException("Pinned Keep classification changed");
+    // The residual classification is not proof of a legal ordinary use or
+    // of a reward effect. No row is constructed and no effect is invoked.
+    Console.WriteLine($"CSHARP_REGULAR_POTION_KEEP_RULES_PASS regular={regular.Length} keep={kept.Length} title-linked={titles} explicit-effect={namedEffects} residual={remaining} category65={bagCategory} separate={separate} commits=0");
+    return;
+}
 // This branch executes before any database, socket, fixture or credential
 // setup. It reads only static metadata from the pinned source assembly.
 if(args[0]=="--rules-only"){
