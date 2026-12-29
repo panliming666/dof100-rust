@@ -394,7 +394,7 @@ try {
     $script:Environment = @{
         RUSTUP_HOME = (Join-Path $ToolRoot 'rustup'); CARGO_HOME = (FullPath $CargoHome)
         RUSTUP_TOOLCHAIN = $Toolchain; CARGO_BUILD_TARGET = 'x86_64-pc-windows-msvc'
-        CARGO_TARGET_DIR = (FullPath $CargoTargetDir); RUSTC = (Join-Path $bin 'rustc.exe'); RUSTDOC = (Join-Path $bin 'rustdoc.exe')
+        CARGO_TARGET_DIR = (FullPath $CargoTargetDir); CARGO_INCREMENTAL = '0'; RUSTC = (Join-Path $bin 'rustc.exe'); RUSTDOC = (Join-Path $bin 'rustdoc.exe')
         PATH = ($bin + [System.IO.Path]::PathSeparator + $env:PATH); CARGO_TERM_COLOR = 'never'
         DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; DOTNET_NOLOGO = '1'; DOTNET_CLI_UI_LANGUAGE = 'en'
         DOTNET_ROOT = [System.IO.Path]::GetDirectoryName($script:Dotnet)
