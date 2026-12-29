@@ -2,7 +2,7 @@ name: Native C331 ASCII whitespace command byte arrays
 
 on:
   push:
-    branches: ['feat/prd-skill-command-whitespace-20261229', 'feat/prd-command-candidate-20261229']
+    branches: ['feat/prd-skill-command-bytes-20261229']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-skill-command-whitespace-oracle/**'
