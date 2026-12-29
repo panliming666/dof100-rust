@@ -623,7 +623,7 @@ pub fn plan(
             .remove("skill_switch_cn");
     }
     let mut character = row.clone();
-    character.state_json = state.to_string();
+    character.state_json = crate::source_state_json::state(&state)?;
     let accepted = crate::quests::accepted_ids(&state)?;
     let changed = accepted != runtime.accepted_quests;
     runtime.accepted_quests = accepted.clone();
