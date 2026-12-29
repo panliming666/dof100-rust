@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_classic_jar.rs"]
+mod classic_jar_delivery;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
@@ -42,8 +44,6 @@ mod guild_application_delivery;
 mod guild_creation_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
-#[path = "game_classic_jar.rs"]
-mod classic_jar_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "ordinary_quality_window.rs"]
@@ -849,7 +849,7 @@ fn complete_entry_quest_sync(
                 )?;
             }
         }
-        classic_jar_delivery::remind(writer,session,services)?;
+        classic_jar_delivery::remind(writer, session, services)?;
     }
     Ok(())
 }
@@ -2192,8 +2192,10 @@ fn aura_travel(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
-                if publication.stage == SelectionServiceStage::AradPublish
-                    && town_switch_boundary(&packet)
+                if matches!(
+                    publication.stage,
+                    SelectionServiceStage::AradPublish | SelectionServiceStage::TownSuffix
+                ) && town_switch_boundary(&packet)
                 {
                     publish_town_login_switch(writer, session, services)
                         .map_err(|_| StoreError::Unavailable)?;
@@ -2452,8 +2454,10 @@ fn try_staged_selection(
                         packet.compressed,
                     )
                     .map_err(|_| StoreError::Unavailable)?;
-                if publication.stage == SelectionServiceStage::AradPublish
-                    && town_switch_boundary(&packet)
+                if matches!(
+                    publication.stage,
+                    SelectionServiceStage::AradPublish | SelectionServiceStage::TownSuffix
+                ) && town_switch_boundary(&packet)
                 {
                     publish_town_login_switch(writer, session, services)
                         .map_err(|_| StoreError::Unavailable)?;
@@ -4846,7 +4850,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 break;
             };
             if session.classic_clock.character.is_some() {
-                session.classic_clock.begin_frame(packet.key.opcode, 13 + packet.body.len())?;
+                session
+                    .classic_clock
+                    .begin_frame(packet.key.opcode, 13 + packet.body.len())?;
             }
             stream.set_read_timeout(Some(Duration::from_millis(500)))?;
             let now = services.clock.unix_millis()?;
@@ -10665,7 +10671,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 1956 => {
-                    classic_jar_delivery::apply(&mut writer,&mut session,services,&stream,&packet.body)?;
+                    classic_jar_delivery::apply(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &stream,
+                        &packet.body,
+                    )?;
                 }
                 44 => {
                     if jar_contract_delivery::apply(
