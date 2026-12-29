@@ -88,6 +88,10 @@ internal static class NativeUniqueAvatarSourceOracle
                 }
                 var before=Physical(row.Id);var worldBefore=World();long revision=Revision();
                 if(sqlFault)Sql("CREATE TRIGGER unique_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated unique failure'");
+                // Start at the real second's leading edge, without replacing
+                // the clock the original method reads. Keep the strict range
+                // check below: an unexpectedly slow operation still fails.
+                while(DateTimeOffset.UtcNow.Millisecond>100)Thread.Sleep(2);
                 long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();CharStore.UniqueResult? result;
                 try{result=store.UpgradeAvatar(row,body,roll);}finally{if(sqlFault)Sql("DROP TRIGGER unique_fault");}
                 long after=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
