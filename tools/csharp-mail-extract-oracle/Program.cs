@@ -9,6 +9,15 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--model"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+{
+    var type=typeof(GameServer).GetNestedType("AuctionMail",BindingFlags.NonPublic)!;
+    var item=typeof(GameServer).GetNestedType("AuctionMailItem",BindingFlags.NonPublic)!;
+    string[] raw=["null","{}","[]","{\"Unknown\":1}","{\"ToAccount\":null,\"Sender\":null,\"Title\":null,\"Body\":null}","{\"Id\":18446744073709551615}","{\"Id\":-1}","{\"ToCharId\":2147483648}","{\"Gold\":null}","{\"Gold\":-1,\"Cera\":9223372036854775807}","{\"Read\":null}","{\"Saved\":1}","{\"Items\":null}","{\"Items\":[null]}","{\"Items\":[{}]}","{\"Items\":[{\"RawItem\":\"AQID\"}]}","{\"Items\":[{\"RawItem\":\" AQI D \\r\\n\"}]}","{\"Items\":[{\"RawItem\":\"?\"}]}","{\"Items\":[{\"RawItem\":[1,2]}]}","{\"Items\":[{\"ItemId\":null}]}","{\"Items\":[{\"Count\":-1,\"ItemId\":9223372036854775807,\"Claimed\":false,\"GmGear\":null}]}","{\"Items\":[{\"Transfer\":null,\"Unknown\":{\"x\":1}}]}","{\"FruitBox\":0,\"OnlineProof\":null}","{\"FruitBox\":2147483648}"];
+    var modelCases=raw.Select(text=>{bool accepted=true;JsonElement? value=null;string? error=null;try{value=JsonSerializer.SerializeToElement(JsonSerializer.Deserialize(text,type),type);}catch(Exception e){accepted=false;error=e.GetBaseException().GetType().Name;}return new{Raw=text,Accepted=accepted,Value=value,Error=error};}).ToArray();
+    File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Mail=JsonSerializer.SerializeToElement(Activator.CreateInstance(type,true),type),Item=JsonSerializer.SerializeToElement(Activator.CreateInstance(item,true),item),Cases=modelCases}));
+    Console.WriteLine($"CSHARP_FD72_MAIL_EXTRACT_MODEL_PASS cases={modelCases.Length} no-mysql=true");return;
+}
 if(args.Length!=2||args[0]!="--source"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Explicit original fd72 mailbox fixture");
 try{
     var source=await NativeMailExtractOracle.Read(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
