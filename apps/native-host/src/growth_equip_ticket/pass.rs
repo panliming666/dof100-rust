@@ -386,6 +386,15 @@ pub struct ViewPlan {
     pub first: bool,
     state: State,
 }
+pub fn login_recorded(globals: &Value, owner: &str, seconds: i64) -> Result<bool, StoreError> {
+    let Some(raw) = globals.get("BattlePass").and_then(|book| book.get(owner)) else {
+        return Ok(false);
+    };
+    let state: State =
+        serde_json::from_value(raw.clone()).map_err(|_| StoreError::InvalidRecord)?;
+    let today = day(seconds);
+    Ok(state.day >= today && state.last_login_day >= today && state.weekly_anchor >= 0)
+}
 /// C507's original post-dispatch RefreshPassView. A required independent
 /// SaveBattlePass is kept visible; callers must not send its view if CAS fails.
 pub fn view(
@@ -428,10 +437,7 @@ pub fn view(
         }
     };
     if state.account_id.as_deref() != Some(owner)
-        || !state
-            .claimed
-            .as_ref()
-            .is_some_and(|value| value.len() == 28)
+        || state.claimed.as_ref().is_none_or(|value| value.len() != 28)
         || !allowed(&state, today)
     {
         return Ok(None);

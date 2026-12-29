@@ -6,6 +6,7 @@ use std::{collections::BTreeSet, sync::OnceLock};
 mod service;
 pub use service::{Context, Outcome, execute, publish};
 pub mod pass;
+pub mod post;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
