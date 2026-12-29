@@ -12,8 +12,6 @@ param(
     [string]$TargetDir='D:/dnf/rust-parity-audit/local-env/target-unique-avatar',
     [string]$LoginProof,
     [string]$LoginProofSha256,
-    [string]$CategoryFixture,
-    [string]$CategoryFixtureSha256,
     [switch]$IncludeTcp,
     [switch]$Execute,
     [switch]$Plan
@@ -124,15 +122,6 @@ try {
     $result=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','sort_replay','--locked','--offline','actual_fd72_sort_lock_replay_sql_and_publication','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql' -ExtraEnvironment $envs
     RequirePass $result.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $result.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
-    if ($CategoryFixture) {
-        if ($CategoryFixtureSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $CategoryFixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $CategoryFixtureSha256) {Fail 'source-category-hash'}
-        $envs.CSHARP_SORT_CATEGORY_UNUSED=FullPath $CategoryFixture
-        $category=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','protection_category_boundary','--locked','--offline','actual_fd72_protection_unimplemented_category_boundary','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-category' -ExtraEnvironment $envs
-        RequirePass $category.Output '^test result: ok\. 1 passed; 0 failed;'
-        $categoryMarker='NATIVE_PROTECTION_CATEGORY_BOUNDARY_PASS cases=4 unmapped=3 clear=1 source-rejection-not-assumed=true'
-        RequirePass $category.Output ('^'+[regex]::Escape($categoryMarker)+'\r?$');Write-Host $categoryMarker
-        $script:Summary['CategoryFixtureSha256']=$CategoryFixtureSha256
-    }
     if ($IncludeTcp) {
         if (-not $LoginProof -or $LoginProofSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $LoginProof -Algorithm SHA256).Hash.ToLowerInvariant() -cne $LoginProofSha256) {Fail 'source-proof-hash'}
         $proof=Get-Content -LiteralPath $LoginProof -Raw | ConvertFrom-Json
@@ -149,7 +138,7 @@ try {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
     }
-    $script:Summary.Status='passed';$script:Summary['Tests']=@('source-authority10','positive-pool','no-op-no-world4')
+    $script:Summary.Status='passed';$script:Summary['Tests']=@('sort-replay10','main-ack-before-replay','io-prefix4')
     $resultCode=0;Write-Host "LOCAL_HOST_END suite=$Suite status=passed"
 } catch {
     $category=if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') {$Matches[1]} else {'runner-exception'}

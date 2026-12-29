@@ -100,6 +100,6 @@ fn actual_fd72_sort_lock_replay_sql_and_publication() {
         total += emitted.len();
         check_physical(&mut sql, &case["After"]);
     }
-    assert_eq!((saved, io), (5, 4));
-    println!("NATIVE_SORT_REPLAY_SQL_PASS cases=10 saves=5 io=4 frames={total} source-prefix=true");
+    assert_eq!((saved, io, total), (5, 4, 29));
+    println!("NATIVE_SORT_REPLAY_SQL_PASS cases=10 saves=5 io=4 frames=29 source-prefix=true");
 }
