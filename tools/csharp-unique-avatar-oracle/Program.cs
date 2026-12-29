@@ -42,6 +42,9 @@ foreach(DictionaryEntry pair in entries)
 var ranges=typeof(AvatarServices).GetProperty("Ranges",statics)!.GetMethod!.CreateDelegate<RangeReader>()().ToArray();
 var materialRanges=new List<int[]>();for(int offset=0;offset<ranges.Length;offset+=6)
     if(ranges[offset+4]==2)materialRanges.Add(ranges.AsSpan(offset,6).ToArray());
+var advancedRejected=new List<long>();
+foreach(var range in materialRanges)for(long item=range[0];item<=range[1];item++)
+    if(GiftCatalog.AvatarSlot(item)!=range[3])advancedRejected.Add(item);
 var belts=Enumerable.Range(1,2).SelectMany(season=>Enumerable.Range(0,16).SelectMany(job=>new[]{false,true}.Select(clone=>(long)UniqueAvatarRules.Product(season,job,7,clone))))
     .Distinct().Order().Select(item=>new{Item=item,Jobs=UniqueAvatarRules.BeltJobMask(item)}).ToArray();
 var rewards=new List<object>();
@@ -53,9 +56,28 @@ for(int mode=0;mode<=1;mode++)for(int index=0;index<1024;index++)
     rewards.Add(new{Mode=mode,reward.Item,reward.Count});
 }
 var materialRange=CharStore.CategoryRange(490706388);
+var palace=typeof(CharStore).GetMethod("PalaceSource",statics)!;
+var positions=new List<object>();
+foreach(int stage in new[]{-1,0,1,2,3,4,int.MaxValue})
+{
+    var row=new CharRow(1,"unique_metadata",0,"Unique",1,0,JsonSerializer.Serialize(new{inventory_expansion_stage=stage}));
+    positions.Add(new{Stage=stage,Extra=CharStore.GetExpansionExtraSlots(row),
+        Slots=Enumerable.Range(-1,482).Where(slot=>(bool)palace.Invoke(null,[row,slot,490706388L])!).ToArray()});
+}
+var stack=typeof(CharStore).GetMethod("StackCapacity",statics)!;
+var rewardItems=emblems.Select(item=>(long)item).Prepend(490706389L).Select(item=>
+{
+    var range=CharStore.CategoryRange(item);var unlocked=new List<object>();
+    for(int stage=0;stage<4;stage++)
+    {
+        var row=new CharRow(1,"unique_metadata",0,"Unique",1,0,JsonSerializer.Serialize(new{inventory_expansion_stage=stage}));
+        var bagRange=CharStore.BagRange(row,item);unlocked.Add(new{Stage=stage,bagRange.Start,bagRange.End});
+    }
+    return new{Item=item,range.Start,range.End,Stack=Convert.ToInt64(stack.Invoke(null,[item])),Single=CharStore.SeparateCopies(item),Unlocked=unlocked};
+}).ToArray();
 File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,RustCommit=rust,
-    Products=products,RareInputs=rare,AdvancedRanges=materialRanges,SeasonTwo=seasonTwo.Order().ToArray(),Belts=belts,Emblems=emblems,
-    Material=new{Item=490706388,materialRange.Start,materialRange.End},ObservedRewards=rewards,
+    Products=products,RareInputs=rare,AdvancedRanges=materialRanges,AdvancedRejected=advancedRejected,SeasonTwo=seasonTwo.Order().ToArray(),Belts=belts,Emblems=emblems,
+    Material=new{Item=490706388,materialRange.Start,materialRange.End,Positions=positions},RewardItems=rewardItems,ObservedRewards=rewards,
     RewardBands=new{Mode0=new[]{new[]{0,5000,5},new[]{5000,7500,6},new[]{7500,9000,7},new[]{9000,9200,8},new[]{9200,9500,9},new[]{9500,10000,10}},
         Mode1=new[]{new[]{0,4000,3},new[]{4000,7000,4},new[]{7000,9000,5},new[]{9000,10000,6}}}}));
 Console.WriteLine($"CSHARP_UNIQUE_AVATAR_METADATA_PASS products={products.Count} rare={rare.Count} belts={belts.Length} emblems={emblems.Length} draws={rewards.Count}");

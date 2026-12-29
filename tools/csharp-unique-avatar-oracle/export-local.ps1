@@ -50,6 +50,7 @@ try {
     PrepareOfflineNuget (Join-Path $CSharpRepo '100CN/构建支持/离线包')
     $null=[IO.Directory]::CreateDirectory((Join-Path $ToolRoot 'locks'))
     $lockPath=Join-Path $ToolRoot 'locks/freshroot-c1-build.lock'
+    $script:Stage='freshroot-c1-lock'
     try { $sourceLock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
     catch [IO.IOException] { Fail 'freshroot-lock-busy' }
     $project=Join-Path $script:RepoRoot 'tools/csharp-unique-avatar-oracle/Oracle.csproj'
@@ -63,7 +64,7 @@ try {
     Write-Host "UNIQUE_AVATAR_METADATA_SHA256 $((Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant())"
     $code=0
 } catch {
-    $category=if ($_.Exception.Message -match '^UNIQUE_AVATAR_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'export-exception' }
+    $category=if ($_.Exception.Message -match '^(?:AURORA|UNIQUE_AVATAR)_LOCAL_CATEGORY=([a-z0-9-]+)$') { $Matches[1] } else { 'export-exception' }
     if ($script:LogRoot) { [IO.File]::WriteAllText((Join-Path $script:LogRoot 'export-error.log'),$_.Exception.ToString(),[Text.UTF8Encoding]::new($false)) }
     Write-Host "UNIQUE_AVATAR_METADATA_FAIL category=$category stage=$script:Stage"
 } finally {
