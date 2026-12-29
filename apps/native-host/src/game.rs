@@ -8309,7 +8309,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     if let Some(saved) = result.saved.as_ref() {
-                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.roster_authority.insert(
+                            saved.character.id,
+                            crate::selection_session::RequestedRoster::from_physical(
+                                &saved.snapshot,
+                                &saved.character,
+                            )
+                            .map_err(db)?,
+                        );
                     }
                     result.publish(
                         &mut session.selected,
