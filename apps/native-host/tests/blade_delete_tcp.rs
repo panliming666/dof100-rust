@@ -492,9 +492,7 @@ fn actual_fd72_blade_legacy_delete_native_tcp_and_complete_physical_state() {
     }
     assert_eq!(
         saved,
-        if registered_closed {
-            1
-        } else if delete_failure {
+        if registered_closed || delete_failure {
             1
         } else if failure {
             2
