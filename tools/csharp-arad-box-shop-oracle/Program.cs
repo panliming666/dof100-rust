@@ -18,6 +18,7 @@ bool charmOnly=args.Length==2&&args[1]=="--ordinary-durable-charm-custody";
 bool titleSortOnly=args.Length==2&&args[1]=="--ordinary-title-personal-sort";
 bool cargoToolSortOnly=args.Length==2&&args[1]=="--ordinary-cargo-tool-personal-sort";
 bool cargoMixedSortOnly=args.Length==2&&args[1]=="--ordinary-cargo-mixed-personal-sort";
+bool cargoAllKnownMixedSortOnly=args.Length==2&&args[1]=="--ordinary-cargo-all-known-mixed-personal-sort";
 bool holdingOnly=args.Length==2&&args[1]=="--ordinary-cargo-tool-holding";
 bool titleMainSortOnly=args.Length==2&&args[1]=="--ordinary-title-main-sort";
 bool legacyCargoCapacityOnly=args.Length==2&&args[1]=="--ordinary-legacy-cargo-capacity";
@@ -26,7 +27,7 @@ bool dreamEightOnly=args.Length==2&&args[1]=="--ordinary-dream-eight";
 bool weaponOnly=args.Length==2&&args[1]=="--ordinary-weapon-hero-power";
 bool gearOnly=weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
 bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
-if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!cargoToolsOnly&&!titleOnly&&!titleMainSortOnly&&!avatarCraftOnly&&!holdingOnly&&!titleSortOnly&&!charmOnly&&!legacyCargoCapacityOnly&&!dreamEightOnly&&!cargoToolSortOnly&&!cargoMixedSortOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!cargoToolsOnly&&!titleOnly&&!titleMainSortOnly&&!avatarCraftOnly&&!holdingOnly&&!titleSortOnly&&!charmOnly&&!legacyCargoCapacityOnly&&!dreamEightOnly&&!cargoToolSortOnly&&!cargoMixedSortOnly&&!cargoAllKnownMixedSortOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
@@ -251,6 +252,17 @@ if(cargoMixedSortOnly){
         throw new InvalidDataException("Original isolated cargo tool sort preholding reload");
     }
 }
+OrdinaryCargoAllKnownMixedPersonalSort.Fixture? cargoAllKnownMixedSortFixture=null;
+if(cargoAllKnownMixedSortOnly){
+    cargoAllKnownMixedSortFixture=OrdinaryCargoAllKnownMixedPersonalSort.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
+        Env("CN100_TEST_GAME_OTHER_PASSWORD"),connection);
+    store=new CharStore(cfg,log,Path.Combine(dir,"arad-box-shop-source-world"));
+    first=store.ListCharacters(viewer).Single(r=>r.Id==cargoAllKnownMixedSortFixture.Role.Id);
+    if(first!=cargoAllKnownMixedSortFixture.Role){
+        Console.WriteLine("CSHARP_ORDINARY_CARGO_ALL_KNOWN_MIXED_PERSONAL_SORT_FAIL phase=prepare-reload");
+        throw new InvalidDataException("Original isolated cargo tool sort preholding reload");
+    }
+}
 OrdinaryTitlePersonalSort.Fixture? titleSortFixture=null;
 if(titleSortOnly){
     titleSortFixture=OrdinaryTitlePersonalSort.Prepare(store,first,viewer,Env("CN100_TEST_GAME_OTHER_OWNER"),
@@ -289,8 +301,8 @@ using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Tok
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(cfg,store,log,pending);
 var defaults=game.Activities.Read();
-if((closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly||dreamEightOnly||cargoToolSortOnly||cargoMixedSortOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
-var settings=(closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly||dreamEightOnly||cargoToolSortOnly||cargoMixedSortOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
+if((closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly||dreamEightOnly||cargoToolSortOnly||cargoMixedSortOnly||cargoAllKnownMixedSortOnly)&&defaults.MasterEnabled)throw new InvalidDataException("Original default activity is not closed");
+var settings=(closedOnly||gearOnly||mailOnly||heldOnly||cargoToolsOnly||titleOnly||titleMainSortOnly||avatarCraftOnly||holdingOnly||titleSortOnly||charmOnly||legacyCargoCapacityOnly||dreamEightOnly||cargoToolSortOnly||cargoMixedSortOnly||cargoAllKnownMixedSortOnly)?defaults:game.Activities.Update(defaults.Revision,true,defaults.Events.Select(e=>e with{Enabled=false}).ToArray());
 var gameLoop=game.RunAsync(listener,stop.Token);
 var entries=new List<object>();var steps=new List<object>();
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
@@ -475,6 +487,11 @@ try{
     if(cargoMixedSortOnly){
         await OrdinaryCargoMixedPersonalSort.ObserveAsync(store,game,cargoMixedSortFixture!,output,Pin,rust,
             ()=>Open(0,"cargo-mixed-sort"),Capture,Sql,Exit);
+        return;
+    }
+    if(cargoAllKnownMixedSortOnly){
+        await OrdinaryCargoAllKnownMixedPersonalSort.ObserveAsync(store,game,cargoAllKnownMixedSortFixture!,output,Pin,rust,
+            ()=>Open(0,"cargo-all-known-mixed-sort"),Capture,Sql,Exit);
         return;
     }
     if(titleSortOnly){
