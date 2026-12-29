@@ -175,19 +175,19 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
-    internal static async Task Run(string output)
+    internal static async Task Run(string output,bool evolutionPrior=false)
     {
         string phase="metadata";
         try{
         _=Metadata();
-        uint adultItem=63008;
+        uint adultItem=evolutionPrior?63036u:63008u;
         if(Environment.GetEnvironmentVariable("ORDINARY_PET_GROWTH_ADULT") is {} requested&&
-           (!uint.TryParse(requested,out adultItem)||!AllowedForms.Any(v=>v.Adult==adultItem)))
+           (evolutionPrior||!uint.TryParse(requested,out adultItem)||!AllowedForms.Any(v=>v.Adult==adultItem)))
             throw new InvalidOperationException("Exact original ordinary form required");
-        uint eggItem=AllowedForms.Single(v=>v.Adult==adultItem).Egg;
+        uint eggItem=evolutionPrior?63035u:AllowedForms.Single(v=>v.Adult==adultItem).Egg;
         var artifactMode=Environment.GetEnvironmentVariable("ORDINARY_PET_GROWTH_ZERO_ARTIFACT");
         bool zeroArtifact=artifactMode=="2747170";
-        if(artifactMode!=null&&(!zeroArtifact||adultItem!=63040||eggItem!=63039))
+        if(artifactMode!=null&&(evolutionPrior||!zeroArtifact||adultItem!=63040||eggItem!=63039))
             throw new InvalidOperationException("Exact separately verified ordinary pet and artifact pair required");
         const uint artifactTemplate=2747170,artifactSerial=713;
         var artifactBeforeWear=new PetItem(162,artifactTemplate,artifactSerial);
@@ -224,10 +224,45 @@ internal static class NativeOrdinaryPetGrowthOracle
         const uint serial=7101;
         // An already-owned ordinary egg in the isolated role; no EXP seeded.
         var existingEgg=PetProgress.New(0,eggItem,serial);
+        var initialHeld=existingEgg;
+        if(evolutionPrior){
+            phase="evolution-prior";
+            // Source-controlled synthetic retained history, NOT naturally
+            // acquired or paid EXP. Only detached original source values
+            // exist in this loop; no DB/session/role mutation occurs here.
+            var hatched=PetProgress.Hatch(existingEgg);
+            if(hatched is not{Item:63036,Slot:0,Level:1,Exp:0,Serial:serial,Satiety:100}||
+               PetProgress.Definition(63035) is not{Egg:true,Output:63036,Start:1,Max:50}||
+               PetProgress.Definition(63036) is not{Egg:false,Quest:false,At:10,Max:50,Output:63037}||
+               PetProgress.Definition(63037) is not{Egg:false,Quest:true,Start:1,Max:50}||
+               ModCatalog.Data.Pets.ContainsKey(63035)||ModCatalog.Data.Pets.ContainsKey(63036)||
+               FestivalSupplies.EventOf(63035)!=0||FestivalSupplies.EventOf(63036)!=0||
+               CharStore.VoucherDays(63035)!=0||CharStore.VoucherDays(63036)!=0)
+                throw new InvalidOperationException("Original controlled prior form mismatch");
+            var detachedPet=hatched with{Slot:1000};
+            string detached=PetInventory.Write("{}",[detachedPet]);
+            var priorRow=new CharRow(0,"",0,"",1,0,detached);
+            for(uint xp=1;xp<=70;xp++){
+                var before=detached;
+                var prior=priorRow with{StateJson=before};
+                detached=PetProgress.Grow(prior,before,serial,1);
+                var observed=PetInventory.Read(prior with{StateJson=detached}).Single();
+                if(prior.StateJson!=before||observed.Item!=adultItem||observed.Exp!=xp||
+                   observed!=(detachedPet with{Exp=xp,Level:observed.Level}))
+                    throw new InvalidOperationException("Original controlled prior pure observation mismatch");
+            }
+            var retained=PetInventory.Read(priorRow with{StateJson=detached}).Single();
+            if(retained is not{Item:63036,Level:9,Exp:70,Serial:serial,Satiety:100})
+                throw new InvalidOperationException("Original controlled prior threshold mismatch");
+            // Initial isolated fixture holds the original adult in the bag,
+            // never preselects or wears it. Current test starts afterwards.
+            initialHeld=retained with{Slot:0};
+            phase="evolution-initial";
+        }
         // Exact already-verified low artifact fixture from #211; no claim of
         // natural acquisition. Never seed the worn slot or any pet experience.
         state["pet_inventory"]=JsonSerializer.SerializeToNode(zeroArtifact?
-            new[]{existingEgg,artifactBeforeWear}:new[]{existingEgg});
+            new[]{initialHeld,artifactBeforeWear}:new[]{initialHeld});
         var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string)],null)!;
         role=(CharRow)commit.Invoke(store,[store.FindCharacter(role.Id)!,state.ToJsonString()])!;
         if(role==null)throw new InvalidOperationException("Source existing egg fixture rejected");
@@ -253,6 +288,17 @@ internal static class NativeOrdinaryPetGrowthOracle
                !PetInventory.Read(current).Select(p=>p.Serial).Order().SequenceEqual(new[]{serial,artifactSerial}.Order()))
                 throw new InvalidOperationException("Original existing pet pair not retained");
         }
+        void RequireExactEvolutionPet(){
+            var current=Physical();
+            var pets=PetInventory.Read(current);
+            if(current.AccountId!=owner||current.Id!=role.Id||pets.Count!=1||pets[0].Serial!=serial||
+               pets[0].Item is not(63036 or 63037)||pets[0].Satiety==0)
+                throw new InvalidOperationException("Original single controlled pet custody mismatch");
+        }
+        if(evolutionPrior){
+            RequireExactEvolutionPet();
+            if(Owned()!=initialHeld)throw new InvalidOperationException("Original controlled bag hold mismatch");
+        }
         if(zeroArtifact){
             RequireExactPetPair();
             if(Artifact()!=artifactBeforeWear)throw new InvalidOperationException("Exact isolated preheld artifact");
@@ -265,6 +311,7 @@ internal static class NativeOrdinaryPetGrowthOracle
         var steps=new List<object>();
         async Task<byte[][]> Step(string name,ushort op,byte[] body){
             phase=name+"-before";
+            if(evolutionPrior)RequireExactEvolutionPet();
             if(zeroArtifact)RequireExactPetPair();
             var before=Owned();var artBefore=Artifact();int fatigue=CharStore.GetFatigue(Physical());
             stream.SetLength(0);stream.Position=0;
@@ -273,6 +320,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             using var capture=new MemoryStream(stream.ToArray(),writable:false);
             var frames=new List<byte[]>();while(capture.Position<capture.Length)frames.Add(await Wire.ReadServerFrameAsync(capture,CancellationToken.None));
             phase=name+"-verify";
+            if(evolutionPrior)RequireExactEvolutionPet();
             if(zeroArtifact)RequireExactPetPair();
             var after=Owned();var artAfter=Artifact();int remaining=CharStore.GetFatigue(Physical());
             if(zeroArtifact){
@@ -292,10 +340,17 @@ internal static class NativeOrdinaryPetGrowthOracle
         byte[] Move(byte from,ushort slot,uint first,byte to,ushort target,uint second=0,uint count=1)=>[from,..BitConverter.GetBytes(slot),..BitConverter.GetBytes(first),..BitConverter.GetBytes(count),to,..BitConverter.GetBytes(target),..BitConverter.GetBytes(second),..new byte[10]];
         await Step("select",4,Select());
         await Step("town",1715,[]);
-        await Step("existing-egg-hatch",44,Use(0,serial,eggItem));
-        if(Owned().Item!=adultItem||Owned() is not{Slot:0,Level:1,Exp:0,Serial:serial})throw new InvalidOperationException("Source legal hatch did not preserve the original serial");
+        if(!evolutionPrior){
+            await Step("existing-egg-hatch",44,Use(0,serial,eggItem));
+            if(Owned().Item!=adultItem||Owned() is not{Slot:0,Level:1,Exp:0,Serial:serial})throw new InvalidOperationException("Source legal hatch did not preserve the original serial");
+        }else if(Owned()!=initialHeld||session.Selected is not{} selected||selected.Id!=role.Id||selected.AccountId!=owner)
+            throw new InvalidOperationException("Original selected controlled bag pet mismatch");
         await Step("existing-pet-wear",19,Move(7,0,adultItem,3,26));
-        if(Owned().Item!=adultItem||Owned() is not{Slot:1000,Level:1,Exp:0,Serial:serial})throw new InvalidOperationException("Source legal primary pet wear failed");
+        if(evolutionPrior){
+            if(Owned()!=(initialHeld with{Slot:1000})||session.Selected?.Id!=role.Id||CharStore.GetFatigue(Physical())<1||
+               PetArtifacts.Active(Physical(),PetInventory.Read(Physical())).Any())
+                throw new InvalidOperationException("Original controlled primary pet wear or paid entry precondition mismatch");
+        }else if(Owned().Item!=adultItem||Owned() is not{Slot:1000,Level:1,Exp:0,Serial:serial})throw new InvalidOperationException("Source legal primary pet wear failed");
         // Reuse #86's real ordinary town movement, without setting phase or position.
         await Step("street-1",36,[38,0,0,0,1,194,1,234,0,5]);
         await Step("gate",35,[194,1,74,1,2,0,0]);
@@ -317,15 +372,16 @@ internal static class NativeOrdinaryPetGrowthOracle
                 throw new InvalidOperationException("Actual zero-rate artifact not active or main pet save guard changed");
         }
         const string fault="ordinary_pet_growth_write_fault";
-        Sql("CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM");
+        if(!evolutionPrior)Sql("CREATE TABLE ordinary_pet_growth_attempts(marker INT NOT NULL) ENGINE=MyISAM");
         int killed=0,paid=0;
         void EnableFault(){
             // Only fail the actual pet update, never the later character EXP save.
             Sql($"CREATE TRIGGER {fault} BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={role.Id} AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') <> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pet_inventory[0].Exp') THEN INSERT INTO ordinary_pet_growth_attempts VALUES(1); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pet growth save failure'; END IF; END");
         }
         try{
-            for(int visit=1;visit<=3;visit++){
+            for(int visit=1;visit<=(evolutionPrior?1:3);visit++){
                 var old=Owned();
+                if(evolutionPrior&&old!=(initialHeld with{Slot:1000}))throw new InvalidOperationException("Original controlled pre-entry pet mismatch");
                 int fatigue=CharStore.GetFatigue(Physical());
                 await Step($"entry-{visit}",16,[3,0,0,0,0]);
                 if(session.Phase!="DungeonSelect"||session.EntryPetSerial!=serial||session.PetFatiguePaid!=1||CharStore.GetFatigue(Physical())!=fatigue-1)
@@ -348,28 +404,40 @@ internal static class NativeOrdinaryPetGrowthOracle
                 }
                 if(!session.SettlementStarted||session.SettlementPublished||Owned()!=old||session.EntryPetSerial!=serial||session.PetFatiguePaid!=1)
                     throw new InvalidOperationException("Source natural boss completion/unchanged pre-clear pet required");
-                if(visit==1)EnableFault();
+                if(!evolutionPrior&&visit==1)EnableFault();
                 byte[][] frames;
-                try{frames=await Step($"settle-{visit}",46,[]);}finally{if(visit==1)Sql($"DROP TRIGGER {fault}");}
-                uint xp=visit==1?0u:(uint)visit-1;
-                byte level=visit==3?(byte)2:(byte)1;
-                var expected=old with{Exp=xp,Level=level};
+                try{frames=await Step($"settle-{visit}",46,[]);}finally{if(!evolutionPrior&&visit==1)Sql($"DROP TRIGGER {fault}");}
+                uint xp=evolutionPrior?71u:visit==1?0u:(uint)visit-1;
+                byte level=evolutionPrior?(byte)10:visit==3?(byte)2:(byte)1;
+                var expected=old with{Item=evolutionPrior?63037u:old.Item,Exp=xp,Level=level};
                 if(Owned()!=expected||!session.SettlementPublished||
-                   frames.Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==102)!=(visit==1?0:1))
+                   frames.Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==102)!=(!evolutionPrior&&visit==1?0:1))
                     throw new InvalidOperationException("Source earned growth, failure or original fields mismatch");
+                var repeatedBefore=evolutionPrior?JsonSerializer.SerializeToNode(Snapshot()):null;
                 await Step("settle-repeat",46,[]);
-                if(Owned()!=expected)throw new InvalidOperationException("Source repeated settlement grew pet");
+                if(Owned()!=expected||(evolutionPrior&&!JsonNode.DeepEquals(repeatedBefore,JsonSerializer.SerializeToNode(Snapshot()))))
+                    throw new InvalidOperationException("Source repeated settlement grew pet or changed physical state");
                 await Step("exit",42,[]);
                 if(session.Phase!="Town"||Owned()!=expected)throw new InvalidOperationException("Source ordinary natural exit rejected");
                 await Step("town-ready",1715,[]);
             }
-            if(long.Parse(Scalar("SELECT COUNT(*) FROM ordinary_pet_growth_attempts"))!=1)throw new InvalidOperationException("Source actual pet-only rollback not attempted exactly once");
+            if(!evolutionPrior&&long.Parse(Scalar("SELECT COUNT(*) FROM ordinary_pet_growth_attempts"))!=1)throw new InvalidOperationException("Source actual pet-only rollback not attempted exactly once");
             await Step("roster",7,[]);await Step("reselect",4,Select());await Step("town-ready",1715,[]);
-            if(Owned().Item!=adultItem||Owned() is not{Slot:1000,Serial:serial,Exp:2,Level:2}||paid!=3||killed!=96)
+            if(evolutionPrior){
+                RequireExactEvolutionPet();
+                if(Owned()!=(initialHeld with{Slot:1000,Item:63037,Level:10,Exp:71})||paid!=1||killed!=32)
+                    throw new InvalidOperationException("Source actual controlled-prior evolution proof incomplete");
+            }else if(Owned().Item!=adultItem||Owned() is not{Slot:1000,Serial:serial,Exp:2,Level:2}||paid!=3||killed!=96)
                 throw new InvalidOperationException("Source actual natural re-entry/reload growth proof incomplete");
         }finally{
-            Sql($"DROP TRIGGER IF EXISTS {fault}");
-            Sql("DROP TABLE IF EXISTS ordinary_pet_growth_attempts");
+            if(!evolutionPrior){
+                Sql($"DROP TRIGGER IF EXISTS {fault}");
+                Sql("DROP TABLE IF EXISTS ordinary_pet_growth_attempts");
+            }
+        }
+        if(evolutionPrior){
+            Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1");
+            return;
         }
         using var final=JsonDocument.Parse(JsonSerializer.Serialize(Snapshot()));
         if(zeroArtifact){
@@ -381,6 +449,12 @@ internal static class NativeOrdinaryPetGrowthOracle
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_PASS paid={paid} kills={killed} pet-exp=2 pet-level=2 rollback=1");
         Console.WriteLine($"CSHARP_ORDINARY_PET_GROWTH_FORM_PASS adult={adultItem} egg={eggItem}");
         }catch(Exception error){
+            if(evolutionPrior){
+                string fixedPhase=Regex.IsMatch(phase,"^(metadata|environment|source-database-initialize|source-existing-owner-and-egg|evolution-prior|evolution-initial|(select|town|existing-pet-wear|street-[12]|gate|entry-1|load|move|kill|settle-1|settle-repeat|exit|town-ready|roster|reselect)-(before|dispatch|verify))$")?phase:"unknown";
+                Console.WriteLine($"CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_FAIL phase={fixedPhase}");
+                Environment.ExitCode=1;
+                return;
+            }
             string category=error switch{MySqlException=>"mysql",TargetInvocationException=>"reflection",InvalidOperationException=>"invalid-operation",ArgumentException=>"argument",IOException=>"io",JsonException=>"json",_=>"other"};
             var frame=new System.Diagnostics.StackTrace(error,true).GetFrames().FirstOrDefault(f=>Path.GetFileName(f.GetFileName())=="PetGrowthOrdinaryOracle.cs"&&f.GetFileLineNumber()>0);
             if(!Regex.IsMatch(phase,"^[a-z0-9-]{1,80}$"))phase="unknown";
