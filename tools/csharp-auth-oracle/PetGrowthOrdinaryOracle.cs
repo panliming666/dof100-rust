@@ -175,16 +175,25 @@ internal static class NativeOrdinaryPetGrowthOracle
         Need(cases==6&&unchanged==3);
         Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_BOUNDARY_PASS cases=6 adjacent=1 auto=1 unchanged=3 quest_no_auto=1 read_only=1");
     }
-    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false)
+    internal static async Task Run(string output,bool evolutionPrior=false,bool evolutionNativeReceipt=false,bool evolution63006=false)
     {
         string phase="metadata";
         try{
         _=Metadata();
-        uint adultItem=evolutionPrior?63036u:63008u;
+        if(evolution63006&&(!evolutionPrior||evolutionNativeReceipt))throw new InvalidOperationException("Original ordinary boundary mode required");
+        // Two independently specified source-only automatic edges; no general
+        // user-provided form, XP, threshold, or task evolution selection.
+        uint adultItem=evolutionPrior?(evolution63006?63000u:63036u):63008u;
+        uint nextItem=evolution63006?63001u:63037u;
+        uint priorExp=evolution63006?314u:70u;
+        uint crossedExp=priorExp+1;
+        byte priorLevel=evolution63006?(byte)19:(byte)9;
+        byte crossedLevel=(byte)(priorLevel+1);
+        byte nextStart=evolution63006?(byte)20:(byte)1;
         if(Environment.GetEnvironmentVariable("ORDINARY_PET_GROWTH_ADULT") is {} requested&&
            (evolutionPrior||!uint.TryParse(requested,out adultItem)||!AllowedForms.Any(v=>v.Adult==adultItem)))
             throw new InvalidOperationException("Exact original ordinary form required");
-        uint eggItem=evolutionPrior?63035u:AllowedForms.Single(v=>v.Adult==adultItem).Egg;
+        uint eggItem=evolutionPrior?(evolution63006?63006u:63035u):AllowedForms.Single(v=>v.Adult==adultItem).Egg;
         var artifactMode=Environment.GetEnvironmentVariable("ORDINARY_PET_GROWTH_ZERO_ARTIFACT");
         bool zeroArtifact=artifactMode=="2747170";
         if(artifactMode!=null&&(evolutionPrior||!zeroArtifact||adultItem!=63040||eggItem!=63039))
@@ -231,18 +240,21 @@ internal static class NativeOrdinaryPetGrowthOracle
             // acquired or paid EXP. Only detached original source values
             // exist in this loop; no DB/session/role mutation occurs here.
             var hatched=PetProgress.Hatch(existingEgg);
-            if(hatched is not{Item:63036,Slot:0,Level:1,Exp:0,Serial:serial,Satiety:100}||
-               PetProgress.Definition(63035) is not{Egg:true,Output:63036,Start:1,Max:50}||
-               PetProgress.Definition(63036) is not{Egg:false,Quest:false,At:10,Max:50,Output:63037}||
-               PetProgress.Definition(63037) is not{Egg:false,Quest:true,Start:1,Max:50}||
-               ModCatalog.Data.Pets.ContainsKey(63035)||ModCatalog.Data.Pets.ContainsKey(63036)||
-               FestivalSupplies.EventOf(63035)!=0||FestivalSupplies.EventOf(63036)!=0||
-               CharStore.VoucherDays(63035)!=0||CharStore.VoucherDays(63036)!=0)
+            if(hatched is not{Slot:0,Level:1,Exp:0,Serial:serial,Satiety:100}||hatched.Item!=adultItem||
+               PetProgress.Definition(eggItem) is not{Egg:true,Start:1,Max:50} eggForm||eggForm.Output!=adultItem||
+               PetProgress.Definition(adultItem) is not{Egg:false,Quest:false,Max:50} adultForm||
+               adultForm.At!=crossedLevel||adultForm.Output!=nextItem||
+               PetProgress.Definition(nextItem) is not{Egg:false,Quest:true,Max:50} targetForm||targetForm.Start!=nextStart||
+               ModCatalog.Data.Pets.ContainsKey(eggItem)||ModCatalog.Data.Pets.ContainsKey(adultItem)||
+               FestivalSupplies.EventOf(eggItem)!=0||FestivalSupplies.EventOf(adultItem)!=0||
+               CharStore.VoucherDays(eggItem)!=0||CharStore.VoucherDays(adultItem)!=0||
+               (evolution63006&&(ModCatalog.Data.Pets.ContainsKey(nextItem)||FestivalSupplies.EventOf(nextItem)!=0||
+                   CharStore.VoucherDays(nextItem)!=0)))
                 throw new InvalidOperationException("Original controlled prior form mismatch");
             var detachedPet=hatched with{Slot=1000};
             string detached=PetInventory.Write("{}",[detachedPet]);
             var priorRow=new CharRow(0,"",0,"",1,0,detached);
-            for(uint xp=1;xp<=70;xp++){
+            for(uint xp=1;xp<=priorExp;xp++){
                 var before=detached;
                 var prior=priorRow with{StateJson=before};
                 detached=PetProgress.Grow(prior,before,serial,1);
@@ -252,7 +264,7 @@ internal static class NativeOrdinaryPetGrowthOracle
                     throw new InvalidOperationException("Original controlled prior pure observation mismatch");
             }
             var retained=PetInventory.Read(priorRow with{StateJson=detached}).Single();
-            if(retained is not{Item:63036,Level:9,Exp:70,Serial:serial,Satiety:100})
+            if(retained is not{Serial:serial,Satiety:100}||retained.Item!=adultItem||retained.Level!=priorLevel||retained.Exp!=priorExp)
                 throw new InvalidOperationException("Original controlled prior threshold mismatch");
             // Initial isolated fixture holds the original adult in the bag,
             // never preselects or wears it. Current test starts afterwards.
@@ -292,7 +304,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             var current=Physical();
             var pets=PetInventory.Read(current);
             if(current.AccountId!=owner||current.Id!=role.Id||pets.Count!=1||pets[0].Serial!=serial||
-               pets[0].Item is not(63036 or 63037)||pets[0].Satiety==0)
+               (pets[0].Item!=adultItem&&pets[0].Item!=nextItem)||pets[0].Satiety==0)
                 throw new InvalidOperationException("Original single controlled pet custody mismatch");
         }
         if(evolutionPrior){
@@ -434,9 +446,9 @@ internal static class NativeOrdinaryPetGrowthOracle
                 if(!evolutionPrior&&visit==1)EnableFault();
                 byte[][] frames;
                 try{frames=await Step($"settle-{visit}",46,[]);}finally{if(!evolutionPrior&&visit==1)Sql($"DROP TRIGGER {fault}");}
-                uint xp=evolutionPrior?71u:visit==1?0u:(uint)visit-1;
-                byte level=evolutionPrior?(byte)10:visit==3?(byte)2:(byte)1;
-                var expected=old with{Item=evolutionPrior?63037u:old.Item,Exp=xp,Level=level};
+                uint xp=evolutionPrior?crossedExp:visit==1?0u:(uint)visit-1;
+                byte level=evolutionPrior?crossedLevel:visit==3?(byte)2:(byte)1;
+                var expected=old with{Item=evolutionPrior?nextItem:old.Item,Exp=xp,Level=level};
                 if(Owned()!=expected||!session.SettlementPublished||
                    frames.Count(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==102)!=(!evolutionPrior&&visit==1?0:1))
                     throw new InvalidOperationException("Source earned growth, failure or original fields mismatch");
@@ -470,7 +482,7 @@ internal static class NativeOrdinaryPetGrowthOracle
             await Step("roster",7,[]);await Step("reselect",4,Select());await Step("town-ready",1715,[]);
             if(evolutionPrior){
                 RequireExactEvolutionPet();
-                if(Owned()!=(initialHeld with{Slot=1000,Item=63037,Level=10,Exp=71})||paid!=1||killed!=32)
+                if(Owned()!=(initialHeld with{Slot=1000,Item=nextItem,Level=crossedLevel,Exp=crossedExp})||paid!=1||killed!=32)
                     throw new InvalidOperationException("Source actual controlled-prior evolution proof incomplete");
             }else if(Owned().Item!=adultItem||Owned() is not{Slot:1000,Serial:serial,Exp:2,Level:2}||paid!=3||killed!=96)
                 throw new InvalidOperationException("Source actual natural re-entry/reload growth proof incomplete");
@@ -493,7 +505,9 @@ internal static class NativeOrdinaryPetGrowthOracle
                     ControlledEvolutionPrior=true,OtherOwner=otherOwner,OtherRole=otherRole!.Id}));
                 Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_NATIVE_RECEIPT_PASS controlled_prior=1 other_unchanged=1");
             }
-            Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1");
+            if(evolution63006)
+                Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_63006_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 level=20 exp=315 repeat_zero_write=1 reselect=1 same_serial=1");
+            else Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_CONTROLLED_PASS synthetic_prior=1 paid=1 kills=32 evolved=1 repeat_zero_write=1 reselect=1 same_serial=1");
             Console.WriteLine("CSHARP_ORDINARY_PET_EVOLUTION_REFRESH_PASS ordered=1 growth=1 details=1 bag_worn=2 weapon=1 scene_actor=2 quests=2 repeat_growth=0");
             return;
         }
