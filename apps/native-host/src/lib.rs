@@ -42,6 +42,7 @@ pub(crate) mod character_order;
 pub(crate) mod character_rename;
 pub(crate) mod client_view_settings;
 pub mod closed_market;
+pub mod coin_cash_purchase;
 mod collect_box;
 pub use collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonus};
 mod compass_display;
