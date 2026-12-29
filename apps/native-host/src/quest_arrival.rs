@@ -166,14 +166,14 @@ pub(crate) fn request(body: &[u8]) -> bool {
     target(body).is_some() || npc_target(body).is_some()
 }
 
-/// The original ordinary material objective request is a progress read,
-/// not an NPC arrival, quest acceptance, or completion.
+/// The original ordinary material and direct hunt objective requests are
+/// progress reads, not NPC arrivals, quest acceptance, or completion.
 pub(crate) fn collection_progress_target(body: &[u8]) -> Option<u32> {
     if !matches!(body.len(), 6 | 7) || body[..2] != [33, 0] {
         return None;
     }
     let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
-    matches!(id, 3229 | 3233).then_some(id)
+    matches!(id, 3229 | 3233 | 3203).then_some(id)
 }
 
 fn progress_ack(quest: u32, remaining: u32) -> [u8; 7] {
@@ -196,7 +196,7 @@ pub(crate) fn collection_progress_response(
     quest: u32,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
-    if !matches!(quest, 3229 | 3233)
+    if !matches!(quest, 3229 | 3233 | 3203)
         || !current_owner
         || runtime.phase != "Town"
         || snapshot.account.id != selected.account_id
@@ -215,6 +215,17 @@ pub(crate) fn collection_progress_response(
         return Ok(collection_progress_rejected());
     }
     let state = row.state()?;
+    // This newly observed ordinary hunt scope reads nonready saved counts
+    // only. It is not an entry, clear, ready-state or completion handler.
+    if quest == 3203
+        && state
+            .get("quest_hunt_ready")
+            .and_then(|flags| flags.get("3203"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        return Ok(collection_progress_rejected());
+    }
     if !accepted_ids(&state)?.contains(&quest) || ids(&state, "completed_quests")?.contains(&quest)
     {
         return Ok(collection_progress_rejected());
@@ -235,6 +246,9 @@ pub(crate) fn collection_progress_response(
         now,
     )?
     .remaining(quest)?;
+    if quest == 3203 && remaining == 0 {
+        return Ok(collection_progress_rejected());
+    }
     Ok(progress_ack(quest, remaining).to_vec())
 }
 
@@ -677,6 +691,120 @@ mod npc_tests {
         println!(
             "NATIVE_ORDINARY_COLLECTION_TRIGGER_PROGRESS_PASS cases={cases} rejects={rejects} sha256={:x} read-only=true no-db=true no-drop=true",
             digest.finalize(),
+        );
+    }
+
+    #[test]
+    fn ordinary_hunt_query_nonready_three_lane_response() {
+        use crate::store::AccountRecord;
+        use sha2::{Digest, Sha256};
+
+        let quest = 3203;
+        let body = meeting(quest, 0);
+        assert_eq!(collection_progress_target(&body), Some(quest));
+        assert!(!request(&body));
+        assert_eq!(collection_progress_target(&body[..5]), None);
+        assert_eq!(collection_progress_target(&meeting(quest, 1)), Some(quest));
+        let runtime = RoomRuntime {
+            phase: "Town".into(),
+            accepted_quests: vec![quest],
+            ..RoomRuntime::default()
+        };
+        let mut row = character(quest);
+        row.level = 27;
+        row.job = 9;
+        // Actual ordinary account default, with no shared material holdings.
+        let globals = json!({"AccountFixedMaterials": {
+            (row.account_id.clone()): {"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+        }});
+        let mut digest = Sha256::new();
+        let mut cases = 0;
+        let mut rejects = 0;
+
+        for partial in [false, true] {
+            // Original detached zero/partial saved observations from the
+            // fixed source; no kill, clear, ready or reward is produced.
+            let mut state = json!({
+                "level": 27, "grow_type": 0,
+                "accepted_quests": [quest], "completed_quests": [3202],
+            });
+            if partial {
+                state["epic_hunt_counts"] = json!({"3203": [3,5,6]});
+            }
+            row.state_json = state.to_string();
+            let snapshot = NativeAccountSnapshot {
+                revision: 1,
+                globals: globals.clone(),
+                account: AccountRecord {
+                    id: row.account_id.clone(),
+                    created: 1,
+                    password_hash: None,
+                    other: BTreeMap::new(),
+                },
+                characters: vec![row.clone()],
+            };
+            let response = |selected: &CharacterRecord, view: &RoomRuntime, owner| {
+                collection_progress_response(&snapshot, selected, view, owner, quest, 1_800_000_000)
+                    .unwrap()
+            };
+            let remaining = if partial {
+                1 | (1 << 9) | (1 << 18)
+            } else {
+                4 | (6 << 9) | (7 << 18)
+            };
+            let actual = response(&row, &runtime, true);
+            assert_ne!(remaining, 0);
+            assert_eq!(actual.as_slice(), &progress_ack(quest, remaining));
+            digest.update(actual);
+            assert_eq!(
+                response(&row, &runtime, false),
+                collection_progress_rejected()
+            );
+            let mut not_town = runtime.clone();
+            not_town.phase = "Dungeon".into();
+            assert_eq!(
+                response(&row, &not_town, true),
+                collection_progress_rejected()
+            );
+            let mut stale = row.clone();
+            stale.name = "stale".into();
+            assert_eq!(
+                response(&stale, &runtime, true),
+                collection_progress_rejected()
+            );
+            assert_eq!(snapshot.characters, vec![row.clone()]);
+            assert_eq!(snapshot.revision, 1);
+            assert_eq!(snapshot.globals, globals);
+            cases += 1;
+        }
+        let mut absent = row.clone();
+        let mut state = absent.state().unwrap();
+        state["accepted_quests"] = json!([]);
+        absent.state_json = state.to_string();
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: globals.clone(),
+            account: AccountRecord {
+                id: absent.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![absent.clone()],
+        };
+        let mut inactive = runtime.clone();
+        inactive.accepted_quests.clear();
+        let reject =
+            collection_progress_response(&snapshot, &absent, &inactive, true, quest, 1_800_000_000)
+                .unwrap();
+        assert_eq!(reject, collection_progress_rejected());
+        digest.update(reject);
+        assert_eq!(snapshot.characters, vec![absent]);
+        rejects += 1;
+        assert_eq!((cases, rejects), (2, 1));
+        println!(
+            "NATIVE_ORDINARY_HUNT_TRIGGER_PROGRESS_PASS cases={cases} rejects={rejects} lanes=3 sha256={:x} read-only=true no-db=true no-kill=true",
+            digest.finalize()
         );
     }
 
