@@ -129,3 +129,13 @@ pub fn read(value: &Value) -> Result<Value, StoreError> {
     }
     Ok(output)
 }
+pub(crate) fn decode(document: &mut Value) -> Result<(), StoreError> {
+    let rows = document
+        .get_mut("Mails")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?;
+    for row in rows {
+        *row = read(row)?;
+    }
+    Ok(())
+}
