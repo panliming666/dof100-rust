@@ -17,14 +17,14 @@ if(options.Server!="127.0.0.1"||options.Port!=33360||!Regex.IsMatch(options.User
 string directory=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(directory);
 var config=new AppConfig();CharStore.InitializeMySql(config);var log=new FileLog(Path.Combine(directory,"authority-source-log"));var store=new CharStore(config,log,Path.Combine(directory,"authority-world"));
 if(store.Counts()!=(0,0)||!store.CreateAccount("protection_authority",secret))throw new InvalidDataException("Original account creation");
-var main=store.CreateCharacter("protection_authority","AuthorityMain",0,0,0)??throw new InvalidDataException("Original main creation");
-var peer=store.CreateCharacter("protection_authority","AuthorityPeer",0,0,0)??throw new InvalidDataException("Original peer creation");
+checkpoint="create-main";var main=store.CreateCharacter("protection_authority","AuthorityMain",0,0,0)??throw new InvalidDataException("Original main creation");
+checkpoint="create-peer";var peer=store.CreateCharacter("protection_authority","AuthorityPeer",0,1,0)??throw new InvalidDataException("Original peer creation");
 var commit=typeof(CharStore).GetMethod("CommitCharacterState",hidden,null,[typeof(CharRow),typeof(string)],null)!;
 var fixedProperty=typeof(CharRow).GetProperty("FixedMaterialRevision",BindingFlags.Instance|BindingFlags.NonPublic)!;
 CharRow Save(CharRow row,Action<JsonObject> edit){var state=JsonNode.Parse(row.StateJson)!.AsObject();edit(state);return(CharRow?)commit.Invoke(store,[row,state.ToJsonString()])??throw new InvalidDataException("Original archive transaction");}
 // Original fixed-material authority owns this isolated synthetic archive.
 // No session flag, privilege, level or held equipment is manufactured.
-Save(main,state=>state["inventory"]=new JsonArray(new JsonArray(363,3033,23)));
+checkpoint="positive-fixed-archive";Save(main,state=>state["inventory"]=new JsonArray(new JsonArray(363,3033,23)));
 using var sql=new MySqlConnection(connection);sql.Open();
 string Physical(){string[] Read(string query){using var q=new MySqlCommand(query,sql);using var r=q.ExecuteReader();var list=new List<string>();while(r.Read())list.Add(r.GetString(0));return list.ToArray();}return JsonSerializer.Serialize(new{Accounts=Read("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id"),Characters=Read("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id"),World=Read("SELECT CONCAT(revision,':',globals_json) FROM cn100_world"),Documents=Read("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key")});}
 long Revision(){using var q=new MySqlCommand("SELECT revision FROM cn100_world",sql);return Convert.ToInt64(q.ExecuteScalar());}
