@@ -223,13 +223,16 @@ fn actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp() {
     let mut image = fixture["Before"].clone();
     seed(&mut sql, &image);
     let now = fixture["Now"].as_u64().unwrap() * 1000;
+    eprintln!("FIXTURE_CHECKPOINT classic_login index=0");
     let (game, mut socket, mut sequence) = start(store.clone(), now);
+    eprintln!("FIXTURE_CHECKPOINT classic_selected index=1");
     compare(&mut sql, &image, "actual C4 before production draws");
     let mut body = decode(&fixture["Body"]);
     body[13] = 0;
     let mut burst = queued_frame(&mut sequence, &body);
     burst.extend(queued_frame(&mut sequence, &body));
     socket.write_all(&burst).unwrap();
+    eprintln!("FIXTURE_CHECKPOINT classic_burst index=2");
     let packets = barrier(&mut socket, &mut sequence);
     image = verify_paid(&mut sql, &image, &packets, 1);
     let results = packets
@@ -247,6 +250,7 @@ fn actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp() {
         && u16::from_le_bytes([f[1], f[2]]) == 488
         && f[16..] == queued_text.body));
     for count in [1, 10, 10] {
+        eprintln!("FIXTURE_CHECKPOINT classic_repeat index={count}");
         body[13] = u8::from(count == 10);
         request(&mut socket, &mut sequence, 1956, &body);
         let packets = barrier(&mut socket, &mut sequence);
@@ -259,6 +263,7 @@ fn actual_fd72_classic_jar_production_random_fifo_repeat_and_c4_recovery_tcp() {
     drop(socket);
     game.stop();
     for key in ["Recovery", "UnpaidRecovery"] {
+        eprintln!("FIXTURE_CHECKPOINT classic_recover index=3");
         let recovery = &source["Classic"][key];
         seed(&mut sql, &recovery["Before"]);
         let (game, mut socket, mut sequence) = start(store.clone(), now);

@@ -106,7 +106,8 @@ pub(super) fn apply(
     );
     *auction = outcome.state.auction.clone();
     adopt_clock(session, &outcome.state);
-    if let Some((_, error)) = outcome.failure {
+    if let Some((stage, error)) = outcome.failure {
+        eprintln!("CLASSIC_NATIVE_FAILURE stage={stage:?} category={error:?}");
         return Err(io_error.into_inner().unwrap_or_else(|| db(error)));
     }
     Ok(())
