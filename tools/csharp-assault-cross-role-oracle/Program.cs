@@ -117,7 +117,8 @@ void Configure(bool open,CharRow selected){
 byte[] Legacy(uint argument=0){
     var b=new byte[8];BinaryPrimitives.WriteUInt32LittleEndian(b,Event);BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(4),argument);return b;
 }
-void Reply(byte[][] frames,ushort opcode,bool success,int? status){
+var sourceCases=new List<object>();
+void Reply(string label,byte[][] frames,ushort opcode,bool success,int? status){
     var ack=frames.Where(f=>Key(f,1,opcode)).ToArray();
     byte[] expected;
     if(opcode==1405)expected=success?[1]:[0,20,0];
@@ -130,6 +131,10 @@ void Reply(byte[][] frames,ushort opcode,bool success,int? status){
     Need(panel.Length==(status.HasValue?1:0),"exact original status count");
     if(status.HasValue)Need(Body(panel[0]).SequenceEqual(new byte[]{(byte)status.Value}),"exact durable own account status");
     Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,53)),"no inventory or wallet credit");
+    // Optional same-run packet evidence only, never a positive-state import.
+    var relevant=frames.Where(f=>Key(f,1,opcode)||Key(f,0,1340)||Key(f,0,99)||Key(f,0,488))
+        .Select(f=>new{Class=(int)f[0],Opcode=(int)Op(f),Body=Body(f).Select(b=>(int)b).ToArray()}).ToArray();
+    sourceCases.Add(new{Label=label,Replies=relevant});
 }
 JsonNode? Auction(JsonNode image){
     var records=image["Documents"]!.AsArray().Where(v=>v!["Key"]!.GetValue<string>()=="auction-mailbox").ToArray();
@@ -185,24 +190,24 @@ try{
     using(var first=await Authenticate("first-auth")){
         await SelectReady(first,role,false);
         var closed=Capture();Need(OwnReceipt()==null,"no original account daily receipt");
-        Reply(await first.Exchange(1405,[]),1405,false,null);Same(closed,Capture());
+        Reply("closed",await first.Exchange(1405,[]),1405,false,null);Same(closed,Capture());
         Configure(true,role);
         var enabled=await first.Exchange(1715,new byte[16]);
         Need(enabled.Any(f=>Key(f,1,1715)&&f[16]==1)&&enabled.Count(f=>Key(f,0,1340)&&Body(f).SequenceEqual(new byte[]{0}))==1&&OwnReceipt()==null,"actual unclaimed source panel");
         var baseline=Capture();Same(closed,baseline);
-        Reply(await first.Exchange(1405,[1]),1405,false,0);Same(baseline,Capture());
+        Reply("invalid",await first.Exchange(1405,[1]),1405,false,0);Same(baseline,Capture());
         void Sql(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
         Console.WriteLine("CSHARP_ASSAULT_CROSS_ROLE_STAGE:rollback");
         Sql("CREATE TRIGGER assault_cross_role_insert_fault AFTER INSERT ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated claim rollback'");
         Sql("CREATE TRIGGER assault_cross_role_update_fault AFTER UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated claim rollback'");
         try{
-            Reply(await first.Exchange(1405,[]),1405,false,0);Same(baseline,Capture());Need(OwnReceipt()==null,"failed save no account receipt");
+            Reply("rollback",await first.Exchange(1405,[]),1405,false,0);Same(baseline,Capture());Need(OwnReceipt()==null,"failed save no account receipt");
         }finally{Sql("DROP TRIGGER assault_cross_role_insert_fault");Sql("DROP TRIGGER assault_cross_role_update_fault");}
         Console.WriteLine("CSHARP_ASSAULT_CROSS_ROLE_STAGE:actual-first-claim");
         grantedStart=DateTimeOffset.UtcNow;
-        Reply(await first.Exchange(1405,[]),1405,true,1);grantedEnd=DateTimeOffset.UtcNow;
+        Reply("first-claim",await first.Exchange(1405,[]),1405,true,1);grantedEnd=DateTimeOffset.UtcNow;
         granted=Capture();ExactClaim(baseline,granted,day,grantedStart,grantedEnd);
-        Reply(await first.Exchange(1405,[]),1405,false,1);Same(granted,Capture());
+        Reply("first-repeat",await first.Exchange(1405,[]),1405,false,1);Same(granted,Capture());
         await Exit(first,role);
     }
     using(var other=await Authenticate("second-auth")){
@@ -210,21 +215,29 @@ try{
         var otherBaseline=Capture();
         Same(Auction(granted)!,Auction(otherBaseline)!);FirstMail(otherBaseline,grantedStart,grantedEnd,day);
         Console.WriteLine("CSHARP_ASSAULT_CROSS_ROLE_STAGE:second-role-denials");
-        Reply(await other.Exchange(680,Legacy()),680,false,1);Same(otherBaseline,Capture());
-        Reply(await other.Exchange(1405,[]),1405,false,1);Same(otherBaseline,Capture());
+        Reply("second-legacy",await other.Exchange(680,Legacy()),680,false,1);Same(otherBaseline,Capture());
+        Reply("second-native",await other.Exchange(1405,[]),1405,false,1);Same(otherBaseline,Capture());
         await Exit(other,second);
     }
     using(var fresh=await Authenticate("fresh-first-auth")){
         await SelectReady(fresh,role,true);Need(DayNow()==day&&OwnReceipt()!.GetValue<int>()==day,"same day receipt persists after authentic relogin");
         var freshBaseline=Capture();Same(Auction(granted)!,Auction(freshBaseline)!);
-        Reply(await fresh.Exchange(680,Legacy()),680,false,1);Same(freshBaseline,Capture());
+        Reply("fresh-legacy",await fresh.Exchange(680,Legacy()),680,false,1);Same(freshBaseline,Capture());
         FirstMail(freshBaseline,grantedStart,grantedEnd,day);
         Configure(false,role);
         var reclosed=await fresh.Exchange(1715,new byte[16]);Need(!reclosed.Any(f=>Key(f,0,1340)),"reclosed status absent");
-        Same(freshBaseline,Capture());Reply(await fresh.Exchange(1405,[]),1405,false,null);Same(freshBaseline,Capture());
+        Same(freshBaseline,Capture());Reply("reclosed",await fresh.Exchange(1405,[]),1405,false,null);Same(freshBaseline,Capture());
         await Exit(fresh,role);
     }
     Need(online.Count==0&&DayNow()==day,"all generated own roles retired same day");
+    var receiptPath=Environment.GetEnvironmentVariable("A027_SOURCE_RECEIPT");
+    if(receiptPath!=null){
+        string expected=Path.Combine(dir,"assault-cross-role.json");
+        Need(Path.GetFullPath(receiptPath)==expected&&!File.Exists(expected)&&sourceCases.Count==9,"exclusive private exact source packet receipt");
+        using var receipt=new FileStream(expected,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(receipt,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Scope="original-own-two-role-assault-gift-daily-receipt",
+            ActualSourceTcp=true,GeneratedOwnAccount=true,WholePhysicalVerified=true,ServiceDay=day,Cases=sourceCases});
+    }
     Console.WriteLine("CSHARP_ASSAULT_CROSS_ROLE_PASS real_auth=3 own_roles=2 one_account_receipt=1 first_role_mail=1 item=490024725 count=1 rollback=1 cross_role_native_denied=1 cross_role_legacy_denied=1 fresh_denied=1 no_attachment_claim_potion_wallet_bag=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
