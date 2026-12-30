@@ -15,7 +15,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $SourcePin = 'fd72e69992bcdf9cf46257469944832420df8a28'
-$Suite = 'growth-equip-store'
+$Suite = 'awakening-ticket-store'
 $script:Secrets = [Collections.Generic.List[string]]::new()
 $script:LogRoot = $null; $script:Stage = 'preflight'; $script:Environment = @{}
 $script:Summary = [ordered]@{Schema=1; Suite=$Suite; SourceCommit=$SourcePin; Status='not-run'}
@@ -44,7 +44,7 @@ try {
     $program += [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-awakening-ticket-oracle/StoreCases.cs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
-        Write-Host "LOCAL_GROWTH_EQUIP_PLAN suite=$Suite source=$SourcePin expected-marker=$sourceMarker"
+        Write-Host "LOCAL_AWAKENING_TICKET_PLAN suite=$Suite source=$SourcePin expected-marker=$sourceMarker"
         Write-Host 'LOCAL_GROWTH_EQUIP_STORE_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
         exit 0
     }

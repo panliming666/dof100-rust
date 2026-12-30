@@ -19,10 +19,17 @@ fn actual_fd72_awakening_ticket_catalog_and_skill_inputs() {
         "fd72e69992bcdf9cf46257469944832420df8a28"
     );
     assert_eq!(source["Host"], false);
+    let exported: Value = serde_json::from_str(include_str!(
+        "../resources/native-entry/awakening-ticket-catalog.json"
+    ))
+    .unwrap();
     assert_eq!(
-        serde_json::to_value(awakening_ticket::rules().unwrap()).unwrap(),
-        source["Rules"]
+        exported["Rules"], source["Rules"],
+        "full original product catalog, including shop fields unused by consumption"
     );
+    let rules: Vec<awakening_ticket::Rule> =
+        serde_json::from_value(source["Rules"].clone()).unwrap();
+    assert_eq!(awakening_ticket::rules().unwrap(), rules);
     let catalog = ReconcileCatalog::pinned().unwrap();
     let old = ReconcileCatalog::metadata().unwrap();
     for key in ["SkillBlob", "InitialBlob", "ProfileBlob", "CapBlob"] {
