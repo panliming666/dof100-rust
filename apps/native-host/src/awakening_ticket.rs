@@ -209,3 +209,27 @@ pub fn plan(
         rule,
     }))
 }
+
+/// Original post-command roleChanged publication. The ticket itself does not
+/// grant adventure EXP or points; the owned profile still reflects its career.
+pub fn adventure_change(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    before: &CharacterRecord,
+    after: &CharacterRecord,
+    now: i64,
+) -> Result<Vec<crate::town_entry::EntryPacket>, StoreError> {
+    if before.id != after.id
+        || before.account_id != after.account_id
+        || before.state_json == after.state_json
+        || crate::completion_projection::grow(before)? == crate::completion_projection::grow(after)?
+    {
+        return Ok(Vec::new());
+    }
+    let profile = crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now)?;
+    Ok(vec![crate::town_entry::EntryPacket {
+        class: 0,
+        opcode: 1331,
+        body: profile.info_body(after.id, false)?,
+        compressed: false,
+    }])
+}

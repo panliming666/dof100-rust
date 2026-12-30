@@ -37,7 +37,7 @@ foreach ($helperName in $helperNames) {
 }
 $prefix = 'awakening_ticket'
 $oracle = 'awakening-ticket'
-$sourceMarker = 'CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9 cases=18 saves=18 frames=236 negatives=54 repeats=18 first-prerequisites=10 original-entry=true'
+$sourceMarker = 'CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9 cases=18 saves=18 frames=254 negatives=54 repeats=18 first-prerequisites=10 original-entry=true'
 try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-awakening-ticket-oracle/Program.cs'))
