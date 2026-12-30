@@ -38,6 +38,7 @@ try
     Need(created.Level==1&&created.AccountId==owner,"ordinary actual generated role");
     using var sql=new MySqlConnection(connection);sql.Open();
     string Scalar(string command){using var q=new MySqlCommand(command,sql);return Convert.ToString(q.ExecuteScalar())!;}
+    void Sql(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
     JsonElement[] Rows(string command){using var q=new MySqlCommand(command,sql);using var r=q.ExecuteReader();var result=new List<JsonElement>();while(r.Read())result.Add(JsonSerializer.Deserialize<JsonElement>(r.GetString(0)));return result.ToArray();}
     JsonNode Snapshot()=>JsonSerializer.SerializeToNode(new{Accounts=Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id"),Characters=Rows("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id"),Revision=long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1")),Globals=JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1")),Documents=Rows("SELECT JSON_OBJECT('Key',document_key,'Revision',revision,'Payload',CAST(payload AS JSON)) FROM cn100_documents ORDER BY document_key")})!;
     AuthPending pending=new();var auth=new AuthHttpHost(store,log,pending);using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
@@ -238,16 +239,20 @@ try
         if(remaining>0)await Task.Delay(TimeSpan.FromMilliseconds(remaining));
         Need(real.ElapsedMilliseconds>=target&&real.ElapsedMilliseconds<55000&&Day(DateTimeOffset.UtcNow)==day,"actual full source timeout including actual bonus");
         var finish=new byte[12];BitConverter.GetBytes((uint)Event).CopyTo(finish,0);BitConverter.GetBytes(3).CopyTo(finish,4);BitConverter.GetBytes(3).CopyTo(finish,8);
+        stage="reward-rollback";
+        Sql("CREATE TRIGGER a083_reward_fault AFTER UPDATE ON cn100_documents FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated own Panda mail rollback'");
+        try{await Observe(active,"reward-rollback",finish,false,3);}
+        finally{Sql("DROP TRIGGER a083_reward_fault");}
         await Observe(active,"reward-completion",finish,true,3);
         await Observe(active,"duplicate-completion",finish,false,3);
         var ended=Snapshot();Need(Panda(ended)!["Day"]!.GetValue<int>()==day&&Day(DateTimeOffset.UtcNow)==day,"same actual source day");await Close(active);
         stage="relogin";var fresh=await Join();var resumed=Snapshot();
         Need(JsonNode.DeepEquals(ended,resumed),"source paid mail and completed round unchanged on reselect");
         await Observe(fresh,"fresh-repeat",finish,false,3);await Close(fresh);
-        Need(cases.Count==5,"exact source action evidence");
+        Need(cases.Count==6,"exact source action evidence");
         using var outputFile=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         JsonSerializer.Serialize(outputFile,new{Schema=1,SourceCommit=Pin,RustCommit=rust,Scope="original-own-panda-one-earned-unclaimed-mail-only",ActualSourceTcp=true,CurrentRealSourceDay=true,OriginalVisibleRevealOnly=true,ActualFullElapsedTimeout=true,GeneratedOwnRoleOnly=true,Cases=cases,Reentry=resumed,Complete=true});
-        Console.WriteLine("CSHARP_FD72_PANDA_MAIL_PASS actual-start=1 visible-pair=1 natural-timeout=1 own-mail=1 coin=1 unclaimed=true duplicate=1 fresh-repeat=1 zero-wallet-bag=true");
+        Console.WriteLine("CSHARP_FD72_PANDA_MAIL_PASS actual-start=1 visible-pair=1 natural-timeout=1 rollback=1 own-mail=1 coin=1 unclaimed=true duplicate=1 fresh-repeat=1 zero-wallet-bag=true");
     }
     finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 }

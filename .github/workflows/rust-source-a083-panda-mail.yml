@@ -80,7 +80,7 @@ jobs:
             local stage="$1"; shift
             if ! "$@" >"$private/$stage.log" 2>&1; then
               grep -Eo 'error CS[0-9]{4}|Source exception type: [A-Za-z0-9]+' "$private/$stage.log" | sort -u | head -6 || true
-              grep -Ex 'Source A083 stage: (preflight|isolated-config|enabled-selection|actual-start|actual-reveal|one-pair|actual-timeout|reward-completion|duplicate-completion|relogin|fresh-repeat)' "$private/$stage.log" | tail -1 || true
+              grep -Ex 'Source A083 stage: (preflight|isolated-config|enabled-selection|actual-start|actual-reveal|one-pair|actual-timeout|reward-rollback|reward-completion|duplicate-completion|relogin|fresh-repeat)' "$private/$stage.log" | tail -1 || true
               grep -Ex 'Source A083 check: [A-Za-z0-9 -]{1,120}' "$private/$stage.log" | tail -1 || true
               fail "$stage"
             fi
@@ -117,7 +117,7 @@ jobs:
           echo "::add-mask::$CN100_MYSQL_CONNECTION"
           export A083_SOURCE_RECEIPT="$private/source.json"
           run original-flow dotnet run --project "$project" --no-build --no-restore "${oracle_props[@]}" -- "$A083_SOURCE_RECEIPT"
-          marker='CSHARP_FD72_PANDA_MAIL_PASS actual-start=1 visible-pair=1 natural-timeout=1 own-mail=1 coin=1 unclaimed=true duplicate=1 fresh-repeat=1 zero-wallet-bag=true'
+          marker='CSHARP_FD72_PANDA_MAIL_PASS actual-start=1 visible-pair=1 natural-timeout=1 rollback=1 own-mail=1 coin=1 unclaimed=true duplicate=1 fresh-repeat=1 zero-wallet-bag=true'
           grep -Fxq "$marker" "$private/original-flow.log" || fail marker
           test -s "$A083_SOURCE_RECEIPT"
           python3 - <<'PY'
@@ -137,8 +137,8 @@ jobs:
           assert evidence['ActualFullElapsedTimeout'] is True
           assert evidence['Complete'] is True
           cases=evidence['Cases']
-          assert [c['Label'] for c in cases] == ['actual-start','one-pair','reward-completion','duplicate-completion','fresh-repeat']
-          assert [c['Success'] for c in cases] == [True,True,True,False,False]
+          assert [c['Label'] for c in cases] == ['actual-start','one-pair','reward-rollback','reward-completion','duplicate-completion','fresh-repeat']
+          assert [c['Success'] for c in cases] == [True,True,False,True,False,False]
           assert all(c['Opcode'] == 681 for c in cases)
           PY
           echo "$marker"
