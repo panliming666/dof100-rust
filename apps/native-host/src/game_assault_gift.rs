@@ -1,6 +1,10 @@
 //! A027 current own first native daily gift. Deliberately separate from the
 //! original A024 read-only status publisher and generic activity visibility.
 //! This file is not registered until the shared production queue approves it.
+#[path = "game_assault_gift/attachment.rs"]
+mod attachment;
+pub(super) use attachment::{AttachmentState, try_claim_attachment, try_open_attachment};
+
 use super::{Services, Session, db};
 use crate::{
     activity_control::{ActivityControl, ActivitySnapshot},
@@ -205,15 +209,21 @@ pub(super) fn try_claim(
     else {
         return Ok(true);
     };
+    let mut attachment_earned = None;
     if let Some(write) = write {
         // The source rechecks its owner under the auction lock. Keep the
         // exact immutable operator view and current actual Seria/day too.
         if !current(session, services, &initial, row.id, &row.account_id, day)? {
             return Ok(true);
         }
-        match services.store.commit_assault_gift_current(write) {
-            Ok(committed) => {
+        match crate::assault_attachment_evidence::commit_existing_gift(
+            &services.store,
+            write,
+            &snapshot,
+        ) {
+            Ok((committed, earned)) => {
                 *shared = Some(committed);
+                attachment_earned = earned;
             }
             Err(StoreError::CommitOutcomeUnknown) => {
                 return Err(db(StoreError::CommitOutcomeUnknown));
@@ -253,6 +263,13 @@ pub(super) fn try_claim(
         return Ok(true);
     }
     publish(writer, session, packets, row.id, day)?;
+    if let Some(earned) = attachment_earned
+        && current(session, services, &initial, row.id, &row.account_id, day)?
+    {
+        session
+            .assault_attachment
+            .record(earned, initial, row.id, row.account_id.clone(), day);
+    }
     Ok(true)
 }
 

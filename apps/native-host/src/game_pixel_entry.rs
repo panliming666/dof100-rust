@@ -257,6 +257,73 @@ fn checked_snapshot(
     }
     Ok(Some(snapshot))
 }
+// The optional read-side Pixel observer is not part of ordinary C4/C1715
+// authorization. Check the actual already selected owner's cached physical
+// roster before calling the dedicated singleton-only SQL reader. Other
+// ordinary roster shapes remain valid, but receive no Pixel projection.
+// Never convert this precheck into entry authorization.
+fn optional_read_scope(
+    cached: Option<&NativeAccountSnapshot>,
+    row: &CharacterRecord,
+    current_account: &str,
+    current_character: u16,
+) -> Result<bool, StoreError> {
+    let Some(cached) = cached else {
+        return Ok(false);
+    };
+    if cached.account.id != row.account_id
+        || current_account != row.account_id
+        || current_character != row.id
+        || row.id == 0
+        || cached.characters.len() != 1
+    {
+        return Ok(false);
+    }
+    let physical = &cached.characters[0];
+    if physical.id != row.id
+        || physical.account_id != row.account_id
+        || physical.slot != 0
+        || physical.job != 2
+        || physical.level != 1
+        || physical
+            .state()?
+            .get("grow_type")
+            .and_then(serde_json::Value::as_u64)
+            != Some(1)
+    {
+        return Ok(false);
+    }
+    Ok(physical == row
+        || crate::selection_switch::source_selected_runtime(cached, physical)? == *row)
+}
+
+fn optional_read_result<T>(result: Result<Option<T>, StoreError>) -> Result<Option<T>, StoreError> {
+    match result {
+        // The dedicated read returns this typed error for unsupported
+        // singleton scope or a stale physical row. Do not disconnect an
+        // otherwise valid ordinary C4/C1715 for an optional absent display.
+        Err(StoreError::RevisionConflict) => Ok(None),
+        other => other,
+    }
+}
+
+fn checked_optional_snapshot(
+    session: &Session,
+    services: &Services,
+    row: &CharacterRecord,
+    binding: &OwnerBinding,
+) -> Result<Option<NativeAccountSnapshot>, StoreError> {
+    if !optional_read_scope(
+        session.owner_snapshot.as_ref(),
+        row,
+        &binding.account,
+        binding.character,
+    )? {
+        return Ok(None);
+    }
+    optional_read_result(checked_snapshot(session, services, row, binding))
+}
+
 // A captured actual C4 publication may use dedicated N108 metadata only for
 // this exact private ordinary owner scope. This metadata check is not a
 // current-ready entry proof; the post-C4 publisher revalidates everything.
@@ -410,7 +477,9 @@ pub(super) fn publish_selection(
     let Some(binding) = owner_binding(session, services, true)? else {
         return Ok(());
     };
-    let Some(snapshot) = checked_snapshot(session, services, &row, &binding).map_err(db)? else {
+    let Some(snapshot) =
+        checked_optional_snapshot(session, services, &row, &binding).map_err(db)?
+    else {
         return Ok(());
     };
     let identity = Identity {
@@ -448,7 +517,8 @@ pub(super) fn publish_selection(
     if !current(session, services, &initial, &row, &identity, true)? {
         return Ok(());
     }
-    let Some(fresh) = checked_snapshot(session, services, &row, &identity.binding).map_err(db)?
+    let Some(fresh) =
+        checked_optional_snapshot(session, services, &row, &identity.binding).map_err(db)?
     else {
         return Ok(());
     };
@@ -496,7 +566,9 @@ pub(super) fn publish_ready(
     let Some(binding) = owner_binding(session, services, false)? else {
         return Ok(false);
     };
-    let Some(snapshot) = checked_snapshot(session, services, &row, &binding).map_err(db)? else {
+    let Some(snapshot) =
+        checked_optional_snapshot(session, services, &row, &binding).map_err(db)?
+    else {
         return Ok(false);
     };
     let seconds = now_seconds(services)?;
@@ -580,7 +652,8 @@ pub(super) fn publish_ready(
     if !current(session, services, &initial, &row, &identity, false)? {
         return Ok(true);
     }
-    let Some(fresh) = checked_snapshot(session, services, &row, &identity.binding).map_err(db)?
+    let Some(fresh) =
+        checked_optional_snapshot(session, services, &row, &identity.binding).map_err(db)?
     else {
         return Ok(true);
     };
@@ -866,5 +939,64 @@ mod tests {
         assert!(state.active_seen && state.visitor_due_unverified);
         state.retire();
         assert!(!state.active_seen && !state.visitor_due_unverified);
+    }
+    #[test]
+    fn optional_pixel_projection_requires_current_own_singleton_before_read() {
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic-own".into(),
+            slot: 0,
+            name: "synthetic".into(),
+            level: 1,
+            job: 2,
+            state_json: serde_json::json!({"grow_type":1}).to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let mut snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: serde_json::json!({}),
+            account: crate::store::AccountRecord {
+                id: row.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![row.clone()],
+        };
+        let owner = row.account_id.as_str();
+        assert!(optional_read_scope(Some(&snapshot), &row, owner, row.id).unwrap());
+        let mut sibling = row.clone();
+        sibling.id = 2;
+        sibling.slot = 1;
+        snapshot.characters.push(sibling);
+        assert!(!optional_read_scope(Some(&snapshot), &row, owner, row.id).unwrap());
+        assert!(snapshot.characters.pop().is_some());
+        assert!(!optional_read_scope(None, &row, owner, row.id).unwrap());
+        assert!(!optional_read_scope(Some(&snapshot), &row, "synthetic-other", row.id).unwrap());
+        let mut wrong_role = row.clone();
+        wrong_role.id = 2;
+        assert!(!optional_read_scope(Some(&snapshot), &wrong_role, owner, row.id).unwrap());
+        snapshot.characters[0].level = 2;
+        assert!(!optional_read_scope(Some(&snapshot), &row, owner, row.id).unwrap());
+    }
+
+    #[test]
+    fn optional_pixel_projection_only_read_revision_conflict_is_noop() {
+        assert_eq!(optional_read_result(Ok(Some(7))).unwrap(), Some(7));
+        assert_eq!(optional_read_result::<u8>(Ok(None)).unwrap(), None);
+        assert_eq!(
+            optional_read_result::<u8>(Err(StoreError::RevisionConflict)).unwrap(),
+            None
+        );
+        for error in [
+            StoreError::Unavailable,
+            StoreError::InvalidRecord,
+            StoreError::InvalidConfig,
+            StoreError::AlreadyInitialized,
+            StoreError::CommitOutcomeUnknown,
+        ] {
+            assert_eq!(optional_read_result::<u8>(Err(error)), Err(error));
+        }
     }
 }
