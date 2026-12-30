@@ -119,6 +119,15 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt > "$raw/rustup.log" 2>&1
           rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/lib.rs apps/native-host/src/ordinary_horn.rs apps/native-host/src/game_ordinary_horn.rs apps/native-host/src/online_delivery.rs apps/native-host/src/game.rs apps/native-host/tests/ordinary_horn_tcp.rs > "$raw/rustfmt.log" 2>&1
           if ! cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_horn_tcp --no-run > "$raw/rust-build.log" 2>&1; then
+            for category in network disk linker killed; do
+              case "$category" in
+                network) pattern='spurious network error|failed to download|failed to get' ;;
+                disk) pattern='No space left on device' ;;
+                linker) pattern='linking with .* failed|linker .* not found' ;;
+                killed) pattern='signal: 9, SIGKILL|signal: 9 \(SIGKILL\)' ;;
+              esac
+              if grep -Eiq "$pattern" "$raw/rust-build.log"; then printf 'CARGO_BUILD_CATEGORY:%s\n' "$category"; fi
+            done
             grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(src/ordinary_horn|src/game_ordinary_horn|src/online_delivery|src/game|tests/ordinary_horn_tcp|tests/arad_box_shop_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/rust-build.log" | tail -n 8 || true
             exit 1
           fi

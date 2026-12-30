@@ -114,12 +114,16 @@ fn compare_observed(got: &BTreeMap<&'static str, Vec<Vec<u8>>>, source: &Value) 
             let expected = decode(y);
             if x[15] == 0 && expected[15] == 0 {
                 let first = x.iter().zip(&expected).enumerate().find_map(|(i, (a, b))| {
-                    (i != 7 && i != 8 && i != 9 && i != 10 && i != 11 && i != 12 && a != b).then_some(i)
+                    (i != 7 && i != 8 && i != 9 && i != 10 && i != 11 && i != 12 && a != b)
+                        .then_some(i)
                 });
                 if x.len() != expected.len() || first.is_some() {
                     eprintln!(
                         "HORN_FRAME_DIAG:opcode={} actual-len={} source-len={} first-offset={}",
-                        op(x), x.len(), expected.len(), first.unwrap_or(x.len().min(expected.len()))
+                        op(x),
+                        x.len(),
+                        expected.len(),
+                        first.unwrap_or(x.len().min(expected.len()))
                     );
                 }
             }
