@@ -1,0 +1,188 @@
+{
+  "Schema": 1,
+  "SourceCommit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "AssemblySha256": "05146a9e9e767a53fef809ceb43fafd24a27571b5d8a7da7b7d789a6decf98df",
+  "SourceSha256": "0571d07343e869187d4c7c4b30a62f239984d9fa96096bc1a53c32f4d10951f0",
+  "Options": [
+    {
+      "Box": 10304847,
+      "Category": 0,
+      "Color": 0,
+      "Item": 10304375,
+      "Count": 1,
+      "Declared": "equipment",
+      "StackCapacity": 2147483647,
+      "SeparateCopies": false,
+      "Range": [
+        65,
+        96
+      ],
+      "VoucherDays": 0,
+      "Durability": 0,
+      "Minimum": "1",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Rewards": [
+        {
+          "Item": 10304375,
+          "Count": 1,
+          "Kind": "stackable",
+          "Model": 3,
+          "Ability": 0,
+          "Upgrade": 0,
+          "Forge": 0
+        }
+      ]
+    },
+    {
+      "Box": 10304847,
+      "Category": 0,
+      "Color": 0,
+      "Item": 10304376,
+      "Count": 1,
+      "Declared": "equipment",
+      "StackCapacity": 2147483647,
+      "SeparateCopies": false,
+      "Range": [
+        65,
+        96
+      ],
+      "VoucherDays": 0,
+      "Durability": 0,
+      "Minimum": "1",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Rewards": [
+        {
+          "Item": 10304376,
+          "Count": 1,
+          "Kind": "stackable",
+          "Model": 3,
+          "Ability": 0,
+          "Upgrade": 0,
+          "Forge": 0
+        }
+      ]
+    },
+    {
+      "Box": 10304848,
+      "Category": 0,
+      "Color": 0,
+      "Item": 10304375,
+      "Count": 1,
+      "Declared": "equipment",
+      "StackCapacity": 2147483647,
+      "SeparateCopies": false,
+      "Range": [
+        65,
+        96
+      ],
+      "VoucherDays": 0,
+      "Durability": 0,
+      "Minimum": "1",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Rewards": [
+        {
+          "Item": 10304375,
+          "Count": 1,
+          "Kind": "stackable",
+          "Model": 3,
+          "Ability": 0,
+          "Upgrade": 0,
+          "Forge": 0
+        }
+      ]
+    },
+    {
+      "Box": 10304848,
+      "Category": 0,
+      "Color": 0,
+      "Item": 10304376,
+      "Count": 1,
+      "Declared": "equipment",
+      "StackCapacity": 2147483647,
+      "SeparateCopies": false,
+      "Range": [
+        65,
+        96
+      ],
+      "VoucherDays": 0,
+      "Durability": 0,
+      "Minimum": "1",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Rewards": [
+        {
+          "Item": 10304376,
+          "Count": 1,
+          "Kind": "stackable",
+          "Model": 3,
+          "Ability": 0,
+          "Upgrade": 0,
+          "Forge": 0
+        }
+      ]
+    },
+    {
+      "Box": 10155152,
+      "Category": 0,
+      "Color": 0,
+      "Item": 10155197,
+      "Count": 1,
+      "Declared": "equipment",
+      "StackCapacity": 2147483647,
+      "SeparateCopies": false,
+      "Range": [
+        65,
+        96
+      ],
+      "VoucherDays": 0,
+      "Durability": 0,
+      "Minimum": "1",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Rewards": [
+        {
+          "Item": 10155197,
+          "Count": 1,
+          "Kind": "stackable",
+          "Model": 3,
+          "Ability": 0,
+          "Upgrade": 0,
+          "Forge": 0
+        }
+      ]
+    },
+    {
+      "Box": 10155152,
+      "Category": 1,
+      "Color": 0,
+      "Item": 10155198,
+      "Count": 1,
+      "Declared": "equipment",
+      "StackCapacity": 2147483647,
+      "SeparateCopies": false,
+      "Range": [
+        65,
+        96
+      ],
+      "VoucherDays": 0,
+      "Durability": 0,
+      "Minimum": "1",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Rewards": [
+        {
+          "Item": 10155198,
+          "Count": 1,
+          "Kind": "stackable",
+          "Model": 3,
+          "Ability": 0,
+          "Upgrade": 0,
+          "Forge": 0
+        }
+      ]
+    }
+  ]
+}
