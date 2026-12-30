@@ -271,9 +271,10 @@ pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bo
 
 /// Source #613/#617: the normal completed 3150 visit already owns its
 /// sixth closed card receipt, and the actual next C31 accepted only 3151.
-/// Recognize that exact current role for C4 selection only. The clone is a
-/// comparison of the previous closed shape, not a new receipt, mutation,
-/// admission or recovery witness. The other 3150 callers remain unchanged.
+/// Recognize that exact current role for C4 selection or the already
+/// committed C31 display only. The clone compares the previous closed shape,
+/// not a new receipt, mutation, admission or recovery witness. The other
+/// 3150 callers remain unchanged.
 pub(super) fn next_3151_reselect_archive_observed(state: &Value, job: u8, level: u8) -> bool {
     if state["accepted_quests"] != json!([3151]) {
         return false;
