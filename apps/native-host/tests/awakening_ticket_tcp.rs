@@ -113,8 +113,7 @@ fn actual_fd72_awakening_ticket_native_tcp() {
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|raw| raw.as_str().unwrap().strip_prefix("auction-mailbox:"))
-            .next()
+            .find_map(|raw| raw.as_str().unwrap().strip_prefix("auction-mailbox:"))
             .unwrap();
         let (_, payload) = mailbox.split_once(':').unwrap();
         let mailbox: Value = serde_json::from_str(payload).unwrap();
