@@ -65,6 +65,16 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .miang_refusal
         .observe_profile(miang_profile.as_ref());
+    let knight_profile = if view.schedule.knight_history_profile
+        != crate::knight_history_denial::KnightHistoryProfile::Unsupported
+    {
+        super::knight_history_delivery::capture_profile(services).filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session
+        .knight_history
+        .observe_profile(knight_profile.as_ref());
     if session.live_activity.observe(&view) {
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.

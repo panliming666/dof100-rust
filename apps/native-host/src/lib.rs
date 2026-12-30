@@ -130,6 +130,7 @@ mod jewel_wrong_town_refusal;
 pub mod journey;
 pub mod journey_rewards;
 pub mod journey_schedule;
+mod knight_history_denial;
 mod land_assembly_ordinary;
 pub mod legacy_expedition;
 mod legacy_fixed;

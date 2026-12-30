@@ -62,6 +62,8 @@ mod jar_contract_delivery;
 mod jar_quote_delivery;
 #[path = "game_jewel_refusal.rs"]
 mod jewel_refusal_delivery;
+#[path = "game_knight_history_denial.rs"]
+mod knight_history_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "game_mia_boarding.rs"]
@@ -593,6 +595,7 @@ struct Session {
     world_tree: world_tree_delivery::State,
     pixel_entry: pixel_entry_delivery::State,
     miang_refusal: miang_refusal_delivery::State,
+    knight_history: knight_history_delivery::State,
     jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
     jar_quote: jar_quote_delivery::State,
@@ -2933,13 +2936,14 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same five optional source observation profiles.
+// Private tuple alias for the same six optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
     &'a Option<world_tree_portal_delivery::Profile>,
     &'a Option<jewel_refusal_delivery::Profile>,
     &'a Option<miang_refusal_delivery::Profile>,
+    &'a Option<knight_history_delivery::Profile>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -2953,8 +2957,14 @@ fn try_staged_selection(
     jar_progress_selection_schedule: &crate::journey_schedule::JourneySchedule,
     activity_profiles: SelectionActivityProfiles<'_>,
 ) -> io::Result<bool> {
-    let (world_tree_profile, pixel_profile, portal_profile, jewel_profile, miang_profile) =
-        activity_profiles;
+    let (
+        world_tree_profile,
+        pixel_profile,
+        portal_profile,
+        jewel_profile,
+        miang_profile,
+        knight_profile,
+    ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
     };
@@ -3357,6 +3367,9 @@ fn try_staged_selection(
             session
                 .miang_refusal
                 .completed_selection(row.id, miang_profile.as_ref().cloned());
+            session
+                .knight_history
+                .completed_selection(row.id, knight_profile.as_ref().cloned());
             session
                 .jewel_refusal
                 .completed_selection(row.id, jewel_profile.as_ref().cloned());
@@ -5622,6 +5635,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         world_tree: Default::default(),
         pixel_entry: Default::default(),
         miang_refusal: Default::default(),
+        knight_history: Default::default(),
         jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
         jar_quote: Default::default(),
@@ -5727,6 +5741,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut miang = std::mem::take(&mut session.miang_refusal);
                     miang_refusal_delivery::publish_selection(&session, services, &mut miang);
                     session.miang_refusal = miang;
+                    let mut knight = std::mem::take(&mut session.knight_history);
+                    knight_history_delivery::publish_selection(&session, services, &mut knight);
+                    session.knight_history = knight;
                     live_activity_delivery::publish_weekly_mission_selection(
                         &mut writer,
                         &mut session,
@@ -5837,6 +5854,23 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            // Exact current-own Lv1 C1287 denial before generic post hooks;
+            // no history/race lookup, activity visibility or physical write.
+            if packet.key.class == 1 && packet.key.opcode == 1287 {
+                let mut knight = std::mem::take(&mut session.knight_history);
+                let result = knight_history_delivery::try_history_refusal(
+                    &mut writer,
+                    &session,
+                    services,
+                    &mut knight,
+                    &packet.body,
+                );
+                session.knight_history = knight;
+                if result? {
+                    drop(command_guard.take());
+                    continue;
+                }
+            }
             // Actual original 3151 north edge only, with the same paid
             // selected owner and physical row. No generic refresh, mutation,
             // route fallback, activity or post-command processing for C45.
@@ -7837,6 +7871,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.world_tree.retire();
                         session.pixel_entry.retire();
                         session.miang_refusal.retire();
+                        session.knight_history.retire();
                         session.world_tree_portal.retire();
                         session.jar_quote.retire();
                         session.jewel_refusal.retire();
@@ -9815,6 +9850,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let world_tree_profile = world_tree_delivery::capture_profile(services);
                     let pixel_profile = pixel_entry_delivery::profile(services)?;
                     let miang_profile = miang_refusal_delivery::capture_profile(services);
+                    let knight_profile = knight_history_delivery::capture_profile(services);
                     let jewel_profile = jewel_refusal_delivery::capture_profile(services);
                     let portal_profile = world_tree_portal_delivery::capture_profile(services);
                     if try_staged_selection(
@@ -9830,6 +9866,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &portal_profile,
                             &jewel_profile,
                             &miang_profile,
+                            &knight_profile,
                         ),
                     )? {
                         continue;
@@ -9931,6 +9968,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .miang_refusal
                             .completed_selection(row.id, miang_profile);
+                        session
+                            .knight_history
+                            .completed_selection(row.id, knight_profile);
                         session
                             .jewel_refusal
                             .completed_selection(row.id, jewel_profile);
@@ -12866,6 +12906,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut miang = std::mem::take(&mut session.miang_refusal);
                     miang_refusal_delivery::observe_ready(&session, services, &mut miang);
                     session.miang_refusal = miang;
+                    // Observe only real closed C4/C1715 readiness; no active pulse output.
+                    let mut knight = std::mem::take(&mut session.knight_history);
+                    knight_history_delivery::observe_ready(&session, services, &mut knight);
+                    session.knight_history = knight;
                 }
                 7 if session.account.is_some() => {
                     session.assault_attachment.clear();
@@ -12888,6 +12932,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.world_tree.retire();
                     session.pixel_entry.retire();
                     session.miang_refusal.retire();
+                    session.knight_history.retire();
                     session.world_tree_portal.retire();
                     session.jar_quote.retire();
                     session.jewel_refusal.retire();
