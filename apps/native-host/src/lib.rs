@@ -99,6 +99,8 @@ mod expert_recipe;
 pub mod festival;
 mod flower_default_display;
 pub mod flower_panel;
+mod forest_first_display;
+mod forest_first_display_profile;
 pub mod forest_title_bead;
 mod forge_zero;
 pub mod game;

@@ -53,6 +53,8 @@ mod epic_choice_refusal_delivery;
 mod expert_shop_delivery;
 #[path = "game_flower_default.rs"]
 mod flower_default_delivery;
+#[path = "game_forest_first_display.rs"]
+pub(crate) mod forest_first_display_delivery;
 #[path = "game_forest_title.rs"]
 mod forest_title_delivery;
 #[path = "game_golden_capsule.rs"]
@@ -616,6 +618,7 @@ struct Session {
     airship_first_fleet: airship_first_fleet_delivery::State,
     jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
+    forest_first_display: forest_first_display_delivery::State,
     jar_quote: jar_quote_delivery::State,
     honey_first: honey_first_delivery::State,
     flower_default: flower_default_delivery::State,
@@ -2957,7 +2960,7 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same twelve optional source observation profiles.
+// Private tuple alias for the same thirteen optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
@@ -2971,6 +2974,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<flower_default_delivery::Profile>,
     &'a Option<airship_first_fleet_delivery::SelectionProfile>,
     &'a Option<jar_free_wood_delivery::Profile>,
+    &'a Option<forest_first_display_delivery::Profile>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -2997,6 +3001,7 @@ fn try_staged_selection(
         flower_profile,
         airship_profile,
         wood_profile,
+        forest_display_profile,
     ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3266,7 +3271,15 @@ fn try_staged_selection(
                         services,
                         pixel_profile.as_ref(),
                         &publication.state.snapshot,
-                    ) {
+                    )
+                    .or_else(|| {
+                        forest_first_display_delivery::selection_visibility(
+                            session,
+                            services,
+                            forest_display_profile.as_ref(),
+                            &publication.state.snapshot,
+                        )
+                    }) {
                         Some(body) => body,
                         None => crate::live_activity_schedule::visibility_body(
                             &services.journey_schedule.current(),
@@ -3415,6 +3428,9 @@ fn try_staged_selection(
             session
                 .world_tree_portal
                 .completed_selection(row.id, portal_profile.as_ref().cloned());
+            session
+                .forest_first_display
+                .completed_selection(row.id, forest_display_profile.as_ref().cloned());
             session.jar_quote.retire();
             session
                 .honey_first
@@ -5692,6 +5708,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         airship_first_fleet: Default::default(),
         jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
+        forest_first_display: Default::default(),
         jar_quote: Default::default(),
         honey_first: Default::default(),
         flower_default: Default::default(),
@@ -5796,6 +5813,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut portal = std::mem::take(&mut session.world_tree_portal);
                     world_tree_portal_delivery::publish_selection(&session, services, &mut portal);
                     session.world_tree_portal = portal;
+                    let mut forest = std::mem::take(&mut session.forest_first_display);
+                    let result = forest_first_display_delivery::publish_selection(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut forest,
+                    );
+                    session.forest_first_display = forest;
+                    result?;
                     // Preserve actual post-binding C4 readiness before A139 observes it.
                     let mut jewel = std::mem::take(&mut session.jewel_refusal);
                     jewel_refusal_delivery::publish_selection(&session, services, &mut jewel);
@@ -8161,6 +8187,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.elf_song_default.retire();
                         session.airship_first_fleet.retire();
                         session.world_tree_portal.retire();
+                        session.forest_first_display.retire();
                         session.jar_quote.retire();
                         session.jewel_refusal.retire();
                         session.honey_first.retire();
@@ -9992,6 +10019,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut pixel = std::mem::take(&mut session.pixel_entry);
                     pixel_entry_delivery::observe_authenticated(&session, &mut pixel);
                     session.pixel_entry = pixel;
+                    let mut forest = std::mem::take(&mut session.forest_first_display);
+                    forest.observe_authenticated(&session);
+                    session.forest_first_display = forest;
                     if session.list_due.is_some() {
                         session.list_due = None;
                         publish_roster(&mut writer, &mut session, services, now)?;
@@ -10147,6 +10177,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let elf_song_profile = elf_song_default_delivery::capture_profile(services);
                     let jewel_profile = jewel_refusal_delivery::capture_profile(services);
                     let portal_profile = world_tree_portal_delivery::capture_profile(services);
+                    let forest_display_profile =
+                        session.forest_first_display.capture_selection(services);
                     let honey_profile = honey_first_delivery::capture_profile(services);
                     let flower_profile = flower_default_delivery::capture_profile(services);
                     let airship_profile = airship_first_fleet_delivery::capture_selection(
@@ -10173,6 +10205,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &flower_profile,
                             &airship_profile,
                             &wood_profile,
+                            &forest_display_profile,
                         ),
                     )? {
                         continue;
@@ -10289,6 +10322,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .world_tree_portal
                             .completed_selection(row.id, portal_profile);
+                        session
+                            .forest_first_display
+                            .completed_selection(row.id, forest_display_profile.as_ref().cloned());
                         session.jar_quote.retire();
                         session
                             .honey_first
@@ -10354,7 +10390,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 services,
                                 pixel_profile.as_ref(),
                                 &prepared.snapshot,
-                            ) {
+                            )
+                            .or_else(|| {
+                                forest_first_display_delivery::selection_visibility(
+                                    &session,
+                                    services,
+                                    forest_display_profile.as_ref(),
+                                    &prepared.snapshot,
+                                )
+                            }) {
                                 Some(body) => body,
                                 None => crate::live_activity_schedule::visibility_body(
                                     &services.journey_schedule.current(),
@@ -13142,23 +13186,41 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
-                    let portal_handled =
+                    let forest_handled =
                         if activity_current && !panda_delivery::shown(&session) && !pixel_handled {
-                            let mut portal = std::mem::take(&mut session.world_tree_portal);
-                            let result = world_tree_portal_delivery::publish_ready(
+                            let mut forest = std::mem::take(&mut session.forest_first_display);
+                            let result = forest_first_display_delivery::publish_ready(
                                 &mut writer,
                                 &mut session,
                                 services,
-                                &mut portal,
+                                &mut forest,
                             );
-                            session.world_tree_portal = portal;
+                            session.forest_first_display = forest;
                             result?
                         } else {
                             false
                         };
+                    let portal_handled = if activity_current
+                        && !panda_delivery::shown(&session)
+                        && !pixel_handled
+                        && !forest_handled
+                    {
+                        let mut portal = std::mem::take(&mut session.world_tree_portal);
+                        let result = world_tree_portal_delivery::publish_ready(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &mut portal,
+                        );
+                        session.world_tree_portal = portal;
+                        result?
+                    } else {
+                        false
+                    };
                     if activity_current
                         && !panda_delivery::shown(&session)
                         && !pixel_handled
+                        && !forest_handled
                         && !portal_handled
                     {
                         live_activity_delivery::publish_changed(
@@ -13307,6 +13369,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.elf_song_default.retire();
                     session.airship_first_fleet.retire();
                     session.world_tree_portal.retire();
+                    session.forest_first_display.retire();
                     session.jar_quote.retire();
                     session.jewel_refusal.retire();
                     session.honey_first.retire();

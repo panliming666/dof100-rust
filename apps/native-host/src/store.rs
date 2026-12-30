@@ -15,6 +15,7 @@ mod assault_gift;
 mod backup;
 mod entry;
 pub(crate) mod epic_choice_refusal;
+pub(crate) mod forest_display_evidence;
 mod growth_gate_denial;
 mod honey_first;
 mod jar_free_wood;

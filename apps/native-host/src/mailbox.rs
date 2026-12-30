@@ -350,6 +350,22 @@ fn prepare_mail_inner(
                 support["Tree"] = defaults["Tree"].clone();
             }
         }
+        // Exact first Forest same-day own archive is a source ordinary
+        // selection read. Adjust only the support clone, not durable state
+        // or a generic Forest entry/chance/claim gate.
+        if let Some(raw_owner) = saved_festival
+            && let Some(raw_forest) = raw_owner.get("Forest")
+        {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_forest != &defaults["Forest"] {
+                if !crate::forest_first_display::exact_reselect_archive(
+                    row, raw_owner, &festival, now,
+                ) {
+                    return Err(invalid());
+                }
+                support["Forest"] = defaults["Forest"].clone();
+            }
+        }
         // Exact source current same-day own Pixel book only. Check the full
         // raw normalized image before any other support clone adjustments.
         if let Some(raw_owner) = saved_festival {
