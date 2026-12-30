@@ -1427,7 +1427,12 @@ impl NativeMysqlStore {
             if story3151 && plan.admitted {
                 let observation = first3151_observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3151_entry::candidate_matches(
-                    &observation, row, &plan.character, &plan.runtime, entered_ticks, now,
+                    &observation,
+                    row,
+                    &plan.character,
+                    &plan.runtime,
+                    entered_ticks,
+                    now,
                 )? {
                     return Err(StoreError::InvalidRecord);
                 }
@@ -1477,7 +1482,11 @@ impl NativeMysqlStore {
         }
         if let Some((before, candidate)) = first3151_draft {
             next.story3151_entry = Some(crate::story3151_entry::after_saved(
-                &before, &candidate, &prepared, &next, entered_ticks,
+                &before,
+                &candidate,
+                &prepared,
+                &next,
+                entered_ticks,
             )?);
         }
         Ok((prepared, next))
@@ -1906,9 +1915,9 @@ impl NativeMysqlStore {
                     snapshot, row, runtime, true, now, false,
                 )?)
                 || (story3150
-                && !crate::story3150_entry::loading_scope(
-                    snapshot, row, runtime, true, now, false,
-                )?)
+                    && !crate::story3150_entry::loading_scope(
+                        snapshot, row, runtime, true, now, false,
+                    )?)
                 || (story3147
                     && !crate::story3147_movement::loading_scope(snapshot, row, runtime, true)?)
                 || (story3148
@@ -1946,7 +1955,12 @@ impl NativeMysqlStore {
             if plan.accepted {
                 if story3151 {
                     if !crate::story3151_entry::loading_scope(
-                        snapshot, row, &plan.runtime, true, now, true,
+                        snapshot,
+                        row,
+                        &plan.runtime,
+                        true,
+                        now,
+                        true,
                     )? {
                         return Err(StoreError::InvalidRecord);
                     }

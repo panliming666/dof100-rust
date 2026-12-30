@@ -33,6 +33,9 @@ pub struct JourneySchedule {
     pub(crate) weekly_mission_closed: bool,
     /// Isolated source2107 negative feedback only, never entry/visibility.
     pub(crate) growth_refusal_profile: crate::growth_gate_denial::RefusalProfile,
+    /// Isolated original 4182 first same-day own fact/default panel only.
+    pub(crate) world_tree_isolated_active: bool,
+    pub(crate) world_tree_isolated_closed: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -148,6 +151,18 @@ impl JourneySchedule {
                 growth_refusal_profile: crate::growth_gate_denial::RefusalProfile::from_snapshot(
                     &validated,
                 ),
+                world_tree_isolated_active: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| {
+                        e.id == 4182 && e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
+                    })
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 4182),
+                world_tree_isolated_closed: !snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| {
+                        e.id == 4182 && !e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
+                    })
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled),
             })
         }
     }
@@ -216,6 +231,8 @@ impl JourneySchedule {
             weekly_mission_active: false,
             weekly_mission_closed: false,
             growth_refusal_profile: crate::growth_gate_denial::RefusalProfile::Unsupported,
+            world_tree_isolated_active: false,
+            world_tree_isolated_closed: false,
         })
     }
     pub(crate) fn weekly_mission_profile(
@@ -445,6 +462,53 @@ mod explicit_offset_metadata_tests {
         // Keeping the active parser unchanged is intentional: detached
         // acceptance is not permission to load an activity profile.
         assert!(parse_offset("2026-01-01T12:34:56.12345678+08:00").is_none());
+    }
+}
+
+#[cfg(test)]
+mod world_tree_isolated_profile_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn profile(master: bool, events: Vec<Value>) -> JourneySchedule {
+        JourneySchedule::from_shared_json(
+            &json!({"Revision":1,"MasterEnabled":master,"Events":events}).to_string(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn world_tree_isolated_profiles_do_not_expand_visibility() {
+        let tree = |enabled| json!({"Id":4182,"Name":"Tree","Enabled":enabled});
+        let dust = |enabled| json!({"Id":2403,"Name":"Dust","Enabled":enabled});
+        let closed = profile(false, vec![tree(false), dust(false)]);
+        let active = profile(true, vec![tree(true), dust(false)]);
+        assert!(closed.world_tree_isolated_closed && !closed.world_tree_isolated_active);
+        assert!(active.world_tree_isolated_active && !active.world_tree_isolated_closed);
+        assert_eq!(closed.visibility().unwrap(), active.visibility().unwrap());
+        assert_eq!(
+            active.growth_refusal_profile,
+            crate::growth_gate_denial::RefusalProfile::Unsupported
+        );
+        let timed =
+            json!({"Id":4182,"Name":"Tree","Enabled":true,"StartUtc":"2026-01-01T00:00:00Z"});
+        for denied in [
+            profile(true, vec![tree(true)]),
+            profile(true, vec![tree(true), dust(true)]),
+            profile(
+                true,
+                vec![
+                    tree(true),
+                    dust(false),
+                    json!({"Id":320,"Name":"Gift","Enabled":true}),
+                ],
+            ),
+            profile(true, vec![timed, dust(false)]),
+            profile(false, vec![tree(true), dust(false)]),
+            profile(true, vec![tree(false), dust(false)]),
+        ] {
+            assert!(!denied.world_tree_isolated_active && !denied.world_tree_isolated_closed);
+        }
     }
 }
 

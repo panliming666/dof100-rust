@@ -284,9 +284,9 @@ pub mod story3149_room;
 mod story3149_settlement;
 mod story3150_archive;
 mod story3150_entry;
+mod story3151_entry;
 mod story3150_globals;
 mod story3150_settlement;
-mod story3151_entry;
 pub mod switch_commands;
 mod texture_ordinary;
 pub(crate) mod town_beast;
@@ -318,6 +318,7 @@ pub mod weekly_attendance;
 mod weekly_mission_default;
 mod weekly_mission_default_lifecycle;
 mod weekly_mission_login;
+mod world_tree_login;
 
 pub(crate) mod terranium_sale;
 
