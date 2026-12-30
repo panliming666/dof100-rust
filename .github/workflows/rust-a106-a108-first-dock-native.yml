@@ -1,7 +1,7 @@
 name: Native isolated own first departure and same-port dock source parity
 on:
   push:
-    branches: ['hold/prd-a106-a108-native-first-dock']
+    branches: ['draft/prd-a106-a108-native-first-dock']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_airship_first_fleet.rs'
