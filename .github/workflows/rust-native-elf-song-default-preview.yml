@@ -1,7 +1,7 @@
 name: Original and native isolated own default ElfSong lobby
 on:
   push:
-    branches: ['hold/prd-a115-native-default-preview']
+    branches: ['draft/prd-a115-native-default-preview']
     paths:
       - 'tools/csharp-elf-song-preview-source-oracle/**'
       - 'apps/native-host/src/elf_song_default_display.rs'
