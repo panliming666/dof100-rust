@@ -2,12 +2,25 @@ include!("protection_authority.rs");
 use dof100_native_host::{selection_gift, store::StoreError};
 use sha2::{Digest, Sha256};
 
-fn selection_source() -> Value {
-    let bytes = std::fs::read(std::env::var("CSHARP_SELECTION_GIFT_HOST_JSON").unwrap()).unwrap();
+fn selection_source(authority: bool) -> Value {
+    let bytes = std::fs::read(
+        std::env::var(if authority {
+            "CSHARP_SELECTION_GIFT_AUTHORITY_JSON"
+        } else {
+            "CSHARP_SELECTION_GIFT_HOST_JSON"
+        })
+        .unwrap(),
+    )
+    .unwrap();
     assert!(bytes.len() < 67_108_864);
     assert_eq!(
         format!("{:x}", Sha256::digest(&bytes)),
-        std::env::var("CSHARP_SELECTION_GIFT_HOST_SHA256").unwrap()
+        std::env::var(if authority {
+            "CSHARP_SELECTION_GIFT_AUTHORITY_SHA256"
+        } else {
+            "CSHARP_SELECTION_GIFT_HOST_SHA256"
+        })
+        .unwrap()
     );
     let source: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -20,17 +33,39 @@ fn selection_source() -> Value {
 #[test]
 #[ignore = "actual original C160/510, positive pool, single commit, current-ID cache and lazy IO prefixes"]
 fn actual_fd72_ordinary_selection_atomic_store_and_publication() {
-    let source = selection_source();
+    run_selection_sql(false);
+}
+#[test]
+#[ignore = "actual original external raw/hidden/sibling authority, isolated MySQL"]
+fn actual_fd72_ordinary_selection_retained_authority_store() {
+    run_selection_sql(true);
+}
+fn run_selection_sql(authority_mode: bool) {
+    let source = selection_source(authority_mode);
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 34);
+    assert_eq!(cases.len(), if authority_mode { 3 } else { 34 });
     let (store, mut sql) = database("RUST_GOLDEN_CAPSULE_TEST_DATABASE", "dnf100_golden_rust_");
     let mut frame_count = 0;
     for (index, case) in cases.iter().enumerate() {
         eprintln!("ORDINARY_SELECTION_SQL_CASE index={index}");
-        seed(&mut sql, &case["Before"]);
+        seed(
+            &mut sql,
+            &case[if authority_mode {
+                "BeforeExternal"
+            } else {
+                "Before"
+            }],
+        );
         let before = row(&case["SelectedBefore"]);
         let snapshot = store.account_snapshot(&before.account_id).unwrap();
         let (mut roster, mut authority) = authority_cache(&snapshot);
+        if authority_mode {
+            for step in case["ExternalSteps"].as_array().unwrap() {
+                external_authority(&store, &before.account_id, step);
+                check_physical(&mut sql, &step["After"]);
+            }
+            check_physical(&mut sql, &case["Before"]);
+        }
         check_cache(&roster, &authority, &case["CacheBefore"]);
         let now = case["NowMillis"].as_i64().unwrap() / 1000;
         let context = selection_gift::Context {
@@ -95,7 +130,13 @@ fn actual_fd72_ordinary_selection_atomic_store_and_publication() {
         frame_count += frames.len();
         check_physical(&mut sql, &case["After"]);
     }
-    println!(
-        "\nNATIVE_FD72_ORDINARY_SELECTION_SQL_PASS cases=34 frames={frame_count} raw-state=true current-cache-only=true"
-    );
+    if authority_mode {
+        println!(
+            "\nNATIVE_FD72_ORDINARY_SELECTION_AUTHORITY_SQL_PASS cases=3 frames={frame_count} raw=true hidden=true sibling=true"
+        );
+    } else {
+        println!(
+            "\nNATIVE_FD72_ORDINARY_SELECTION_SQL_PASS cases=34 frames={frame_count} raw-state=true current-cache-only=true"
+        );
+    }
 }
