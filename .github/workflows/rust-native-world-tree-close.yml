@@ -1,7 +1,7 @@
 name: Native isolated own world tree closed refusals
 on:
   push:
-    branches: ['draft/prd-a126-world-tree-close-native-20261230']
+    branches: ['hold/prd-a126-world-tree-close-native-20261230']
     paths:
       - 'apps/native-host/src/world_tree_closed_refusal.rs'
       - 'apps/native-host/src/store/world_tree_closed_refusal.rs'
