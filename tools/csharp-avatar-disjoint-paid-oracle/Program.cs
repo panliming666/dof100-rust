@@ -209,13 +209,18 @@ try{
         phase="wrong-period";
         await Step(client,"wrong-period",64,Buy(1),false,()=>Need(CharStore.GetCera(Row())==price&&CharStore.GetAvatarInventory(Row()).Count==0));
         phase="paid-avatar";
-        long start=Now()/1000;
+        long start=Now()/1000;var physicalBeforePay=Snap(Capture());
         var paidFrames=await Step(client,"paid-avatar",64,Buy(),true,()=>{
-            var avatars=CharStore.GetAvatarInventory(Row());Need(CharStore.GetCera(Row())==0&&avatars.Count==1&&avatars[0].ItemId==item&&avatars[0].Period==3&&avatars[0].Count==1&&avatars[0].Ability==0&&avatars[0].PurchasedAt>=start&&avatars[0].PurchasedAt<=Now()/1000&&CharStore.GetInventory(Row()).SequenceEqual(CharStore.GetInventory(beforeBuy))&&CharStore.GetGold(Row())==CharStore.GetGold(beforeBuy));
+            var avatars=CharStore.GetAvatarInventory(Row());Need(CharStore.GetCera(Row())==0&&avatars.Count==1&&avatars[0].Slot==0&&avatars[0].ItemId==item&&avatars[0].Period==3&&avatars[0].Count==1&&avatars[0].Ability==0&&avatars[0].PurchasedAt>=start&&avatars[0].PurchasedAt<=Now()/1000&&CharStore.GetInventory(Row()).SequenceEqual(CharStore.GetInventory(beforeBuy))&&CharStore.GetGold(Row())==CharStore.GetGold(beforeBuy));
             var expected=(JsonObject)beforeBuyState.DeepClone();expected["cera"]=0;expected["avatar_inventory"]=State()["avatar_inventory"]!.DeepClone();
             Need(JsonNode.DeepEquals(expected,State()));
         });
         Need(paidFrames.Any(f=>Key(f,0,916))&&paidFrames.Any(f=>Key(f,0,53)));
+        var physicalAfterPay=Snap(Capture());
+        var expectedGlobals=JsonNode.Parse(physicalBeforePay["Globals"]!.GetValue<string>())!.AsObject();
+        Need(expectedGlobals["AccountCera"]?[owner]?.GetValue<int>()==price);
+        expectedGlobals["AccountCera"]![owner]=0;
+        Need(JsonNode.DeepEquals(expectedGlobals,JsonNode.Parse(physicalAfterPay["Globals"]!.GetValue<string>()))&&JsonNode.DeepEquals(physicalBeforePay["Accounts"],physicalAfterPay["Accounts"])&&JsonNode.DeepEquals(physicalBeforePay["Documents"],physicalAfterPay["Documents"]));
         var held=CharStore.GetAvatarInventory(Row()).Single();ushort slot=checked((ushort)held.Slot);
         var paidRow=Row();
         Need(AvatarServices.DisjointGrade(paidRow,item,held.Ability)==1&&CharStore.AvatarTints(paidRow).Count==0&&CharStore.GetInventory(paidRow).All(i=>!pool.Contains((uint)i.ItemId)));

@@ -1,7 +1,7 @@
 name: Original paid ordinary avatar disjoint focused
 on:
   push:
-    branches: ['feat/prd-avatar-disjoint-paid-source']
+    branches: ['draft/prd-avatar-disjoint-paid-source']
     paths:
       - 'tools/csharp-avatar-disjoint-paid-oracle/**'
       - '.github/workflows/csharp-avatar-disjoint-paid-source.yml'
@@ -15,7 +15,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   source-only:
-    if: github.ref == 'refs/heads/feat/prd-avatar-disjoint-paid-source'
+    if: github.ref == 'refs/heads/draft/prd-avatar-disjoint-paid-source'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
