@@ -1,7 +1,7 @@
 name: Original owned default Pixel hero actual dispatch and return
 on:
   push:
-    branches: ['feat/prd-a095-pixel-dispatch-return-source']
+    branches: ['feat/prd-a095-pixel-dispatch-return-source-draft']
     paths:
       - 'tools/csharp-pixel-dispatch-return-source-oracle/**'
       - '.github/workflows/csharp-pixel-dispatch-return-source.yml'
