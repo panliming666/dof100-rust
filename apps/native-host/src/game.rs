@@ -8217,6 +8217,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.pixel_entry = pixel;
                         result?
                     } => {}
+                // A099/A101 only the two exact source current own refusal requests.
+                681 if packet.key.class == 1
+                    && crate::pixel_jar_down_refusal::exact_request(&packet.body).is_some()
+                    && pixel_entry_delivery::try_jar_down_refusal(
+                        &mut writer,
+                        &session,
+                        services,
+                        &session.pixel_entry,
+                        &packet.body,
+                    )? => {}
                 // A092/A093 exact original current owner no-write refusals only.
                 681 if packet.key.class == 1
                     && crate::pixel_default_refusal::exact_request(&packet.body)
