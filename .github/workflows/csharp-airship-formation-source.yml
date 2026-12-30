@@ -1,7 +1,7 @@
 name: Original genuine own default held Airship formation
 on:
   push:
-    branches: ['feat/prd-a104-airship-formation-source-20261230']
+    branches: ['draft/prd-a104-airship-formation-source-20261230']
     paths:
       - 'tools/csharp-airship-formation-source-oracle/**'
       - '.github/workflows/csharp-airship-formation-source.yml'
