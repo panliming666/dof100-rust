@@ -255,3 +255,102 @@ pub fn observe_existing_destiny_sin_rate(
         _ => 0,
     })
 }
+
+/// Existing story metadata from the same owner book as the profile snapshot.
+/// The final award claim flag is only observed, never set by chapter reading.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExistingDestinyStoryBook<'a> {
+    pub book: ExistingDestinyBook<'a>,
+    pub book_paid: bool,
+}
+
+/// Story fields of the original profile display, with no implied unlock or
+/// new reward. An empty book displays index zero, not a usable chapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DestinyStoryObservation {
+    pub final_book_read: bool,
+    pub all_available_read: bool,
+    pub last_available_index: i32,
+    pub unlocked_chapters: [bool; STORY_COUNT as usize],
+}
+
+pub fn observe_existing_destiny_story(
+    context: DestinyReadContext,
+    story: Option<ExistingDestinyStoryBook<'_>>,
+) -> Option<DestinyStoryObservation> {
+    let story = story?;
+    let book = story.book;
+    observe_existing_destiny_profile(context, Some(book))?;
+    Some(DestinyStoryObservation {
+        final_book_read: story.book_paid && book.story_viewed == STORY_COUNT,
+        all_available_read: book.story_viewed >= book.chapters,
+        last_available_index: (book.chapters - 1).clamp(0, STORY_COUNT - 1),
+        unlocked_chapters: std::array::from_fn(|i| (i as i32) < book.chapters),
+    })
+}
+
+/// Detached observations of the original action's required context. The
+/// caller must obtain these facts independently, under the original account
+/// transaction and current selection checks. No action input establishes a
+/// valid session or trip.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DestinyChapterReadContext {
+    pub profile: DestinyReadContext,
+    /// Source compares the selected row reference again under its lock, not
+    /// only the same numeric account and character identifiers.
+    pub same_current_selection: Option<bool>,
+    pub active_trip: Option<DestinyChapterActiveObservation>,
+}
+
+/// A genuine existing, current-session ActiveDestiny observation. Alive or
+/// ended state is not an additional restriction in ReadDestinyChapterAsync.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DestinyChapterActiveObservation {
+    pub account: AccountId,
+    pub character: CharacterId,
+    pub same_current_session_trip: Option<bool>,
+    pub source_active_trip: Option<bool>,
+}
+
+/// Only the proposal for StoryViewed; no account document, ownership token,
+/// unlock, award, persistence operation or success response is produced.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DestinyChapterReadPlan {
+    AlreadyRead,
+    MarkReadThrough(i32),
+}
+
+/// Detached equivalent of the source's chapter-read decision once its
+/// transaction-scoped facts are present. No chapter index is accepted: the
+/// source marks through the last available chapter, or succeeds without a
+/// write if already read. A normal Town access does not require Chapel.
+/// This cannot make a missing book, grant access, or commit the read.
+pub fn plan_existing_destiny_chapter_read(
+    context: DestinyChapterReadContext,
+    story: Option<ExistingDestinyStoryBook<'_>>,
+) -> Option<DestinyChapterReadPlan> {
+    let story = story?;
+    let profile = context.profile;
+    let book = story.book;
+    observe_existing_destiny_profile(profile, Some(book))?;
+    if context.same_current_selection != Some(true) {
+        return None;
+    }
+    let role = profile.selected?;
+    let access = profile.ordinary_town == Some(true) && profile.completed_8884 == Some(true);
+    let active = profile.ordinary_town == Some(false)
+        && context.active_trip.is_some_and(|trip| {
+            trip.account == role.account
+                && trip.character == role.character
+                && trip.same_current_session_trip == Some(true)
+                && trip.source_active_trip == Some(true)
+        });
+    if !access && !active {
+        return None;
+    }
+    Some(if book.story_viewed >= book.chapters {
+        DestinyChapterReadPlan::AlreadyRead
+    } else {
+        DestinyChapterReadPlan::MarkReadThrough(book.chapters)
+    })
+}

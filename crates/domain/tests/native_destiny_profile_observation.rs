@@ -1,10 +1,13 @@
 use dof100_domain::{
     AccountId, CharacterId,
     native_destiny_profile_observation::{
+        DestinyChapterActiveObservation, DestinyChapterReadContext, DestinyChapterReadPlan,
         DestinyProfileObservation, DestinyReadContext, DestinyRole, DestinySchoolObservation,
-        ExistingDestinyBook, ExistingDestinySeat, ExistingDestinyTripObservation,
-        observe_existing_destiny_profile, observe_existing_destiny_school,
-        observe_existing_destiny_sin_rate, observe_existing_destiny_traits, observe_f220_context,
+        DestinyStoryObservation, ExistingDestinyBook, ExistingDestinySeat,
+        ExistingDestinyStoryBook, ExistingDestinyTripObservation, observe_existing_destiny_profile,
+        observe_existing_destiny_school, observe_existing_destiny_sin_rate,
+        observe_existing_destiny_story, observe_existing_destiny_traits, observe_f220_context,
+        plan_existing_destiny_chapter_read,
     },
 };
 
@@ -573,4 +576,283 @@ fn sin_rate_does_not_invent_an_active_trip_or_change_a_snapshot() {
     );
     assert_eq!(trip.sins, 77_000);
     assert_eq!(current, book());
+}
+
+#[test]
+fn story_display_does_not_change_locked_chapters_or_the_book_paid_flag() {
+    // Existing valid profile observations, not rewards acquired by the test.
+    let read = DestinyReadContext {
+        ordinary_town: Some(false),
+        completed_8884: Some(false),
+        at_chapel: Some(false),
+        ..context()
+    };
+    for chapters in 0..=6 {
+        for story_viewed in 0..=chapters {
+            for book_paid in [false, true] {
+                let story = ExistingDestinyStoryBook {
+                    book: ExistingDestinyBook {
+                        chapters,
+                        story_viewed,
+                        ..book()
+                    },
+                    book_paid,
+                };
+                assert_eq!(
+                    observe_existing_destiny_story(read, Some(story)),
+                    Some(DestinyStoryObservation {
+                        final_book_read: book_paid && story_viewed == 6,
+                        all_available_read: story_viewed == chapters,
+                        last_available_index: (chapters - 1).clamp(0, 5),
+                        unlocked_chapters: std::array::from_fn(|i| (i as i32) < chapters),
+                    })
+                );
+                assert_eq!(story.book.chapters, chapters);
+                assert_eq!(story.book.story_viewed, story_viewed);
+                assert_eq!(story.book_paid, book_paid);
+            }
+        }
+    }
+    assert!(observe_existing_destiny_story(read, None).is_none());
+}
+
+#[test]
+fn chapter_plan_marks_only_last_available_and_already_read_needs_no_write() {
+    let profile = DestinyReadContext {
+        // The source's chapter action is not restricted to Chapel.
+        at_chapel: Some(false),
+        ..context()
+    };
+    let read = DestinyChapterReadContext {
+        profile,
+        same_current_selection: Some(true),
+        active_trip: None,
+    };
+    for chapters in 0..=6 {
+        for story_viewed in 0..=chapters {
+            let story = ExistingDestinyStoryBook {
+                book: ExistingDestinyBook {
+                    chapters,
+                    story_viewed,
+                    ..book()
+                },
+                book_paid: chapters == 6,
+            };
+            let plan = plan_existing_destiny_chapter_read(read, Some(story)).unwrap();
+            assert_eq!(
+                plan,
+                if story_viewed == chapters {
+                    DestinyChapterReadPlan::AlreadyRead
+                } else {
+                    DestinyChapterReadPlan::MarkReadThrough(chapters)
+                }
+            );
+            // Detached plan: the physical inputs have not changed.
+            assert_eq!(story.book.chapters, chapters);
+            assert_eq!(story.book.story_viewed, story_viewed);
+            assert_eq!(story.book_paid, chapters == 6);
+        }
+    }
+}
+
+#[test]
+fn chapter_plan_requires_genuine_current_town_or_matching_active_trip() {
+    let profile = DestinyReadContext {
+        ordinary_town: Some(false),
+        completed_8884: Some(false),
+        at_chapel: Some(false),
+        ..context()
+    };
+    let role = profile.selected.unwrap();
+    let trip = DestinyChapterActiveObservation {
+        account: role.account,
+        character: role.character,
+        same_current_session_trip: Some(true),
+        source_active_trip: Some(true),
+    };
+    let read = DestinyChapterReadContext {
+        profile,
+        same_current_selection: Some(true),
+        active_trip: Some(trip),
+    };
+    let story = ExistingDestinyStoryBook {
+        book: ExistingDestinyBook {
+            chapters: 3,
+            story_viewed: 1,
+            ..book()
+        },
+        book_paid: false,
+    };
+    assert_eq!(
+        plan_existing_destiny_chapter_read(read, Some(story)),
+        Some(DestinyChapterReadPlan::MarkReadThrough(3))
+    );
+    for active_trip in [
+        None,
+        Some(DestinyChapterActiveObservation {
+            account: owner(2),
+            ..trip
+        }),
+        Some(DestinyChapterActiveObservation {
+            character: CharacterId::new(2).unwrap(),
+            ..trip
+        }),
+        Some(DestinyChapterActiveObservation {
+            same_current_session_trip: Some(false),
+            ..trip
+        }),
+        Some(DestinyChapterActiveObservation {
+            same_current_session_trip: None,
+            ..trip
+        }),
+        Some(DestinyChapterActiveObservation {
+            source_active_trip: Some(false),
+            ..trip
+        }),
+        Some(DestinyChapterActiveObservation {
+            source_active_trip: None,
+            ..trip
+        }),
+    ] {
+        assert!(
+            plan_existing_destiny_chapter_read(
+                DestinyChapterReadContext {
+                    active_trip,
+                    ..read
+                },
+                Some(story),
+            )
+            .is_none()
+        );
+    }
+    for ordinary_town in [Some(true), None] {
+        assert!(
+            plan_existing_destiny_chapter_read(
+                DestinyChapterReadContext {
+                    profile: DestinyReadContext {
+                        ordinary_town,
+                        ..profile
+                    },
+                    ..read
+                },
+                Some(story),
+            )
+            .is_none()
+        );
+    }
+    for same_current_selection in [Some(false), None] {
+        assert!(
+            plan_existing_destiny_chapter_read(
+                DestinyChapterReadContext {
+                    same_current_selection,
+                    ..read
+                },
+                Some(story),
+            )
+            .is_none()
+        );
+    }
+    assert_eq!(story.book.story_viewed, 1);
+}
+
+#[test]
+fn story_and_read_plan_preserve_source_profile_gate_and_validity() {
+    let profile = context();
+    let read = DestinyChapterReadContext {
+        profile,
+        same_current_selection: Some(true),
+        active_trip: None,
+    };
+    let story = ExistingDestinyStoryBook {
+        book: ExistingDestinyBook {
+            chapters: 3,
+            story_viewed: 1,
+            ..book()
+        },
+        book_paid: false,
+    };
+    for profile in [
+        DestinyReadContext {
+            selected: None,
+            ..profile
+        },
+        DestinyReadContext {
+            selected: Some(DestinyRole {
+                account: owner(2),
+                ..profile.selected.unwrap()
+            }),
+            ..profile
+        },
+        DestinyReadContext {
+            selected: Some(DestinyRole {
+                level: 99,
+                ..profile.selected.unwrap()
+            }),
+            ..profile
+        },
+        DestinyReadContext {
+            current_role: Some(false),
+            ..profile
+        },
+        DestinyReadContext {
+            current_role: None,
+            ..profile
+        },
+        DestinyReadContext {
+            supported_store: None,
+            ..profile
+        },
+        DestinyReadContext {
+            supported_store: Some(false),
+            ..profile
+        },
+        DestinyReadContext {
+            activity_visible: Some(false),
+            ..profile
+        },
+        DestinyReadContext {
+            activity_visible: None,
+            ..profile
+        },
+    ] {
+        assert!(observe_existing_destiny_story(profile, Some(story)).is_none());
+        assert!(
+            plan_existing_destiny_chapter_read(
+                DestinyChapterReadContext { profile, ..read },
+                Some(story),
+            )
+            .is_none()
+        );
+    }
+    for book in [
+        ExistingDestinyBook {
+            chapters: -1,
+            ..story.book
+        },
+        ExistingDestinyBook {
+            chapters: 7,
+            ..story.book
+        },
+        ExistingDestinyBook {
+            story_viewed: -1,
+            ..story.book
+        },
+        ExistingDestinyBook {
+            story_viewed: 4,
+            ..story.book
+        },
+        ExistingDestinyBook {
+            bless: &[],
+            ..story.book
+        },
+        ExistingDestinyBook {
+            final_cleared: false,
+            ..story.book
+        },
+    ] {
+        let malformed = ExistingDestinyStoryBook { book, ..story };
+        assert!(observe_existing_destiny_story(profile, Some(malformed)).is_none());
+        assert!(plan_existing_destiny_chapter_read(read, Some(malformed)).is_none());
+    }
+    assert!(plan_existing_destiny_chapter_read(read, None).is_none());
 }
