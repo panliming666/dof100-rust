@@ -57,7 +57,7 @@ try {
     $script:LogRoot = Join-Path $ToolRoot ('private-host-runs/'+[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+'-'+(RandomHex 4))
     PrivateDirectory $script:LogRoot
     $null=[IO.Directory]::CreateDirectory((Join-Path $ToolRoot 'locks'))
-    $lock=[IO.File]::Open((Join-Path $ToolRoot 'locks/growth-equip-ticket-source.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $lock=[IO.File]::Open((Join-Path $ToolRoot 'locks/awakening-ticket-native.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $script:Dotnet=FullPath $DotnetExe; $script:MysqlExe=Join-Path (FullPath $MysqlBin) 'mysql.exe'
     $script:SourceRoot=Join-Path $CSharpRepo '100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
     $script:Environment=@{
