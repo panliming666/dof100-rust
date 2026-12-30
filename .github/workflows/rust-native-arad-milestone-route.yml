@@ -1,0 +1,237 @@
+name: Original and native first earned mercenary milestone route
+
+on:
+  push:
+    branches: ['feat/prd-f185-milestone-route-20261230']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/adventure_day.rs'
+      - 'apps/native-host/src/adventure_day/warm_arad_recruit.rs'
+      - 'apps/native-host/tests/arad_intro_reward_tcp.rs'
+      - 'apps/native-host/src/adventure_day/warm_arad_upgrade.rs'
+      - 'tools/csharp-arad-intro-reward-oracle/**'
+      - 'tools/csharp-arad-milestone-route-oracle/**'
+      - '.github/workflows/rust-native-arad-milestone-route.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-arad-milestone-route-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  ARAD_INTRO_SOURCE_MODE: fd72
+
+jobs:
+  isolated-arad-milestone-route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Opt into the existing warm-entry/intro producer at the exact
+      # current fd72 reference; the historical 68 workflow is unchanged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source files and test formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          8fb2ec324676efcee74a6452eba0d940ac06eb2c AradRoster.Pvf.cs
+          f1c046820fa2636ff7b05fd3f35d3ff942b53bd5 AradRoster.cs
+          afdff9719dcc7eb57b961fb6a668c6d271aa1179 AradAccount.cs
+          a1e75fb7f14035a07b6191bb4791ac8dab9461d3 CharStore.Arad.cs
+          96c9e0ae5405c8b5a98ca21570238711bb83ff84 GameServer.Arad.cs
+          f4602c3235c095c9bfbf403729af6dbd4a286306 GameServer.Adventure.cs
+          5c29d85d37431400473a001e20893a6c6098f618 Packets.Arad.cs
+          f78e8c2eacd7e884808f3bdbf6a767449da03c70 AdventureChallenges.Pvf.cs
+          BLOBS
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/adventure_day/warm_arad_recruit.rs apps/native-host/tests/arad_intro_reward_tcp.rs
+          git diff --check
+      - name: Compile exact existing native intro target without database
+        shell: bash
+        run: |
+          set -euo pipefail
+          private_log="$(mktemp "$RUNNER_TEMP/arad-intro-compile-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test arad_intro_reward_tcp --no-run > "$private_log" 2>&1; then
+            # Reveal only bounded compiler codes / exact known test locations.
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?tests/arad_intro_reward_tcp\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_log" | head -n 16 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_log"; then echo 'ARAD_INTRO_COMPILE:sigkill'; fi
+            echo 'ARAD_INTRO_COMPILE:failed'
+            exit 1
+          fi
+          echo 'ARAD_INTRO_COMPILE:passed'
+      - name: Generate genuinely earned milestone input then compare actual source and native entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="native-arad-milestone-route-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dir="$(mktemp -d "$RUNNER_TEMP/arad-milestone-route-XXXXXX")"
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$private_dir"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_arad_intro_source_$suffix"
+          rust_db="dnf100_arad_upgrade_rust_$suffix"
+          intro_db="dnf100_arad_intro_rust_$suffix"
+          route_db="dnf100_arad_milestone_route_rust_$suffix"
+          milestone_source_db="dnf100_arad_milestone_source_$suffix"
+          for secret in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db" "$rust_db" "$intro_db" "$route_db" "$milestone_source_db"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            for database in "$source_db" "$rust_db" "$intro_db" "$route_db" "$milestone_source_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql > "$private_dir/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export RUST_ARAD_UPGRADE_DATABASE="$rust_db"
+          export RUST_ARAD_MILESTONE_ROUTE_DATABASE="$route_db"
+          export RUST_ARAD_MILESTONE_ROUTE_EVIDENCE="$private_dir/native-milestone-route.json"
+          export CSHARP_ARAD_INTRO_REWARD_JSON="$private_dir/source.json"
+          if ! dotnet run --project tools/csharp-arad-intro-reward-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ARAD_INTRO_REWARD_JSON" > "$private_dir/source.log" 2>&1; then
+            echo 'Pinned fd72 source warm intro producer failed (private fixture log withheld)'
+            grep -oE 'error CS[0-9]{4}' "$private_dir/source.log" | sort -u | head -20 || true
+            exit 1
+          fi
+          grep -Fq 'CSHARP_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true' "$private_dir/source.log"
+          test -s "$CSHARP_ARAD_INTRO_REWARD_JSON"
+          # Existing exact ordinary warm intro regression first. This job uses
+          # its genuinely earned native ticket state, not a fabricated or
+          # reconstructed positive balance. No private artifacts are uploaded.
+          export RUST_ARAD_INTRO_REWARD_DATABASE="$intro_db"
+          export RUST_ARAD_INTRO_REWARD_EVIDENCE="$private_dir/native-intro.json"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test arad_intro_reward_tcp source_arad_intro_reward -- --ignored --exact --nocapture > "$private_dir/native-intro.log" 2>&1; then
+            # Original test assertions unchanged; expose only fixed progress
+            # codes, known test-file line and compiler error code if any.
+            grep -Ex 'ARAD_INTRO_STAGE:(fixture-load|fixture-pin|schema-init|physical-seed|source-owner|entry-(fault|first|fresh)|owner-store-read|owner-listeners|actual-owner-login|actual-role-selection|actual-ready|actual-overview|case-(save-fault|bad-intro-length|bad-login-length|intro-first|intro-repeat|login-first|login-repeat|fresh-intro-repeat|fresh-login-repeat|unknown-label|before-world|command|frame-compare|after-world|unrelated-rows)|actual-owner-exit|evidence-count|evidence-write|complete)' "$private_dir/native-intro.log" | tail -n 12 || true
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?tests/arad_intro_reward_tcp\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/native-intro.log" | tail -n 4 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_dir/native-intro.log"; then echo 'ARAD_INTRO_RUNTIME:sigkill'; fi
+            echo 'Existing exact native Arad intro regression failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fq 'NATIVE_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true' "$private_dir/native-intro.log"
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/native-intro.log"
+          test -s "$RUST_ARAD_INTRO_REWARD_EVIDENCE"
+          echo 'Existing exact native Arad intro regression passed'
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib adventure_day::warm_arad_recruit::tests::source_paid_duplicate_then_capsule_upgrade -- --ignored --exact --nocapture > "$private_dir/test.log" 2>&1; then
+            # Only emit exact fixed stage tokens; never print assert values or
+            # raw panic text (which could include fixture rows or credentials).
+            grep -Ex 'ARAD_RECRUIT_STAGE:(fixture-load|fixture-pin|fixture-warm-trace|schema-init|source-seed|physical-seed|owner-read|native-intro-evidence|gift-source-match|paid-warm-owner|wrong-owner|rollback-fault|rollback-service|rollback-result|paid-service|paid-publication|paid-state|stale-request|duplicate-request|duplicate-state|unrelated-rows|complete)' "$private_dir/test.log" | tail -n 3 || true
+            grep -Ex 'ARAD_RECRUIT_SERVICE:(warm|paid|rollback)-(declined|Unavailable|InvalidRecord|InvalidConfig|AlreadyInitialized|RevisionConflict|CommitOutcomeUnknown)' "$private_dir/test.log" | tail -n 3 || true
+            grep -Eo '(apps/native-host/)?src/adventure_day/warm_arad_recruit\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/test.log" | tail -n 1 || true
+            grep -Ex 'ARAD_UPGRADE_STAGE:(earned-capsule|first-rollback|first-actual|five-paid-duplicates|milestone-rollback|milestone-actual|complete)' "$private_dir/test.log" | tail -n 4 || true
+            grep -Eo '(apps/native-host/)?src/adventure_day/warm_arad_upgrade\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/test.log" | tail -n 1 || true
+            echo 'Ordinary Arad capsule upgrade SQL failed (private test log withheld)'
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/test.log"
+          grep -Fxq 'ARAD_UPGRADE_STAGE:complete' "$private_dir/test.log"
+          echo 'Pinned source/native intro, actual paid duplicates, and first capsule milestone SQL passed'
+          test -s "$RUST_ARAD_MILESTONE_ROUTE_EVIDENCE"
+          # Preserve the exact complete earned state; original C# will
+          # import the physical rows, not sample or fabricate new duplicates.
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          raw = Path(os.environ["RUST_ARAD_MILESTONE_ROUTE_EVIDENCE"]).read_bytes()
+          for key in ("MYSQL_ROOT_PASSWORD", "RUST_AUTH_TEST_PASSWORD", "CN100_TEST_GAME_PASSWORD"):
+              if os.environ[key].encode() in raw:
+                  raise SystemExit("Unexpected plaintext fixture credential")
+          receipt = json.loads(raw)
+          assert receipt["Complete"] is True
+          assert receipt["SourceCommit"] == os.environ["SOURCE_COMMIT"]
+          assert receipt["RustCommit"] == os.environ["RUST_COMMIT"]
+          assert receipt["Owner"] == os.environ["CN100_TEST_GAME_OWNER"]
+          assert len(receipt["Body"]) == 13
+          assert receipt["PaidDraws"] == 7 and receipt["EarnedCapsules"] == 6 and receipt["EarlierUsedCapsules"] == 1
+          assert receipt["After"]["Revision"] - receipt["Before"]["Revision"] == 1
+          PY
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$milestone_source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export CSHARP_ARAD_MILESTONE_ROUTE_JSON="$private_dir/source-milestone-route.json"
+          if ! dotnet run --project tools/csharp-arad-milestone-route-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$RUST_ARAD_MILESTONE_ROUTE_EVIDENCE" "$CSHARP_ARAD_MILESTONE_ROUTE_JSON" > "$private_dir/source-route.log" 2>&1; then
+            grep -Ex 'CSHARP_ARAD_MILESTONE_STAGE:(controlled-import|warm-owner|bad-length|milestone|replay|fresh-reselect|fresh-replay)|CSHARP_ARAD_MILESTONE_STATE_MISMATCH:(world|revision|Accounts|Characters|Documents)|CSHARP_ARAD_MILESTONE_PACKET_MISMATCH index=[0-9]{1,3} opcode=[0-9]{1,5} expected=[0-9]{1,5}' "$private_dir/source-route.log" | tail -n 4 || true
+            grep -Eo 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source-route.log" | tail -n 5 || true
+            echo 'Original milestone imported earned route failed (private log withheld)'
+            exit 1
+          fi
+          test -s "$CSHARP_ARAD_MILESTONE_ROUTE_JSON"
+          grep -Fxq 'CSHARP_ARAD_MILESTONE_ROUTE_PASS imported=1 capsules=5 exp=300000 reward=50 writes=1 rejected=3 fresh-reselect=true' "$private_dir/source-route.log"
+          echo 'CSHARP_ARAD_MILESTONE_ROUTE_PASS imported=1 capsules=5 exp=300000 reward=50 writes=1 rejected=3 fresh-reselect=true'
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test arad_intro_reward_tcp source_arad_milestone_route -- --ignored --exact --nocapture --test-threads=1 > "$private_dir/native-route.log" 2>&1; then
+            grep -Ex '(test source_arad_milestone_route \.\.\. )?ARAD_MILESTONE_ROUTE_STAGE:(entry-first|entry-fresh|bad-length|milestone|replay|fresh-replay)' "$private_dir/native-route.log" | tail -n 3 || true
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?tests/arad_intro_reward_tcp\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/native-route.log" | tail -n 4 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_dir/native-route.log"; then echo 'ARAD_MILESTONE_ROUTE:sigkill'; fi
+            echo 'Actual native milestone route failed (private log withheld)'
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed; 0 ignored;' "$private_dir/native-route.log"
+          grep -Exq '(test source_arad_milestone_route \.\.\. )?NATIVE_ARAD_MILESTONE_ROUTE_PASS imported=1 capsules=5 exp=300000 reward=50 writes=1 rejected=3 fresh-reselect=true' "$private_dir/native-route.log"
+          echo 'NATIVE_ARAD_MILESTONE_ROUTE_PASS imported=1 capsules=5 exp=300000 reward=50 writes=1 rejected=3 fresh-reselect=true'
+      - name: Recover only this run's disposable MySQL container
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="native-arad-milestone-route-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          fi
