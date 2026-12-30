@@ -478,7 +478,7 @@ pub(crate) fn wrong_use(
     if !canonical_bag(&state, now).is_some_and(|rows| rows.iter().any(|r| *r == (slot, HORN, 1))) {
         return Ok(None);
     };
-    let mut packets = vec![packet(1, 44, vec![0, 20, 0])];
+    let mut packets = vec![packet(1, 44, crate::pet_rename::item_use_rejection(body))];
     crate::ordinary3_entry::feedback(&mut packets, "请在城镇打开喊话框发送消息，未扣喇叭。")?;
     Ok(Some(packets))
 }
@@ -552,6 +552,25 @@ mod tests {
         let speech_case = case("local-speech-and-duplicate");
         let held = actual_row(&speech_case["Before"], &owner);
         let actual = held.state().unwrap();
+        let wrong = case("wrong-action");
+        let wrong_body = STANDARD.decode(wrong["Body"].as_str().unwrap()).unwrap();
+        let source_wrong = wrong["Frames"]["SENDER"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| STANDARD.decode(f.as_str().unwrap()).unwrap())
+            .filter(|f| {
+                (f[0] == 1 && u16::from_le_bytes([f[1], f[2]]) == 44)
+                    || (f[0] == 0 && u16::from_le_bytes([f[1], f[2]]) == 488)
+            })
+            .collect::<Vec<_>>();
+        let refused = wrong_use(&held, &wrong_body, now).unwrap().unwrap();
+        assert_eq!(refused.len(), source_wrong.len());
+        for (packet, source) in refused.iter().zip(source_wrong) {
+            assert_eq!(packet.class, source[0]);
+            assert_eq!(packet.opcode, u16::from_le_bytes([source[1], source[2]]));
+            assert_eq!(packet.body, &source[16..]);
+        }
         let paid_globals: Value =
             serde_json::from_str(speech_case["Before"]["Globals"].as_str().unwrap()).unwrap();
         let speech_bytes = STANDARD
