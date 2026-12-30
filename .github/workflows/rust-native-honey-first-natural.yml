@@ -1,7 +1,7 @@
 name: Native isolated natural first HoneyTime daily claim
 on:
   push:
-    branches: ['draft/prd-a040-honey-first-native-20261230']
+    branches: ['hold/prd-a040-honey-first-native-20261230']
     paths:
       - 'apps/native-host/src/honey_first_claim.rs'
       - 'apps/native-host/src/store/honey_first.rs'

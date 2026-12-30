@@ -5,10 +5,12 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 
 mod adventure_name;
 mod arad;
+pub(crate) mod arad_conquest_no_run_refusal;
 mod assault_gift;
 #[cfg(target_os = "linux")]
 mod backup;
 mod entry;
+pub(crate) mod epic_choice_refusal;
 mod growth_gate_denial;
 mod honey_first;
 mod jar_quote;

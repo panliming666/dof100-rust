@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_arad_conquest_no_run_refusal.rs"]
+mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
 mod assault_gift_delivery;
 #[path = "game_awakening_ticket.rs"]
@@ -42,6 +44,8 @@ mod classic_jar_delivery;
 mod dark_remodel_delivery;
 #[path = "game_elf_song_default.rs"]
 mod elf_song_default_delivery;
+#[path = "game_epic_choice_refusal.rs"]
+mod epic_choice_refusal_delivery;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
@@ -599,6 +603,7 @@ struct Session {
     world_tree: world_tree_delivery::State,
     pixel_entry: pixel_entry_delivery::State,
     miang_refusal: miang_refusal_delivery::State,
+    epic_choice_refusal: epic_choice_refusal_delivery::State,
     knight_history: knight_history_delivery::State,
     elf_song_default: elf_song_default_delivery::State,
     jewel_refusal: jewel_refusal_delivery::State,
@@ -2942,7 +2947,7 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same eight optional source observation profiles.
+// Private tuple alias for the same nine optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
@@ -2951,6 +2956,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<miang_refusal_delivery::Profile>,
     &'a Option<knight_history_delivery::Profile>,
     &'a Option<elf_song_default_delivery::Profile>,
+    &'a Option<epic_choice_refusal_delivery::Profile>,
     &'a Option<honey_first_delivery::Profile>,
 );
 
@@ -2973,6 +2979,7 @@ fn try_staged_selection(
         miang_profile,
         knight_profile,
         elf_song_profile,
+        epic_choice_profile,
         honey_profile,
     ) = activity_profiles;
     use crate::selection_session::{
@@ -3377,6 +3384,9 @@ fn try_staged_selection(
             session
                 .miang_refusal
                 .completed_selection(row.id, miang_profile.as_ref().cloned());
+            session
+                .epic_choice_refusal
+                .completed_selection(row.id, epic_choice_profile.as_ref().cloned());
             session
                 .knight_history
                 .completed_selection(row.id, knight_profile.as_ref().cloned());
@@ -5651,6 +5661,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         world_tree: Default::default(),
         pixel_entry: Default::default(),
         miang_refusal: Default::default(),
+        epic_choice_refusal: Default::default(),
         knight_history: Default::default(),
         elf_song_default: Default::default(),
         jewel_refusal: Default::default(),
@@ -5762,6 +5773,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut miang = std::mem::take(&mut session.miang_refusal);
                     miang_refusal_delivery::publish_selection(&session, services, &mut miang);
                     session.miang_refusal = miang;
+                    let mut epic = std::mem::take(&mut session.epic_choice_refusal);
+                    epic_choice_refusal_delivery::publish_selection(&session, services, &mut epic);
+                    session.epic_choice_refusal = epic;
                     let mut knight = std::mem::take(&mut session.knight_history);
                     knight_history_delivery::publish_selection(&session, services, &mut knight);
                     session.knight_history = knight;
@@ -5900,6 +5914,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     drop(command_guard.take());
                     continue;
                 }
+            }
+            // Exact current-own F189 no-team/no-run source refusal.
+            // Never enter, cancel or settle a run. No generic post hooks.
+            if packet.key.class == 1
+                && crate::arad_conquest_no_run_refusal::exact_request(
+                    packet.key.opcode,
+                    &packet.body,
+                )
+                && arad_conquest_no_run_refusal_delivery::try_refusal(
+                    &mut writer,
+                    &session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                )?
+            {
+                drop(command_guard.take());
+                continue;
             }
             // Actual original 3151 north edge only, with the same paid
             // selected owner and physical row. No generic refresh, mutation,
@@ -7791,6 +7823,23 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 {
                     journey_claim(&mut writer, &mut session, services, &packet.body, now)?;
                 }
+                1937 if packet.key.class == 1
+                    && crate::epic_choice_refusal::exact_request(1937, &packet.body) =>
+                {
+                    // Existing unsupported C1937 remains silent unless the exact current-own
+                    // missing-transformer refusal is proven. No transformation or mutation.
+                    let mut epic = std::mem::take(&mut session.epic_choice_refusal);
+                    let result = epic_choice_refusal_delivery::try_missing_transformer_refusal(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut epic,
+                        1937,
+                        &packet.body,
+                    );
+                    session.epic_choice_refusal = epic;
+                    let _ = result?;
+                }
                 opcode @ (1782 | 1783 | 1784 | 1822 | 1823 | 1891)
                     if packet.key.class == 1
                         && crate::miang_no_input_refusal::exact_request(opcode, &packet.body) =>
@@ -7891,6 +7940,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 3 => {
                     session.assault_attachment.clear();
+                    session.epic_choice_refusal.retire();
                     if packet.body.first() == Some(&1)
                         && session.account.is_some()
                         && session.verified_mac.is_some()
@@ -9895,6 +9945,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let world_tree_profile = world_tree_delivery::capture_profile(services);
                     let pixel_profile = pixel_entry_delivery::profile(services)?;
                     let miang_profile = miang_refusal_delivery::capture_profile(services);
+                    let epic_choice_profile =
+                        epic_choice_refusal_delivery::capture_profile(services);
                     let knight_profile = knight_history_delivery::capture_profile(services);
                     let elf_song_profile = elf_song_default_delivery::capture_profile(services);
                     let jewel_profile = jewel_refusal_delivery::capture_profile(services);
@@ -9915,6 +9967,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &miang_profile,
                             &knight_profile,
                             &elf_song_profile,
+                            &epic_choice_profile,
                             &honey_profile,
                         ),
                     )? {
@@ -10017,6 +10070,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .miang_refusal
                             .completed_selection(row.id, miang_profile);
+                        session
+                            .epic_choice_refusal
+                            .completed_selection(row.id, epic_choice_profile);
                         session
                             .knight_history
                             .completed_selection(row.id, knight_profile);
@@ -12961,6 +13017,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut miang = std::mem::take(&mut session.miang_refusal);
                     miang_refusal_delivery::observe_ready(&session, services, &mut miang);
                     session.miang_refusal = miang;
+                    let mut epic = std::mem::take(&mut session.epic_choice_refusal);
+                    epic_choice_refusal_delivery::observe_ready(&session, services, &mut epic);
+                    session.epic_choice_refusal = epic;
                     // Observe only real closed C4/C1715 readiness; no active pulse output.
                     let mut knight = std::mem::take(&mut session.knight_history);
                     knight_history_delivery::observe_ready(&session, services, &mut knight);
@@ -13002,6 +13061,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.world_tree.retire();
                     session.pixel_entry.retire();
                     session.miang_refusal.retire();
+                    session.epic_choice_refusal.retire();
                     session.knight_history.retire();
                     session.elf_song_default.retire();
                     session.world_tree_portal.retire();
