@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 
 mod adventure_name;
 mod airship_first_fleet;
+pub(crate) use airship_first_fleet::formation_evidence::{FormationEvidence, KnownFormation};
 mod arad;
 pub(crate) mod arad_conquest_no_run_refusal;
 mod assault_gift;
@@ -29,6 +30,8 @@ mod panda;
 mod rename;
 mod role_delete;
 pub(crate) use role_delete::DeleteRequest;
+mod pixel_daily_claim;
+pub(crate) use pixel_daily_claim::{DailyClaimRead, KnownDailyClaim};
 mod pixel_entry;
 mod pixel_held_product;
 mod pixel_product_preview;
