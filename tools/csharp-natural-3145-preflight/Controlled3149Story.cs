@@ -168,7 +168,7 @@ internal static class Controlled3149Story
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
         bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
-        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false, bool observeNext3150MiddleCells = false, bool observeNext3150Terminal = false)
+        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false, bool observeNext3150MiddleCells = false, bool observeNext3150Terminal = false, bool observeNext3150Settlement = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -454,7 +454,7 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(store, game, final, capture, role, current, step,
-                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell, observeNext3150MiddleCells, observeNext3150Terminal)
+                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell, observeNext3150MiddleCells, observeNext3150Terminal, observeNext3150Settlement)
         };
     }
 
@@ -462,7 +462,7 @@ internal static class Controlled3149Story
         CharStore store, GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move, Action<string> phase,
-        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell, bool observeMiddleCells, bool observeTerminal)
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell, bool observeMiddleCells, bool observeTerminal, bool observeSettlement)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -1132,8 +1132,19 @@ internal static class Controlled3149Story
                                     && Live().SettlementStarted&&!Live().SettlementPublished);
                                 terminalObservation=new {PriorActualEvents=19,ActualEvents=7,CurrentMap=76176,Cells=terminalCells,Ready=1,Clear=1,
                                     SettlementStarted=true,SettlementPublished=false,NoPickup=true,NoCard=true,NoHandIn=true};
-                                // Isolated source-only proof stops at the
-                                // true terminal. Do not execute C46/C42/C34.
+                                if(observeSettlement)
+                                {
+                                    // Only after the actual original terminal
+                                    // above, continue the separate original
+                                    // ordinary legitimate settlement/hand-in.
+                                    var settlement=await Observe3150SettlementAsync(store,game,Row,Live,capture,current,step,quest,phase);
+                                    return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout.Rooms.Length,
+                                        Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,WrongGateZero=1,FreshEntry=1,
+                                        EntryDebit=1,ArchivePreserved=true,Directory=directory,Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
+                                        WholeCell=wholeCell,MiddleCells=middleCells,Terminal=terminalObservation,Settlement=settlement};
+                                }
+                                // Isolated source-only terminal mode stops
+                                // here without executing C46/C42/C34.
                                 return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout.Rooms.Length,
                                     Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,WrongGateZero=1,FreshEntry=1,
                                     EntryDebit=1,ArchivePreserved=true,Directory=directory,Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
@@ -1212,6 +1223,234 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
             FirstReturn=firstReturn,
             Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
+    }
+
+    // Separate original-only settlement chain from the actual terminal.
+    // Plan only deterministic original projections; the single real C46
+    // handler chooses the source card round. Never call Card/EnsureCardRound
+    // or generate an independent random reward for comparison.
+    static async Task<object> Observe3150SettlementAsync(CharStore store,GameServer game,Func<CharRow> row,
+        Func<GameSession> live,Func<Physical> capture,Func<Physical,GameSession?> current,
+        Func<string,ushort,byte[],bool,Task<byte[][]>> step,Func<ushort,uint,byte[]> quest,Action<string> phase)
+    {
+        const uint id=3150;
+        const BindingFlags SP=BindingFlags.Static|BindingFlags.NonPublic;
+        const BindingFlags IP=BindingFlags.Instance|BindingFlags.NonPublic;
+        var cleared=row();var session=live();
+        bool Ready3150(CharRow r)=>CharStore.GetAcceptedQuests(r).SequenceEqual(new[]{id})
+            && !CharStore.GetCompletedQuests(r).Contains(id)&&CharStore.WisdomReady(r,id)&&CharStore.QuestRemaining(r,id)==0;
+        JsonObject State(CharRow r)=>JsonNode.Parse(r.StateJson)!.AsObject();
+        bool Empty(JsonObject o,string key)=>o[key] is null||o[key] is JsonObject {Count:0};
+        int[][] Keys(byte[][] frames)=>frames.Select(f=>new[]{(int)f[0],(int)Opcode(f)}).ToArray();
+        byte[] Body(byte[][] frames,ushort op)
+        {
+            var frame=frames.Single(f=>f[0]==0&&Opcode(f)==op);
+            Require(frame.Length>=16&&frame[15] is 0 or 1);
+            return frame[15]==1?Wire.ZlibDecompress(frame[16..]):frame[16..];
+        }
+        void SameOther(Physical old,Physical after,CharRow prior,CharRow actual)
+        {
+            Require(old.Accounts.SequenceEqual(after.Accounts)&&old.Documents.SequenceEqual(after.Documents)
+                && old.Characters.Length==1&&after.Characters.Length==1
+                && JsonSerializer.Deserialize<CharRow>(old.Characters[0])==prior
+                && JsonSerializer.Deserialize<CharRow>(after.Characters[0])==actual
+                && (prior with {Level=actual.Level,StateJson=actual.StateJson})==actual);
+        }
+        object AdventureData(CharRow r)=>typeof(CharStore).GetMethod("AdventureData",IP)!.Invoke(store,[r.AccountId])!;
+        JsonObject ExpectedGlobals(Physical before,CharRow r,object next)
+        {
+            var root=JsonNode.Parse(before.Globals)!.AsObject();
+            if(root["AdventureAccounts"] is not JsonObject)root["AdventureAccounts"]=new JsonObject();
+            var accounts=root["AdventureAccounts"]!.AsObject();
+            var old=accounts[r.AccountId];
+            var typed=old==null?null:JsonSerializer.Deserialize(old.ToJsonString(),next.GetType());
+            var planned=typeof(CharStore).GetMethod("WithAccountChallenges",SP)!.Invoke(null,[typed,next])!;
+            accounts[r.AccountId]=JsonSerializer.SerializeToNode(planned,planned.GetType());
+            return root;
+        }
+        (int Level,ulong Exp) Gain(string state,ulong amount)
+        {
+            var value=(ValueTuple<int,ulong>)typeof(CharStore).GetMethod("AddExpToState",SP)!.Invoke(null,[state,amount])!;
+            return value;
+        }
+        string WithExp(string state,ulong exp,int level)=>(string)typeof(CharStore).GetMethod("WithExpAndLevel",SP)!.Invoke(null,[state,exp,level])!;
+        phase("controlled-3150-settlement-prerequisite");
+        Require(session.Account==cleared.AccountId&&session.Selected?.Id==cleared.Id&&session.Phase=="Dungeon"
+            && session.DungeonId==8&&session.SirocoChainQuest==id&&session.MapId==76176&&session.Kills==26
+            && session.SettlementStarted&&!session.SettlementPublished&&Ready3150(cleared)
+            && GameServer.StoryRoomCleared(session,76176)&&!StoryFullClear.Required(id)&&StoryScene.EndConfirmed(session)
+            && session.PartyId==0&&session.EntryPetSerial==0&&session.PetFatiguePaid==0
+            && session.Perks==SoloPerks.Legacy&&session.ElfRing==null&&session.AssaultPotionClears==0
+            && session.JoannPotion==0&&session.JoannPotionClears==0&&!SummerFruit.HasClearElixir(cleared,DateTimeOffset.UtcNow)
+            && !game.Activities.Read().MasterEnabled&&session.DarkRun==null&&cleared.Level<70);
+        var clearedState=State(cleared);long ticks=session.DungeonEnteredAt.UtcTicks;
+        long older=clearedState["story_clear_entry"]!.GetValue<long>();
+        var oldReceipts=clearedState["dungeon_reward_receipts"]!.DeepClone().AsObject();
+        string key=$"card:{ticks}";
+        Require(ticks>older&&oldReceipts[key]==null&&Empty(clearedState,"pending_story_cards")
+            && Empty(clearedState,"pending_story_card_mail")&&!session.FreeCardClaimed);
+        var origin=(session.PreDungeonTown,session.PreDungeonArea,session.PreDungeonX,session.PreDungeonY,session.PreDungeonDir);
+        var clearBefore=capture();var preRound=session.CardRound;
+        uint basis=(uint)typeof(GameServer).GetMethod("OrdinaryClearBasis",SP)!.Invoke(null,[session])!;
+        var clear=(ValueTuple<uint,bool,bool>)typeof(GameServer).GetMethod("ClearExperience",IP)!.Invoke(game,[session,basis])!;
+        uint expectedClear=(uint)Math.Min(uint.MaxValue,(ulong)AdventureRules.ClearReward(basis,session.Adventure.Level)*120/100);
+        Require(basis==checked(Packets.ClearExpFor(8,1.0,session.DungeonDifficulty)*3u)
+            && !(bool)typeof(GameServer).GetMethod("OpalExp",IP)!.Invoke(game,[session])!
+            && clear.Item1==expectedClear&&!clear.Item2&&!clear.Item3);
+        var pureState=(string)typeof(CharStore).GetMethod("PlanQuestAndTitleClear",SP)!.Invoke(null,
+            [cleared,8u,(int)session.DungeonDifficulty,default(EpicQuests.RaidResult),null,session.EntryPetSerial])!;
+        pureState=PetProgress.Grow(cleared,pureState,session.EntryPetSerial,session.PetFatiguePaid);
+        int clearLevel=cleared.Level;
+        if(expectedClear>0){var gain=Gain(pureState,expectedClear);clearLevel=gain.Level;pureState=WithExp(pureState,gain.Exp,gain.Level);}
+        var expectedClearState=JsonNode.Parse(pureState)!.AsObject();
+        var expectedAdventure=typeof(CharStore).GetMethod("PlanAdventureDungeon",SP)!.Invoke(null,[session,cleared,AdventureData(cleared)])!;
+        var expectedClearGlobals=ExpectedGlobals(clearBefore,cleared,expectedAdventure);
+        phase("controlled-3150-actual-settlement");
+        var settleFrames=await step("controlled-3150-actual-settlement",46,new byte[16],false);
+        var settled=row();var clearAfter=capture();var settledState=State(settled);var afterSession=live();
+        Require(afterSession.Selected?.Id==cleared.Id&&afterSession.Account==cleared.AccountId
+            && afterSession.DungeonEnteredAt.UtcTicks==ticks&&afterSession.MapId==76176&&afterSession.SettlementPublished
+            && Ready3150(settled)&&clearAfter.Revision==clearBefore.Revision+1
+            && settleFrames.Count(f=>f[0]==0&&Opcode(f)==34)==1&&settleFrames.Count(f=>f[0]==0&&Opcode(f)==35)==1
+            && Array.FindIndex(settleFrames,f=>f[0]==0&&Opcode(f)==34)<Array.FindIndex(settleFrames,f=>f[0]==0&&Opcode(f)==35)
+            && CharStore.GetExp(settled)==CharStore.GetExp(cleared)+expectedClear
+            && settled.Level==clearLevel&&CharStore.GetGold(settled)==CharStore.GetGold(cleared)&&SameBag(Bag(cleared),settled));
+        var round=afterSession.CardRound??throw new InvalidDataException();
+        Require((preRound==null||ReferenceEquals(preRound,round))&&round.Members.Length==1&&ReferenceEquals(round.Members[0],afterSession)
+            && round.Rewards.TryGetValue(0,out uint cardItem)&&cardItem==afterSession.CardEquipment&&DungeonRewards.OrdinaryCardItem(cardItem)
+            && round.Gold.TryGetValue(0,out uint cardGold)&&cardGold>=(uint)(Math.Max(1,cleared.Level)*170)
+            && cardGold<=(uint)(Math.Max(1,cleared.Level)*230)&&EquipmentMetadata.Rarity(cardItem)!=7
+            && round.FreeOwners.Count==0&&round.PaidOwners.Count==0);
+        // Definite assignment is through the original frozen dictionary, not
+        // a generated reward. The actual source round was created by C46.
+        cardItem=round.Rewards[0];cardGold=round.Gold[0];
+        var pending=settledState["pending_story_cards"]!.AsObject();
+        Require(pending.Count==1&&JsonNode.DeepEquals(pending[key],new JsonObject{["item"]=cardItem,["gold"]=checked((int)cardGold)})
+            && settledState["story_clear_entry"]?.GetValue<long>()==ticks
+            && JsonNode.DeepEquals(settledState["dungeon_reward_receipts"],oldReceipts)&&Empty(settledState,"pending_story_card_mail"));
+        expectedClearState["pending_story_cards"]=new JsonObject{[key]=new JsonObject{["item"]=cardItem,["gold"]=checked((int)cardGold)}};
+        expectedClearState["story_clear_entry"]=ticks;
+        phase("controlled-3150-settlement-effects");
+        SameOther(clearBefore,clearAfter,cleared,settled);
+        Require(JsonNode.DeepEquals(expectedClearState,settledState)
+            && JsonNode.DeepEquals(expectedClearGlobals,JsonNode.Parse(clearAfter.Globals))
+            && CharStore.GetFatigue(settled)==CharStore.GetFatigue(cleared));
+        uint paidCost=(bool)typeof(GameServer).GetMethod("NoPaidCard",SP)!.Invoke(null,[afterSession])! ? 0u : SettlementCardRound.PaidCost;
+        Require((paidCost==0?round.PaidRewards[0]==0:DungeonRewards.OrdinaryCardItem(round.PaidRewards[0]))
+            && Body(settleFrames,35).SequenceEqual(Packets.ClearReward(expectedClear,cardItem,0,round.Rewards,null,
+                round.Gold,round.PaidRewards,paidCost,null))
+            && Body(settleFrames,561).SequenceEqual(Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(settled,afterSession.AcceptedQuests),settled)));
+        phase("controlled-3150-settlement-repeat");
+        var repeated=await step("controlled-3150-settlement-repeat",46,new byte[16],true);
+        Require(!Notice(repeated,34)&&!Notice(repeated,35)&&row()==settled&&ReferenceEquals(live().CardRound,round));
+
+        // Actual ordinary free card on C42: predict deterministic bag and
+        // receipt using the already frozen original result. No card reroll.
+        var cardBefore=capture();var cardInventory=CharStore.GetInventory(settled);
+        Require(CharStore.PlaceInBag(settled,cardInventory,cardItem,1,out _,gear:DungeonRewards.IsEquipment(cardItem)));
+        var cardState=CharStore.WriteReceivedItems(settled,settled.StateJson,cardInventory)??throw new InvalidDataException();
+        var expectedCardState=JsonNode.Parse(cardState)!.AsObject();
+        expectedCardState["talisman_inventory"]=JsonSerializer.SerializeToNode(CharStore.GetTalismanItems(settled));
+        expectedCardState.Remove("pending_story_cards");
+        expectedCardState["gold"]=checked(CharStore.GetGold(settled)+(int)cardGold);
+        var nextReceipts=oldReceipts.DeepClone().AsObject();nextReceipts[key]=true;
+        expectedCardState["dungeon_reward_receipts"]=nextReceipts;
+        var cardAdventure=AdventureData(settled);
+        var ledger=ChallengeLedger.Read((string?)cardAdventure.GetType().GetProperty("ChallengeState")!.GetValue(cardAdventure));
+        foreach(var rule in ChallengeCatalog.Rules)if(rule.Kind=="gain gold")ledger.Add(rule,checked((int)cardGold));
+        var cardNextAdventure=typeof(CharStore).GetMethod("WithLedger",SP)!.Invoke(null,[cardAdventure,ledger])!;
+        var expectedCardGlobals=ExpectedGlobals(cardBefore,settled,cardNextAdventure);
+        phase("controlled-3150-actual-card-return");
+        var returnFrames=await step("controlled-3150-actual-card-return",42,[],false);
+        var returned=row();var cardAfter=capture();var home=live();
+        var returnedBag=Bag(settled);Add(returnedBag,cardItem,1);
+        Require(Reply(returnFrames,42)&&Notice(returnFrames,23)&&home.Phase=="Town"
+            && (home.Town,home.Area,home.X,home.Y,home.Dir)==origin&&home.Account==cleared.AccountId
+            && Ready3150(returned)&&cardAfter.Revision==cardBefore.Revision+1
+            && CharStore.GetGold(returned)==checked(CharStore.GetGold(settled)+(int)cardGold)
+            && CharStore.GetExp(returned)==CharStore.GetExp(settled)&&SameBag(returnedBag,returned)
+            && CharStore.GetFatigue(returned)==CharStore.GetFatigue(settled)
+            && !Notice(returnFrames,34)&&!Notice(returnFrames,35)&&!Notice(returnFrames,31));
+        phase("controlled-3150-card-effects");
+        SameOther(cardBefore,cardAfter,settled,returned);
+        Require(JsonNode.DeepEquals(expectedCardState,State(returned))
+            && JsonNode.DeepEquals(expectedCardGlobals,JsonNode.Parse(cardAfter.Globals))
+            && JsonNode.DeepEquals(State(returned)["dungeon_reward_receipts"],nextReceipts)
+            && Empty(State(returned),"pending_story_cards")&&Empty(State(returned),"pending_story_card_mail"));
+
+        phase("controlled-3150-ready-reselect");
+        Require((await step("controlled-3150-ready-reselect-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7)&&current(capture())==null);
+        Require(Reply(await step("controlled-3150-ready-reselect-role",4,[0,0],false),4));
+        var handBefore=row();var handBeforePhysical=capture();
+        Require(live().Account==cleared.AccountId&&live().Selected?.Id==cleared.Id&&live().Phase=="Town"
+            && Ready3150(handBefore)&&JsonNode.DeepEquals(State(handBefore),State(returned))
+            && (handBefore with {StateJson=returned.StateJson})==returned);
+        // The original 3150 has three fixed ordinary equipment awards, not
+        // a choice reward, account material, or another map completion.
+        var reward=QuestRewards.Resolve(handBefore,id,0)??throw new InvalidDataException();
+        Require(reward.Items.Count==3&&reward.Items.All(x=>x.Count==1&&QuestRewards.IsEquipment(x.Item)&&EquipmentMetadata.Rarity(x.Item)!=7)
+            && reward.Items.Select(x=>x.Item).Order().SequenceEqual(new long[]{20008,22006,24007})
+            && EpicQuests.ParentOf(id)==0&&LevelStory.SceneFlag(id)==0&&QuestCatalog.EquipSlotBit(id)==0&&QuestCatalog.Awakening(id)==0
+            && !TitleBook.Handles(id)&&!EpicQuests.IsDaily(id)&&ExpertJobs.Route(id)==null&&!PetProgress.Steps.ContainsKey(id)
+            && (PetProgress.Cost(id)?.Length??0)==0&&(ExpertJobs.Cost(id)?.Length??0)==0&&QuestCollectionDrops.Get(id)==null&&!NpcQuests.Handles(id));
+        // Deterministic immutable-row inventory projection only. All known
+        // reward items have non-myth rarity, so no roll is called here.
+        string handExpected=handBefore.StateJson;var handInv=CharStore.GetInventory(handBefore);
+        object?[] handArgs=[handBefore,handInv,reward.Items,handExpected,0];
+        Require((bool)typeof(CharStore).GetMethod("TryAddQuestItems",SP)!.Invoke(null,handArgs)!);
+        handExpected=(string)handArgs[3]!;
+        var completed=CharStore.GetCompletedQuests(handBefore).ToList();completed.Add(id);
+        var accepted=CharStore.GetAcceptedQuests(handBefore).ToList();accepted.RemoveAll(q=>q==id||EpicQuests.RequiredSubs(id).Contains(q));
+        EpicQuests.AddNextSteps(accepted,completed);
+        handExpected=(string)typeof(CharStore).GetMethod("WithInventory",SP)!.Invoke(null,[handExpected,handInv])!;
+        if(reward.Gold!=0)handExpected=(string)typeof(CharStore).GetMethod("WithGold",SP)!.Invoke(null,
+            [handExpected,checked(CharStore.GetGold(handBefore)+(int)reward.Gold)])!;
+        handExpected=(string)typeof(CharStore).GetMethod("WithAcceptedQuests",SP)!.Invoke(null,[handExpected,accepted])!;
+        handExpected=(string)typeof(CharStore).GetMethod("WithCompletedQuests",SP)!.Invoke(null,[handExpected,completed])!;
+        var handRoot=JsonNode.Parse(handExpected)!.AsObject();
+        foreach(string progress in new[]{"npc_quest_ready","epic_hunt_counts","quest_hunt_ready","wisdom_map_ready","quest_clear_counts","quest_last_clear_day"})
+            (handRoot[progress] as JsonObject)?.Remove(id.ToString());
+        uint questXp=store.GrowthContractExp(handBefore,reward.Exp,quest:true);
+        handExpected=handRoot.ToJsonString();int handLevel=handBefore.Level;ulong handTotal=CharStore.GetExp(handBefore);
+        if(questXp>0){var gain=Gain(handExpected,questXp);handLevel=gain.Level;handTotal=gain.Exp;handExpected=WithExp(handExpected,handTotal,handLevel);}
+        if(questXp!=0||reward.Gold!=0||reward.Items.Count!=0)
+        {
+            int nextLevel=QuestCatalog.NextStoryLevel(handBefore with {StateJson=handExpected,Level=handLevel},id);
+            if(nextLevel>handLevel&&CharStore.TotalExpForLevel(nextLevel)>handTotal)
+            {
+                handLevel=nextLevel;handTotal=CharStore.TotalExpForLevel(nextLevel);
+                handExpected=WithExp(handExpected,handTotal,handLevel);
+            }
+        }
+        phase("controlled-3150-actual-hand-in");
+        var handFrames=await step("controlled-3150-actual-hand-in",34,quest(34,id),false);
+        var finished=row();var handAfter=capture();var handBag=Bag(handBefore);
+        foreach(var item in reward.Items)Add(handBag,item.Item,item.Count);
+        Require(Reply(handFrames,34)&&handAfter.Revision==handBeforePhysical.Revision+1
+            && CharStore.GetCompletedQuests(finished).SequenceEqual(completed)
+            && CharStore.GetAcceptedQuests(finished).SequenceEqual(accepted)
+            && !CharStore.WisdomReady(finished,id)&&handLevel==finished.Level&&CharStore.GetExp(finished)==handTotal
+            && CharStore.GetGold(finished)==checked(CharStore.GetGold(handBefore)+(int)reward.Gold)
+            && SameBag(handBag,finished)&&CharStore.GetFatigue(finished)==CharStore.GetFatigue(handBefore)
+            && JsonNode.DeepEquals(State(finished),JsonNode.Parse(handExpected))
+            && JsonNode.DeepEquals(State(finished)["dungeon_reward_receipts"],nextReceipts));
+        SameOther(handBeforePhysical,handAfter,handBefore,finished);
+        Require(JsonNode.DeepEquals(JsonNode.Parse(handAfter.Globals),JsonNode.Parse(handBeforePhysical.Globals)));
+        phase("controlled-3150-repeat-hand-in");
+        Require(Reply(await step("controlled-3150-repeat-hand-in",34,quest(34,id),true),34,false));
+        phase("controlled-3150-next-owner-reselect");
+        Require((await step("controlled-3150-next-owner-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7)&&current(capture())==null);
+        Require(Reply(await step("controlled-3150-next-owner-role",4,[0,0],false),4));
+        var final=row();
+        Require(JsonNode.DeepEquals(State(final),State(finished))&&(final with {StateJson=finished.StateJson})==finished
+            && CharStore.GetAcceptedQuests(final).Count==0&&QuestCatalog.RequirementsMet(final,3151)
+            && QuestCatalog.CharacterEligible(final,3151)&&QuestCatalog.CanAccept(final,3151,game.Activities)
+            && QuestCatalog.Available(final,game.Activities).Contains(3151u)&&!CharStore.GetCompletedQuests(final).Contains(3151u));
+        return new {ActualTerminal=1,Settled=1,Card=1,Returned=1,ReadyReselect=1,HandIn=1,RepeatZero=2,NextAvailable=3151,
+            NoGroundPickup=true,NoPaidCardClaim=true,ExactSettlementProjection=true,ExactCardProjection=true,ExactHandInProjection=true,
+            ClearBasis=basis,ClearExperience=expectedClear,QuestExperience=handTotal-CharStore.GetExp(handBefore),RewardCount=reward.Items.Count,
+            FreeCardWireExact=true,PlayResultBodyLength=Body(settleFrames,34).Length,
+            SettlementOps=Keys(settleFrames),ReturnOps=Keys(returnFrames),HandInOps=Keys(handFrames)};
     }
 
     // Read-only provider metadata: exact current source rule subset,
