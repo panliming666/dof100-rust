@@ -24,6 +24,7 @@ mod selection;
 mod session;
 mod validation;
 mod weekly_mission_login;
+mod world_tree_login;
 pub use arad::PreparedAradOverview;
 #[cfg(target_os = "linux")]
 pub use backup::PrivateBackupError;

@@ -16,7 +16,9 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original WorldTree panel invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool receiptOnly=args.Length==2&&args[1]=="--native-receipt";
+Need((args.Length==1||receiptOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+var actualDigests=new List<string>();
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -119,7 +121,11 @@ async Task Pulse(Peer peer,string stage,bool emit,int day,JsonNode? tree){
     var frames=await peer.Exchange(1715,new byte[16]);
     Need(frames.Any(f=>Key(f,1,1715)&&f[16]==1),"actual heartbeat acknowledgement");
     var panels=frames.Where(f=>Key(f,0,2163)).ToArray();
-    if(emit)Need(panels.Length==1&&Body(panels[0]).SequenceEqual(new byte[238]),"original 18 default progress rows plus points, no claim");
+    if(emit) {
+        Need(panels.Length==1&&Body(panels[0]).SequenceEqual(new byte[238]),"original 18 default progress rows plus points, no claim");
+        Need(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Body(panels[0]))).Equals("4be9668951428368983f9e78c4f352be61634b5aae887a12d0907b31c6d6babf",StringComparison.OrdinalIgnoreCase),"source exact default N2163 fixed digest");
+        if(receiptOnly)actualDigests.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Body(panels[0]))).ToLowerInvariant());
+    }
     else Need(panels.Length==0,"unchanged or closed panel absent");
     actor=Current();Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&DayNow()==day,"same actual owner/service day");
     Need(JsonNode.DeepEquals(tree,OwnTree()),"no persisted original Tree change");
@@ -148,6 +154,11 @@ try{
     Configure(false);
     await Pulse(peer,"reclosed-heartbeat",false,day,tree);
     await Exit(peer);
+    if(receiptOnly){
+        Need(actualDigests.Count==1&&DayNow()==day,"all current-day actual source panel receipts");
+        using var output=new FileStream(Path.Combine(dir,"world-tree-panel-receipt.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(output,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Day=day,Opcode=2163,Bytes=238,ActualDigests=actualDigests,Absent=2,NoPlayerWrite=true,NoActiveLoginOrGameplayOrClaim=true});
+    }
     Console.WriteLine("CSHARP_WORLD_TREE_PANEL_PASS real_auth=1 original_operator_updates=2 closed_absent=2 enabled_n2163=true source_rows=18 points=0 same_day_suppressed=true no_player_write=true no_tree_book=true no_active_login_or_claim=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
