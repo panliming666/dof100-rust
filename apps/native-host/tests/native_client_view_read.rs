@@ -13,7 +13,9 @@ struct Fixture {
 fn generated(v: &str, prefix: &str, len: usize) -> bool {
     v.strip_prefix(prefix).is_some_and(|tail| {
         tail.len() == len
-            && tail.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
 impl Fixture {
@@ -25,9 +27,9 @@ impl Fixture {
             password: required("CLIENT_VIEW_TEST_SQL_PASSWORD"),
         };
         assert!(
-            f.database.strip_prefix("dnf100_g003_native_").is_some_and(
-                |v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
-            )
+            f.database
+                .strip_prefix("dnf100_g003_native_")
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
         );
         assert!(generated(&f.user, "audit_", 12) && generated(&f.password, "", 48));
         f
@@ -65,8 +67,14 @@ impl Fixture {
             .unwrap();
         for secret in [&self.user, &self.password, &self.database] {
             assert!(
-                !output.stdout.windows(secret.len()).any(|v| v == secret.as_bytes())
-                    && !output.stderr.windows(secret.len()).any(|v| v == secret.as_bytes()),
+                !output
+                    .stdout
+                    .windows(secret.len())
+                    .any(|v| v == secret.as_bytes())
+                    && !output
+                        .stderr
+                        .windows(secret.len())
+                        .any(|v| v == secret.as_bytes()),
                 "only fixed non-private display output"
             );
         }
@@ -78,12 +86,21 @@ fn physical(sql: &mut Conn) -> Value {
         .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
         .unwrap()
         .unwrap();
-    let accounts: u64 = sql.query_first("SELECT COUNT(*) FROM cn100_accounts").unwrap().unwrap();
-    let roles: u64 = sql.query_first("SELECT COUNT(*) FROM cn100_characters").unwrap().unwrap();
+    let accounts: u64 = sql
+        .query_first("SELECT COUNT(*) FROM cn100_accounts")
+        .unwrap()
+        .unwrap();
+    let roles: u64 = sql
+        .query_first("SELECT COUNT(*) FROM cn100_characters")
+        .unwrap()
+        .unwrap();
     let documents: Vec<(String, i64, String)> = sql
         .query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key")
         .unwrap();
-    assert!(accounts == 0 && roles == 0, "no account or role records in fixture");
+    assert!(
+        accounts == 0 && roles == 0,
+        "no account or role records in fixture"
+    );
     json!({"Revision": revision, "Globals": globals, "Documents": documents})
 }
 fn read(f: &Fixture, sql: &mut Conn, flag: &str, revision: i64, hide: bool) {
@@ -106,7 +123,10 @@ fn rejected(f: &Fixture, sql: &mut Conn) {
             && String::from_utf8(out.stderr).unwrap().trim()
                 == "Error: \"native client view read: malformed settings\""
     );
-    assert!(physical(sql) == before, "invalid display document unchanged");
+    assert!(
+        physical(sql) == before,
+        "invalid display document unchanged"
+    );
 }
 fn replace(sql: &mut Conn, payload: &str) {
     // Synthetic fixture setup. SQL row revision is deliberately distinct
@@ -138,7 +158,11 @@ fn actual_local_client_view_read() {
     println!("NATIVE_CLIENT_VIEW_READ_STAGE:source-persisted");
     for (payload, revision, hide) in [
         ("{}", 0, true),
-        (r#"{"Revision":4,"HideStory":false,"Future":{"synthetic":1}}"#, 4, false),
+        (
+            r#"{"Revision":4,"HideStory":false,"Future":{"synthetic":1}}"#,
+            4,
+            false,
+        ),
         (r#"{"Revision":9}"#, 9, true),
         (r#"{"hideStory":false,"revision":99}"#, 0, true),
         (r#"{"Revision":-1,"HideStory":true}"#, -1, true),
@@ -148,14 +172,23 @@ fn actual_local_client_view_read() {
     }
     println!("NATIVE_CLIENT_VIEW_READ_STAGE:malformed-refusal");
     for payload in [
-        "null", "[]", "false", r#"{"HideStory":null}"#, r#"{"HideStory":0}"#,
-        r#"{"HideStory":"false"}"#, r#"{"Revision":null}"#, r#"{"Revision":"0"}"#,
-        r#"{"Revision":9223372036854775808}"#, "not-json",
+        "null",
+        "[]",
+        "false",
+        r#"{"HideStory":null}"#,
+        r#"{"HideStory":0}"#,
+        r#"{"HideStory":"false"}"#,
+        r#"{"Revision":null}"#,
+        r#"{"Revision":"0"}"#,
+        r#"{"Revision":9223372036854775808}"#,
+        "not-json",
     ] {
         replace(&mut sql, payload);
         rejected(&f, &mut sql);
     }
     replace(&mut sql, r#"{"Revision":23,"HideStory":false}"#);
     read(&f, &mut sql, "--client-view-read", 23, false);
-    println!("NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=10 no_writes=true no_auto_schema=true exact_two_fields=true");
+    println!(
+        "NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=10 no_writes=true no_auto_schema=true exact_two_fields=true"
+    );
 }

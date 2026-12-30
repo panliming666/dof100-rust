@@ -239,12 +239,14 @@ fn local_client_view_read() -> Result<(), Box<dyn Error>> {
         .map_err(|_| "native client view read: invalid local database configuration")?;
     let store = NativeMysqlStore::open(config)
         .map_err(|_| "native client view read: selected local database unavailable")?;
-    let view = store.read_client_view_settings().map_err(|error| match error {
-        StoreError::InvalidRecord => "native client view read: malformed settings",
-        _ => "native client view read: selected local database unavailable",
-    })?;
-    let response = serde_json::to_string(&view)
-        .map_err(|_| "native client view read: malformed settings")?;
+    let view = store
+        .read_client_view_settings()
+        .map_err(|error| match error {
+            StoreError::InvalidRecord => "native client view read: malformed settings",
+            _ => "native client view read: selected local database unavailable",
+        })?;
+    let response =
+        serde_json::to_string(&view).map_err(|_| "native client view read: malformed settings")?;
     println!("{response}");
     Ok(())
 }
