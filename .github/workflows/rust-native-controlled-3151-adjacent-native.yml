@@ -2,7 +2,7 @@ name: Native controlled 3151 original adjacent room and safe return
 
 on:
   push:
-    branches: ['held/prd-controlled-3151-adjacent-native']
+    branches: ['draft/prd-controlled-3151-adjacent-native']
     paths:
       - 'tools/csharp-natural-3145-preflight/Controlled3149Story.cs'
       - 'tools/csharp-natural-3145-preflight/Program.cs'
