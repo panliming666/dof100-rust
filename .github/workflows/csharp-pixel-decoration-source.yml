@@ -136,7 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           label="pixel-decoration-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          found="$(docker ps -aq --filter "name=^/$label$" --filter "label=dof100-audit=$label" 2>/dev/null)"
+          found="$(docker ps -aq --filter "name=^/$label$" 2>/dev/null)"
           if [[ -z "$found" ]]; then exit 0; fi
           if [[ "$found" == *$'\n'* ]] ||
              [[ "$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
