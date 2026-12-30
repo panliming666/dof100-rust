@@ -1,7 +1,7 @@
 name: Original owned Pixel missing jar building and default coin refusals
 on:
   push:
-    branches: ['hold/prd-a099-pixel-jar-refusal-source']
+    branches: ['draft/prd-a099-pixel-jar-refusal-source']
     paths:
       - 'tools/csharp-pixel-jar-refusal-source-oracle/**'
       - '.github/workflows/csharp-a099-pixel-jar-refusal-source.yml'
