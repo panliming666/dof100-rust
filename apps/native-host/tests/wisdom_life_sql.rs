@@ -32,8 +32,18 @@ fn actual_fd72_wisdom_life_original_sql() {
     assert_eq!(source["LifeFlow"], true);
     let io_mode = source["LifePublication"] == true;
     let fault_mode = source["LifeFaults"] == true;
+    let positive = source["LifePositive"] == true;
     let families = source["WisdomFlow"]["Families"].as_array().unwrap();
-    assert_eq!(families.len(), if io_mode { 5 } else { 3 });
+    assert_eq!(
+        families.len(),
+        if positive {
+            2
+        } else if io_mode {
+            5
+        } else {
+            3
+        }
+    );
     let database = std::env::var("RUST_WISDOM_DATABASE").unwrap();
     assert!(
         database
@@ -79,6 +89,40 @@ fn actual_fd72_wisdom_life_original_sql() {
             seed(&mut sql, &case["Before"]);
             let selected = row(&case["Row"]);
             let snapshot = store.account_snapshot(&selected.account_id).unwrap();
+            if positive {
+                assert_eq!(case["RawMatchesCurrent"], true);
+                let physical = snapshot
+                    .characters
+                    .iter()
+                    .find(|r| r.id == selected.id)
+                    .unwrap();
+                assert_eq!(
+                    dof100_native_host::selection_switch::source_selected_runtime(
+                        &snapshot, physical
+                    )
+                    .unwrap(),
+                    selected
+                );
+                assert!(
+                    selected.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r[0] == 363 && r[1] == 3033 && r[2] == 23)
+                );
+                assert!(
+                    !physical.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r[1] == 3033)
+                );
+                assert_eq!(
+                    snapshot.globals["AccountFixedMaterials"][selected.account_id.as_str()]["Counts"]
+                        [0],
+                    23
+                );
+            }
             let fault = family["LifeFault"]
                 .as_u64()
                 .filter(|_| case["Name"] == "life-store-fault");
@@ -187,6 +231,13 @@ fn actual_fd72_wisdom_life_original_sql() {
             saves += usize::from(result.saved);
             commands += 1;
         }
+    }
+    if positive {
+        assert_eq!((commands, saves, notifications), (18, 2, 6));
+        println!(
+            "NATIVE_FD72_WISDOM_LIFE_POSITIVE_SQL_PASS families=2 commands=18 pool23=true full-raw-state=true repeat-zero-write=true"
+        );
+        return;
     }
     if io_mode {
         assert_eq!((commands, saves, notifications), (19, 4, 6));
