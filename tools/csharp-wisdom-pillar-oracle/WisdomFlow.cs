@@ -156,7 +156,7 @@ internal static class WisdomFlow
                     await Step("life-publication",death?(ushort)40:(ushort)41,death?new byte[6]:BitConverter.GetBytes((ushort)created.Id));
                     var observed=JsonSerializer.SerializeToElement(steps[^1]);
                     long delta=observed.GetProperty("After").GetProperty("Revision").GetInt64()-observed.GetProperty("Before").GetProperty("Revision").GetInt64();
-                    if(delta!=(death?0:1)||actor.PlayerDead!=death||observed.GetProperty("Frames").GetArrayLength()!=stop||actor.TransportFailed!=(death||scenario.Stop==2))throw new InvalidDataException("Original life publication durable/runtime prefix");
+                    if(delta!=(death?0:1)||actor.PlayerDead!=death||observed.GetProperty("Frames").GetArrayLength()!=stop||!actor.TransportFailed)throw new InvalidDataException("Original life publication durable/runtime prefix");
                     if((observed.GetProperty("Error").ValueKind!=JsonValueKind.Null)!=!death)throw new InvalidDataException("Original life SendToSession catch boundary");
                     families.Add(new{Difficulty=difficulty,LifeStop=stop,LifeDeath=death,Owner=owner,Created=created,Seed=staged,Commands=steps});continue;
                 }
