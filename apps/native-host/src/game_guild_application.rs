@@ -1,6 +1,6 @@
 //! Native local guild application and decision dispatch, with current-bound
 //! recipient publications. No client-declared authority or external service.
-use super::{Services, Session, current_town_owner, db, send};
+use super::{Services, Session, current_town_owner, db, send, story3147_current_town_owner};
 use crate::{
     guild::{self, GuildRuntime, NativeGuildEntry, application as app, create::feedback},
     online_delivery::{GuildPeerUpdate, OwnerBinding, PeerEndpoint, SharedWriter},
@@ -1669,6 +1669,115 @@ pub(super) fn grade(
     }
     send(writer, 1, opcode, &response)?;
     refresh_grade_views(writer, session, services, &result, now)
+}
+
+// Exact #525 source current ordinary Seria owner, first envelope only.
+fn envelope_warm(session: &Session) -> bool {
+    let r = &session.room_runtime;
+    r.town == 38
+        && r.area == 1
+        && r.dungeon_id == 0
+        && r.map_id == 0
+        && !r.channel_entry_area_pending
+        && r.active_dungeon_route.is_none()
+        && r.pending_story_walk.is_none()
+        && r.wisdom.is_none()
+        && crate::ordinary_kept_potion::legal_room(r, session.entry_quest_pending)
+}
+pub(super) fn first_envelope_purchase(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<bool> {
+    use crate::guild::envelope_send as envelope;
+    if !envelope::paid_request(body) {
+        return Ok(false);
+    }
+    if !envelope_warm(session) || membership_town_binding(session, services)?.is_none() {
+        publish(writer, &envelope::reject_paid(20, 0))?;
+        return Ok(true);
+    }
+    let (Some(row), Some(expected)) = (session.selected.as_ref(), session.owner_snapshot.as_ref())
+    else {
+        publish(writer, &envelope::reject_paid(20, 0))?;
+        return Ok(true);
+    };
+    if !story3147_current_town_owner(session, services)? {
+        publish(writer, &envelope::reject_paid(20, 0))?;
+        return Ok(true);
+    }
+    let result = envelope::buy(
+        &services.store,
+        envelope::Scope {
+            row,
+            expected,
+            now: (now / 1000) as i64,
+        },
+    )
+    .map_err(db)?;
+    match result {
+        Ok(paid) => {
+            session.guild_paid_envelope = Some(paid.authority);
+            adopt(session, paid.saved);
+            publish(writer, &paid.packets)?;
+        }
+        Err(packets) => publish(writer, &packets)?,
+    }
+    Ok(true)
+}
+pub(super) fn first_envelope_send(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    use crate::guild::envelope_send as envelope;
+    let fail = |writer: &mut SharedWriter| send(writer, 1, 1297, &[0, 34, 0, 0, 0, 0, 0]);
+    if !envelope_warm(session)
+        || envelope::give_body(body).is_none()
+        || membership_town_binding(session, services)?.is_none()
+        || !story3147_current_town_owner(session, services)?
+    {
+        return fail(writer);
+    }
+    let (Some(row), Some(expected)) = (session.selected.as_ref(), session.owner_snapshot.as_ref())
+    else {
+        return fail(writer);
+    };
+    let receipt = session.guild_grade_receipts.key(row.id, 1297);
+    let input = GradeReceipts::input(body);
+    let result = envelope::give(
+        &services.store,
+        envelope::Scope {
+            row,
+            expected,
+            now: (now / 1000) as i64,
+        },
+        session.guild_paid_envelope.as_ref(),
+        body,
+        &receipt,
+        &input,
+    )
+    .map_err(db)?;
+    let result = match result {
+        Ok(v) => v,
+        Err(message) => {
+            fail(writer)?;
+            return publish(writer, &feedback(message, true).map_err(db)?);
+        }
+    };
+    session.guild_paid_envelope = None;
+    adopt(session, result.saved);
+    publish(writer, &result.packets)?;
+    let updated = app::GradeOutcome {
+        saved: None,
+        guild: result.guild,
+        previous_circles: result.previous_circles,
+    };
+    refresh_grade_views(writer, session, services, &updated, (now / 1000) as i64)
 }
 
 pub(super) fn extension_readonly(

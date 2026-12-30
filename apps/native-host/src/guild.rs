@@ -732,3 +732,6 @@ pub mod facility;
 
 #[path = "guild_week_claim.rs"]
 pub mod week_claim;
+
+#[path = "guild_envelope_send.rs"]
+pub(crate) mod envelope_send;
