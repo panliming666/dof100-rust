@@ -1,7 +1,7 @@
 name: Original and native isolated current owner missing-transformer epic choice refusal
 on:
   push:
-    branches: ['draft/prd-a078-epic-choice-missing-transformer']
+    branches: ['hold/prd-a078-epic-choice-missing-transformer']
     paths:
       - 'tools/csharp-jar-shop-panel-source-oracle/**'
       - 'apps/native-host/src/game.rs'

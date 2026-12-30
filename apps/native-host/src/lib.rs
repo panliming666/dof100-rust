@@ -14,6 +14,7 @@ mod adventure_name;
 pub mod adventure_session;
 pub mod amplify;
 pub mod arad_catalog;
+mod arad_conquest_no_run_refusal;
 pub mod arad_packets;
 pub mod arad_progress;
 pub mod arad_roster;
