@@ -52,6 +52,7 @@ internal static class NativeGrowthEquipHost
    if(login.Item1!=200)throw new InvalidDataException("Original HTTP login");
    var game=new GameServer(config,store,log,pending);var session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};
    if(edges)Console.WriteLine($"FIXTURE_ACTIVITY_PRECONDITION master={(game.Activities.Read().MasterEnabled?1:0)} pass={(game.Activities.Enabled(2520)?1:0)}");
+   if(game.Activities.Read().MasterEnabled||game.Activities.Enabled(2520))throw new InvalidDataException("Original isolated managed activity prerequisite");
    var dispatch=typeof(GameServer).GetMethod("DispatchTestSerializedAsync",hidden)!;
    async Task<byte[][]> Captured(){using var input=new MemoryStream(stream.Captured.ToArray());var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();}
    async Task<byte[][]> Call(ushort opcode,byte[] body,int? failAt=null)
