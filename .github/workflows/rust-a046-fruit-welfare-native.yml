@@ -1,7 +1,7 @@
 name: Native isolated own natural first fruit welfare
 on:
   push:
-    branches: ['hold/prd-a046-fruit-welfare-native-20261230']
+    branches: ['draft/prd-a046-fruit-welfare-native-20261230']
     paths:
       - 'apps/native-host/src/fruit_welfare_first.rs'
       - 'apps/native-host/src/game_fruit_welfare_first.rs'
