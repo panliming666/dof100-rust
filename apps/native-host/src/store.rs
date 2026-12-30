@@ -10,6 +10,7 @@ mod assault_gift;
 mod backup;
 mod entry;
 mod growth_gate_denial;
+pub(crate) mod jewel_refusal;
 mod journey;
 mod local_gold_trade;
 mod native_options;

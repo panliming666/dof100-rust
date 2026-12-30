@@ -58,6 +58,8 @@ mod guild_creation_delivery;
 mod guild_hall_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
+#[path = "game_jewel_refusal.rs"]
+mod jewel_refusal_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
 #[path = "game_mia_boarding.rs"]
@@ -586,6 +588,7 @@ struct Session {
     weekly_mission_selection: Option<(u16, crate::journey_schedule::JourneySchedule)>,
     world_tree: world_tree_delivery::State,
     pixel_entry: pixel_entry_delivery::State,
+    jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
@@ -2937,9 +2940,10 @@ fn try_staged_selection(
         &Option<world_tree_delivery::Profile>,
         &Option<pixel_entry_delivery::ExactProfile>,
         &Option<world_tree_portal_delivery::Profile>,
+        &Option<jewel_refusal_delivery::Profile>,
     ),
 ) -> io::Result<bool> {
-    let (world_tree_profile, pixel_profile, portal_profile) = activity_profiles;
+    let (world_tree_profile, pixel_profile, portal_profile, jewel_profile) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
     };
@@ -3339,6 +3343,9 @@ fn try_staged_selection(
             session
                 .pixel_entry
                 .completed_selection(row.id, pixel_profile.as_ref().cloned());
+            session
+                .jewel_refusal
+                .completed_selection(row.id, jewel_profile.as_ref().cloned());
             session
                 .world_tree_portal
                 .completed_selection(row.id, portal_profile.as_ref().cloned());
@@ -5599,6 +5606,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         weekly_mission_selection: None,
         world_tree: Default::default(),
         pixel_entry: Default::default(),
+        jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
         destiny_default_selection: None,
         journey_sample: None,
@@ -5694,6 +5702,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut portal = std::mem::take(&mut session.world_tree_portal);
                     world_tree_portal_delivery::publish_selection(&session, services, &mut portal);
                     session.world_tree_portal = portal;
+                    // Preserve actual post-binding C4 readiness before A139 observes it.
+                    let mut jewel = std::mem::take(&mut session.jewel_refusal);
+                    jewel_refusal_delivery::publish_selection(&session, services, &mut jewel);
+                    session.jewel_refusal = jewel;
                     live_activity_delivery::publish_weekly_mission_selection(
                         &mut writer,
                         &mut session,
@@ -7627,6 +7639,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 {
                     journey_claim(&mut writer, &mut session, services, &packet.body, now)?;
                 }
+                681 if crate::jewel_wrong_town_refusal::exact_request(&packet.body) => {
+                    // Existing recognized 4179 outside this exact current-owner
+                    // denial remains unsupported; no generic action/fallback opens.
+                    let mut jewel = std::mem::take(&mut session.jewel_refusal);
+                    let result = jewel_refusal_delivery::try_wrong_town_refusal(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut jewel,
+                        &packet.body,
+                    );
+                    session.jewel_refusal = jewel;
+                    let _ = result?;
+                }
                 681 if crate::pixel_entry::exact_entry_request(&packet.body) => {
                     let mut pixel = std::mem::take(&mut session.pixel_entry);
                     let result = pixel_entry_delivery::apply_entry(
@@ -7702,6 +7728,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.world_tree.retire();
                         session.pixel_entry.retire();
                         session.world_tree_portal.retire();
+                        session.jewel_refusal.retire();
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -9673,6 +9700,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let jar_progress_selection_schedule = services.journey_schedule.current();
                     let world_tree_profile = world_tree_delivery::capture_profile(services);
                     let pixel_profile = pixel_entry_delivery::profile(services)?;
+                    let jewel_profile = jewel_refusal_delivery::capture_profile(services);
                     let portal_profile = world_tree_portal_delivery::capture_profile(services);
                     if try_staged_selection(
                         &mut writer,
@@ -9681,7 +9709,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         selected.id,
                         now,
                         &jar_progress_selection_schedule,
-                        (&world_tree_profile, &pixel_profile, &portal_profile),
+                        (
+                            &world_tree_profile,
+                            &pixel_profile,
+                            &portal_profile,
+                            &jewel_profile,
+                        ),
                     )? {
                         continue;
                     }
@@ -9779,6 +9812,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .pixel_entry
                             .completed_selection(row.id, pixel_profile.as_ref().cloned());
+                        session
+                            .jewel_refusal
+                            .completed_selection(row.id, jewel_profile);
                         session
                             .world_tree_portal
                             .completed_selection(row.id, portal_profile);
@@ -12695,6 +12731,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     );
                     session.world_tree = tree;
                     result?;
+                    // A085 current closed-ready default panel only. No generic
+                    // N108 replacement and no positive Jewel action or mutation.
+                    let mut jewel = std::mem::take(&mut session.jewel_refusal);
+                    let result = jewel_refusal_delivery::publish_ready(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut jewel,
+                    );
+                    session.jewel_refusal = jewel;
+                    result?;
                 }
                 7 if session.account.is_some() => {
                     session.assault_attachment.clear();
@@ -12717,6 +12764,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.world_tree.retire();
                     session.pixel_entry.retire();
                     session.world_tree_portal.retire();
+                    session.jewel_refusal.retire();
                     panda_delivery::clear_selection(&mut session);
                     session.selected = None;
                     session.selected_resume_view = None;

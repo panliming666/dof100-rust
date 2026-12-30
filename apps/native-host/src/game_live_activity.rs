@@ -26,6 +26,16 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
             None
         };
     super::pixel_entry_delivery::observe_profile(&mut session.pixel_entry, pixel_profile.as_ref());
+    let jewel_profile = if view.schedule.jewel_refusal_profile
+        != crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported
+    {
+        super::jewel_refusal_delivery::capture_profile(services).filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session
+        .jewel_refusal
+        .observe_profile(jewel_profile.as_ref());
     let portal_profile =
         if view.schedule.portal_isolated_active || view.schedule.portal_isolated_closed {
             super::world_tree_portal_delivery::capture_profile(services)
