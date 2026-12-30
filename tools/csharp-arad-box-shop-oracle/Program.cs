@@ -9,7 +9,8 @@ using FreshRoot;
 using MySqlConnector;
 const string HistoricalPin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 bool disassemblyOnly=args.Length==2&&args[1]=="--ordinary-starter-disassembly";
-string Pin=disassemblyOnly?"fd72e69992bcdf9cf46257469944832420df8a28":HistoricalPin;
+bool quality81Only=args.Length==2&&args[1]=="--ordinary-quality81";
+string Pin=(disassemblyOnly||quality81Only)?"fd72e69992bcdf9cf46257469944832420df8a28":HistoricalPin;
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
 bool assaultClosed=args.Length==2&&args[1]=="--assault-gift-closed";
 bool mailOnly=args.Length==2&&args[1]=="--ordinary-mail-summary-boundary";
@@ -33,7 +34,7 @@ bool legacyCargoCapacityOnly=args.Length==2&&args[1]=="--ordinary-legacy-cargo-c
 bool avatarCraftOnly=args.Length==2&&args[1]=="--ordinary-avatar-c99";
 bool dreamEightOnly=args.Length==2&&args[1]=="--ordinary-dream-eight";
 bool weaponOnly=args.Length==2&&args[1]=="--ordinary-weapon-hero-power";
-bool gearOnly=disassemblyOnly||weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
+bool gearOnly=quality81Only||disassemblyOnly||weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
 bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
 if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!cargoToolsOnly&&!titleOnly&&!titleMainSortOnly&&!avatarCraftOnly&&!holdingOnly&&!titleSortOnly&&!charmOnly&&!legacyCargoCapacityOnly&&!dreamEightOnly&&!cargoToolSortOnly&&!cargoMixedSortOnly&&!cargoAllKnownMixedSortOnly&&!cargoMaterialToolSortOnly&&!cargoKnownMaterialToolSortOnly&&!cargoKnownMaterialTitleSortOnly&&!durableCharmSortOnly&&!knownMixedCharmSortOnly&&!durableCharmMaterialSortOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
@@ -137,6 +138,68 @@ if(weaponOnly){
             CharStore.GetDurability(first).GetValueOrDefault(65547)==45);
     }catch{
         Console.WriteLine("CSHARP_ARAD_GEAR_HERO_POWER_FAIL phase=controlled-preheld");
+        throw;
+    }
+}
+// Exact controlled historical own ordinary gear/balance fixture. The
+// original server supplies the held 31001 through AddInventoryItem; this is
+// NOT natural acquisition. The tool is NOT preheld: actual C64 must pay the
+// original wallet price and create it, before any original C81 request.
+const uint QualityGear=31001;
+const uint QualityTool=15;
+const uint QualityProduct=100018;
+int qualityTargetSlot=-1;
+if(quality81Only){
+    string phase="metadata";
+    void Need(bool condition){if(!condition)throw new InvalidDataException("Original ordinary quality confirmation fixture");}
+    try{
+        Need(first.Job==2&&first.Level==1&&CharStore.GetGrowType(first)==1&&
+            CharStore.GetInventory(first).All(r=>r.ItemId!=QualityGear&&r.ItemId!=QualityTool)&&CharStore.GetCera(first)==0&&
+            EquipmentMetadata.Rarity(QualityGear)==0&&EquipmentMetadata.Level(QualityGear)==1&&
+            CharStore.WornSlotForEquipment(QualityGear)==11&&CharStore.IsKnownEquipment(QualityGear)&&
+            CharStore.SeparateCopies(QualityGear)&&CharStore.VoucherDays(QualityGear)==0&&
+            RepairCatalog.MaxDurability((int)QualityGear)==45&&
+            WeaponRules.CanWear(first,QualityGear,11,out int minimum)&&minimum==1&&
+            !PcRoomRental.IsRental(QualityGear)&&!PrivilegeRentals.Contains(QualityGear)&&
+            !GiftCatalog.IsNativeCharm(QualityGear));
+        Need(EquipmentAdjustments.Data.Value.Quality.TryGetValue(QualityTool,out var qualityRule)&&
+            qualityRule.Kind==0&&qualityRule.MinimumLevel==1&&
+            qualityRule.MinimumPercent==-1&&qualityRule.MaximumPercent==-1&&
+            qualityRule.MinimumItemLevel==0&&qualityRule.MaximumItemLevel==int.MaxValue&&
+            qualityRule.Jobs.SequenceEqual(new[]{"[all]"})&&qualityRule.Parts.Length==0&&
+            qualityRule.ExcludedRarities.Length==0&&qualityRule.RequiredRarity==-1&&
+            EquipmentAdjustments.Allowed(first,QualityTool,QualityGear)&&
+            FestivalSupplies.EventOf(QualityTool)==0&&CharStore.CategoryRange(QualityTool)==(65,120)&&
+            !CharStore.SeparateCopies(QualityTool)&&CharStore.VoucherDays(QualityTool)==0);
+        var offer=CashShopCatalog.Offers[QualityProduct];
+        Need(offer.Item==QualityTool&&offer.Count==1&&offer.Cera==150);
+        phase="controlled-balance";
+        // Original transactional source setup, same prior wallet fixture
+        // class as the existing stack-cash oracle. No Cera grant endpoint.
+        var wallet=JsonNode.Parse(first.StateJson)!.AsObject();
+        wallet["cera"]=150;
+        var commit=typeof(CharStore).GetMethod("CommitCharacterState",
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,null,
+            [typeof(CharRow),typeof(string),typeof(int)],null)!;
+        first=(CharRow?)commit.Invoke(store,[first,wallet.ToJsonString(),first.Level])
+            ??throw new InvalidDataException("Original controlled wallet setup");
+        Need(CharStore.GetCera(first)==150&&first.Level==1&&
+            !CharStore.GetInventory(first).Any(r=>r.ItemId==QualityTool||r.ItemId==QualityGear));
+        phase="controlled-gear";
+        var held=store.AddInventoryItem(viewer,first.Id,QualityGear,1);
+        Need(held.Row!=null&&held.IsNew&&held.NewCount==1&&held.Slot is >=9 and <=40);
+        first=held.Row!;
+        qualityTargetSlot=held.Slot;
+        var own=store.FindCharacter(first.Id)!;
+        Need(own.AccountId==viewer&&own.Id==first.Id&&CharStore.GetCera(own)==150&&
+            CharStore.GetInventory(own).Count(r=>r.Slot==qualityTargetSlot&&r.ItemId==QualityGear&&r.Count==1)==1&&
+            CharStore.GetDurability(own).GetValueOrDefault(qualityTargetSlot)==45&&
+            !CharStore.GetInventory(own).Any(r=>r.ItemId==QualityTool)&&
+            !CharStore.GetCraftState(own).ContainsKey(qualityTargetSlot)&&
+            !CharStore.LockedInBag(own,qualityTargetSlot));
+        first=own;
+    }catch{
+        Console.WriteLine("CSHARP_ORDINARY_QUALITY81_FAIL phase="+phase);
         throw;
     }
 }
@@ -637,6 +700,125 @@ try{
         await OrdinaryMailSummaryBoundary.ObserveAsync(store,game,mailFixture!,output,Pin,rust,
             ()=>Open(0,"mail"),Capture);
         return;
+    }
+    if(quality81Only){
+        string phase="selection";
+        void Need(bool condition){if(!condition)throw new InvalidDataException("Original ordinary quality confirmation observation");}
+        JsonNode Snap(object value)=>JsonSerializer.SerializeToNode(value)!;
+        long Rev(object value)=>Snap(value)["Revision"]!.GetValue<long>();
+        long Held(CharRow row,long item)=>CharStore.GetInventory(row).Where(v=>v.ItemId==item).Sum(v=>v.Count);
+        var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer)
+            .GetField("_online",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(game)!;
+        byte[] Cart(uint product){var body=new byte[19];body[2]=1;BitConverter.GetBytes(product).CopyTo(body,7);return body;}
+        byte[] Adjust(ushort target,uint item,uint material){var body=new byte[10];BitConverter.GetBytes(target).CopyTo(body,0);
+            BitConverter.GetBytes(item).CopyTo(body,2);BitConverter.GetBytes(material).CopyTo(body,6);return body;}
+        try{
+            var initialQuality=Capture();
+            using var current=await Open(0,"quality81");
+            await Setup(current,"quality81",4,[0,0]);
+            await Setup(current,"quality81",1715,new byte[16]);
+            Need(online.TryGetValue(first.Id,out var actor)&&actor.Account==viewer&&actor.Selected?.Id==first.Id&&
+                actor.Phase=="Town"&&actor.SpecialRunKind==0&&actor.SpecialRunPartyId==0&&!defaults.MasterEnabled);
+            var beforePurchase=Capture();
+            var old=store.FindCharacter(first.Id)!;
+            Need(old.AccountId==viewer&&old.Job==2&&old.Level==1&&CharStore.GetCera(old)==150&&
+                Held(old,QualityGear)==1&&Held(old,QualityTool)==0&&
+                CharStore.GetInventory(old).Count(v=>v.Slot==qualityTargetSlot&&v.ItemId==QualityGear&&v.Count==1)==1);
+            phase="paid-tool";
+            var buy=Cart(QualityProduct);
+            var paidFrames=await current.Exchange(64,buy);
+            Need(paidFrames.Count(f=>Key(f,1,64)&&f[16]==1)==1);
+            var paid=Capture();
+            var payer=store.FindCharacter(first.Id)!;
+            Need(CharStore.GetCera(payer)==0&&Held(payer,QualityTool)==1&&Held(payer,QualityGear)==1&&
+                Rev(paid)==Rev(beforePurchase)+1&&CharStore.GetGold(old)==CharStore.GetGold(payer));
+            var material=CharStore.GetInventory(payer).Single(v=>v.ItemId==QualityTool&&v.Count==1);
+            Need(material.Slot!=qualityTargetSlot&&CharStore.AllowedBagPosition(payer,QualityTool,material.Slot)&&
+                !CharStore.LockedInBag(payer,material.Slot)&&
+                CharStore.GetInventory(payer).Where(v=>v.ItemId!=QualityTool).OrderBy(v=>v.Slot)
+                    .SequenceEqual(CharStore.GetInventory(old).OrderBy(v=>v.Slot))&&
+                !CharStore.GetCraftState(payer).ContainsKey(qualityTargetSlot)&&
+                JsonNode.DeepEquals(Snap(beforePurchase)["Accounts"],Snap(paid)["Accounts"])&&
+                JsonNode.DeepEquals(Snap(beforePurchase)["Documents"],Snap(paid)["Documents"]));
+            steps.Add(new{Label="quality81",Name="paid-tool",Opcode=64,Body=buy,Before=beforePurchase,After=paid,Frames=paidFrames,Now=Now()});
+            ushort targetSlot=checked((ushort)qualityTargetSlot),materialSlot=checked((ushort)material.Slot);
+            var request=Adjust(targetSlot,QualityGear,materialSlot);
+            var wrong=Adjust(targetSlot,QualityGear+1,materialSlot);
+            phase="wrong-target";
+            var wrongFrames=await current.Exchange(81,wrong);
+            Need(wrongFrames.Length==1&&Key(wrongFrames[0],1,81)&&wrongFrames[0].AsSpan(16).SequenceEqual(new byte[]{0,19,0})&&
+                JsonNode.DeepEquals(Snap(paid),Snap(Capture())));
+            phase="quality-confirm";
+            var frames=await current.Exchange(81,request);
+            Need(frames.Length==3&&Key(frames[0],1,81)&&Key(frames[1],0,14)&&Key(frames[2],0,14));
+            var ack=frames[0].AsSpan(16).ToArray();
+            Need(ack.Length==9&&ack[0]==1&&BitConverter.ToUInt16(ack,1)==materialSlot&&
+                BitConverter.ToUInt32(ack,3)==0&&BitConverter.ToUInt16(ack,7)==2);
+            var after=Capture();
+            var adjusted=store.FindCharacter(first.Id)!;
+            var craft=CharStore.GetCraftState(adjusted).GetValueOrDefault(targetSlot);
+            Need(craft!=null&&craft.Item==QualityGear);
+            uint quality=craft!.Quality;
+            // Exact source Kind0 RandomNumberGenerator.GetInt32(101);
+            // no fixed roll or client-influenced selection.
+            Need(quality==999999998u||quality is >=999999893u and <=999999992u);
+            int percent=quality==999999998u?100:checked((int)(quality-999999893u));
+            Need(percent is >=0 and <=100&&Held(adjusted,QualityTool)==0&&Held(adjusted,QualityGear)==1&&
+                CharStore.GetCera(adjusted)==0&&CharStore.GetGold(adjusted)==CharStore.GetGold(payer)&&
+                CharStore.GetDurability(adjusted).GetValueOrDefault(targetSlot)==45&&Rev(after)==Rev(paid)+1);
+            phase="quality-wire";
+            var updates=frames.Skip(1).ToArray();
+            Need(updates.All(f=>f.Length==16+3+153&&f.AsSpan(16,3).SequenceEqual(new byte[]{0,1,0}))&&
+                updates.Select(f=>BitConverter.ToUInt16(f,19)).SequenceEqual(new[]{targetSlot,materialSlot}.OrderBy(v=>v)));
+            var itemFrame=updates.Single(f=>BitConverter.ToUInt16(f,19)==targetSlot);
+            var consumedFrame=updates.Single(f=>BitConverter.ToUInt16(f,19)==materialSlot);
+            Need(BitConverter.ToUInt32(itemFrame,21)==QualityGear&&BitConverter.ToUInt32(itemFrame,25)==quality&&
+                BitConverter.ToUInt32(consumedFrame,21)==uint.MaxValue&&BitConverter.ToUInt32(consumedFrame,25)==0);
+            phase="quality-physical";
+            var rawBefore=Role(paid);var rawAfter=Role(after);
+            var expectedState=JsonNode.Parse(rawBefore.StateJson)!.AsObject();
+            var newState=JsonNode.Parse(rawAfter.StateJson)!.AsObject();
+            var priorBag=expectedState["inventory"]!.AsArray();
+            Need(priorBag.Remove(priorBag.Single(v=>v![0]!.GetValue<int>()==materialSlot)));
+            expectedState["equipment_craft"]??=new JsonObject();
+            expectedState["equipment_craft"]![targetSlot.ToString()]=JsonSerializer.SerializeToNode(new CharStore.CraftState(QualityGear) with{Quality=quality});
+            Need(JsonNode.DeepEquals(expectedState,newState)&&
+                (rawBefore with{StateJson=rawAfter.StateJson,FixedMaterialRevision=rawAfter.FixedMaterialRevision})==rawAfter&&
+                JsonNode.DeepEquals(Globals(paid),Globals(after))&&
+                JsonNode.DeepEquals(Snap(paid)["Accounts"],Snap(after)["Accounts"])&&
+                JsonNode.DeepEquals(Snap(paid)["Documents"],Snap(after)["Documents"]));
+            steps.Add(new{Label="quality81",Name="quality-confirm",Opcode=81,Body=request,Before=paid,After=after,Frames=frames,Now=Now()});
+            phase="quality-repeat";
+            var repeat=await current.Exchange(81,request);
+            Need(repeat.Length==1&&Key(repeat[0],1,81)&&repeat[0].AsSpan(16).SequenceEqual(new byte[]{0,19,0})&&
+                JsonNode.DeepEquals(Snap(after),Snap(Capture())));
+            phase="quality-reconnect";
+            await Exit(current);
+            using var back=await Open(0,"quality81-reconnect");
+            await Setup(back,"quality81-reconnect",4,[0,0]);await Setup(back,"quality81-reconnect",1715,new byte[16]);
+            var resumed=Capture();
+            var reloaded=store.FindCharacter(first.Id)!;
+            Need(CharStore.GetCera(reloaded)==0&&Held(reloaded,QualityTool)==0&&Held(reloaded,QualityGear)==1&&
+                CharStore.GetCraftState(reloaded).GetValueOrDefault(targetSlot)?.Quality==quality&&
+                CharStore.GetDurability(reloaded).GetValueOrDefault(targetSlot)==45);
+            var freshRepeat=await back.Exchange(81,request);
+            Need(freshRepeat.Length==1&&Key(freshRepeat[0],1,81)&&freshRepeat[0].AsSpan(16).SequenceEqual(new byte[]{0,19,0})&&
+                JsonNode.DeepEquals(Snap(resumed),Snap(Capture())));
+            await Exit(back);
+            phase="summary";
+            var finalSettings=game.Activities.Read();
+            Need(!finalSettings.MasterEnabled&&finalSettings.Revision==defaults.Revision&&finalSettings.Events.SequenceEqual(defaults.Events));
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,
+                Initial=initialQuality,Settings=settings,Entries=entries,Steps=steps,OrdinaryQuality81=true,Complete=true,
+                ControlledPriorGear=true,ControlledPriorBalance=true,Item=QualityGear,Tool=QualityTool,
+                Product=QualityProduct,TargetSlot=targetSlot,MaterialSlot=materialSlot,Quality=quality,Percent=percent,
+                Wrong=wrongFrames,Repeat=repeat,FreshRepeat=freshRepeat,Resumed=resumed}));
+            Console.WriteLine("CSHARP_ORDINARY_QUALITY81_PASS controlled-gear=true controlled-balance=true C64-paid=true C81=true random-range=true wrong-zero=true repeat-zero=true reload=true");
+            return;
+        }catch{
+            Console.WriteLine("CSHARP_ORDINARY_QUALITY81_FAIL phase="+phase);
+            throw;
+        }
     }
     if(disassemblyOnly){
         // One actual original job2/branch1 newborn's ordinary white shoulder.
