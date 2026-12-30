@@ -1,7 +1,7 @@
 //! Ordinary first grade-one mercenary capsule upgrade. Only the existing
 //! warm owner's single, genuinely recruited mercenary and fixed first
 //! milestone are admitted; no hero, other grade, later milestone, purchase,
-//! or new source of capsules is opened. No host dispatch in this candidate.
+//! or new source of capsules is opened.
 use super::*;
 use crate::adventure_session::{AdventureCommandContext, after_tutorial_command};
 
@@ -154,7 +154,7 @@ fn decline() -> PreparedWarmAradUpgrade {
         }],
     }
 }
-/// No dispatcher yet. The caller must keep the existing authenticated
+/// The dispatcher must keep the existing authenticated
 /// current-owner/solitary/Town/region0 gate as for the real F184 path.
 pub fn warm_arad_upgrade(
     store: &NativeMysqlStore,

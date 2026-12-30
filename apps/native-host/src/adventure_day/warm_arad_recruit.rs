@@ -62,7 +62,7 @@ impl Decline {
 enum RecruitPlan {
     Drawn {
         data: Value,
-        state: AradAccountState,
+        state: Box<AradAccountState>,
         pick: Pick,
     },
     Declined(Decline),
@@ -204,7 +204,7 @@ fn ordinary_ticket_recruit(
     next = challenges.observe_recruit_only(&next, &state.roster.mercenaries, catalog, now)?;
     Ok(RecruitPlan::Drawn {
         data: next,
-        state,
+        state: Box::new(state),
         pick,
     })
 }
@@ -391,7 +391,7 @@ mod tests {
             panic!("expected ordinary ticket draw")
         };
         assert!(random.0.is_empty());
-        (data, state, pick)
+        (data, *state, pick)
     }
     fn replace_state(data: &mut Value, apply: impl FnOnce(&mut AradAccountState)) {
         let mut s = AradAccountState::read_native(data["AradState"].as_str()).unwrap();
@@ -1008,6 +1008,21 @@ mod tests {
             vec![(0, 1880), (0, 1882), (0, 1883), (1, 1802)]
         );
         assert_eq!(result.packets.last().unwrap().body, [1]);
+        // Only the already proven direct service response, paired with its
+        // actual paid-duplicate physical receipt, may seed the route test.
+        let route_path = std::env::var_os("RUST_ARAD_UPGRADE_ROUTE_EVIDENCE");
+        let route_packets = route_path.as_ref().map(|_| {
+            result
+                .packets
+                .iter()
+                .map(|p| {
+                    json!({
+                        "Class": p.class, "Opcode": p.opcode, "Body": &p.body,
+                        "Compressed": p.compressed,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
         let (mut current, mut current_cache) = result.saved.unwrap();
         let upgraded =
             AradAccountState::read_native(snapshot_data(&current)["AradState"].as_str()).unwrap();
@@ -1020,6 +1035,15 @@ mod tests {
         );
         assert_eq!(snapshot_data(&current)["Coins"], old_coins);
         let physical_first = capture(&mut sql);
+        let route_receipt = route_packets.map(|packets| {
+            json!({
+                "SourceCommit": source["SourceCommit"],
+                "RustCommit": source["RustCommit"],
+                "Complete": true, "Owner": owner, "Now": source_case["Now"],
+                "Body": single, "Before": &final_rows, "After": &physical_first,
+                "Packets": packets,
+            })
+        });
         let stale = warm_arad_upgrade(
             &store,
             &two,
@@ -1144,6 +1168,28 @@ mod tests {
         assert_eq!(capture(&mut sql), physical_final);
         for key in ["Accounts", "Characters", "Documents"] {
             assert_eq!(physical_final[key], paid_before[key]);
+        }
+        if let (Some(path), Some(receipt)) = (route_path, route_receipt) {
+            // Keep the genuine paid receipt with the existing private
+            // per-run evidence. Do not overwrite an existing file.
+            let path = std::path::PathBuf::from(path);
+            assert_eq!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("native-upgrade-route.json")
+            );
+            let intro_path = std::path::PathBuf::from(
+                std::env::var_os("RUST_ARAD_INTRO_REWARD_EVIDENCE").unwrap(),
+            );
+            assert_eq!(
+                std::fs::canonicalize(path.parent().unwrap()).unwrap(),
+                std::fs::canonicalize(intro_path.parent().unwrap()).unwrap()
+            );
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .unwrap();
+            std::io::Write::write_all(&mut file, &serde_json::to_vec(&receipt).unwrap()).unwrap();
         }
         eprintln!("ARAD_UPGRADE_STAGE:complete");
     }
