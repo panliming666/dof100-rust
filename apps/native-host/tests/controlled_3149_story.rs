@@ -2573,6 +2573,14 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
         &finished_frames,
         &hand_source["HandInOps"],
     );
+    if let Some(hash) = hand_source["HandInProgressSha256"].as_str() {
+        assert_eq!(
+            hash,
+            format!("{:x}", Sha256::digest(controlled_view(&finished_frames, 1337)))
+        );
+    } else {
+        assert!(!controlled_notice(&finished_frames, 1337));
+    }
     let physical = snapshot(sql);
     let done = story_role(&physical);
     let actual = done.state().unwrap();
@@ -2619,8 +2627,9 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
             && hand_source["RewardCount"] == 3
     );
     controlled_unchanged_other(&after, &physical);
-    controlled_reply(&client.exchange(34, &request), 34, false);
-    assert!(snapshot(sql) == physical);
+    let repeat_hand = client.exchange(34, &request);
+    controlled_reply(&repeat_hand, 34, false);
+    assert!(!controlled_notice(&repeat_hand, 1337) && snapshot(sql) == physical);
     assert!(
         client
             .exchange(7, &[])

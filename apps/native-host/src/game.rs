@@ -10768,6 +10768,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
+                        let story3150_before = (result.quest == 3150).then(|| before.clone());
                         let adventure_before =
                             matches!(result.quest, 13050 | 13053).then(|| before.clone());
                         let packets =
@@ -10808,6 +10809,58 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 packet.compressed,
                             )
                         })?;
+                        // Source C34 for this verified completed 3150 route
+                        // emits only the current owner's changed adventure
+                        // progress after the committed hand-in frames. Never
+                        // run a mutable generic adventure suffix here.
+                        if let Some(before) = story3150_before
+                            && current
+                            && sole_ordinary_hero_owner(&session, services, Some(&saved.snapshot))
+                                .is_some()
+                            && let Some(row) = session.selected.as_ref()
+                            && let Some(mut cache) = session.endpoint.adventure().map_err(db)?
+                        {
+                            let at = (now / 1000) as i64;
+                            let context =
+                                crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+                                    34,
+                                    &packet.body,
+                                    current,
+                                    &services.pickup_rules,
+                                    (session.scene_guild, session.scene_circle),
+                                    session.arad_refresh_at,
+                                );
+                            // The C39 source proof already restricts this
+                            // helper to a purely local progress change with
+                            // no additional globals/challenges/other HUD data.
+                            // Unsupported suffixes do not repeat a committed
+                            // hand-in or publish a speculative packet.
+                            if let Ok((progress, packets)) =
+                                crate::ordinary3_session::story3150_progress_only(
+                                    &saved.snapshot,
+                                    row,
+                                    &before,
+                                    &session.room_runtime,
+                                    &cache,
+                                    &context,
+                                    at,
+                                )
+                                && !packets.is_empty()
+                            {
+                                crate::town_title::publish(&packets, |p| {
+                                    writer.write_packet(
+                                        MessageKey {
+                                            class: p.class,
+                                            opcode: p.opcode,
+                                        },
+                                        &p.body,
+                                        p.compressed,
+                                    )
+                                })?;
+                                cache.progress = progress;
+                                session.endpoint.set_adventure(Some(cache)).map_err(db)?;
+                            }
+                        }
                         // The original C34 dispatch refreshes the owner's
                         // adventure progress after the saved hand-in frames.
                         // Only the verified district daily paths are opened here.

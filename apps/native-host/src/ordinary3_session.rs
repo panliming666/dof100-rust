@@ -753,7 +753,7 @@ fn one_event_partial_wear_failure_is_not_complete() {
 
 // Original C39's progress-only owner N1337; never run the mutable
 // shared full-dispatch suffix for these verified second-cell events.
-fn story3150_progress_only(
+pub(crate) fn story3150_progress_only(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     before: &CharacterRecord,
