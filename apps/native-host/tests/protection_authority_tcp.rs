@@ -47,10 +47,19 @@ fn frame(stream: &mut TcpStream) -> Vec<u8> {
     out
 }
 fn barrier(stream: &mut TcpStream, selected: bool, discard: bool) -> Vec<Vec<u8>> {
+    barrier_observed(stream, selected, discard, |_| {})
+}
+fn barrier_observed(
+    stream: &mut TcpStream,
+    selected: bool,
+    discard: bool,
+    mut observe: impl FnMut(&[u8]),
+) -> Vec<Vec<u8>> {
     client(stream, 637, &[]);
     let mut frames = Vec::new();
     loop {
         let p = frame(stream);
+        observe(&p);
         if p[0] == 1 && u16::from_le_bytes(p[1..3].try_into().unwrap()) == 637 {
             assert_eq!(
                 &p[16..],
