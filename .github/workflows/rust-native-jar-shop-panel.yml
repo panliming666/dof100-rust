@@ -1,7 +1,7 @@
 name: Original and native isolated own default jar shop revision status
 on:
   push:
-    branches: ['feat/prd-a071-native-jar-shop-panel-20261230']
+    branches: ['hold/prd-a071-native-jar-shop-panel-20261230']
     paths:
       - 'tools/csharp-jar-shop-panel-source-oracle/**'
       - '.github/workflows/rust-native-jar-shop-panel.yml'
