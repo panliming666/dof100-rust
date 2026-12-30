@@ -109,7 +109,7 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
         );
         client(&mut stream, 8, &[]);
         barrier(&mut stream, false, true);
-        client(&mut stream, 4, &[selected.slot, 0]);
+        client(&mut stream, 4, &selected.slot.to_le_bytes());
         barrier(&mut stream, true, true);
         check_physical(&mut sql, &stale["BeforeExternal"]);
         for (index, step) in stale["ExternalSteps"]
