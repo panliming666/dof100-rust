@@ -275,6 +275,25 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
             }),
         );
         data.item_cats.insert(26704, 1);
+        // Fixed source TitleBook 6577: five genuine skill resets, Lv10,
+        // exactly one ordinary title 26685 (equipment category1, worn slot17).
+        // The actual reset service already commits its bounded title_actions
+        // counter. No completion, counter, award, or eligibility is created
+        // by the catalog; C34 still validates the current owned physical row.
+        data.quests.insert(
+            6577,
+            Some(Reward {
+                lv: 10,
+                exp: 0,
+                diff: 0,
+                epic: 0,
+                ign: 0,
+                gold: -1,
+                fix: vec![vec![26685, 1, -1, -1]],
+                sel: Vec::new(),
+            }),
+        );
+        data.item_cats.insert(26685, 1);
         // Frozen source Auto Daily 13050: hand-in only, no gold or choice.
         // Acceptance stays confined to the admitted district entry service.
         data.quests.insert(
@@ -564,9 +583,13 @@ fn plan(
     let quests = NativeQuestCatalog::pinned()?;
     let progress = NativeQuestProgressCatalog::pinned()?;
     let capped_daily = row.level == 100 && matches!(id, 13050 | 13053);
-    if (row.level >= 100 && id != 6595 && !capped_daily)
+    // Explicitly limited to the two independently source-backed ordinary
+    // title cases. C31 already admits 6577 through its ordinary catalog path;
+    // this does not change generic quest acceptance or open other titles.
+    let ordinary_title = matches!(id, 6577 | 6595);
+    if (row.level >= 100 && !ordinary_title && !capped_daily)
         || !data.quests.contains_key(&id)
-        || (!matches!(id, 13050 | 13053) && !quests.manual_acceptance_scope(id))
+        || (!matches!(id, 13050 | 13053) && !ordinary_title && !quests.manual_acceptance_scope(id))
         || (progress.is_npc_objective(id) && phase != "Town")
     {
         return Ok(None);
@@ -592,7 +615,7 @@ fn plan(
         || flags.contains(&id)
         || !quests.acceptance_character_eligible(row, id)?
         || !quests.finish_step_allowed(id, &active.iter().copied().collect(), &flags)
-        || (id == 6595 && !quests.requirements_state(id, &flags))
+        || (ordinary_title && !quests.requirements_state(id, &flags))
         || (matches!(id, 3100 | 3101)
             && (!(30..100).contains(&row.level)
                 || !quests.requirements_state(id, &flags)
@@ -634,6 +657,18 @@ fn plan(
     let mut gold = crate::ordinary3_pickup::wallet(&state, "gold");
     let prior_gold = gold;
     let costs = progress.ordinary_finish_costs(id);
+    // Original TitleBook.CorrectReward and zero-cost check for this exact
+    // title. Existing receipt and balance logic below remains unchanged.
+    if id == 6577
+        && (!costs.is_empty()
+            || award.exp != 0
+            || award.gold != 0
+            || award.items.as_slice() != [(26685, 1)]
+            || data.item_cats.get(&26685) != Some(&1)
+            || progress.reward_equipment(26685).0 != 17)
+    {
+        return Ok(None);
+    }
     for pair in costs.chunks_exact(2) {
         let (item, mut owed) = (pair[0], pair[1]);
         if item < 0 || owed <= 0 {
@@ -779,7 +814,7 @@ fn plan(
     }
     if candidate.level >= 100
         && !capped_daily
-        && (id != 6595 || row.level != 100 || award.exp != 0 || award.gold != 0)
+        && (!ordinary_title || row.level != 100 || award.exp != 0 || award.gold != 0)
     {
         return Ok(None);
     }
@@ -1391,3 +1426,6 @@ mod ordinary_class_side_reward_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod title_skill_reset;

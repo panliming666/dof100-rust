@@ -1,0 +1,76 @@
+name: Native ordinary skill-reset title 6577 regression
+
+on:
+  push:
+    branches: ['feat/prd-title-reset-6577-*']
+    paths:
+      - 'apps/native-host/src/quest_complete.rs'
+      - 'apps/native-host/src/quest_complete/title_skill_reset.rs'
+      - '.github/workflows/rust-native-title-6577.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-title-reset-6577-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+
+jobs:
+  isolated-title-reset:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify ordinary title test target
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --check
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib title_skill_reset
+      - name: Verify ordinary title claim in dedicated disposable MySQL schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-title-reset-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          echo "::add-mask::$password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          cid=''
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -f "$target" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          docker pull "$image"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          database="dnf100_title_reset_$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+          } | sql
+          export RUST_TITLE_RESET_DATABASE="$database"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib quest_complete::title_skill_reset::actual_isolated_training_reset_accept_and_claim_storage -- --ignored --exact
