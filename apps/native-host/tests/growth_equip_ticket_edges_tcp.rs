@@ -120,7 +120,16 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
             "FIXTURE_CHECKPOINT ticket_auth_selection index={}",
             usize::from(hidden)
         );
-        barrier(&mut stream, true, true);
+        barrier_observed(&mut stream, true, true, |packet| {
+            if packet[0] == 1 && u16::from_le_bytes([packet[1], packet[2]]) == 4 {
+                if let Some(byte) = packet.get(16) {
+                    eprintln!("FIXTURE_CHECKPOINT ticket_select_byte index={byte}");
+                }
+                if let Some(code) = packet.get(17) {
+                    eprintln!("FIXTURE_CHECKPOINT ticket_select_code index={code}");
+                }
+            }
+        });
         check_physical(&mut sql, &stale["BeforeExternal"]);
         for (index, step) in stale["ExternalSteps"]
             .as_array()
@@ -146,7 +155,7 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
         }
         check_physical(&mut sql, &stale["Before"]);
         for case in [stale, fresh] {
-            eprintln!("FIXTURE_CHECKPOINT ticket_auth_command index={}", total);
+            eprintln!("FIXTURE_CHECKPOINT ticket_auth_command index={total}");
             clock
                 .0
                 .store(case["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
