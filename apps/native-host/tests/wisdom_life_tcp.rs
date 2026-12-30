@@ -186,8 +186,8 @@ fn actual_fd72_wisdom_life_paid_reentry_tcp() {
                 );
                 assert_eq!(
                     after.revision - before.revision,
-                    case["After"]["Revision"].as_u64().unwrap()
-                        - case["Before"]["Revision"].as_u64().unwrap()
+                    case["After"]["Revision"].as_i64().unwrap()
+                        - case["Before"]["Revision"].as_i64().unwrap()
                 );
                 life_count += 1;
             }
