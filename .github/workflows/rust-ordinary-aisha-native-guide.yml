@@ -1,0 +1,218 @@
+name: Native ordinary Aisha legal town and own guidance focused
+on:
+  push:
+    branches: ['feat/prd-ordinary-aisha-native-guide']
+    paths:
+      - 'tools/csharp-ordinary-aisha-source-oracle/Program.cs'
+      - 'apps/native-host/src/game_private_chat.rs'
+      - 'apps/native-host/tests/ordinary_aisha_tutorial_tcp.rs'
+      - '.github/workflows/rust-ordinary-aisha-native-guide.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-aisha-native-guide-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  RUST_COMMIT: ${{ github.sha }}
+  # Fixed original tutorial/past actual prerequisites plus lawful own guide.
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/feat/prd-ordinary-aisha-native-guide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Actual original and native lawful ordinary town and own Aisha guide
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-ordinary-aisha-native-guide-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          raw="$(mktemp -d "$RUNNER_TEMP/ordinary-aisha-native-guide.XXXXXXXX")"
+          cid=""
+          attempted=0
+          phase=pin
+          source_marker="CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-tutorial-return=2 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1"
+          marker="NATIVE_ORDINARY_AISHA_GUIDE_PASS actual-roles=2 tutorial-past=2 lawful-travel=2 own-guide=1 repeat=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1"
+          source_guide_marker="CSHARP_ORDINARY_AISHA_GUIDE_VECTORS_PASS actual-travel=1 own-guide=1 zero-writes=1 physical=1 no-other-recipient=1"
+          source_past_marker="CSHARP_ORDINARY_AISHA_PAST_PASS actual-roles=2 dynamic-plan-3156=2 invalid=2 rollback=2 repeat-empty=2 full-state=2 no-seed=1"
+          finish() {
+            local status=$?
+            trap - EXIT
+            set +e
+            # A failed docker run may have created the exact local container
+            # before returning its CID. Recover only by both exact name and
+            # unique per-run label, then recheck both on inspect.
+            if [[ "$attempted" == 1 && -z "$cid" ]]; then
+              local found
+              found="$(docker ps -aq --filter "name=^/$label$" --filter "label=dof100-audit=$label" 2>/dev/null)"
+              if [[ $? != 0 || "$found" == *$'\n'* ]]; then
+                status=1
+                echo 'phase=database-cleanup pass=0 fail=1'
+              else
+                cid="$found"
+              fi
+            fi
+            if [[ -n "$cid" ]]; then
+              if [[ "$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" != "/$label $label" ]] ||
+                 ! docker rm -fv "$cid" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'
+                status=1
+              fi
+            fi
+            if ! rm -rf -- "$raw"; then status=1; fi
+            if [[ "$status" == 0 && "$phase" == complete ]]; then
+              echo "$marker"
+            else
+              printf 'phase=%s pass=0 fail=1\n' "$phase"
+              status=1
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          project=tools/csharp-ordinary-aisha-source-oracle/Oracle.csproj
+          property="-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          phase=csharp-build
+          if ! dotnet build "$project" "$property" > "$raw/build.log" 2>&1; then
+            # Extract only bounded compiler code, basename and numeric line.
+            # Never print an original compiler message, full path or raw input.
+            python - "$raw/build.log" <<'PY'
+          import re, sys
+          seen=set()
+          with open(sys.argv[1],encoding="utf-8",errors="replace") as f:
+              for line in f:
+                  m=re.search(r'([A-Za-z0-9_.-]{1,64}\.cs)\(([0-9]{1,6}),[0-9]{1,6}\):\s*error\s+(CS[0-9]{4})\b',line)
+                  if m:
+                      seen.add((m[3],m[1],m[2]))
+                  else:
+                      for code in re.findall(r'\berror\s+(CS[0-9]{4})\b',line):
+                          seen.add((code,"source","0"))
+                  if len(seen)>=16:
+                      break
+          for code,name,line in sorted(seen)[:16]:
+              print(f"compiler={code} file={name} line={line}")
+          PY
+            exit 1
+          fi
+          phase=rust-build
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt > "$raw/rustup.log" 2>&1
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game_private_chat.rs apps/native-host/tests/ordinary_aisha_tutorial_tcp.rs > "$raw/rustfmt.log" 2>&1
+          if ! cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_aisha_tutorial_tcp --no-run > "$raw/rust-build.log" 2>&1; then
+            for category in network disk linker killed; do
+              case "$category" in
+                network) pattern='spurious network error|failed to download|failed to get' ;;
+                disk) pattern='No space left on device' ;;
+                linker) pattern='linking with .* failed|linker .* not found' ;;
+                killed) pattern='signal: 9, SIGKILL|signal: 9 \(SIGKILL\)' ;;
+              esac
+              if grep -Eiq "$pattern" "$raw/rust-build.log"; then printf 'CARGO_BUILD_CATEGORY:%s\n' "$category"; fi
+            done
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(src/game_private_chat|tests/ordinary_aisha_tutorial_tcp|tests/arad_box_shop_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/rust-build.log" | tail -n 8 || true
+            exit 1
+          fi
+          phase=database-pull
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          for secret in "$root_password" "$password" "$db_user" "$game_password"; do echo "::add-mask::$secret"; done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          export RUST_AUTH_TEST_USER="$db_user" CN100_TEST_GAME_PASSWORD="$game_password"
+          # Two generated, isolated loopback fixture identities used sequentially.
+          for subject in ADULT LOW; do
+            fixture_owner="fixture_$(openssl rand -hex 6)"
+            fixture_mac="$(openssl rand -hex 6)"
+            echo "::add-mask::$fixture_owner"; echo "::add-mask::$fixture_mac"
+            export "CN100_AISHA_${subject}_OWNER=$fixture_owner" "CN100_AISHA_${subject}_MAC=$fixture_mac"
+          done
+          docker pull "$image" > "$raw/docker.log" 2>&1
+          phase=database-start
+          attempted=1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$raw/docker-start.log")"
+          phase=database-ready
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          phase=database-initialize
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_ordinary_aisha_source_$suffix"
+          native_db="dnf100_ordinary_aisha_rust_$suffix"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            for database in "$source_db" "$native_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql > "$raw/sql.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_ORDINARY_AISHA_DATABASE="$native_db"
+          export CSHARP_ORDINARY_AISHA_JSON="$raw/source.json"
+          phase=csharp-source
+          # Source original complete #548 guidance evidence. Native uses only the
+          # exact private generated initial role and real tutorial lifecycle.
+          if ! dotnet run --no-build --project "$project" "$property" -- "$raw/source.json" > "$raw/source.log" 2>&1; then
+            grep -E '^CSHARP_ORDINARY_AISHA_FAIL phase=(arguments|fixture-config|source-init|source-roles|source-sql|source-listeners|selection-adult|tutorial-source-gate|tutorial-bootstrap|tutorial-load|tutorial-incomplete-exit|past-adult|past-ready-reselect|past-preview|past-invalid|past-rollback|past-success|past-repeat|ordinary-plaza|seria-exit|travel-source-gate|travel-precheck|travel-area|travel-remembered|wrong-location|near-aisha|guide|unmatched|reselect|relogin|selection-low|past-low|low-level|evidence) kind=(invaliddataexception|argumentexception|targetinvocationexception|nullreferenceexception|invalidoperationexception|ioexception|mysqlexception|socketexception|operationcanceledexception|jsonexception|typeinitializationexception|other)$' "$raw/source.log" | tail -n 1 || true
+            echo 'Original isolated Aisha source test failed.'
+            exit 1
+          fi
+          phase=source-marker
+          test -s "$raw/source.json"
+          grep -Fxq "$source_marker" "$raw/source.log"
+          grep -Fxq "$source_past_marker" "$raw/source.log"
+          grep -Fxq "$source_guide_marker" "$raw/source.log"
+          phase=native-route
+          if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_aisha_tutorial_tcp source_ordinary_aisha_guide_native -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
+            grep -E '^AISHA_TUTORIAL_COUNT:actual=[0-9]{1,4} source=[0-9]{1,4}$' "$raw/native.log" | tail -n 1 || true
+            grep -E '^AISHA_TUTORIAL_FRAME:opcode=[0-9]{1,5} actual-len=[0-9]{1,7} source-len=[0-9]{1,7} first-offset=[0-9]{1,7}$' "$raw/native.log" | tail -n 1 || true
+            grep -E '^AISHA_GUIDE_STAGE:(travel|chat|reselect|relogin)$' "$raw/native.log" | tail -n 3 || true
+            grep -E '^AISHA_PAST_STAGE:(ready-reselect|preview|invalid|rollback|success|repeat)$' "$raw/native.log" | tail -n 2 || true
+            grep -E '^AISHA_TUTORIAL_STAGE:(selection|bootstrap|load|incomplete-return|relogin)$' "$raw/native.log" | tail -n 3 || true
+            grep -Eo '(apps/native-host/)?(src/game_private_chat|tests/ordinary_aisha_tutorial_tcp|tests/arad_box_shop_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 4 || true
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$raw/native.log"
+          grep -Exq '(test source_ordinary_aisha_guide_native \.\.\. )?NATIVE_ORDINARY_AISHA_GUIDE_PASS actual-roles=2 tutorial-past=2 lawful-travel=2 own-guide=1 repeat=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1' "$raw/native.log"
+          # Raw fixture, logs, owner snapshots and credentials stay private
+          # and are deleted by the EXIT trap. No artifact upload.
+          phase=complete
+      - name: Dispose only the exact isolated run container
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          label="native-ordinary-aisha-native-guide-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --filter "name=^/$label$" --filter "label=dof100-audit=$label" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ "$found" == *$'\n'* ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi
+          if [[ "$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi

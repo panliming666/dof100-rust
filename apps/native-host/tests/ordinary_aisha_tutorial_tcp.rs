@@ -161,14 +161,118 @@ fn stage_state(
 #[test]
 #[ignore = "actual fixed original tutorial incomplete return prerequisite only"]
 fn source_ordinary_aisha_tutorial_native() {
-    run_aisha_prerequisite(false);
+    run_aisha_prerequisite(false, false);
 }
 #[test]
 #[ignore = "actual source tutorial then exact dynamic manual past prerequisite only"]
 fn source_ordinary_aisha_past_native() {
-    run_aisha_prerequisite(true);
+    run_aisha_prerequisite(true, false);
 }
-fn run_aisha_prerequisite(past: bool) {
+#[test]
+#[ignore = "actual source tutorial and past plan then ordinary legal town and own Aisha guidance"]
+fn source_ordinary_aisha_guide_native() {
+    run_aisha_prerequisite(true, true);
+}
+fn travel_visit(c: &mut Client, sql: &mut Conn, source: &Value, label: &str, visit: &str) {
+    let who = owner(label);
+    let route = source["Travel"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["Label"] == label && s["Visit"] == visit)
+        .collect::<Vec<_>>();
+    assert!(!route.is_empty());
+    for step in &route {
+        let opcode = step["Opcode"].as_u64().unwrap() as u16;
+        let body = decode(&step["Body"]);
+        assert!(matches!(
+            (opcode, body.len()),
+            (35, 7) | (36, 20) | (745, 17)
+        ));
+        let target = &step["To"];
+        assert!(target["Area"] == 0 && (target["Town"] == 38 || target["Town"] == 39));
+        let before = snapshot(sql);
+        eprintln!("AISHA_GUIDE_STAGE:travel");
+        let got = c.exchange(opcode, &body);
+        let scope = [(1, 745), (1, 36), (0, 23), (0, 24)];
+        if step["Frames"].as_array().unwrap().iter().any(|f| {
+            let f = decode(f);
+            scope.contains(&(f[0], op(&f)))
+        }) {
+            exact_stage(&got, &step["Frames"], &scope);
+        } else {
+            assert!(!got.iter().any(|f| scope.contains(&(f[0], op(f)))));
+        }
+        // The original optional on-approach hint is not this C17 scope.
+        // Physical movement itself must match the source actual transition.
+        let after = snapshot(sql);
+        stage_state(&before, &after, &step["Before"], &step["After"], &who);
+    }
+    let target = &route.last().unwrap()["To"];
+    assert_eq!(target["Town"], 39);
+    assert_eq!(target["Area"], 0);
+    if visit.ends_with("-near") {
+        assert_eq!(target["X"], 1934);
+        assert_eq!(target["Y"], 190);
+    } else {
+        assert_eq!(target["X"], 582);
+        assert_eq!(target["Y"], 188);
+    }
+}
+fn observe_guide(
+    c: &mut Client,
+    sql: &mut Conn,
+    source: &Value,
+    label: &str,
+    case: &str,
+    guide: bool,
+) {
+    let who = owner(label);
+    let reference = source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["Label"] == case)
+        .unwrap();
+    assert_eq!(reference["Owner"], label);
+    assert_eq!(reference["Guide"], guide);
+    assert_eq!(reference["PhysicalZero"], true);
+    let pos = &reference["Position"];
+    assert_eq!(pos["Town"], 39);
+    assert_eq!(pos["Area"], 0);
+    let code = reference["Opcode"].as_u64().unwrap() as u16;
+    assert_eq!(code, 17);
+    let body = decode(&reference["Body"]);
+    assert_eq!(body.len(), 19);
+    // Original fixture uses the normal public mode and same isolated own
+    // connection only. No actual other recipient is ever logged in.
+    std::thread::sleep(Duration::from_millis(300));
+    let before = snapshot(sql);
+    eprintln!("AISHA_GUIDE_STAGE:chat");
+    let got = c.exchange(code, &body);
+    exact_stage(&got, &reference["Frames"], &[(0, 12), (0, 488)]);
+    if guide {
+        assert_eq!(got.iter().filter(|f| f[0] == 0 && op(f) == 488).count(), 2);
+        assert!(!got.iter().any(|f| f[0] == 0 && op(f) == 12));
+    } else {
+        assert!(got.iter().any(|f| f[0] == 0 && op(f) == 12));
+    }
+    assert!(
+        !got.iter()
+            .any(|f| (f[0] == 0 && matches!(op(f), 14 | 561 | 342 | 118))
+                || (f[0] == 1 && matches!(op(f), 31 | 34 | 16)))
+    );
+    let after = snapshot(sql);
+    assert_eq!(after, before);
+    stage_state(
+        &before,
+        &after,
+        &reference["Before"],
+        &reference["After"],
+        &who,
+    );
+}
+fn run_aisha_prerequisite(past: bool, guide: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_ORDINARY_AISHA_JSON").unwrap()).unwrap(),
     )
@@ -432,6 +536,59 @@ fn run_aisha_prerequisite(past: bool) {
         } else {
             None
         };
+        if guide {
+            let expected = expected_completed
+                .as_ref()
+                .expect("actual manual past prerequisite");
+            travel_visit(&mut c, &mut sql, &source, label, "first-far");
+            if label == "ADULT" {
+                observe_guide(&mut c, &mut sql, &source, label, "wrong-location", false);
+                travel_visit(&mut c, &mut sql, &source, label, "first-near");
+                observe_guide(&mut c, &mut sql, &source, label, "guide", true);
+                observe_guide(&mut c, &mut sql, &source, label, "repeat-guide", true);
+                observe_guide(&mut c, &mut sql, &source, label, "unmatched", false);
+                eprintln!("AISHA_GUIDE_STAGE:reselect");
+                assert!(
+                    c.exchange(7, &[])
+                        .iter()
+                        .any(|f| f[0] == 1 && op(f) == 7 && f[16] == 1)
+                );
+                assert!(
+                    c.exchange(4, &[0, 0])
+                        .iter()
+                        .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
+                );
+                c.exchange(1715, &[0; 16]);
+                travel_visit(&mut c, &mut sql, &source, label, "reselect-far");
+                travel_visit(&mut c, &mut sql, &source, label, "reselect-near");
+                observe_guide(&mut c, &mut sql, &source, label, "reselect-guide", true);
+                eprintln!("AISHA_GUIDE_STAGE:relogin");
+                leave_aisha(c);
+                c = connect_aisha(auth_address, address, label);
+                travel_visit(&mut c, &mut sql, &source, label, "relogin-far");
+                travel_visit(&mut c, &mut sql, &source, label, "relogin-near");
+                observe_guide(&mut c, &mut sql, &source, label, "relogin-guide", true);
+            } else {
+                travel_visit(&mut c, &mut sql, &source, label, "first-near");
+                observe_guide(&mut c, &mut sql, &source, label, "low-level", false);
+            }
+            // Actual travel may preserve a new lawful last_public_town; no
+            // quest, bag, currency or growth effect may appear from guidance.
+            let persisted = aisha_role(&snapshot(&mut sql), &who).state().unwrap();
+            for key in [
+                "completed_quests",
+                "accepted_quests",
+                "inventory",
+                "gold",
+                "cera",
+                "level",
+                "exp",
+            ] {
+                assert_eq!(persisted.get(key), expected.get(key));
+            }
+            leave_aisha(c);
+            continue;
+        }
         eprintln!("AISHA_TUTORIAL_STAGE:relogin");
         leave_aisha(c);
         let refreshed = connect_aisha(auth_address, address, label);
@@ -462,7 +619,11 @@ fn run_aisha_prerequisite(past: bool) {
     }
     drop(game);
     drop(auth);
-    if past {
+    if guide {
+        println!(
+            "NATIVE_ORDINARY_AISHA_GUIDE_PASS actual-roles=2 tutorial-past=2 lawful-travel=2 own-guide=1 repeat=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1"
+        );
+    } else if past {
         println!(
             "NATIVE_ORDINARY_AISHA_PAST_PASS actual-roles=2 genuine-tutorial=2 C1422=2 C1449-3156=2 invalid=2 rollback=2 repeat-zero=2 whole-state=2 relogin=2 no-seed=1"
         );
