@@ -726,3 +726,6 @@ pub(crate) mod application;
 
 #[path = "guild_clear.rs"]
 pub(crate) mod clear;
+
+#[path = "guild_facility.rs"]
+pub mod facility;

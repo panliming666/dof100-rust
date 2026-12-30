@@ -1,0 +1,184 @@
+name: Native own guild first contract isolated service
+
+on:
+  push:
+    branches: ['feat/prd-guild-first-contract-*']
+    paths:
+      - 'apps/native-host/src/guild.rs'
+      - 'apps/native-host/src/guild_facility.rs'
+      - '.github/workflows/rust-native-guild-first-contract.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-guild-first-contract-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  # Existing F057/F072 oracles explicitly pin 68. Their five exact ordinary
+  # guild creation/donation/facility/dispatch source blobs are unchanged fd72.
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  isolated-own-guild-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify source pins and compile exact first contract module
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          # These known blobs match both source 68 and current fd72.
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          b12f0115849d6d2a4d2c1ff722bb1efee962fd8b GuildExtension.cs
+          63e9a865dba590f662372cbac793d098ffec236c GuildCN.cs
+          a60aa0279370ed11817d48a4247b0b4fde921fe8 CharStore.Guild.cs
+          48ba412f9f4fdfa41324a342763b70640ecd60f1 GameServer.GuildExtension.cs
+          1da75d9d34884ddfb4b395832e42a89ed5c7451c GameServer.Guild.cs
+          BLOBS
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/guild.rs apps/native-host/src/guild_facility.rs
+          private_log="$(mktemp "$RUNNER_TEMP/guild-first-contract-unit-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib guild::facility::tests::source_facility_default_and_exact_intent_prices -- --exact > "$private_log" 2>&1; then
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?src/guild_facility\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_log" | head -n 12 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_log"; then echo 'GUILD_FACILITY_COMPILE:sigkill'; fi
+            echo 'GUILD_FACILITY_COMPILE:failed'
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_log"
+          echo 'GUILD_FACILITY_COMPILE:passed'
+      - name: Produce existing source fixtures and verify two exact service transactions
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="native-guild-first-contract-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dir="$(mktemp -d "$RUNNER_TEMP/guild-first-contract-XXXXXX")"
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -f "$target" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$private_dir"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          create_password="$(openssl rand -hex 24)"
+          readonly_password="$(openssl rand -hex 24)"
+          readonly_user="audit_$(openssl rand -hex 8)"
+          game_password="$(openssl rand -hex 24)"
+          circle_code="$(openssl rand -hex 2)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          create_db="dnf100_guild_create_source_$suffix"
+          readonly_db="dnf100_guild_readonly_source_$suffix"
+          rust_db="dnf100_guild_facility_rust_$suffix"
+          for secret in "$root_password" "$create_password" "$readonly_password" "$readonly_user" "$game_password" "$circle_code" "$create_db" "$readonly_db" "$rust_db"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            # Historical F057 source oracle requires this dedicated test user.
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$create_password"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$readonly_user" "$readonly_password"
+            for database in "$create_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$readonly_db" "$readonly_db" "$readonly_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          echo 'GUILD_FACILITY_STAGE:disposable-schemas'
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          test -f "$source_root/FreshRoot.csproj"
+          mkdir -p "$private_dir/create" "$private_dir/readonly"
+          export DOTNET_CLI_HOME="$private_dir/dotnet-home"
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+          export CSHARP_GUILD_CREATE_JSON="$private_dir/create/source.json"
+          export CSHARP_GUILD_READONLY_JSON="$private_dir/readonly/source.json"
+          # Original source F057 fixture, no Rust global/role normalization.
+          export RUST_AUTH_TEST_PASSWORD="$create_password"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$create_password;Database=$create_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-guild-create-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_GUILD_CREATE_JSON" > "$private_dir/create.log" 2>&1; then
+            echo 'GUILD_FACILITY_SOURCE:create-failed'
+            exit 1
+          fi
+          grep -Fq 'GUILD_CREATE_SOURCE_PASS cases=13' "$private_dir/create.log"
+          test -s "$CSHARP_GUILD_CREATE_JSON"
+          echo 'GUILD_FACILITY_SOURCE:create-passed'
+          # Original F072 oracle actually creates its own leader guild,
+          # debits a 60k donation and charges 3k for the exact first contract.
+          # Its later readonly decoration is not copied to the Rust schema.
+          export RUST_AUTH_TEST_USER="$readonly_user"
+          export RUST_AUTH_TEST_PASSWORD="$readonly_password"
+          export GAME_FIXTURE_PASSWORD="$game_password" GUILD_FIXTURE_CIRCLE_CODE="$circle_code"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$readonly_user;Password=$readonly_password;Database=$readonly_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-guild-readonly-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_GUILD_READONLY_JSON" > "$private_dir/readonly.log" 2>&1; then
+            echo 'GUILD_FACILITY_SOURCE:pair-failed'
+            exit 1
+          fi
+          grep -Fq 'GUILD_READONLY_SOURCE_PASS panels=3 capped=500 read-only=true hall_views=6' "$private_dir/readonly.log"
+          test -s "$CSHARP_GUILD_READONLY_JSON"
+          echo 'GUILD_FACILITY_SOURCE:pair-passed'
+          unset CN100_MYSQL_CONNECTION GAME_FIXTURE_PASSWORD GUILD_FIXTURE_CIRCLE_CODE
+          export RUST_AUTH_TEST_PASSWORD="$create_password"
+          export RUST_GUILD_FACILITY_DATABASE="$rust_db"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib guild::facility::tests::source_created_guild_then_actual_first_donation_and_contract -- --ignored --exact --nocapture > "$private_dir/service.log" 2>&1; then
+            # Fixed allowed diagnostic tokens, never raw panic/JSON/SQL.
+            grep -Ex 'GUILD_FACILITY_STAGE:(source-pin|source-create-load|source-pair-load|source-pair-check|source-founder-check|schema-init|source-seed|owner-read|actual-create|create-source-compare|pre-donation|donation-rollback|actual-donation|donation-source-compare|contract-rollback|actual-contract|contract-source-compare|fresh-owner-read|receipt-replay|unrelated-rows|complete)' "$private_dir/service.log" | tail -n 8 || true
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?src/guild_facility\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/service.log" | tail -n 4 || true
+            echo 'GUILD_FACILITY_SERVICE:failed'
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/service.log"
+          grep -Fxq 'GUILD_FACILITY_STAGE:complete' "$private_dir/service.log"
+          echo 'GUILD_FACILITY_SERVICE:passed'
+      - name: Recover only this run's disposable database
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="native-guild-first-contract-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -f "$label" >/dev/null 2>&1
+          fi
