@@ -167,14 +167,14 @@ jobs:
             [[ "$counts" == 0 ]] || fail nonempty-fixture
           }
           compatible() {
-            local label="$1"
+            local phase="$1"
             native_snapshot >"$private/native-before"
-            source_cli "$schema" validate-db >"$private/source-$label.log" 2>&1 || fail "$label-source"
-            grep -Fq 'validate-db PASS MySQL native100 schema=1 backend=mysql' "$private/source-$label.log" || fail "$label-source-marker"
-            same_native "$label-source-write"
-            native_cli "$schema" >"$private/native-$label.log" 2>&1 || fail "$label-native"
-            grep -Fxq 'Native database validation: ok (accounts=0, characters=0, documents=0)' "$private/native-$label.log" || fail "$label-native-marker"
-            same_native "$label-native-write"
+            source_cli "$schema" validate-db >"$private/source-$phase.log" 2>&1 || fail "$phase-source"
+            grep -Fq 'validate-db PASS MySQL native100 schema=1 backend=mysql' "$private/source-$phase.log" || fail "$phase-source-marker"
+            same_native "$phase-source-write"
+            native_cli "$schema" >"$private/native-$phase.log" 2>&1 || fail "$phase-native"
+            grep -Fxq 'Native database validation: ok (accounts=0, characters=0, documents=0)' "$private/native-$phase.log" || fail "$phase-native-marker"
+            same_native "$phase-native-write"
             assert_empty
           }
           # Original explicitly initializes only this newly-created empty CN100
