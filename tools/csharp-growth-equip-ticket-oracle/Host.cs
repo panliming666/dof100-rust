@@ -146,12 +146,12 @@ internal static class NativeGrowthEquipHost
      string before=Physical();long millis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
      var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;
      if(renewed.Item1!=200)throw new InvalidDataException("Original closed-pass HTTP login");
-     var loginFrames=await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());var rosterFrames=await Call(8,[]);await Call(637,[]);string afterRoster=Physical();
+     var loginFrames=await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());var rosterFrames=await Call(8,[]);await Call(637,[]);string closedAfterRoster=Physical();
      checkpoint="closed-selection-"+closedCases.Count;long entryMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();long rev=Revision();
      var entryFrames=await Call(4,[index,0]);await Call(637,[]);string after=Physical();
      if(session.Selected?.Id!=(index==0?main.Id:peer.Id)||session.Phase!="Town"||entryFrames[0][0]!=1||BitConverter.ToUInt16(entryFrames[0],1)!=4||entryFrames[0][16]!=1||session.BattlePassView!=null||book!=JsonSerializer.Serialize(store.GetBattlePass(main.AccountId)))throw new InvalidDataException("Original closed pass retained, no projection and selected Town");
      if(entryFrames.Any(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1) is 1850 or 1851 or 1852))throw new InvalidDataException("Original closed pass has no projection");
-     closedCases.Add(JsonSerializer.SerializeToElement(new{Index=index,Before=before,NowMillis=millis,EntryMillis=entryMillis,AfterRoster=afterRoster,After=after,Delta=Revision()-rev,LoginFrames=loginFrames,RosterFrames=rosterFrames,Frames=entryFrames,Selected=session.Selected,Cache=Cache(),BattlePass=store.GetBattlePass(main.AccountId)}));
+     closedCases.Add(JsonSerializer.SerializeToElement(new{Index=index,Before=before,NowMillis=millis,EntryMillis=entryMillis,AfterRoster=closedAfterRoster,After=after,Delta=Revision()-rev,LoginFrames=loginFrames,RosterFrames=rosterFrames,Frames=entryFrames,Selected=session.Selected,Cache=Cache(),BattlePass=store.GetBattlePass(main.AccountId)}));
      Console.WriteLine($"CLOSED_PASS_ENTRY_SOURCE_CASE index={closedCases.Count-1} frames={entryFrames.Length} ledger-retained=true");
     }
     await Call(7,[]);
