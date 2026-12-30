@@ -399,14 +399,19 @@ impl NativeMysqlStore {
                 }
             }
         }
-        let locked_next: Option<(i64, bool)> = tx
-            .exec_first(
-                "SELECT revision,BINARY payload=BINARY :payload FROM cn100_documents WHERE document_key='auction-mailbox' FOR UPDATE",
-                params! {"payload"=>&payload},
-            )
-            .map_err(|_| StoreError::Unavailable)?;
+        let locked_next: Option<(i64, bool)> = match tx.exec_first(
+            "SELECT revision,BINARY payload=BINARY :payload FROM cn100_documents WHERE document_key='auction-mailbox' FOR UPDATE",
+            params! {"payload"=>&payload},
+        ) {
+            Ok(row) => row,
+            Err(_) => {
+                tx.rollback().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+                return Err(StoreError::Unavailable);
+            }
+        };
         if locked_next != Some((next_revision, true)) || !parts.still_current() {
-            tx.rollback().map_err(|_| StoreError::Unavailable)?;
+            tx.rollback()
+                .map_err(|_| StoreError::CommitOutcomeUnknown)?;
             return Err(StoreError::RevisionConflict);
         }
         // Never retry an uncertain commit or report a positive observation
