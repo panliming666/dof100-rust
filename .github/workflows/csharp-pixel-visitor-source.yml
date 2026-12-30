@@ -1,7 +1,7 @@
 name: Original owned Pixel visitor actual timer and fresh isolation
 on:
   push:
-    branches: ['feat/prd-a094-pixel-visitor-source']
+    branches: ['feat/prd-a094-pixel-visitor-source-draft']
     paths:
       - 'tools/csharp-pixel-visitor-source-oracle/**'
       - '.github/workflows/csharp-pixel-visitor-source.yml'
