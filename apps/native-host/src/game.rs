@@ -5915,6 +5915,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     continue;
                 }
             }
+            // Exact current-own F187 default closed Gabriel refusal.
+            // Never open a quote, purchase, roll or add any asset.
+            if packet.key.class == 1
+                && crate::arad_gabriel_closed_refusal::exact_request(
+                    packet.key.opcode,
+                    &packet.body,
+                )
+                && arad_conquest_no_run_refusal_delivery::try_gabriel_closed_refusal(
+                    &mut writer,
+                    &session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                )?
+            {
+                drop(command_guard.take());
+                continue;
+            }
             // Exact current-own F189 no-team/no-run source refusal.
             // Never enter, cancel or settle a run. No generic post hooks.
             if packet.key.class == 1
