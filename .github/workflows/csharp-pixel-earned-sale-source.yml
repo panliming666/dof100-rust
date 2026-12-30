@@ -1,7 +1,7 @@
 name: Original owned Pixel earned stock and natural visitor sale
 on:
   push:
-    branches: ['feat/prd-a094-pixel-earned-sale-source']
+    branches: ['feat/prd-a094-pixel-earned-sale-source-draft']
     paths:
       - 'tools/csharp-pixel-earned-sale-source-oracle/**'
       - '.github/workflows/csharp-pixel-earned-sale-source.yml'
