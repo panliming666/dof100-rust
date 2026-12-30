@@ -13,18 +13,10 @@ fn selected_equal(
     boundary: bool,
 ) {
     let expected = row(expected);
+    assert_eq!(actual, &expected);
     if !boundary {
-        assert_eq!(actual, &expected);
         return;
     }
-    assert_eq!(
-        actual.state().unwrap(),
-        expected.state().unwrap(),
-        "original positive logical view values"
-    );
-    let mut identity = actual.clone();
-    identity.state_json = expected.state_json.clone();
-    assert_eq!(identity, expected, "complete original logical header");
     assert!(
         dof100_native_host::ordinary3_card_session::selected_matches_current(snapshot, actual)
             .unwrap(),
@@ -100,12 +92,12 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
             .filter(|c| c["Opcode"] == 43)
         {
             seed(&mut sql, &case["Before"]);
-            let mut selected = row(&case["Row"]);
+            let selected = row(&case["Row"]);
             let snapshot = store.account_snapshot(&selected.account_id).unwrap();
             if boundary {
                 assert_eq!(
                     case["RawMatchesCurrent"], true,
-                    "only Source-proven fresh logical views may adapt JSON encoding"
+                    "original positive view remains a current Source byte fence"
                 );
                 let physical = snapshot
                     .characters
@@ -116,12 +108,10 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
                     &snapshot, physical,
                 )
                 .unwrap();
-                assert_eq!(native.state_json,selected.state_json,"original fixture keeps the exact positive logical source encoding");
-                assert_eq!(native.state().unwrap(), selected.state().unwrap());
-                let mut identity = native.clone();
-                identity.state_json = selected.state_json.clone();
-                assert_eq!(identity, selected);
-                selected = native;
+                assert_eq!(
+                    native, selected,
+                    "original fixture keeps the exact positive logical source encoding and full header"
+                );
                 assert!(
                     selected.state().unwrap()["inventory"]
                         .as_array()
@@ -303,7 +293,8 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
                 result.close_transport,
                 !case["Error"].is_null(),
                 "original normal/fault C43 transport boundary case={} failure={:?}",
-                case["Name"],result.failure
+                case["Name"],
+                result.failure
             );
             assert_eq!(
                 delivered,
