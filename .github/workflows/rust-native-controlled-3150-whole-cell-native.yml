@@ -127,6 +127,8 @@ jobs:
               "controlled_3149_observation.rs",
               "story3150_entry.rs",
               "ordinary3_entry.rs",
+              "ordinary3_combat.rs",
+              "ordinary3_session.rs",
               "session.rs",
               "game.rs",
               "lib.rs",
