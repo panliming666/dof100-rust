@@ -1,0 +1,197 @@
+name: Native isolated own first fleet formation source parity
+on:
+  push:
+    branches: ['hold/prd-a104-native-first-formation']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/airship_first_fleet.rs'
+      - 'apps/native-host/src/game_airship_first_fleet.rs'
+      - 'apps/native-host/src/store/airship_first_fleet.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/mailbox.rs'
+      - 'apps/native-host/src/airship_first_formation.rs'
+      - 'apps/native-host/src/game_airship_formation.rs'
+      - 'apps/native-host/src/store/airship_formation_evidence.rs'
+      - 'apps/native-host/tests/airship_first_formation_tcp.rs'
+      - '.github/workflows/rust-a104-first-formation-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a104-first-formation-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  native-first-formation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - name: Verify fixed original source and prior display evidence without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          0bdc9dd1232bec888ed5f0d0b4e4ba3ee534d0db Activities03/GameServer.SkyView03.cs
+          4c60629268b386ff99380ea1a3f96590f693b020 Activities03/GameServer.SkyChanges03.cs
+          edb18ddee5da0a156ac672a8a4c6eb8a862430b9 Activities03/GameServer.SkyRoutes03.cs
+          cae7ecafa4e077773d33fa6124696fac6fe3a3d9 Activities03/GameServer.FestivalAirship.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          f92d25f2c3446b7d86027ef52ee2c18399ff3b59 Activities03/AirMap.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          BLOBS
+          # Prior actual original A104 #614 exact head 25ceff6f5ab1fe081cb27bec8effe0754f5c8798/run52706521982/job163118171347.
+          # Native A103 first own source Fleet prior #675 run52757049280/job163288033281 already green.
+          test "$(git rev-parse HEAD:tools/csharp-airship-formation-source-oracle/Program.cs)" = f8737c0ca516b6beb27b8f735c843deb521884c4
+          test "$(git rev-parse HEAD:tools/csharp-airship-formation-source-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-airship-formation-source.yml)" = d5f0684b4332fed16f89e75a996b688350993323
+          # No source rerun, state or random site import.
+          git diff --check
+      - name: Exact first formation guards and fixture preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a104-formation-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A104 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/airship_first_fleet.rs apps/native-host/src/game_airship_first_fleet.rs apps/native-host/src/store/airship_first_fleet.rs apps/native-host/src/store.rs apps/native-host/src/mailbox.rs apps/native-host/src/airship_first_formation.rs apps/native-host/src/game_airship_formation.rs apps/native-host/src/store/airship_formation_evidence.rs apps/native-host/tests/airship_first_formation_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A104 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test airship_first_formation_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(airship_first_fleet|game_airship_first_fleet|airship_first_formation|game_airship_formation|airship_formation_evidence|airship_first_formation_tcp|game)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A104 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          for full in airship_first_fleet::formation::tests::source_initial_formation_exact_one_image_and_retained_display airship_first_fleet::formation::tests::unsupported_owner_day_slots_and_other_state_do_not_project airship_first_fleet::formation::tests::exact_formed_archive_same_day_support_only; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(airship_first_fleet|airship_first_formation|game_airship_formation|airship_formation_evidence)\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+              echo 'A104 exact source formation guard failed (private log withheld)'
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+            echo "A104 guard $full pass=1"
+          done
+          target=actual_fixture_name_encoding
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test airship_first_formation_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A104 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A104 actual fixture name pass=1'
+      - name: Actual native current own first formation and exact retained display, one isolated database
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a104-first-formation-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/airship-formation-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export RUST_AUTH_TEST_USER="audit_$(openssl rand -hex 6)" RUST_AUTH_TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A104_NATIVE_DATABASE="dnf100_a104_native_$suffix" A104_NATIVE_OWNER="fixture_$(openssl rand -hex 6)" A104_NATIVE_PASSWORD="$(openssl rand -hex 24)" A104_NATIVE_MAC="$(openssl rand -hex 6)" A104_NATIVE_PRIVATE="$private"
+          for value in "$root_password" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD" "$A104_NATIVE_DATABASE" "$A104_NATIVE_OWNER" "$A104_NATIVE_PASSWORD" "$A104_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A104_NATIVE_DATABASE" "$A104_NATIVE_DATABASE" "$RUST_AUTH_TEST_USER"
+          } | sql >"$private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$RUST_AUTH_TEST_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$RUST_AUTH_TEST_USER" --database="$A104_NATIVE_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          export A104_SOURCE_ACTUAL_HEAD=25ceff6f5ab1fe081cb27bec8effe0754f5c8798 A104_SOURCE_ACTUAL_RUN=52706521982 A104_SOURCE_ACTUAL_JOB=163118171347
+          target=actual_native_own_first_fleet_formation
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test airship_first_formation_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(airship_first_fleet|game_airship_first_fleet|airship_first_formation|game_airship_formation|airship_formation_evidence|airship_first_formation_tcp|game)\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+            echo 'A104 actual own first formation failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A104_OWN_FLEET_FORMATION_PASS original_source_run=52706521982 actual_auth=3 original_first_fleet=1 actual_owned_selection=1 formation_allowance=1 using=1 endurance=13 hold=3 power=50 unowned_denied=1 duplicate_slot_denied=1 empty_denied=1 n2073_exact=1 n2072_initial_exact=4 n2072_retained_exact=3 own_doc_commits=2 physical_other_equal=true repeat_reselect_relogin_zero=true no_collect_sail_trade_claim_reward=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A104_NATIVE_OWNER A104_NATIVE_PASSWORD A104_NATIVE_MAC
+      - name: Remove only this run's isolated container and anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a104-first-formation-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A104 exact isolated cleanup failed'
+            exit 1
+          fi
