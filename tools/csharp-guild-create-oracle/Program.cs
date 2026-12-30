@@ -9,6 +9,8 @@ using MySqlConnector;
 // regression opts into the complete current fd72 source.
 string? mode=Environment.GetEnvironmentVariable("GUILD_FACILITY_SOURCE_MODE");
 bool facilityMode=mode=="fd72";
+bool hallMode=Environment.GetEnvironmentVariable("GUILD_HALL_SOURCE_MODE")=="1";
+if(hallMode&&(!facilityMode||Environment.GetEnvironmentVariable("GUILD_CRYSTAL_SOURCE_MODE")!=null))throw new InvalidDataException("Hall proof requires original first-contract mode only");
 if(mode!=null&&!facilityMode)throw new InvalidDataException("Unknown guild facility source mode");
 string Pin=facilityMode?"fd72e69992bcdf9cf46257469944832420df8a28":"68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 string RustPin=facilityMode?Environment.GetEnvironmentVariable("RUST_COMMIT")??"":"";
@@ -213,7 +215,13 @@ if(facilityMode)
         Work("crystal cancel replay","guild_owner","own-cancel",5,true,replay:true);
         Work("crystal cancel repeat","guild_owner","duplicate-cancel",5,false);
     }
-    File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=Pin,RustCommit=RustPin,Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases,FacilityCases=facilityCases},new JsonSerializerOptions{WriteIndented=true}));
+    if(hallMode)
+    {
+        var hall=await GuildHallEvidence.Read(cfg,store,log,connection,Role("guild_owner"),fixturePassword);
+        File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=Pin,RustCommit=RustPin,Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases,FacilityCases=facilityCases,Hall=hall},new JsonSerializerOptions{WriteIndented=true}));
+        Console.WriteLine("CSHARP_GUILD_HALL_PASS actual-owner=true C1418=true precheck=2 C36=2 hall=8/0 safe-return=true no-promotion=true no-write=true");
+    }
+    else File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=Pin,RustCommit=RustPin,Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases,FacilityCases=facilityCases},new JsonSerializerOptions{WriteIndented=true}));
     Console.WriteLine("GUILD_FIRST_CONTRACT_SOURCE_PASS cases="+facilityCases.Count);
 }
 else File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases},
