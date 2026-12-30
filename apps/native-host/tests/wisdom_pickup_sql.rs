@@ -23,7 +23,7 @@ fn selected_equal(
         "original positive logical view values"
     );
     let mut identity = actual.clone();
-    identity.state_json = expected.state_json;
+    identity.state_json = expected.state_json.clone();
     assert_eq!(identity, expected, "complete original logical header");
     assert!(
         dof100_native_host::ordinary3_card_session::selected_matches_current(snapshot, actual)
