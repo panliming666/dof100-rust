@@ -1,0 +1,229 @@
+name: Original and native isolated own default jar shop revision status
+on:
+  push:
+    branches: ['hold/prd-a071-native-jar-shop-panel-20261230']
+    paths:
+      - 'tools/csharp-jar-shop-panel-source-oracle/**'
+      - '.github/workflows/rust-native-jar-shop-panel.yml'
+      - 'apps/native-host/src/journey_schedule.rs'
+      - 'apps/native-host/src/live_activity_schedule.rs'
+      - 'apps/native-host/src/game_live_activity.rs'
+      - 'apps/native-host/src/jar_shop_display.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/tests/jar_shop_panel.rs'
+permissions:
+  contents: read
+concurrency:
+  group: jar-shop-native-default-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-jar-shop-panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          981c1fb4a5f863d9fc2ec1d82b58b805088c4b82 GameServer.JarWindow.cs
+          f96f5381e2940d27570238f8fe8a0d9bcfa98d0b GameServer.Danjin.cs
+          23d7191f1b821146b24847f06cd0cd3417464056 DanjinAndFlower.Pvf.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          BLOBS
+          git diff --check
+      - name: Actual original owned Town jar view closed and enabled only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="jar-shop-revision-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/jar-shop-panel-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? target="${cid:-$label}" observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || status=1
+            elif [[ -n "$observed" || -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private_dir" || status=1
+            trap - EXIT
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_jar_shop_panel_source_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-jar-shop-panel-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" --revision-only > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_JAR_SHOP_PANEL_STAGE:(closed-auth|closed-entry|operator-enable|enabled-heartbeat|same-day-heartbeat|new-revision-heartbeat|same-new-revision-heartbeat|operator-close|reclosed-heartbeat)' "$private_dir/source.log" | tail -7 || true
+            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            echo 'Original own jar shop panel failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_JAR_SHOP_REVISION_PASS real_auth=1 original_operator_updates=3 closed_absent=2 n2134_exact=2 same_day_suppressed=2 revision_only_refresh=true no_player_write=true no_buy_draw_reward=true' "$private_dir/source.log"
+          echo 'CSHARP_JAR_SHOP_REVISION_PASS real_auth=1 original_operator_updates=3 closed_absent=2 n2134_exact=2 same_day_suppressed=2 revision_only_refresh=true no_player_write=true no_buy_draw_reward=true'
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="jar-shop-revision-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)"
+          if [[ "$observed" == "/$label $label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          elif [[ -n "$observed" ]]; then
+            exit 1
+          fi
+  native-jar-shop-panel:
+    runs-on: ubuntu-24.04
+    needs: original-jar-shop-panel
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact changed Rust scope
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          git diff --check
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/journey_schedule.rs apps/native-host/src/live_activity_schedule.rs apps/native-host/src/game_live_activity.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/jar_shop_display.rs apps/native-host/tests/jar_shop_panel.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test jar_shop_panel --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline game::live_activity_delivery::tests::jar_shop_isolated_ready_closed_revision_and_day_only
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline jar_shop_display::tests
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jar_shop_panel --locked --offline --no-run
+      - name: Actual original-aligned current own read-only native status
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a071-native-panel-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/a071-native-panel-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? target="${cid:-$label}" observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || status=1
+            elif [[ -n "$observed" || -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            trap - EXIT
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          export A071_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A071_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A071_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A071_NATIVE_PRIVATE="$private"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A071_NATIVE_DATABASE="dnf100_a071_native_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$A071_NATIVE_OWNER" "$A071_NATIVE_PASSWORD" "$A071_NATIVE_MAC" "$A071_NATIVE_DATABASE"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A071_NATIVE_DATABASE" "$A071_NATIVE_DATABASE" "$db_user"
+          } | sql > "$private/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jar_shop_panel --locked --offline actual_native_own_jar_shop_default_status_read_only -- --exact --ignored --nocapture > "$private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|apps/native-host/tests/jar_shop_panel.rs:[0-9]{1,5}|jar_shop_panel.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+            echo 'A071 actual native test failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_JAR_SHOP_DEFAULT_PASS actual_auth=1 default28=2 revision_only_refresh=true repeated_suppressed=true active_reselect_absent=true no_general_n108=true no_player_write=true no_purchase_draw_reward=true'
+          grep -Fxq "$marker" "$private/native.log"
+          echo "$marker"
+      - name: Recover only this run's native isolated container and volume
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          label="a071-native-panel-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)"
+          if [[ "$observed" == "/$label $label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          elif [[ -n "$observed" ]]; then
+            exit 1
+          fi

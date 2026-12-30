@@ -20,6 +20,13 @@ pub struct JourneySchedule {
     pub(crate) golden_dust_read_only: bool,
     /// Explicit isolated default Destiny N2055 after actual C4 only.
     pub(crate) destiny_default_read_only: bool,
+    /// Exact isolated 615 status-only profile and explicit valid closed baseline.
+    pub(crate) jar_shop_default_read_only: bool,
+    pub(crate) jar_shop_default_closed: bool,
+    /// Exact isolated current-owner Jar03 read-only pulse; no general N108.
+    pub(crate) jar_progress_default_read_only: bool,
+    pub(crate) jar_progress_default_closed: bool,
+    pub(crate) jar_progress_start: Option<(i64, u32)>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -56,6 +63,20 @@ impl JourneySchedule {
         {
             Self::from_json(json)
         } else {
+            let jar_progress_default_read_only = snapshot.master_enabled
+                && snapshot.events.iter().any(|e| e.id == 143 && e.enabled)
+                && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                && snapshot.events.iter().all(|e| !e.enabled || e.id == 143);
+            let jar_progress_start = if jar_progress_default_read_only {
+                snapshot
+                    .events
+                    .iter()
+                    .find(|e| e.id == 143)
+                    .and_then(|e| e.start_utc.as_deref())
+                    .and_then(parse_offset)
+            } else {
+                None
+            };
             Ok(Self {
                 revision: snapshot.revision,
                 enabled: false,
@@ -90,6 +111,21 @@ impl JourneySchedule {
                     && snapshot.events.iter().any(|e| e.id == 4171 && e.enabled)
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled || e.id == 4171),
+                jar_shop_default_read_only: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| e.id == 615 && e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 615),
+                jar_shop_default_closed: snapshot.events.iter().any(|e| e.id == 615 && !e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled),
+                jar_progress_default_read_only,
+                jar_progress_default_closed: snapshot
+                    .events
+                    .iter()
+                    .any(|e| e.id == 143 && !e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled),
+                jar_progress_start,
             })
         }
     }
@@ -149,6 +185,11 @@ impl JourneySchedule {
             assault_gift_read_only: false,
             golden_dust_read_only: false,
             destiny_default_read_only: false,
+            jar_shop_default_read_only: false,
+            jar_shop_default_closed: false,
+            jar_progress_default_read_only: false,
+            jar_progress_default_closed: false,
+            jar_progress_start: None,
         })
     }
     pub fn visibility(&self) -> std::io::Result<Vec<u8>> {

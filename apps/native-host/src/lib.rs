@@ -119,6 +119,8 @@ pub(crate) mod instant_emotes;
 pub mod inventory;
 pub mod item_options_source_read;
 pub mod jar_contract;
+mod jar_progress_panel;
+mod jar_shop_display;
 pub mod journey;
 pub mod journey_rewards;
 pub mod journey_schedule;
