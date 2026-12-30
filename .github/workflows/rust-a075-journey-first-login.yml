@@ -1,7 +1,7 @@
 name: Native isolated own Journey first natural login progress
 on:
   push:
-    branches: ['hold/prd-a075-native-journey-first-login']
+    branches: ['draft/prd-a075-journey-first-login-native-20261230']
     paths:
       - 'apps/native-host/tests/journey_first_login_tcp.rs'
       - '.github/workflows/rust-a075-journey-first-login.yml'
