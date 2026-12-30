@@ -148,12 +148,9 @@ impl State {
             self.shown = None;
         }
         match profile.map(|p| p.kind) {
-            Some(Kind::Active) => {}
-            Some(Kind::Closed) => {
-                self.active_seen = false;
-                self.market = None;
-                self.visitor_due_unverified = false;
-            }
+            // Source clears its market only when a real changed visibility
+            // publication is observed in C1715, never a config read alone.
+            Some(Kind::Active | Kind::Closed) => {}
             None => {
                 self.pending = None;
                 self.closed_selection = None;
@@ -161,8 +158,9 @@ impl State {
                 self.active_selection = None;
                 self.active_seen = true;
                 self.shown = None;
-                self.market = None;
-                self.visitor_due_unverified = false;
+                // Rejection/IO cannot establish a source close pulse.
+                // Retain any armed obligation and conservatively block it.
+                self.visitor_due_unverified |= self.market.is_some();
             }
         }
     }
@@ -268,9 +266,7 @@ pub(super) fn selection_visibility(
     captured: Option<&ExactProfile>,
     snapshot: &NativeAccountSnapshot,
 ) -> Option<Vec<u8>> {
-    let Some(captured) = captured else {
-        return None;
-    };
+    let captured = captured?;
     if captured.kind != Kind::Active
         || profile(services).ok().flatten().as_ref() != Some(captured)
         || session.verified_mac.is_none()
@@ -280,9 +276,7 @@ pub(super) fn selection_visibility(
         return None;
     }
     let row = &snapshot.characters[0];
-    let Some(selected) = session.selected.as_ref() else {
-        return None;
-    };
+    let selected = session.selected.as_ref()?;
     if row.id != selected.id
         || row.account_id != snapshot.account.id
         || row.slot != 0
@@ -358,8 +352,12 @@ fn visibility(
     writer: &mut SharedWriter,
     session: &mut Session,
     profile: &ExactProfile,
-) -> io::Result<()> {
-    let body = profile.live.schedule.pixel_visibility()?;
+) -> io::Result<bool> {
+    let body = if profile.kind == Kind::Closed {
+        crate::live_activity_schedule::visibility_body(&profile.live.schedule)?
+    } else {
+        profile.live.schedule.pixel_visibility()?
+    };
     if session.live_activity.display_changed(&body) {
         writer.write_packet(
             MessageKey {
@@ -370,8 +368,9 @@ fn visibility(
             true,
         )?;
         session.live_activity.display_published(body);
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 fn panel(writer: &mut SharedWriter, body: &[u8]) -> io::Result<()> {
     writer.write_packet(
@@ -478,7 +477,11 @@ pub(super) fn publish_ready(
         return Ok(false);
     };
     state.observe(Some(&initial));
-    if initial.kind == Kind::Closed && state.closed_selection.is_none() {
+    if initial.kind == Kind::Closed
+        && state.closed_selection.is_none()
+        && !(state.active_seen
+            && (state.closed_ready.is_some() || state.active_selection.is_some()))
+    {
         return Ok(false);
     }
     if initial.kind == Kind::Active
@@ -510,9 +513,25 @@ pub(super) fn publish_ready(
             .as_ref()
             .is_some_and(|(old, p)| old == &identity && p == &initial)
         {
-            state.closed_ready = Some(identity);
+            state.closed_ready = Some(identity.clone());
         }
         state.closed_selection = None;
+        let previously_active = state.active_seen
+            && (state.closed_ready.as_ref() == Some(&identity)
+                || state.active_selection.as_ref() == Some(&identity));
+        if previously_active {
+            // Only the actual verified closed C1715 changed N108 establishes
+            // source ClearPixelView. A close/reopen observed in other commands
+            // cannot clear/reset the prior timer obligation.
+            if visibility(writer, session, &initial)?
+                && current(session, services, &initial, &row, &identity, false)?
+            {
+                state.active_seen = false;
+                state.market = None;
+                state.visitor_due_unverified = false;
+            }
+            return Ok(true);
+        }
         return Ok(false);
     }
     state.closed_selection = None;
@@ -615,7 +634,7 @@ enum EntryOutcome {
     Outside,
     Refused(EntryPacket),
     Silent,
-    Committed(CommittedEntry),
+    Committed(Box<CommittedEntry>),
 }
 struct CommittedEntry {
     identity: Identity,
@@ -732,14 +751,14 @@ fn commit_current_entry(
     if day(server_seconds)? != identity.day {
         return Ok(EntryOutcome::Silent);
     }
-    Ok(EntryOutcome::Committed(CommittedEntry {
+    Ok(EntryOutcome::Committed(Box::new(CommittedEntry {
         identity,
         profile: initial,
         snapshot: proof.snapshot,
         saved: committed,
         server_seconds,
         packets: plan.packets,
-    }))
+    })))
 }
 
 // Exact C681 601/[14,1] only. No generic activity/item/visitor operation.
@@ -808,4 +827,44 @@ pub(super) fn apply_entry(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn observation(enabled: bool, generation: u64) -> ExactProfile {
+        let raw_json = json!({"Revision":generation,"MasterEnabled":enabled,"Events":[
+            {"Id":601,"Name":"Pixel","Enabled":enabled},{"Id":2403,"Name":"Dust","Enabled":false}
+        ]})
+        .to_string();
+        ExactProfile {
+            raw: ActivitySnapshot::parse(&raw_json).unwrap(),
+            live: LiveActivityView {
+                schedule: crate::journey_schedule::JourneySchedule::from_shared_json(&raw_json)
+                    .unwrap(),
+                generation,
+                rejected: false,
+            },
+            kind: if enabled { Kind::Active } else { Kind::Closed },
+        }
+    }
+    #[test]
+    fn observed_close_reopen_never_clears_unverified_visitor_due() {
+        // Pure lifecycle observation, no generated guest, session, clock
+        // change, document or actual entry authority.
+        let mut state = State {
+            active_seen: true,
+            visitor_due_unverified: true,
+            ..State::default()
+        };
+        state.observe(Some(&observation(false, 1)));
+        assert!(state.active_seen && state.visitor_due_unverified);
+        state.observe(Some(&observation(true, 2)));
+        assert!(state.active_seen && state.visitor_due_unverified);
+        state.observe(None);
+        assert!(state.active_seen && state.visitor_due_unverified);
+        state.retire();
+        assert!(!state.active_seen && !state.visitor_due_unverified);
+    }
 }

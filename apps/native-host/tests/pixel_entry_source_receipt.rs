@@ -695,6 +695,18 @@ mod actual_live {
             }
             panic!("native read-only barrier missing");
         }
+        fn observe_nonheartbeat(&mut self) -> Vec<Vec<u8>> {
+            self.send(637, &[]);
+            let mut frames = Vec::new();
+            for _ in 0..512 {
+                let frame = self.frame();
+                if key(&frame, 1, 637) {
+                    return frames;
+                }
+                frames.push(frame);
+            }
+            panic!("native observation barrier missing");
+        }
         fn ready(&mut self) -> Vec<Vec<u8>> {
             let frames = self.exchange(1715, &[0; 16]);
             assert!(
@@ -1080,6 +1092,20 @@ mod actual_live {
             assert!(day_now() == day);
         }
         let committed = capture(&mut sql);
+        // Source market was really armed by the three entries. A config
+        // close/reopen with no actual changed C1715 visibility is not a
+        // proven clear. This narrow native path must refuse re-admission;
+        // no assertion of source rejection or A094 behavior is made.
+        configure(&control, false);
+        let observed = client.observe_nonheartbeat();
+        no_positive(&observed);
+        assert!(!observed.iter().any(|f| key(f, 0, 108)));
+        configure(&control, true);
+        let observed = client.observe_nonheartbeat();
+        no_positive(&observed);
+        assert!(!observed.iter().any(|f| key(f, 0, 108)));
+        no_positive(&client.exchange(681, &request));
+        assert!(committed == capture(&mut sql));
         client.exit();
         assert!(committed == capture(&mut sql));
         let mut fresh = join();
@@ -1103,7 +1129,7 @@ mod actual_live {
         assert!(committed == capture(&mut sql) && day_now() == day);
         game.stop();
         println!(
-            "NATIVE_A091_LIVE_ENTRY_PASS actual_auth=2 original_phase_exact=1 native_entry=3 source_frames_exact=3 one_daily_fact=1 whole_document_only=3 invalid_c4_no_write=1 definite_fault_no_write=1 unselected_no_write=1 fresh_c4_exact=1 fresh_ready_duplicate=0 no_visitor_due_claim=true"
+            "NATIVE_A091_LIVE_ENTRY_PASS actual_auth=2 original_phase_exact=1 native_entry=3 source_frames_exact=3 one_daily_fact=1 whole_document_only=3 invalid_c4_no_write=1 definite_fault_no_write=1 unselected_no_write=1 unobserved_close_reopen_zero=1 fresh_c4_exact=1 fresh_ready_duplicate=0 no_visitor_due_claim=true"
         );
     }
 }

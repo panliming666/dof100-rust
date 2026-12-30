@@ -2929,9 +2929,12 @@ fn try_staged_selection(
     target: u16,
     now: u64,
     jar_progress_selection_schedule: &crate::journey_schedule::JourneySchedule,
-    world_tree_profile: &Option<world_tree_delivery::Profile>,
-    pixel_profile: &Option<pixel_entry_delivery::ExactProfile>,
+    activity_profiles: (
+        &Option<world_tree_delivery::Profile>,
+        &Option<pixel_entry_delivery::ExactProfile>,
+    ),
 ) -> io::Result<bool> {
+    let (world_tree_profile, pixel_profile) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
     };
@@ -9620,8 +9623,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         selected.id,
                         now,
                         &jar_progress_selection_schedule,
-                        &world_tree_profile,
-                        &pixel_profile,
+                        (&world_tree_profile, &pixel_profile),
                     )? {
                         continue;
                     }
