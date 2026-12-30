@@ -4,7 +4,8 @@
 use super::*;
 use crate::{
     manual_past_skip::{canonical_bag, canonical_quests, same_physical_authority},
-    ordinary_kept_potion::unchanged_commit_projection,
+    ordinary_kept_potion::{canonical_position_metadata, unchanged_commit_projection},
+    personal_cargo_sort::{exact_triple, unmapped},
     quests::{accepted_ids, ids},
     tutorial_flags::{expansion, inventory, locked},
 };
@@ -25,7 +26,7 @@ fn ready(state: &Value, now: i64) -> bool {
         }
 }
 
-fn scope(row: &CharacterRecord, state: &Value, slot: i32, seconds: i64) -> bool {
+fn actor_scope(row: &CharacterRecord, state: &Value) -> bool {
     row.level == 96
         && row.job == 0
         && state.get("grow_type").map_or(Some(0), Value::as_u64) == Some(0)
@@ -50,14 +51,72 @@ fn scope(row: &CharacterRecord, state: &Value, slot: i32, seconds: i64) -> bool 
                     .copied()
                     .eq([3870])
         })
-        && ((3..=8).contains(&slot) || (65..=96 + expansion(state)).contains(&slot))
+}
+
+fn lawful_slot(state: &Value, slot: i32) -> bool {
+    ((3..=8).contains(&slot) || (65..=96 + expansion(state)).contains(&slot))
         && !locked(state, slot)
+}
+
+fn scope(row: &CharacterRecord, state: &Value, slot: i32, seconds: i64) -> bool {
+    actor_scope(row, state)
+        && lawful_slot(state, slot)
         && canonical_bag(state, seconds).is_some_and(|bag| {
             bag.iter()
                 .filter(|r| r.1 == ITEM)
                 .copied()
                 .eq([(slot, ITEM, 1)])
         })
+}
+
+/// The existing authenticated C4 ordinary archive validation can recognize
+/// the exact retained source role produced by this operation. This is purely
+/// physical shape recognition: no store write, no room/quest admission, no
+/// cooldown evaluation, and no client-supplied clock. Actual use still calls
+/// the trusted-clock ready() and authoritative physical/fixed snapshot CAS.
+pub(crate) fn reselect_archive(row: &CharacterRecord, state: &Value) -> bool {
+    if !actor_scope(row, state)
+        || !state
+            .get(STAMP)
+            .and_then(Value::as_i64)
+            .is_some_and(|v| v >= 0)
+        || !canonical_position_metadata(state)
+        || unmapped(state, false)
+    {
+        return false;
+    }
+    let Some(raw) = state.get("inventory").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut slots = BTreeSet::new();
+    let mut communicator = None;
+    for value in raw {
+        let Some(r) = value.as_array().filter(|r| r.len() == 3) else {
+            return false;
+        };
+        let (Some(slot), Some(item), Some(count)) = (
+            r[0].as_i64()
+                .and_then(|v| u16::try_from(v).ok())
+                .map(i32::from),
+            r[1].as_i64(),
+            r[2].as_i64(),
+        ) else {
+            return false;
+        };
+        if !(1..i64::from(u32::MAX)).contains(&item)
+            || !(1..=i64::from(i32::MAX)).contains(&count)
+            || !slots.insert(slot)
+            || !exact_triple(state, false, (slot, item, count))
+        {
+            return false;
+        }
+        if item == ITEM {
+            if count != 1 || communicator.replace(slot).is_some() || !lawful_slot(state, slot) {
+                return false;
+            }
+        }
+    }
+    communicator.is_some()
 }
 
 #[derive(Clone, Copy)]
@@ -287,5 +346,85 @@ mod tests {
         assert!(ready(&serde_json::json!({(STAMP): 0}), 1));
         assert!(!ready(&serde_json::json!({(STAMP): 1000}), 3999));
         assert!(ready(&serde_json::json!({(STAMP): 1000}), 4000));
+    }
+    #[test]
+    fn source_reselect_archive_shape() {
+        let state = serde_json::json!({
+            "grow_type":0, "accepted_quests":[], "completed_quests":[3779,3868,3870,12121,12122],
+            "faction_choice":3870, "inventory":[[65,ITEM,1]], (STAMP):1000
+        });
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic-owner".into(),
+            name: "archive".into(),
+            slot: 0,
+            level: 96,
+            job: 0,
+            state_json: state.to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        assert!(reselect_archive(&row, &state));
+        assert!(crate::town_entry::validate_ordinary_entry_character(&row).is_ok());
+        let entry_allows = |row: &CharacterRecord, state: &Value| {
+            let mut actual = row.clone();
+            actual.state_json = state.to_string();
+            crate::town_entry::validate_ordinary_entry_character(&actual).is_ok()
+        };
+        let mut future = state.clone();
+        future[STAMP] = Value::from(i64::MAX);
+        assert!(reselect_archive(&row, &future));
+        assert!(entry_allows(&row, &future));
+        assert!(!ready(&future, 4000));
+        for bad in [
+            Value::Null,
+            Value::from(-1),
+            Value::from("1000"),
+            Value::from(1.5),
+        ] {
+            let mut s = state.clone();
+            s[STAMP] = bad;
+            assert!(!reselect_archive(&row, &s));
+            assert!(!entry_allows(&row, &s));
+        }
+        let mut no_stamp = state.clone();
+        no_stamp.as_object_mut().unwrap().remove(STAMP);
+        assert!(!reselect_archive(&row, &no_stamp));
+        row.job = 2;
+        assert!(!reselect_archive(&row, &state));
+        assert!(!entry_allows(&row, &state));
+        row.job = 0;
+        row.level = 95;
+        assert!(!reselect_archive(&row, &state));
+        assert!(!entry_allows(&row, &state));
+        row.level = 96;
+        for (key, bad) in [
+            ("inventory", serde_json::json!([])),
+            ("inventory", serde_json::json!([[65, ITEM, 2]])),
+            (
+                "inventory",
+                serde_json::json!([[65, ITEM, 1], [66, ITEM, 1]]),
+            ),
+            (
+                "inventory",
+                serde_json::json!([[65, ITEM, 1], [65, 1000, 1]]),
+            ),
+            ("inventory", serde_json::json!([[177, ITEM, 1]])),
+            ("inventory_locks", serde_json::json!({"65":1})),
+            ("inventory_locks", serde_json::json!({"+65":0})),
+            (
+                "completed_quests",
+                serde_json::json!([3779, 3868, 3870, 12121]),
+            ),
+            ("accepted_quests", serde_json::json!([12122])),
+            ("faction_choice", serde_json::json!(3871)),
+            ("quest_airship_used", serde_json::json!(true)),
+            ("blade_song", serde_json::json!({"converted":false})),
+        ] {
+            let mut s = state.clone();
+            s[key] = bad;
+            assert!(!reselect_archive(&row, &s));
+            assert!(!entry_allows(&row, &s));
+        }
     }
 }

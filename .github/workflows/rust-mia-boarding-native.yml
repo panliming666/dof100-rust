@@ -6,6 +6,7 @@ on:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_mia_boarding.rs'
       - 'apps/native-host/src/manual_past_skip.rs'
+      - 'apps/native-host/src/town_entry.rs'
       - 'apps/native-host/tests/mia_boarding_tcp.rs'
       - '.github/workflows/rust-mia-boarding-native.yml'
 permissions:
@@ -206,17 +207,17 @@ jobs:
           export CSHARP_MIA_FACTION_JSON="$raw/source.json" CSHARP_MANUAL_PAST_CARRY_JSON="$raw/carry.json"
           phase=rust-build
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt > "$raw/rustup.log" 2>&1
-          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game_mia_boarding.rs apps/native-host/src/manual_past_skip.rs apps/native-host/tests/mia_boarding_tcp.rs > "$raw/rustfmt.log" 2>&1
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game_mia_boarding.rs apps/native-host/src/manual_past_skip.rs apps/native-host/src/town_entry.rs apps/native-host/tests/mia_boarding_tcp.rs > "$raw/rustfmt.log" 2>&1
           if ! cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --test mia_boarding_tcp --no-run > "$raw/rust-build.log" 2>&1; then
             grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(src/game_mia_boarding|src/game|src/manual_past_skip|tests/mia_boarding_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/rust-build.log" | tail -n 8 || true
             exit 1
           fi
           phase=boarding-guard
-          if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --lib game::mia_boarding_delivery::tests::source_wall_stamp_boundary -- --exact > "$raw/guards.log" 2>&1; then
+          if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --lib game::mia_boarding_delivery::tests -- --test-threads=1 > "$raw/guards.log" 2>&1; then
             grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?src/game_mia_boarding\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/guards.log" | tail -n 8 || true
             exit 1
           fi
-          grep -q '^test result: ok. 1 passed; 0 failed;' "$raw/guards.log"
+          grep -q '^test result: ok. 2 passed; 0 failed;' "$raw/guards.log"
           phase=native-boarding
           if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --test mia_boarding_tcp source_mia_boarding_native -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
             grep -E '^MIA_STAGE:(partial|accept|movement|meet|hand)$|^MIA_SECOND_STAGE:(preview|invalid|stale|rollback|actual|repeat)$|^MIA_BOARD_STAGE:(invalid|rollback|board44|immediate|normal-exit-ack|fresh-boundary|fresh-ready|fresh-role-match|fresh-denial-ack|fresh-denial-frame|board507|stale)$' "$raw/native.log" | tail -n 3 || true

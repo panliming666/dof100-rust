@@ -34,8 +34,6 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_awakening_ticket.rs"]
 mod awakening_ticket_delivery;
-#[path = "game_mia_boarding.rs"]
-mod mia_boarding_delivery;
 #[path = "game_classic_jar.rs"]
 mod classic_jar_delivery;
 #[path = "game_dark_remodel.rs"]
@@ -58,6 +56,8 @@ mod guild_hall_delivery;
 mod jar_contract_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
+#[path = "game_mia_boarding.rs"]
+pub(crate) mod mia_boarding_delivery;
 #[path = "game_nested_selection_gift.rs"]
 mod nested_selection_gift_delivery;
 #[path = "game_ordinary_horn.rs"]

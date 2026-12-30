@@ -319,6 +319,16 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
             }
             continue;
         }
+        if key == "airship_used_at_ms" {
+            // The verified ordinary current-owner boarding route writes
+            // this original typed durable stamp. Recognize its retained
+            // physical archive only; C4 authenticates ownership elsewhere
+            // and never evaluates or resets the item's use cooldown.
+            if !crate::game::mia_boarding_delivery::reselect_archive(row, &state) {
+                return Err(invalid());
+            }
+            continue;
+        }
         if !KNOWN.contains(&key.as_str()) && reserved_character_key(key)? {
             return Err(invalid());
         }
