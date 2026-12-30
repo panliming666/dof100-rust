@@ -386,6 +386,16 @@ pub(super) fn prepare_view(
 }
 
 fn encode_visibility(kind: Kind) -> Option<Vec<u8>> {
+    // The ordinary C4 publishes the established inactive wire image.
+    // Equal decoded rows may have different DEFLATE bytes; use the same
+    // existing marker for closed readiness and closing, never infer readiness
+    // from a separately compressed image.
+    if kind == Kind::Closed {
+        return crate::live_activity_schedule::visibility_body(
+            &crate::journey_schedule::JourneySchedule::default(),
+        )
+        .ok();
+    }
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(&kind.source_visibility()).ok()?;
     encoder.finish().ok()
@@ -989,4 +999,28 @@ pub(super) fn publish_ready(
         state.retire();
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_visibility_reuses_original_wire_marker() {
+        let closed = crate::journey_schedule::JourneySchedule::default();
+        assert!(!closed.enabled && !closed.weekly_enabled && !closed.classic_enabled);
+        let original = crate::live_activity_schedule::visibility_body(&closed).unwrap();
+        let actual = encode_visibility(Kind::Closed).unwrap();
+        assert_eq!(actual, original);
+        let mut decoded = Vec::new();
+        flate2::read::ZlibDecoder::new(actual.as_slice())
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, Kind::Closed.source_visibility());
+        let mut marker = crate::live_activity_schedule::ActivitySession::default();
+        marker.display_published(original);
+        assert!(!marker.display_changed(&actual));
+        assert!(marker.display_changed(&encode_visibility(Kind::PortalOnly).unwrap()));
+        assert!(marker.display_changed(&encode_visibility(Kind::ForestOnly).unwrap()));
+    }
 }

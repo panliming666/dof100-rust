@@ -1,7 +1,7 @@
 name: Native isolated own Forest first paired visibility display
 on:
   push:
-    branches: ['draft/prd-a127-forest-first-display-native-20261230']
+    branches: ['hold/prd-a127-native-first-display']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_live_activity.rs'
@@ -99,7 +99,7 @@ jobs:
             echo 'A127 targeted strict failed (private log withheld)'
             exit 1
           fi
-          for full in forest_first_display::tests::exact_source_first_image_and_same_day_readback forest_first_display::tests::exact_visibility_and_unsupported_archives forest_first_display::tests::exact_same_day_selection_archive_only forest_first_display_profile::tests::exact_four_original_visibility_only forest_first_display_profile::tests::original_observed_sequence_without_inferred_eligibility game::world_tree_portal_delivery::tests::isolated_portal_is_only_dedicated_public_row game::world_tree_portal_delivery::tests::mixed_or_initial_active_profile_never_mints_closed_baseline journey_schedule::world_tree_isolated_profile_tests::world_tree_isolated_profiles_do_not_expand_visibility; do
+          for full in game::forest_first_display_delivery::tests::closed_visibility_reuses_original_wire_marker forest_first_display::tests::exact_source_first_image_and_same_day_readback forest_first_display::tests::exact_visibility_and_unsupported_archives forest_first_display::tests::exact_same_day_selection_archive_only forest_first_display_profile::tests::exact_four_original_visibility_only forest_first_display_profile::tests::original_observed_sequence_without_inferred_eligibility game::world_tree_portal_delivery::tests::isolated_portal_is_only_dedicated_public_row game::world_tree_portal_delivery::tests::mixed_or_initial_active_profile_never_mints_closed_baseline journey_schedule::world_tree_isolated_profile_tests::world_tree_isolated_profiles_do_not_expand_visibility; do
             if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
               grep -oE 'error\[E[0-9]{4}\]|(forest_first_display|forest_first_display_profile|game_forest_first_display|forest_display_evidence|game_world_tree_portal|journey_schedule)\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
               echo 'A127 exact affected source/visibility preflight failed (private log withheld)'
