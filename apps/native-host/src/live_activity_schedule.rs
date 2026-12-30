@@ -180,7 +180,7 @@ pub struct ActivitySession {
     // A068 observes only a real closed-ready pulse on the same selected role.
     jar_progress_ready_closed_role: Option<u16>,
     jar_progress_shown: Option<(u16, i32)>,
-    jar_progress_initial_active_role: Option<u16>,
+    jar_progress_initial_unverified_role: Option<u16>,
     last_display: Option<Vec<u8>>,
 }
 impl ActivitySession {
@@ -273,22 +273,29 @@ impl ActivitySession {
         self.jar_shop_shown = None;
     }
     pub(crate) fn jar_progress_observe_closed(&mut self, role: u16) {
-        if self.jar_progress_initial_active_role != Some(role) {
+        if self.jar_progress_initial_unverified_role != Some(role) {
             self.jar_progress_ready_closed_role = Some(role);
             self.jar_progress_shown = None;
         }
+    }
+    pub(crate) fn jar_progress_mark_unverified_selection(&mut self, role: u16) {
+        // A successful selection outside an explicit valid closed profile
+        // may have required source Day normalization. Do not fabricate a
+        // prior closed-ready fact, even when the config later closes.
+        self.jar_progress_initial_unverified_role = Some(role);
+        self.jar_progress_ready_closed_role = None;
+        self.jar_progress_shown = None;
     }
     pub(crate) fn jar_progress_observe_active(&mut self, role: u16) {
         if self.jar_progress_ready_closed_role != Some(role) {
             // The source's initial active entering path can persist the
             // normalized day. This narrow read-only path cannot claim that
             // prerequisite; wait for a new actual closed selection.
-            self.jar_progress_initial_active_role = Some(role);
-            self.jar_progress_shown = None;
+            self.jar_progress_mark_unverified_selection(role);
         }
     }
     pub(crate) fn jar_progress_pending(&self, role: u16, day: i32) -> bool {
-        self.jar_progress_initial_active_role != Some(role)
+        self.jar_progress_initial_unverified_role != Some(role)
             && self.jar_progress_ready_closed_role == Some(role)
             && self
                 .jar_progress_shown
@@ -300,7 +307,7 @@ impl ActivitySession {
     pub(crate) fn clear_jar_progress(&mut self) {
         self.jar_progress_ready_closed_role = None;
         self.jar_progress_shown = None;
-        self.jar_progress_initial_active_role = None;
+        self.jar_progress_initial_unverified_role = None;
     }
     pub fn display_changed(&self, body: &[u8]) -> bool {
         self.last_display.as_deref() != Some(body)

@@ -419,25 +419,47 @@ fn actual_native_own_jar_progress_ready_pulse_read_only() {
     let mut fresh = join();
     panel(&fresh.select(), None);
     panel(&fresh.ready(), None);
-    // Source #557 deliberately uses closed initial selection. The separate
-    // unsupported active-selection path is denied by the narrow native read
-    // implementation rather than manufacturing original day normalization.
+    // Initial active C4 is unsupported even if the operator closes before
+    // the first C1715. The original source active entering path can save Day.
+    // No fabricated prior closed-ready baseline may be acquired by this role.
     configure(&control, true);
     panel(&fresh.exchange(7, &[]), None);
     panel(&fresh.select(), None);
     let active_before = capture(&mut sql);
+    configure(&control, false);
     let frames = fresh.ready();
     panel(&frames, None);
     no_activity_visibility_change(&frames);
     assert!(
         active_before == capture(&mut sql),
-        "unsupported active selection wrote a player book"
+        "unsupported active C4 then closed ready wrote a book"
     );
+    configure(&control, true);
     panel(&fresh.ready(), None);
-    assert!(active_before == capture(&mut sql));
+    assert!(
+        active_before == capture(&mut sql),
+        "unverified initial active role gained a projection"
+    );
     configure(&control, false);
     panel(&fresh.ready(), None);
     assert!(active_before == capture(&mut sql));
+    // Only a new actual closed role selection can restore the known
+    // closed-ready read-only scope; no old selection marker is reused.
+    panel(&fresh.exchange(7, &[]), None);
+    panel(&fresh.select(), None);
+    panel(&fresh.ready(), None);
+    let reset_before = capture(&mut sql);
+    configure(&control, true);
+    let frames = fresh.ready();
+    panel(&frames, Some(source_body.as_slice()));
+    no_activity_visibility_change(&frames);
+    assert!(
+        reset_before == capture(&mut sql),
+        "new closed-ready selection projection wrote a book"
+    );
+    configure(&control, false);
+    panel(&fresh.ready(), None);
+    assert!(reset_before == capture(&mut sql));
     assert!(unchanged_default_jar(&capture(&mut sql)));
     assert_eq!(
         day,
@@ -450,6 +472,6 @@ fn actual_native_own_jar_progress_ready_pulse_read_only() {
     drop(fresh);
     game.stop();
     println!(
-        "NATIVE_JAR_PROGRESS_READY_PULSE_PASS actual_auth=2 source_exact=2 ready_pulses=7 n538_absent=5 same_active_revision_absent=1 no_general_n108=true no_player_write=true unsupported_active_selection_denied=true no_claim_fragment_reward=true"
+        "NATIVE_JAR_PROGRESS_READY_PULSE_PASS actual_auth=2 source_exact=2 ready_pulses=7 n538_absent=5 same_active_revision_absent=1 no_general_n108=true no_player_write=true active_c4_closed_before_ready_denied=true fresh_closed_reset_exact=1 no_claim_fragment_reward=true"
     );
 }

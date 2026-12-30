@@ -778,14 +778,16 @@ mod tests {
         assert!(!actor.jar_progress_pending(7, 740001));
         actor.clear_jar_progress();
         // An actual initial active selection is intentionally unsupported.
-        actor.jar_progress_observe_active(7);
-        assert!(!actor.jar_progress_pending(7, 740000));
+        // Successful active/mixed/unverified C4 records this marker even before readiness.
+        actor.jar_progress_mark_unverified_selection(7);
         actor.observe(&view(closed.clone(), 12, false));
         actor.jar_progress_observe_closed(7);
+        actor.observe(&view(enabled.clone(), 13, false));
+        actor.jar_progress_observe_active(7);
         assert!(!actor.jar_progress_pending(7, 740000));
         actor.clear_jar_progress();
         actor.jar_progress_observe_closed(8);
-        actor.observe(&view(enabled, 13, false));
+        actor.observe(&view(enabled, 14, false));
         actor.jar_progress_observe_active(8);
         assert!(actor.jar_progress_pending(8, 740000));
     }

@@ -2903,6 +2903,7 @@ fn try_staged_selection(
     services: &Services,
     target: u16,
     now: u64,
+    jar_progress_selection_schedule: &crate::journey_schedule::JourneySchedule,
 ) -> io::Result<bool> {
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3271,6 +3272,18 @@ fn try_staged_selection(
             })
             .transpose()
             .map_err(db)?;
+        // Source initial active entry may persist Jar03.Day before C1715.
+        // Retain the denial marker only after the actual completed selection,
+        // even if the operator closes before the first ready heartbeat.
+        if !jar_progress_selection_schedule.jar_progress_default_closed
+            || services.journey_schedule.current() != *jar_progress_selection_schedule
+        {
+            if let Some(row) = session.selected.as_ref() {
+                session
+                    .live_activity
+                    .jar_progress_mark_unverified_selection(row.id);
+            }
+        }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
         session.completion_projection_character = None;
@@ -9424,8 +9437,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     };
                     session.live_activity.clear_jar_shop();
                     session.live_activity.clear_jar_progress();
-                    if try_staged_selection(&mut writer, &mut session, services, selected.id, now)?
-                    {
+                    let jar_progress_selection_schedule = services.journey_schedule.current();
+                    if try_staged_selection(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        selected.id,
+                        now,
+                        &jar_progress_selection_schedule,
+                    )? {
                         continue;
                     }
                     let mut online = services
@@ -9511,6 +9531,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     session.selected = Some(prepared.character);
+                    if !jar_progress_selection_schedule.jar_progress_default_closed
+                        || services.journey_schedule.current() != jar_progress_selection_schedule
+                    {
+                        if let Some(row) = session.selected.as_ref() {
+                            session
+                                .live_activity
+                                .jar_progress_mark_unverified_selection(row.id);
+                        }
+                    }
                     session.adventure_group =
                         cached_adventure_group(&prepared.snapshot).map_err(db)?;
                     session.owner_snapshot = Some(prepared.snapshot.clone());
