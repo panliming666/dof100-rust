@@ -703,6 +703,16 @@ fn source_arad_upgrade_route() {
 #[test]
 #[ignore = "actual native ordinary C1801 route from genuine intro tickets; isolated MySQL/TCP"]
 fn source_arad_recruit_route() {
+    source_arad_earned_route(false);
+}
+
+#[test]
+#[ignore = "actual native current-owner preset of genuinely paid recruit; dedicated isolated MySQL/TCP"]
+fn source_arad_mercenary_preset_route() {
+    source_arad_earned_route(true);
+}
+
+fn source_arad_earned_route(preset_mode: bool) {
     use dof100_native_host::{
         adventure::NativeAdventureProfile,
         adventure_session::AdventureProgress,
@@ -773,10 +783,21 @@ fn source_arad_recruit_route() {
         source_case["After"]["Revision"].as_i64().unwrap()
             - source_case["Before"]["Revision"].as_i64().unwrap()
     );
-    let database = std::env::var("RUST_ARAD_RECRUIT_ROUTE_DATABASE").unwrap();
+    let (database_env, database_prefix) = if preset_mode {
+        (
+            "RUST_ARAD_MERCENARY_PRESET_DATABASE",
+            "dnf100_arad_mercenary_preset_rust_",
+        )
+    } else {
+        (
+            "RUST_ARAD_RECRUIT_ROUTE_DATABASE",
+            "dnf100_arad_recruit_route_rust_",
+        )
+    };
+    let database = std::env::var(database_env).unwrap();
     assert!(
         database
-            .strip_prefix("dnf100_arad_recruit_route_rust_")
+            .strip_prefix(database_prefix)
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
@@ -1051,12 +1072,229 @@ fn source_arad_recruit_route() {
     }
     denied(&dispatch(&mut client, &[0; 3]));
     assert_eq!(snapshot(&mut sql), fresh);
-    client.send(3, &[0]);
-    assert_eq!(client.frame()[..3], [1, 3, 0]);
-    drop(client);
-    drop(game);
-    drop(auth);
-    println!(
-        "NATIVE_ARAD_RECRUIT_ROUTE_PASS paid=1 ticket=10-to-9 writes=1 rejected=4 legal-random=true fresh-reselect=true"
+    if preset_mode {
+        // #499 has just independently earned and verified the selected
+        // owner's actual mercenary. Original C# does the same with its own
+        // independent random draw. The preset packets contain only owned
+        // member IDs/slots/names, not the sampled grade or specialization.
+        let proof = &source["MercenaryPreset"];
+        assert_eq!(proof["Complete"], true);
+        let source_unit = AradUnit {
+            id: i32::try_from(proof["Mercenary"].as_u64().unwrap()).unwrap(),
+            grade: i32::try_from(proof["Grade"].as_i64().unwrap()).unwrap(),
+            job: i32::try_from(proof["Job"].as_i64().unwrap()).unwrap(),
+            grow: i32::try_from(proof["Grow"].as_i64().unwrap()).unwrap(),
+            ..AradUnit::default()
+        };
+        assert!((1..=4).contains(&source_unit.grade));
+        assert!(catalog.template(&source_unit).is_some());
+        // Both first IDs derive from genuine original empty roster NextId=1,
+        // never a separately supplied member, but the grades/jobs may differ.
+        assert_eq!(unit.id, source_unit.id);
+        let mercenary = u32::try_from(unit.id).unwrap();
+        let hero = u32::from(initial.characters.iter().find(|r| r.slot == 1).unwrap().id);
+        let cases = proof["Cases"].as_array().unwrap();
+        assert!(cases.iter().map(|c| c["Label"].as_str().unwrap()).eq([
+            "rename",
+            "save",
+            "duplicate",
+            "ambiguous",
+            "apply",
+            "repeat",
+            "fresh-repeat"
+        ]));
+        let context = EarnedPresetContext {
+            owner,
+            mercenary,
+            hero,
+            original: unit,
+            clock: &clock,
+        };
+        for case in &cases[..6] {
+            check_earned_preset_case(&mut client, &mut sql, &context, case);
+        }
+        let before_reselect = snapshot(&mut sql);
+        client.send(3, &[0]);
+        assert_eq!(client.frame()[..3], [1, 3, 0]);
+        drop(client);
+        drop(game);
+        drop(auth);
+        eprintln!("ARAD_EARNED_PRESET_STAGE:fresh-reselect");
+        clock.0.store(
+            entry("preset-fresh")["Now"].as_u64().unwrap(),
+            Ordering::SeqCst,
+        );
+        let (auth, auth_address, game, address) = open();
+        let mut client = arad_connect(auth_address, address, owner, entry("preset-fresh"));
+        clock.0.store(
+            entry("preset-fresh-entry")["Now"].as_u64().unwrap(),
+            Ordering::SeqCst,
+        );
+        let fresh = select_and_overview(&mut client);
+        let source_frame = &cases[5]["Frames"][0];
+        let preset_frame = fresh.iter().find(|f| (f[0], op(f)) == (0, 1879)).unwrap();
+        compare_frame(preset_frame, source_frame);
+        assert!(
+            fresh
+                .iter()
+                .any(|f| (f[0], op(f)) == (0, 1882) && &f[16..] == members.as_slice())
+        );
+        let reselected = snapshot(&mut sql);
+        assert_eq!(
+            world(&reselected)["AdventureAccounts"][owner],
+            world(&before_reselect)["AdventureAccounts"][owner]
+        );
+        for field in ["Accounts", "Characters", "Documents"] {
+            assert_eq!(reselected[field], before_reselect[field]);
+        }
+        check_earned_preset_case(&mut client, &mut sql, &context, &cases[6]);
+        assert_eq!(snapshot(&mut sql), reselected);
+        client.send(3, &[0]);
+        assert_eq!(client.frame()[..3], [1, 3, 0]);
+        drop(client);
+        drop(game);
+        drop(auth);
+        println!(
+            "NATIVE_EARNED_MERCENARY_PRESET_PASS paid=1 cases=7 writes=3 rejected=2 repeated=2 fresh-reselect=true"
+        );
+    } else {
+        client.send(3, &[0]);
+        assert_eq!(client.frame()[..3], [1, 3, 0]);
+        drop(client);
+        drop(game);
+        drop(auth);
+        println!(
+            "NATIVE_ARAD_RECRUIT_ROUTE_PASS paid=1 ticket=10-to-9 writes=1 rejected=4 legal-random=true fresh-reselect=true"
+        );
+    }
+}
+
+struct EarnedPresetContext<'a> {
+    owner: &'a str,
+    mercenary: u32,
+    hero: u32,
+    original: &'a dof100_native_host::arad_state::AradUnit,
+    clock: &'a Clock,
+}
+
+fn check_earned_preset_case(
+    client: &mut Client,
+    sql: &mut Conn,
+    context: &EarnedPresetContext<'_>,
+    case: &Value,
+) {
+    use dof100_native_host::arad_state::{AradAccountState, AradPreset, AradSeat};
+    let label = case["Label"].as_str().unwrap();
+    let (opcode, index, success, writes) = match label {
+        "rename" => (1799, 1, true, 1),
+        "save" => (1798, 1, true, 1),
+        "duplicate" | "ambiguous" => (1798, 1, false, 0),
+        "apply" => (1798, 0, true, 1),
+        "repeat" | "fresh-repeat" => (1798, 0, true, 0),
+        _ => panic!("unexpected earned mercenary case"),
+    };
+    // All output tags are allowlisted labels from the match above, not raw
+    // source data. Keep the complete evidence private on the isolated run.
+    eprintln!("ARAD_EARNED_PRESET_STAGE:{label}");
+    assert_eq!(case["Opcode"], opcode);
+    assert_eq!(case["Success"], success);
+    assert_eq!(case["Writes"], writes);
+    let name = "merc-team";
+    let body = if opcode == 1799 {
+        let mut body = (index as u32).to_le_bytes().to_vec();
+        body.extend((name.len() as u32).to_le_bytes());
+        body.extend(name.as_bytes());
+        body
+    } else {
+        let mut body = vec![0; 73];
+        body[..4].copy_from_slice(&(index as u32).to_le_bytes());
+        body[25..29].copy_from_slice(&context.mercenary.to_le_bytes());
+        if label == "duplicate" {
+            body[37..41].copy_from_slice(&context.mercenary.to_le_bytes());
+        }
+        if label == "ambiguous" {
+            body[33..37].copy_from_slice(&context.hero.to_le_bytes());
+        }
+        body
+    };
+    assert_eq!(body, decode(&case["Body"]));
+    context
+        .clock
+        .0
+        .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
+    let before = snapshot(sql);
+    let world =
+        |snap: &Value| serde_json::from_str::<Value>(snap["Globals"].as_str().unwrap()).unwrap();
+    let mut expected_world = world(&before);
+    let account = &mut expected_world["AdventureAccounts"][context.owner];
+    let mut state = AradAccountState::read_native(account["AradState"].as_str()).unwrap();
+    assert_eq!(account["Materials"]["Ticket"], 9);
+    assert_eq!(
+        state.roster.mercenaries.as_slice(),
+        std::slice::from_ref(context.original)
     );
+    if success {
+        let mut seats = vec![AradSeat::default(); 4];
+        if opcode == 1798 {
+            seats[0].mercenary = context.mercenary;
+        }
+        let expected_name = if index == 0 {
+            state
+                .current
+                .as_ref()
+                .map_or_else(String::new, |p| p.name.clone())
+        } else {
+            name.to_owned()
+        };
+        let expected = AradPreset {
+            index: index as u32,
+            name: expected_name,
+            seats,
+            ..AradPreset::default()
+        };
+        assert_eq!(
+            expected,
+            serde_json::from_value::<AradPreset>(case["Expected"].clone()).unwrap()
+        );
+        if index == 0 {
+            state.current = Some(expected);
+        } else if let Some(old) = state
+            .roster
+            .presets
+            .iter_mut()
+            .find(|p| p.index == index as u32)
+        {
+            *old = expected;
+        } else {
+            state.roster.presets.push(expected);
+        }
+        account["AradState"] = json!(state.write_native().unwrap());
+    } else {
+        assert!(case["Expected"].is_null());
+    }
+    let mut frames = arad_barrier(client, opcode, &body, 1);
+    assert_eq!(frames.pop().unwrap()[..3], [0, 146, 1]);
+    compare_list(&frames, &case["Frames"], "earned mercenary preset");
+    if success {
+        assert_eq!(frames.len(), 2);
+        assert_eq!((frames[0][0], op(&frames[0])), (0, 1879));
+        assert_eq!((frames[1][0], op(&frames[1])), (1, opcode));
+        assert_eq!(&frames[1][16..], &[1]);
+    } else {
+        assert_eq!(frames.len(), 1);
+        assert_eq!((frames[0][0], op(&frames[0])), (1, opcode));
+        assert_eq!(&frames[0][16..], &[0, 1, 0]);
+    }
+    let after = snapshot(sql);
+    assert_eq!(
+        after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+        i64::from(writes)
+    );
+    assert_eq!(world(&after), expected_world);
+    for field in ["Accounts", "Characters", "Documents"] {
+        assert_eq!(after[field], before[field]);
+    }
+    if writes == 0 {
+        assert_eq!(after, before);
+    }
 }

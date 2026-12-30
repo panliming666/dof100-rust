@@ -10,7 +10,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
+bool mercenaryPresetMode=args.Length==2&&args[1]=="--mercenary-preset";
+if(args.Length!=1&&!mercenaryPresetMode)throw new ArgumentException("Explicit evidence output");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 // The historical intro oracle retains its original 68 pin by default.
@@ -21,7 +22,7 @@ var expectedSource=Environment.GetEnvironmentVariable("ARAD_INTRO_SOURCE_MODE") 
     "fd72" => "fd72e69992bcdf9cf46257469944832420df8a28",
     _ => throw new InvalidOperationException("Unsupported Arad intro source mode")
 };
-if(source!=expectedSource||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
+if(source!=expectedSource||!Regex.IsMatch(rust,"^[a-f0-9]{40}$")||mercenaryPresetMode&&expectedSource!="fd72e69992bcdf9cf46257469944832420df8a28")throw new InvalidOperationException("Pinned source and rust commits");
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
 var dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??throw new InvalidOperationException("Temporary SQL user required");
@@ -168,6 +169,95 @@ async Task Probe(TcpClient client,string label,ushort opcode,byte[] body,bool su
     }
     cases.Add(new{Label=label,Opcode=opcode,Body=body,Frames=frames.Take(frames.Length-1).ToArray(),Barrier=frames[^1],Now=at,Before=before,After=after,Success=success});
 }
+// Optional genuine earned-mercenary proof. Each source command uses its own
+// real generated account and original session; no selected member is seeded.
+async Task<object> EarnedMercenaryPreset(){
+    var presetCases=new List<object>();
+    byte[] Rename(uint index,string value)=>BitConverter.GetBytes(index).Concat(BitConverter.GetBytes(value.Length)).Concat(Encoding.ASCII.GetBytes(value)).ToArray();
+    byte[] Seats(uint index,uint memberId,bool duplicate=false,bool ambiguous=false){
+        byte[] body=new byte[73];BitConverter.GetBytes(index).CopyTo(body,0);
+        BitConverter.GetBytes(memberId).CopyTo(body,25);
+        if(duplicate)BitConverter.GetBytes(memberId).CopyTo(body,37);
+        if(ambiguous)BitConverter.GetBytes((uint)hero.Id).CopyTo(body,33);
+        return body;
+    }
+    JsonObject Expected(uint index,string name,uint memberId){
+        var seats=new JsonArray();
+        for(int i=0;i<4;i++)seats.Add(new JsonObject{["Character"]=0,["Mercenary"]=i==0?memberId:0,["Region"]=0});
+        return new JsonObject{["Index"]=index,["Name"]=name,["Seats"]=seats};
+    }
+    void Unrelated(object before,object after){
+        var previous=JsonSerializer.SerializeToNode(before)!;var later=JsonSerializer.SerializeToNode(after)!;
+        foreach(string field in new[]{"Accounts","Characters","Documents"})if(!JsonNode.DeepEquals(previous[field],later[field]))throw new InvalidOperationException("Original unrelated physical owner mutation");
+    }
+    async Task<byte[]?> Preset(TcpClient client,string label,ushort opcode,byte[] body,JsonObject? expected){
+        Console.WriteLine("CSHARP_EARNED_MERCENARY_PRESET_STAGE:"+label);
+        var before=Capture();var oldGlobal=Globals();long oldRev=Revision(),at=Now();
+        var frames=await Barrier(client.GetStream(),opcode,body);
+        var after=Capture();var newGlobal=Globals();long afterRev=Revision();
+        if(expected==null){
+            if(frames.Length!=2||!Key(frames[0],1,opcode)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,1,0})||JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidOperationException("Original earned mercenary preset rejection");
+        }else{
+            if(frames.Length!=3||!Key(frames[0],0,1879)||!Key(frames[1],1,opcode)||!frames[1].AsSpan(16).SequenceEqual(new byte[]{1}))throw new InvalidOperationException("Original earned mercenary preset packet order");
+            var oldArad=Arad(oldGlobal);var target=oldArad.DeepClone();uint index=expected["Index"]!.GetValue<uint>();
+            if(index==0)target["Current"]=expected.DeepClone();
+            else{
+                var presets=target["Roster"]!["Presets"]!.AsArray();int found=-1;
+                for(int i=0;i<presets.Count;i++)if(presets[i]!["Index"]!.GetValue<uint>()==index){found=i;break;}
+                if(found<0)presets.Add(expected.DeepClone());else presets[found]=expected.DeepClone();
+            }
+            bool changed=!JsonNode.DeepEquals(oldArad,target);
+            if(afterRev-oldRev!=(changed?1:0)||!JsonNode.DeepEquals(target,Arad(newGlobal)))throw new InvalidOperationException("Original earned mercenary preset save mismatch");
+            oldGlobal["AdventureAccounts"]![owner]!["AradState"]=newGlobal["AdventureAccounts"]![owner]!["AradState"]!.DeepClone();
+            if(!JsonNode.DeepEquals(oldGlobal,newGlobal))throw new InvalidOperationException("Original unrelated account mutation");
+            if(!changed&&JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))throw new InvalidOperationException("Original repeated earned mercenary preset write");
+        }
+        Unrelated(before,after);
+        int expectedWrites=label is "rename" or "save" or "apply"?1:0;
+        if(afterRev-oldRev!=expectedWrites)throw new InvalidOperationException("Original exact earned mercenary preset write count");
+        presetCases.Add(new{Label=label,Opcode=opcode,Body=body,Frames=frames.Take(frames.Length-1).ToArray(),Now=at,Expected=expected,Success=expected!=null,Writes=afterRev-oldRev});
+        return expected==null?null:frames[0];
+    }
+    uint mercenary;int grade,job,grow;byte[] last;JsonNode expectedOwner;
+    using(var live=await Join("preset-earn")){
+        await Barrier(live.GetStream(),1395,BitConverter.GetBytes((ushort)current.Id));
+        Console.WriteLine("CSHARP_EARNED_MERCENARY_PRESET_STAGE:paid-recruit");
+        var before=Capture();var oldGlobal=Globals();long oldRev=Revision();var original=Arad(oldGlobal);
+        var oldAccount=oldGlobal["AdventureAccounts"]![owner]!;
+        if(!original["TutorialGift"]!.GetValue<bool>()||original["Recruited"]!.GetValue<bool>()||original["Roster"]!["Mercenaries"]!.AsArray().Count!=0||original["Roster"]!["NextId"]!.GetValue<int>()!=1||oldAccount["Materials"]!["Ticket"]!.GetValue<int>()!=10||oldAccount["Materials"]!["EventTicket"]!.GetValue<int>()!=0||oldAccount["Materials"]!["SpecialTicket"]!.GetValue<int>()!=0)throw new InvalidOperationException("Original genuine intro ticket state required");
+        var frames=await Barrier(live.GetStream(),1801,new byte[4]);var after=Capture();var global=Globals();var actual=Arad(global);var newAccount=global["AdventureAccounts"]![owner]!;
+        var roster=actual["Roster"]!["Mercenaries"]!.AsArray();if(roster.Count!=1)throw new InvalidOperationException("Original single paid mercenary required");
+        var unit=roster[0]!.Deserialize<AradUnit>()!;mercenary=(uint)unit.Id;grade=unit.Grade;job=unit.Job;grow=unit.Grow;
+        if(mercenary!=1||grade<1||grade>4||AradRoster.Template(unit)==null||unit.Exp!=0||unit.RewardLevel!=0)throw new InvalidOperationException("Original legit sampled unit required");
+        var ack=frames[^2];if(frames.Length<4||!Key(frames[^4],0,1882)||!Key(frames[^3],0,1883)||!Key(ack,1,1801)||ack.Length!=38||ack[16]!=1||BitConverter.ToUInt32(ack,17)!=1||BitConverter.ToUInt32(ack,21)!=mercenary||BitConverter.ToInt32(ack,25)!=grade-1||BitConverter.ToInt32(ack,29)!=job||BitConverter.ToInt32(ack,33)!=grow||ack[37]!=0)throw new InvalidOperationException("Original paid draw response shape");
+        var target=original.DeepClone();target["Recruited"]=true;target["Roster"]!["NextId"]=2;target["Roster"]!["Mercenaries"]!.AsArray().Add(roster[0]!.DeepClone());
+        if(Revision()!=oldRev+1||!JsonNode.DeepEquals(target,actual)||newAccount["Materials"]!["Ticket"]!.GetValue<int>()!=9)throw new InvalidOperationException("Original single paid draw durable delta");
+        oldAccount["Materials"]!["Ticket"]=9;oldAccount["ChallengeState"]=newAccount["ChallengeState"]!.DeepClone();oldAccount["AradState"]=newAccount["AradState"]!.DeepClone();
+        if(!JsonNode.DeepEquals(oldGlobal,global))throw new InvalidOperationException("Original paid draw unrelated account mutation");
+        Unrelated(before,after);
+        const string name="merc-team";
+        string currentName=actual["Current"]?["Name"]?.GetValue<string>()??"";
+        await Preset(live,"rename",1799,Rename(1,name),Expected(1,name,0));
+        await Preset(live,"save",1798,Seats(1,mercenary),Expected(1,name,mercenary));
+        await Preset(live,"duplicate",1798,Seats(1,mercenary,duplicate:true),null);
+        await Preset(live,"ambiguous",1798,Seats(1,mercenary,ambiguous:true),null);
+        await Preset(live,"apply",1798,Seats(0,mercenary),Expected(0,currentName,mercenary));
+        last=(await Preset(live,"repeat",1798,Seats(0,mercenary),Expected(0,currentName,mercenary)))!;
+        expectedOwner=Globals()["AdventureAccounts"]![owner]!.DeepClone();
+        await Exit(live);
+    }
+    await Restart();
+    using(var fresh=await Join("preset-fresh")){
+        Console.WriteLine("CSHARP_EARNED_MERCENARY_PRESET_STAGE:fresh-reselect");
+        var overview=await Barrier(fresh.GetStream(),1395,BitConverter.GetBytes((ushort)current.Id));
+        if(!overview.Any(f=>Key(f,0,1879)&&f.AsSpan(16).SequenceEqual(last.AsSpan(16)))||!JsonNode.DeepEquals(Globals()["AdventureAccounts"]![owner],expectedOwner))throw new InvalidOperationException("Original earned mercenary preset fresh view");
+        string currentName=Arad(Globals())["Current"]!["Name"]!.GetValue<string>();
+        await Preset(fresh,"fresh-repeat",1798,Seats(0,mercenary),Expected(0,currentName,mercenary));
+        await Exit(fresh);
+    }
+    if(presetCases.Count!=7)throw new InvalidOperationException("Exact seven earned mercenary preset cases required");
+    return new{Mercenary=mercenary,Grade=grade,Job=job,Grow=grow,Cases=presetCases,Complete=true};
+}
 try{
     using(var warm=await Join("prepare"))await Exit(warm);
     await Restart();var initial=Capture();
@@ -193,6 +283,10 @@ try{
         await Exit(fresh);
     }
     if(cases.Count!=9)throw new InvalidOperationException("Missing introduction cases");
-    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,Complete=true}));
+    if(mercenaryPresetMode){
+        await Restart();var preset=await EarnedMercenaryPreset();
+        File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,MercenaryPreset=preset,Complete=true}));
+        Console.WriteLine("CSHARP_EARNED_MERCENARY_PRESET_PASS paid=1 cases=7 writes=3 rejected=2 repeated=2 fresh-reselect=true");
+    }else File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=headers,Cases=cases,Complete=true}));
     Console.WriteLine("CSHARP_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true");
 }finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
