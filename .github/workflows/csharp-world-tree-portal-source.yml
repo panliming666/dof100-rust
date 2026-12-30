@@ -1,7 +1,7 @@
 name: Original read-only world tree portal visibility on actual ready owner
 on:
   push:
-    branches: ['feat/prd-a132-world-tree-portal-source']
+    branches: ['draft/prd-a132-world-tree-portal-source']
     paths:
       - 'tools/csharp-world-tree-portal-source-oracle/**'
       - '.github/workflows/csharp-world-tree-portal-source.yml'
