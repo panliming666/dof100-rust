@@ -163,6 +163,12 @@ fn source_ordinary_grade_one_avatar_disjoint_native() {
         1
     );
     eprintln!("AVATAR_DISJOINT_STAGE:wrong-target");
+    let malformed = case("malformed-disjoint");
+    compare_disjoint_failure(
+        &client.exchange(202, &decode(&malformed["Body"])),
+        malformed,
+    );
+    assert_eq!(snapshot(&mut sql), paid);
     let wrong = case("wrong-avatar");
     compare_disjoint_failure(&client.exchange(202, &decode(&wrong["Body"])), wrong);
     assert_eq!(snapshot(&mut sql), paid);

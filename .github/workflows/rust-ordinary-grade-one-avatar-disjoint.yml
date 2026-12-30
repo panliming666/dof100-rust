@@ -1,7 +1,7 @@
 name: Native ordinary grade-one avatar disjoint focused
 on:
   push:
-    branches: ['feat/prd-ordinary-grade-one-avatar-disjoint']
+    branches: ['draft/prd-ordinary-grade-one-avatar-disjoint']
     paths:
       - 'tools/csharp-avatar-disjoint-paid-oracle/Program.cs'
       - 'apps/native-host/src/lib.rs'
@@ -23,7 +23,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   focused:
-    if: github.ref == 'refs/heads/feat/prd-ordinary-grade-one-avatar-disjoint'
+    if: github.ref == 'refs/heads/draft/prd-ordinary-grade-one-avatar-disjoint'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -167,7 +167,7 @@ jobs:
           # Controlled prior wallet only; original actual paid C64, then
           # actual source C202 on same held ordinary permanent avatar.
           if ! dotnet run --no-build --project "$project" "$property" -- "$raw/source.json" > "$raw/source.log" 2>&1; then
-            grep -E '^CSHARP_AVATAR_DISJOINT_PAID_FAIL phase=(arguments|pins|fixture-config|source-init|source-definition|source-role|source-sql|source-listeners|initial|wrong-period|paid-avatar|second-unfunded|wrong-avatar|source-rollback|disjoint|disjoint-wire|repeat|relogin|evidence) kind=(mysqlexception|invaliddataexception|argumentexception|targetparametercountexception|invalidoperationexception|nullreferenceexception|socketexception|operationcanceledexception|ioexception|formatexception|typeinitializationexception|other)$' "$raw/source.log" | tail -n 1 || true
+            grep -E '^CSHARP_AVATAR_DISJOINT_PAID_FAIL phase=(arguments|pins|fixture-config|source-init|source-definition|source-role|source-sql|source-listeners|initial|wrong-period|paid-avatar|second-unfunded|malformed-disjoint|wrong-avatar|source-rollback|disjoint|disjoint-wire|repeat|relogin|evidence) kind=(mysqlexception|invaliddataexception|argumentexception|targetparametercountexception|invalidoperationexception|nullreferenceexception|socketexception|operationcanceledexception|ioexception|formatexception|typeinitializationexception|other)$' "$raw/source.log" | tail -n 1 || true
             echo 'Original isolated ordinary avatar disjoint test failed.'
             exit 1
           fi

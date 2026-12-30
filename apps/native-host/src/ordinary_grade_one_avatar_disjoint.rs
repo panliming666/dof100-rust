@@ -329,6 +329,9 @@ pub(crate) fn execute(
     else {
         return deny(context.current, BAD_TOWN);
     };
+    if body.len() != 6 {
+        return deny(true, BAD_TOWN);
+    }
     if !request(body) {
         return deny(true, BAD_TARGET);
     }
