@@ -11,16 +11,29 @@ const string RegionPin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 const string FirstFloorPin="fd72e69992bcdf9cf46257469944832420df8a28";
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
 bool firstFloor=args.Length==2&&args[1]=="--first-floor";
+bool conquestNoRun=args.Length==2&&args[1]=="--conquest-no-team-run";
 // The historical region proof remains pinned to 68. The opt-in lifecycle
 // uses the complete current source so unrelated archive fields are not normalized.
-string Pin=firstFloor?FirstFloorPin:RegionPin;
-if((args.Length!=1&&!firstFloor)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+string Pin=firstFloor||conquestNoRun?FirstFloorPin:RegionPin;
+if((args.Length!=1&&!firstFloor&&!conquestNoRun)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
 if(!Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")||options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=dbUser||
     !Regex.IsMatch(options.Database,"^dnf100_arad_region_source_[0-9]+$"))throw new InvalidDataException("Dedicated local source DB");
-string output=Path.GetFullPath(args[0]),dir=Path.GetDirectoryName(output)!;Directory.CreateDirectory(dir);
+string output=Path.GetFullPath(args[0]),dir=Path.GetDirectoryName(output)!;
+if(conquestNoRun){
+    if(!OperatingSystem.IsLinux())throw new InvalidDataException("Private conquest evidence requires Linux");
+    string temp=Environment.GetEnvironmentVariable("RUNNER_TEMP")??throw new InvalidDataException("Private temporary root");
+    if(!Path.IsPathFullyQualified(temp)||temp!=Path.GetFullPath(temp)||!Directory.Exists(temp)||
+       File.GetAttributes(temp).HasFlag(FileAttributes.ReparsePoint)||
+       args[0]!=output||Path.GetFileName(output)!="conquest-no-run-receipt.json"||
+       Path.GetDirectoryName(dir)!=temp||!Regex.IsMatch(Path.GetFileName(dir),"^arad-conquest-no-run-[A-Za-z0-9]{6}$")||
+       !Directory.Exists(dir)||File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint)||
+       File.GetUnixFileMode(dir)!=(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute)||
+       File.Exists(output)||Directory.Exists(output))
+        throw new InvalidDataException("Exact private conquest evidence directory");
+}else Directory.CreateDirectory(dir);
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidDataException("Generated synthetic identity required");
 var viewer=Env("CN100_TEST_GAME_OWNER");
 var owners=new[]{viewer};
@@ -320,10 +333,116 @@ async Task RunFirstFloor(object initial){
     Console.WriteLine("CSHARP_ARAD_FIRST_FLOOR_PASS source-start-stop-defeat=true C7=true C3=true transport=true reconnect=true rewards=false");
 }
 
+// F189 optional original-only: no formed team, no active/ready conquest.
+// The generated own role really obtained the existing ordinary C1800
+// introduction; no simulated raid, no roster grant or seeded campaign.
+void ConquestNoTeamRun(object snapshot,int day){
+    var state=ReadAradState(snapshot);AssertNoRun(state);
+    var accounts=Globals(snapshot)["AdventureAccounts"]!.AsObject();
+    var account=accounts[viewer]!;
+    var campaign=state.Campaign;
+    if(accounts.Count!=1||!state.TutorialGift||state.Recruited||state.FirstAdventure!=0||
+        state.Current!=null||state.Roster.Heroes.Count!=1||
+        !state.Roster.Heroes.Any(u=>u.Id==first.Id&&u.Grade==5)||
+        state.Roster.Mercenaries.Count!=0||state.Roster.Presets.Count!=0||
+        campaign.ConquerArea!=0||campaign.Cleared.Count!=0||campaign.SettledConquests.Count!=0||
+        campaign.Claims.Count!=0||campaign.RestUntil.Count!=0||campaign.RestCount.Count!=0||
+        account["Materials"]!["Ticket"]!.GetValue<int>()!=10||account["Coins"]!.GetValue<int>()!=0||
+        CharStore.AdventureServiceDay()!=day)
+        throw new InvalidDataException("Original current introduction without team or conquest run required");
+}
+byte[] ConquestRefusalRequest(ushort op){
+    // Fixed original ordinary first conquest directory, never mint a run.
+    // Eight zero seats are genuinely empty (the source reads these as
+    // AradSeat.Empty); an empty team cannot satisfy the source party size.
+    var raid=AradCampaign.Resolve(30001)?.Raid;
+    if(raid is not {Area:1,PartySize:4})throw new InvalidDataException("Original first conquest catalogue");
+    byte[] body=op==1833?new byte[104]:op is 1834 or 1835?new byte[8]:
+        throw new InvalidDataException("Fixed conquest refusal operation");
+    BitConverter.GetBytes(raid.Area).CopyTo(body,0);
+    BitConverter.GetBytes(raid.Id).CopyTo(body,4);
+    if(op==1833)
+        for(int i=0;i<8;i++)
+            if(!Packets.ReadAradSeat(body.AsSpan(8+i*12,12)).Empty)
+                throw new InvalidDataException("Original empty team wire");
+    return body;
+}
+async Task ConquestRefusal(NativeClient c,string stage,ushort op,int day,object baseline,List<object> receipts){
+    Console.WriteLine("CSHARP_ARAD_CONQUEST_NO_RUN_STAGE:"+stage);
+    if(!game.IsOnline(first.Id)||CharStore.AdventureServiceDay()!=day)
+        throw new InvalidDataException("Actual current source own role required");
+    var before=Capture();ConquestNoTeamRun(before,day);
+    if(JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(baseline))
+        throw new InvalidDataException("Current source no-team baseline changed");
+    var frames=await c.Exchange(op,ConquestRefusalRequest(op));
+    if(frames.Length!=1||!Key(frames[0],1,op)||frames[0][15]!=0||
+        !frames[0].AsSpan(16).SequenceEqual(new byte[]{0,1,0}))
+        throw new InvalidDataException("Original no-team/no-run exact Fail1 only");
+    var after=Capture();ConquestNoTeamRun(after,day);
+    if(JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after)||!game.IsOnline(first.Id))
+        throw new InvalidDataException("Source refused conquest changed physical state or owner");
+    receipts.Add(new{Stage=stage,Opcode=op,BodyLength=frames[0].Length-16,
+        Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(frames[0].AsSpan(16))).ToLowerInvariant()});
+}
+async Task<NativeClient> ConquestReady(string label,int day,object baseline){
+    var c=await Open(0,label);
+    var selected=await c.Exchange(4,[0,0]);
+    var heroes=selected.Where(f=>Key(f,0,1880)).ToArray();
+    if(!selected.Any(f=>Key(f,1,4)&&f[16]==1)||heroes.Length!=1)
+        throw new InvalidDataException("Original current own C4 hero display");
+    CheckHeroes(heroes[0],0);
+    var ready=await c.Exchange(1715,new byte[16]);
+    if(!ready.Any(f=>Key(f,1,1715)&&f[16]==1)||!game.IsOnline(first.Id))
+        throw new InvalidDataException("Original current own C4/C1715 readiness");
+    var town=selected.Concat(ready).LastOrDefault(f=>Key(f,0,23));
+    if(town==null||town.Length!=29||town[15]!=0||
+        BinaryPrimitives.ReadUInt16LittleEndian(town.AsSpan(16))!=checked((ushort)first.Id)||
+        BinaryPrimitives.ReadUInt32LittleEndian(town.AsSpan(18))!=38||town[22]!=1)
+        throw new InvalidDataException("Original observed own Seria38/1 current N23");
+    await Case(c,label,"current-no-team-overview",1395,BitConverter.GetBytes((ushort)first.Id),0);
+    var after=Capture();ConquestNoTeamRun(after,day);
+    if(JsonSerializer.Serialize(baseline)!=JsonSerializer.Serialize(after))
+        throw new InvalidDataException("Original no-team owner view changed durable state");
+    return c;
+}
+async Task RunConquestNoRun(object initial){
+    int day=CharStore.AdventureServiceDay();ConquestNoTeamRun(initial,day);
+    var receipts=new List<object>(9);
+    using(var active=await ConquestReady("conquest-first",day,initial)){
+        await ConquestRefusal(active,"no-team-start",1833,day,initial,receipts);
+        await ConquestRefusal(active,"no-run-cancel",1834,day,initial,receipts);
+        await ConquestRefusal(active,"no-run-settle",1835,day,initial,receipts);
+        await ConquestRefusal(active,"repeat-no-team-start",1833,day,initial,receipts);
+        await ConquestRefusal(active,"repeat-no-run-cancel",1834,day,initial,receipts);
+        await ConquestRefusal(active,"repeat-no-run-settle",1835,day,initial,receipts);
+        await Exit(active);
+    }
+    using(var fresh=await ConquestReady("conquest-fresh",day,initial)){
+        await ConquestRefusal(fresh,"fresh-no-team-start",1833,day,initial,receipts);
+        await ConquestRefusal(fresh,"fresh-no-run-cancel",1834,day,initial,receipts);
+        await ConquestRefusal(fresh,"fresh-no-run-settle",1835,day,initial,receipts);
+        await Exit(fresh);
+    }
+    var final=Capture();ConquestNoTeamRun(final,day);
+    if(game.IsOnline(first.Id)||receipts.Count!=9||JsonSerializer.Serialize(initial)!=JsonSerializer.Serialize(final))
+        throw new InvalidDataException("Original no-team refusal final physical equality");
+    if(!OperatingSystem.IsLinux())throw new InvalidDataException("Private source receipt requires Linux");
+    // Only fixed post-assert failure digests. No raw identity, state,
+    // source roster snapshot, assets, auth or packet bytes leave the fixture.
+    byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,ServiceDay=day,
+        Scope="F189 original no-team no-run conquest refusal only",Cases=receipts});
+    if(bytes.Length>8192)throw new InvalidDataException("Bounded source refusal receipt");
+    using var result=new FileStream(output,new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,
+        Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+    result.Write(bytes);result.Flush(true);
+    Console.WriteLine("CSHARP_ARAD_CONQUEST_NO_RUN_PASS real_intro=1 real_auth=3 source_C1833=3 source_C1834=3 source_C1835=3 exact_fail1=9 no_team_run_claim_reward=true no_player_write=true");
+}
+
 try{
     using(var prepared=await Open(0,"prepare")){await AcquireOriginalGift(prepared);await Exit(prepared);}
     entries.Clear();var initial=Capture();
     if(firstFloor){await RunFirstFloor(initial);return;}
+    if(conquestNoRun){await RunConquestNoRun(initial);return;}
     using var v=await Open(0,"viewer");
     await Setup(v,"viewer",4,[0,0]);await Setup(v,"viewer",1715,new byte[16]);
     await Case(v,"viewer","initial-owner",1395,BitConverter.GetBytes((ushort)first.Id),0);
