@@ -1,7 +1,7 @@
 name: Original and native actual ordinary two member paid envelope send
 on:
   push:
-    branches: ['feat/prd-f080-native-two-member-send-20261230']
+    branches: ['hold/prd-f080-native-two-member-send-20261230']
     paths:
       - 'tools/csharp-guild-envelope-claim-oracle/**'
       - '.github/workflows/rust-native-f080-two-member-send.yml'
