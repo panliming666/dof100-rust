@@ -122,7 +122,11 @@ jobs:
           fi
           grep -Fq 'CSHARP_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true' "$private_dir/source.log"
           test -s "$CSHARP_ARAD_INTRO_REWARD_JSON"
-          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib adventure_day::warm_arad_recruit::tests::source_warm_intro_then_paid_recruit_rollback -- --ignored --exact > "$private_dir/test.log" 2>&1; then
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib adventure_day::warm_arad_recruit::tests::source_warm_intro_then_paid_recruit_rollback -- --ignored --exact --nocapture > "$private_dir/test.log" 2>&1; then
+            # Only emit exact fixed stage tokens; never print assert values or
+            # raw panic text (which could include fixture rows or credentials).
+            grep -Ex 'ARAD_RECRUIT_STAGE:(fixture-load|fixture-pin|fixture-warm-trace|schema-init|source-seed|physical-seed|owner-read|pre-gift|actual-intro|gift-after|gift-source-match|wrong-owner|rollback-fault|rollback-service|rollback-result|paid-service|paid-publication|paid-state|stale-request|duplicate-request|duplicate-state|unrelated-rows|complete)' "$private_dir/test.log" | tail -n 3 || true
+            grep -Eo 'apps/native-host/src/adventure_day/warm_arad_recruit\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/test.log" | tail -n 1 || true
             echo 'Ordinary Arad ticket recruit SQL failed (private test log withheld)'
             exit 1
           fi

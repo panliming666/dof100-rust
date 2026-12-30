@@ -577,6 +577,7 @@ mod tests {
     fn source_warm_intro_then_paid_recruit_rollback() {
         use crate::store::{AccountRecord, NativeMysqlConfig};
         use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+        eprintln!("ARAD_RECRUIT_STAGE:fixture-load");
         let source: Value = serde_json::from_slice(
             &std::fs::read(std::env::var("CSHARP_ARAD_INTRO_REWARD_JSON").unwrap()).unwrap(),
         )
@@ -589,6 +590,7 @@ mod tests {
         );
         assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
         assert_eq!(source["Complete"], true);
+        eprintln!("ARAD_RECRUIT_STAGE:fixture-pin");
         let owner = source["Owner"].as_str().unwrap();
         assert_eq!(owner, std::env::var("CN100_TEST_GAME_OWNER").unwrap());
         assert_eq!(
@@ -606,6 +608,7 @@ mod tests {
             .iter()
             .find(|c| c["Label"] == "intro-first")
             .unwrap();
+        eprintln!("ARAD_RECRUIT_STAGE:fixture-warm-trace");
         let before = &source_case["Before"];
         let now = (source_case["Now"].as_u64().unwrap() / 1000) as i64;
         let database = std::env::var("RUST_ARAD_RECRUIT_DATABASE").unwrap();
@@ -616,6 +619,7 @@ mod tests {
         );
         let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
         let db_user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
+        eprintln!("ARAD_RECRUIT_STAGE:schema-init");
         let store = NativeMysqlStore::initialize_empty(
             NativeMysqlConfig::local(
                 "127.0.0.1:33360".parse().unwrap(),
@@ -638,6 +642,7 @@ mod tests {
         .unwrap();
         // Reuse the original actual selected-role source trace, without
         // manufacturing an unlocked roster, a positive ticket, or a reward.
+        eprintln!("ARAD_RECRUIT_STAGE:source-seed");
         for (ordinal, raw) in before["Accounts"].as_array().unwrap().iter().enumerate() {
             let raw = raw.as_str().unwrap();
             let account: AccountRecord = serde_json::from_str(raw).unwrap();
@@ -669,7 +674,9 @@ mod tests {
             json!({"Revision":revision,"Globals":globals,"Accounts":accounts,"Characters":characters,
                 "Documents":documents.into_iter().map(|(key,revision,raw)|json!({"Key":key,"Revision":revision,"Raw":raw})).collect::<Vec<_>>()})
         };
+        eprintln!("ARAD_RECRUIT_STAGE:physical-seed");
         assert_eq!(capture(&mut sql), *before);
+        eprintln!("ARAD_RECRUIT_STAGE:owner-read");
         let initial = store.account_snapshot(owner).unwrap();
         let physical = initial.characters.iter().find(|r| r.slot == 0).unwrap();
         let row = crate::selection_switch::source_selected_runtime(&initial, physical).unwrap();
@@ -680,6 +687,7 @@ mod tests {
             ..Default::default()
         };
         let snapshot_data = |snapshot: &NativeAccountSnapshot| account(snapshot).unwrap().clone();
+        eprintln!("ARAD_RECRUIT_STAGE:pre-gift");
         let initial_data = snapshot_data(&initial);
         assert_eq!(initial_data["Materials"]["Ticket"], 0);
         assert!(
@@ -687,6 +695,7 @@ mod tests {
                 .unwrap()
                 .tutorial_gift
         );
+        eprintln!("ARAD_RECRUIT_STAGE:actual-intro");
         let gift = super::super::warm_arad_reward::warm_arad_reward(
             &store,
             &initial,
@@ -702,6 +711,7 @@ mod tests {
         )
         .unwrap()
         .expect("existing source warm reward producer");
+        eprintln!("ARAD_RECRUIT_STAGE:gift-after");
         let given = snapshot_data(&gift.snapshot);
         assert_eq!(given["Materials"]["Ticket"], 10);
         assert!(
@@ -715,6 +725,7 @@ mod tests {
             given["Materials"]["Ticket"],
             expected_source["AdventureAccounts"][owner]["Materials"]["Ticket"]
         );
+        eprintln!("ARAD_RECRUIT_STAGE:gift-source-match");
         let paid_before = capture(&mut sql);
         fn scope<'a>(
             row: &'a CharacterRecord,
@@ -732,6 +743,7 @@ mod tests {
             }
         }
         let make_draw = || Draws(vec![(10000, 0), (63, 0)]);
+        eprintln!("ARAD_RECRUIT_STAGE:wrong-owner");
         let mut wrong_owner = gift.cache.clone();
         wrong_owner.owner = row.id.wrapping_add(1);
         assert!(
@@ -747,16 +759,20 @@ mod tests {
         assert_eq!(capture(&mut sql), paid_before);
         // A failing durable write may consume private randomness but never
         // spends the real prior ticket, creates a unit, or publishes success.
+        eprintln!("ARAD_RECRUIT_STAGE:rollback-fault");
         sql.query_drop("CREATE TRIGGER arad_recruit_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recruit rollback'").unwrap();
+        eprintln!("ARAD_RECRUIT_STAGE:rollback-service");
         let failed = warm_arad_recruit_with_random(
             &store,
             &gift.snapshot,
             scope(&row, &runtime, &gift.cache, now),
             &mut make_draw(),
         );
+        eprintln!("ARAD_RECRUIT_STAGE:rollback-result");
         assert!(failed.is_err());
         assert_eq!(capture(&mut sql), paid_before);
         sql.query_drop("DROP TRIGGER arad_recruit_fault").unwrap();
+        eprintln!("ARAD_RECRUIT_STAGE:paid-service");
         let result = warm_arad_recruit_with_random(
             &store,
             &gift.snapshot,
@@ -765,6 +781,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        eprintln!("ARAD_RECRUIT_STAGE:paid-publication");
         assert_eq!(
             result
                 .packets
@@ -780,6 +797,7 @@ mod tests {
                 (1, 1801)
             ]
         );
+        eprintln!("ARAD_RECRUIT_STAGE:paid-state");
         let (one, one_cache) = result.saved.unwrap();
         let after = snapshot_data(&one);
         assert_eq!(after["Materials"]["Ticket"], 9);
@@ -787,6 +805,7 @@ mod tests {
         assert_eq!(arad.roster.mercenaries.len(), 1);
         let physical_one = capture(&mut sql);
         // A stale accepted paid snapshot is not a second valid request.
+        eprintln!("ARAD_RECRUIT_STAGE:stale-request");
         let stale = warm_arad_recruit_with_random(
             &store,
             &gift.snapshot,
@@ -798,6 +817,7 @@ mod tests {
         assert!(stale.saved.is_none());
         assert_eq!(stale.packets[0].body, vec![0, 1, 0]);
         assert_eq!(capture(&mut sql), physical_one);
+        eprintln!("ARAD_RECRUIT_STAGE:duplicate-request");
         let repeat = warm_arad_recruit_with_random(
             &store,
             &one,
@@ -807,6 +827,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(repeat.packets.last().unwrap().body[21], 1);
+        eprintln!("ARAD_RECRUIT_STAGE:duplicate-state");
         let (two, _) = repeat.saved.unwrap();
         let persisted = store.account_snapshot(owner).unwrap();
         assert_eq!(persisted.globals, two.globals);
@@ -816,9 +837,11 @@ mod tests {
         assert_eq!(duplicate.roster.mercenaries, arad.roster.mercenaries);
         assert_eq!(duplicate.roster.capsules, arad.roster.capsules + 1);
         assert_eq!(data["ChallengeState"], after["ChallengeState"]);
+        eprintln!("ARAD_RECRUIT_STAGE:unrelated-rows");
         let final_rows = capture(&mut sql);
         for key in ["Accounts", "Characters", "Documents"] {
             assert_eq!(final_rows[key], paid_before[key]);
         }
+        eprintln!("ARAD_RECRUIT_STAGE:complete");
     }
 }
