@@ -41,6 +41,8 @@ pub struct JourneySchedule {
     pub(crate) pixel_isolated_closed: bool,
     /// Exact isolated source 2535 current-owner no-input refusal only, never generic visibility.
     pub(crate) miang_refusal_profile: crate::miang_no_input_refusal::MiangRefusalProfile,
+    /// Fixed current-own Lv1 history denial only, never visibility or race eligibility.
+    pub(crate) knight_history_profile: crate::knight_history_denial::KnightHistoryProfile,
     /// Isolated original 4181 current default panel / ordinary wrong-town refusal only.
     /// Never participates in generic N108 or positive activity admission.
     pub(crate) jewel_refusal_profile: crate::jewel_wrong_town_refusal::JewelRefusalProfile,
@@ -165,6 +167,8 @@ impl JourneySchedule {
                 ),
                 miang_refusal_profile:
                     crate::miang_no_input_refusal::MiangRefusalProfile::from_snapshot(&validated),
+                knight_history_profile:
+                    crate::knight_history_denial::KnightHistoryProfile::from_snapshot(&validated),
                 jewel_refusal_profile:
                     crate::jewel_wrong_town_refusal::JewelRefusalProfile::from_snapshot(&validated),
                 world_tree_isolated_active: snapshot.master_enabled
@@ -281,6 +285,7 @@ impl JourneySchedule {
             pixel_isolated_active: false,
             pixel_isolated_closed: false,
             miang_refusal_profile: crate::miang_no_input_refusal::MiangRefusalProfile::Unsupported,
+            knight_history_profile: crate::knight_history_denial::KnightHistoryProfile::Unsupported,
             jewel_refusal_profile:
                 crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported,
             portal_isolated_active: false,
