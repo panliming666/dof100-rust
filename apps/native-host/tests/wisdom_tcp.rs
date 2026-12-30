@@ -73,6 +73,16 @@ fn check_ground(row: &[u8], difficulty: u8) -> (u32, i64, i64) {
 #[test]
 #[ignore = "real fd72 Wisdom admission/loading/pillar/explicit settlement and direct return; independent trusted RNG"]
 fn actual_fd72_wisdom_paid_host_tcp() {
+    wisdom_paid_host_tcp(false);
+}
+
+#[test]
+#[ignore = "actual fd72 same-owner first guild clear and isolated direct next-week claim, no live claim or shop"]
+fn actual_fd72_first_guild_week_claim_service() {
+    wisdom_paid_host_tcp(true);
+}
+
+fn wisdom_paid_host_tcp(first_claim: bool) {
     let path = std::env::var("CSHARP_WISDOM_FLOW_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -114,8 +124,22 @@ fn actual_fd72_wisdom_paid_host_tcp() {
             .pass(Some(password)),
     )
     .unwrap();
-    let families = source["WisdomFlow"]["Families"].as_array().unwrap();
-    let family_count = if source["GuildFlow"] == true {
+    let guild_flow = first_claim || source["GuildFlow"] == true;
+    let families: Vec<&Value> = if first_claim {
+        assert_eq!(source["Scope"], "source-store-explicit-calendar-only");
+        assert_eq!(source["WeekShop"]["StoreOnly"], true);
+        assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+        vec![&source["ContributionFlow"]]
+    } else {
+        source["WisdomFlow"]["Families"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .collect()
+    };
+    let family_count = if first_claim {
+        1
+    } else if guild_flow {
         3
     } else if source["PetFlow"] == true {
         4
@@ -151,11 +175,21 @@ fn actual_fd72_wisdom_paid_host_tcp() {
         )
         .unwrap();
         let auth = AuthService::new(store.clone(), pending);
-        let mac = "aabbccddee76";
+        let fixture_password = if first_claim {
+            std::env::var("F082_FIXTURE_PASSWORD").unwrap()
+        } else {
+            "wisdom-fixture-only".into()
+        };
+        let fixture_mac = if first_claim {
+            std::env::var("F082_FIXTURE_MAC").unwrap()
+        } else {
+            "aabbccddee76".into()
+        };
+        let mac = fixture_mac.as_str();
         assert_eq!(
             auth.login(
                 &serde_json::to_vec(
-                    &json!({"account":owner,"password":"wisdom-fixture-only","mac":mac})
+                    &json!({"account":owner,"password":fixture_password,"mac":mac})
                 )
                 .unwrap(),
                 now
@@ -197,7 +231,20 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                 .any(|p| opcode(p) == 23 && p[18..22] == 78u32.to_le_bytes())
         );
         let before = current(&store, owner, id);
-        let difficulty = family["Difficulty"].as_u64().unwrap() as u8;
+        let difficulty = if first_claim {
+            let original = family["Commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["Name"] == "entry")
+                .unwrap();
+            let body = decode(&original["Body"]);
+            assert_eq!(body.len(), 5);
+            assert_eq!(body[4], 0);
+            0
+        } else {
+            family["Difficulty"].as_u64().unwrap() as u8
+        };
         let mut body = wisdom_pillar::DUNGEON.to_le_bytes().to_vec();
         body.push(difficulty);
         eprintln!("FIXTURE_CHECKPOINT wisdom_tcp_entry index={difficulty}");
@@ -508,7 +555,7 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                 assert!(settled.iter().any(|p| opcode(p) == op));
             }
             let after = store.account_snapshot(owner).unwrap();
-            if source["PetFlow"] == true || source["GuildFlow"] == true {
+            if source["PetFlow"] == true || guild_flow {
                 let original = family["Commands"]
                     .as_array()
                     .unwrap()
@@ -548,7 +595,7 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                     );
                 }
             }
-            if source["GuildFlow"] == true {
+            if guild_flow {
                 let original = family["Commands"]
                     .as_array()
                     .unwrap()
@@ -633,6 +680,16 @@ fn actual_fd72_wisdom_paid_host_tcp() {
         }
         drop(socket);
         server.stop();
+        if first_claim {
+            first_guild_week_claim(&store, &mut sql, owner, id, now, &source["WeekShop"]);
+        }
+    }
+    if first_claim {
+        assert!(total_kills > 0);
+        println!(
+            "NATIVE_F082_FIRST_WEEK_CLAIM_PASS actual-clear=1 explicit-store-week=1 coins=300 rollback=1 repeated-zero=1 live-claim=false shop=false"
+        );
+        return;
     }
     assert!(total_kills >= 40);
     if source["InventoryBoundary"] == true {
@@ -649,4 +706,148 @@ fn actual_fd72_wisdom_paid_host_tcp() {
     println!(
         "NATIVE_FD72_WISDOM_TCP_PASS families={family_count} actual-c4-entry=true original-room-bodies=true one-pillar=true explicit46=true direct42-no-fragments=true rng-independent=true"
     );
+}
+
+fn first_guild_week_claim(
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    owner: &str,
+    id: u16,
+    actual_now: u64,
+    evidence: &Value,
+) {
+    use dof100_native_host::guild::week_claim::claim_first_week;
+    fn capture(sql: &mut Conn) -> Value {
+        let (revision, globals): (i64, String) = sql
+            .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .unwrap()
+            .unwrap();
+        let accounts: Vec<String> = sql
+            .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value")
+            .unwrap();
+        let characters: Vec<String> = sql
+            .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value")
+            .unwrap();
+        let documents: Vec<(String, i64, String)> = sql
+            .query(
+                "SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",
+            )
+            .unwrap();
+        json!({"Revision":revision,"Globals":globals,"Accounts":accounts,"Characters":characters,"Documents":documents})
+    }
+    let expected_source = evidence["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["Label"] == "claim")
+        .unwrap();
+    assert_eq!(evidence["AccruedDue"], 300);
+    assert_eq!(expected_source["Coins"], 300);
+    let at = evidence["NextWeek"].as_i64().unwrap();
+    assert_eq!(expected_source["Now"], at);
+    assert_eq!(
+        evidence["NewWeek"].as_i64().unwrap(),
+        evidence["OldWeek"].as_i64().unwrap() + 1
+    );
+    let snap = store.account_snapshot(owner).unwrap();
+    let selected = snap
+        .characters
+        .iter()
+        .find(|r| r.id == id && r.account_id == owner)
+        .unwrap();
+    let member_key = id.to_string();
+    let native_ticks = 621_355_968_000_000_000i64 + actual_now as i64 * 10_000;
+    assert_eq!(
+        snap.globals["Guilds"]["People"][&member_key]["LastClear"],
+        native_ticks
+    );
+    let mut source_before = expected_source["Before"]["Globals"]["Guilds"].clone();
+    source_before["People"][&member_key]["LastClear"] = json!(native_ticks);
+    assert_eq!(snap.globals["Guilds"], source_before);
+    assert_eq!(held(selected, 490011648), 0);
+    let old = capture(sql);
+    let assert_no_write = |sql: &mut Conn, old: &Value| assert_eq!(capture(sql), *old);
+    assert!(
+        claim_first_week(store, &snap, selected, (actual_now / 1000) as i64)
+            .unwrap()
+            .is_err()
+    );
+    assert_no_write(sql, &old);
+    let mut wrong = selected.clone();
+    wrong.account_id.push_str("_different");
+    assert!(claim_first_week(store, &snap, &wrong, at).unwrap().is_err());
+    assert_no_write(sql, &old);
+    let mut stale = snap.clone();
+    stale.revision -= 1;
+    assert!(
+        claim_first_week(store, &stale, selected, at)
+            .unwrap()
+            .is_err()
+    );
+    assert_no_write(sql, &old);
+    sql.query_drop("CREATE TRIGGER f082_guild_claim_fault AFTER UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated native guild week claim'").unwrap();
+    let fault = claim_first_week(store, &snap, selected, at);
+    sql.query_drop("DROP TRIGGER f082_guild_claim_fault")
+        .unwrap();
+    assert_eq!(
+        fault.unwrap().err(),
+        Some("存档写入失败，未扣费或发放奖励，请稍后重试。")
+    );
+    assert_no_write(sql, &old);
+    let claim = claim_first_week(store, &snap, selected, at)
+        .unwrap()
+        .unwrap_or_else(|message| panic!("native scoped claim rejected {message}"));
+    assert_eq!(claim.count, 300);
+    let final_snap = store.account_snapshot(owner).unwrap();
+    assert_eq!(final_snap.revision, snap.revision + 1);
+    let mut expected_globals = snap.globals.clone();
+    expected_globals["Guilds"] = expected_source["After"]["Globals"]["Guilds"].clone();
+    expected_globals["Guilds"]["People"][&member_key]["LastClear"] = json!(native_ticks);
+    assert_eq!(final_snap.globals, expected_globals);
+    let actual = final_snap.characters.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(claim.saved.character, *actual);
+    assert_eq!(held(actual, 490011648), 300);
+    let source_row: CharacterRecord =
+        serde_json::from_value(expected_source["After"]["Characters"][0].clone()).unwrap();
+    let source_state = source_row.state().unwrap();
+    let source_coin = source_state["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r[1] == 490011648)
+        .unwrap();
+    assert_eq!(source_coin, &json!([claim.slot, 490011648, 300]));
+    let mut before_state = selected.state().unwrap();
+    let mut actual_state = actual.state().unwrap();
+    let original_inventory = before_state
+        .as_object_mut()
+        .unwrap()
+        .remove("inventory")
+        .unwrap();
+    let received_inventory = actual_state
+        .as_object_mut()
+        .unwrap()
+        .remove("inventory")
+        .unwrap();
+    assert_eq!(before_state, actual_state);
+    let mut expected_inventory = original_inventory.as_array().unwrap().clone();
+    expected_inventory.push(source_coin.clone());
+    expected_inventory.sort_by_key(|r| r[0].as_i64().unwrap());
+    assert_eq!(received_inventory, json!(expected_inventory));
+    let after = capture(sql);
+    for field in ["Accounts", "Documents"] {
+        assert_eq!(old[field], after[field]);
+    }
+    assert!(
+        claim_first_week(store, &final_snap, actual, at)
+            .unwrap()
+            .is_err()
+    );
+    assert_no_write(sql, &after);
+    assert!(
+        claim_first_week(store, &snap, selected, at)
+            .unwrap()
+            .is_err()
+    );
+    assert_no_write(sql, &after);
 }
