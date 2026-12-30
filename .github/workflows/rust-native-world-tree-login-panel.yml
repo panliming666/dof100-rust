@@ -1,7 +1,7 @@
 name: Original and native isolated current-owner WorldTree default and first login
 on:
   push:
-    branches: ['hold/prd-a122-native-combined']
+    branches: ['draft/prd-a122-native-combined']
     paths:
       - 'tools/csharp-world-tree-login-source-oracle/**'
       - 'tools/csharp-world-tree-panel-source-oracle/**'
