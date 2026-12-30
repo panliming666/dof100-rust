@@ -2595,7 +2595,8 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
     next_request[2..4].copy_from_slice(&3151u16.to_le_bytes());
     if observe_3151 {
         assert!(
-            !ready_recovery && !pending_recovery
+            !ready_recovery
+                && !pending_recovery
                 && next_acceptance["PredecessorDenied"] == 1
                 && next_acceptance["NoEntry"] == true
         );
