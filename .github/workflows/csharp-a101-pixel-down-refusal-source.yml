@@ -1,7 +1,7 @@
 name: Original owned Pixel default hero with no active trip down refusals
 on:
   push:
-    branches: ['hold/prd-a101-pixel-down-refusal-source']
+    branches: ['draft/prd-a101-pixel-down-refusal-source']
     paths:
       - 'tools/csharp-pixel-down-refusal-source-oracle/**'
       - '.github/workflows/csharp-a101-pixel-down-refusal-source.yml'
