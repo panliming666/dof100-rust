@@ -1,5 +1,5 @@
-//! First source-proven weekly owner claim, direct store/service only.
-//! No game dispatcher, shop, time override, injected receipt or generic grant.
+//! Source-proven first weekly owner claim and fixed paid store service.
+//! No game dispatcher, live shop, clock override, injected receipt or generic grant.
 use super::{invalid, map, n, normalize_book, normalize_extensions, period, roll_member};
 use crate::{
     personal_cargo_sort::{exact_triple, slot_evidence, unmapped},
@@ -13,6 +13,8 @@ use std::collections::BTreeSet;
 
 const COIN: i64 = 490011648;
 const COUNT: i64 = 300;
+const PRODUCT: i64 = 490001533;
+const PRICE: i64 = 60;
 const STALE: &str = "角色资料已更新，请重新操作。";
 const NO_DUE: &str = "没有可领取的奖励。每周四 6 点结算硬币，每月贡献 1100 点可领取药剂。";
 const BAG: &str = "请清理任务栏后重试。";
@@ -23,6 +25,35 @@ pub struct Claim {
     pub saved: PreparedSessionCommand,
     pub slot: i32,
     pub count: i64,
+    authority: PurchaseAuthority,
+}
+
+// Nonserialized observation only emitted by the genuine successful direct
+// claim/paid exchange chain, not by an inventory scalar or external input.
+pub struct PurchaseAuthority {
+    row: CharacterRecord,
+    revision: i64,
+    globals: Value,
+    now: i64,
+    coin_slot: i32,
+    paid: i64,
+    product_slot: Option<i32>,
+}
+impl Claim {
+    pub fn purchase_authority(&self) -> &PurchaseAuthority {
+        &self.authority
+    }
+}
+pub struct Purchase {
+    pub saved: PreparedSessionCommand,
+    pub slot: i32,
+    pub count: i64,
+    authority: PurchaseAuthority,
+}
+impl Purchase {
+    pub fn purchase_authority(&self) -> &PurchaseAuthority {
+        &self.authority
+    }
 }
 type Reply = Result<Result<Claim, &'static str>, StoreError>;
 
@@ -259,9 +290,220 @@ pub fn claim_first_week(
         }
         Err(e) => return Err(e),
     };
+    let authority = PurchaseAuthority {
+        row: next,
+        revision: saved.snapshot.revision,
+        globals: saved.snapshot.globals.clone(),
+        now,
+        coin_slot: slot,
+        paid: 0,
+        product_slot: None,
+    };
     Ok(Ok(Claim {
         saved,
         slot,
         count: COUNT,
+        authority,
+    }))
+}
+
+/// Exact ordinary fd72 unlimited, untimed 60-coin shop offer, direct
+/// source-compatible explicit service only. C21 is not a caller. Each fresh
+/// authorized purchase pays again; an old authority cannot replay a debit.
+pub fn buy_first_week_product(
+    store: &NativeMysqlStore,
+    expected: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    authority: &PurchaseAuthority,
+    now: i64,
+    item: i64,
+    quantity: i64,
+) -> Result<Result<Purchase, &'static str>, StoreError> {
+    const INVALID: &str = "请核对商品和数量。";
+    const FUNDS: &str = "材料不足或已锁定，需要 60 个公会硬币。";
+    if item != PRODUCT || quantity != 1 {
+        return Ok(Err(INVALID));
+    }
+    if now != authority.now
+        || expected.revision != authority.revision
+        || expected.globals != authority.globals
+        || expected.account.id != selected.account_id
+        || *selected != authority.row
+    {
+        return Ok(Err(STALE));
+    }
+    let (snapshot, roster) = store.account_snapshot_with_all_characters(&selected.account_id)?;
+    if snapshot.revision != expected.revision
+        || snapshot.account.id != expected.account.id
+        || snapshot.characters != expected.characters
+        || snapshot.globals != expected.globals
+        || roster.len() != 1
+        || snapshot.characters.len() != 1
+        || crate::legacy_fixed::blocked(&snapshot.globals, &selected.account_id)
+    {
+        return Ok(Err(STALE));
+    }
+    let physical = &snapshot.characters[0];
+    if *physical != authority.row {
+        return Ok(Err(STALE));
+    }
+    let logical = crate::selection_switch::source_selected_runtime(&snapshot, physical)?;
+    // Claim and its descendant authority bind the exact current source
+    // calendar and full revision; no fresh weekly/monthly normalization, due,
+    // eligibility or paid offer beyond the original single product.
+    let book = normalize_book(&snapshot.globals["Guilds"])?;
+    let member_key = selected.id.to_string();
+    let member = &book["People"][&member_key];
+    let group = &book["Groups"][n(member, "Guild")?.to_string()];
+    let (day, week, month) = period(now)?;
+    if map(&book["People"])?.len() != 1
+        || map(&book["Groups"])?.len() != 1
+        || n(group, "Leader")? != i64::from(selected.id)
+        || n(group, "Tier")? != 1
+        || n(group, "Funds")? != 0
+        || !fresh_extension(&group["Extension"])?
+        || n(member, "Week")? != week
+        || n(member, "Month")? != month
+        || n(member, "Login")? > day
+        || n(member, "Speech")? > day
+        || n(member, "Due")? != 0
+        || roll_member(member.clone(), now)? != *member
+        || !member["Bought"].is_null()
+        || !member["Timed"].is_null()
+    {
+        return Ok(Err(UNSUPPORTED));
+    }
+    if authority.paid >= COUNT / PRICE {
+        return Ok(Err(FUNDS));
+    }
+    let coins = COUNT - PRICE * authority.paid;
+    let before = logical.state()?;
+    let mut bag = crate::tutorial_flags::inventory(&before, now);
+    let mut distinct = BTreeSet::new();
+    if unmapped(&before, false)
+        || before["inventory"]
+            .as_array()
+            .is_none_or(|v| v.len() != bag.len())
+        || bag
+            .iter()
+            .any(|r| !distinct.insert(r.0) || !exact_triple(&before, false, *r))
+        || crate::period_inventory::classify(PRODUCT) != 0
+    {
+        return Ok(Err(BAG));
+    }
+    let coin_rows = bag
+        .iter()
+        .filter(|r| r.1 == COIN)
+        .copied()
+        .collect::<Vec<_>>();
+    if coin_rows != [(authority.coin_slot, COIN, coins)]
+        || crate::tutorial_flags::locked(&before, authority.coin_slot)
+    {
+        return Ok(Err(FUNDS));
+    }
+    let product_rows = bag
+        .iter()
+        .filter(|r| r.1 == PRODUCT)
+        .copied()
+        .collect::<Vec<_>>();
+    if let Some(slot) = authority.product_slot {
+        if product_rows != [(slot, PRODUCT, authority.paid)]
+            || crate::tutorial_flags::locked(&before, slot)
+        {
+            return Ok(Err(BAG));
+        }
+    } else if !product_rows.is_empty() || authority.paid != 0 {
+        return Ok(Err(BAG));
+    }
+    let slot = if let Some(slot) = authority.product_slot {
+        slot
+    } else {
+        let end = (96 + crate::tutorial_flags::expansion(&before)).min(120);
+        let Some(slot) = (65..=end)
+            .chain(3..=8)
+            .find(|s| !distinct.contains(s) && !crate::tutorial_flags::locked(&before, *s))
+        else {
+            return Ok(Err(BAG));
+        };
+        if slot_evidence(&before, slot) {
+            return Ok(Err(BAG));
+        }
+        slot
+    };
+    // Source GuildTake removes physical coins first, then GuildGive places
+    // the exact ordinary item. Both plans must succeed before the one save.
+    bag.retain(|r| r.1 != COIN);
+    if coins > PRICE {
+        bag.push((authority.coin_slot, COIN, coins - PRICE));
+    }
+    let spent = crate::period_inventory::write_remaining_inventory(&before, &bag, now)?;
+    let mut paid = logical.clone();
+    paid.state_json = spent.to_string();
+    bag.retain(|r| r.1 != PRODUCT);
+    bag.push((slot, PRODUCT, authority.paid + 1));
+    let Some(planned) =
+        crate::tutorial_flags::write_received_untimed(&paid, spent, &bag, now, |id| {
+            (id == PRODUCT).then_some(0)
+        })?
+    else {
+        return Ok(Err(BAG));
+    };
+    let globals = snapshot.globals.clone();
+    let next =
+        crate::quest_shared_cube::physical_after(physical, &planned, &snapshot, &globals, now)?;
+    let old_phys = physical.state()?;
+    let new_phys = next.state()?;
+    if unrelated(before.clone())? != unrelated(planned.state()?)?
+        || unrelated(old_phys.clone())? != unrelated(new_phys.clone())?
+    {
+        return Ok(Err(BAG));
+    }
+    let mut expected_bag = crate::inventory::rows_at(&old_phys, now)?;
+    if old_phys["inventory"]
+        .as_array()
+        .is_none_or(|v| v.len() != expected_bag.len())
+        || expected_bag
+            .iter()
+            .any(|r| !exact_triple(&old_phys, false, *r))
+        || !expected_bag.contains(&(authority.coin_slot, COIN, coins))
+    {
+        return Ok(Err(BAG));
+    }
+    expected_bag.retain(|r| r.1 != COIN && r.1 != PRODUCT);
+    if coins > PRICE {
+        expected_bag.push((authority.coin_slot, COIN, coins - PRICE));
+    }
+    expected_bag.push((slot, PRODUCT, authority.paid + 1));
+    expected_bag.sort_unstable();
+    let mut actual_bag = crate::inventory::rows_at(&new_phys, now)?;
+    actual_bag.sort_unstable();
+    if expected_bag != actual_bag
+        || new_phys["inventory"]
+            .as_array()
+            .is_none_or(|v| v.len() != actual_bag.len())
+    {
+        return Ok(Err(BAG));
+    }
+    let saved = match store.save_native_world_stage(&snapshot, &next, &globals, true) {
+        Ok(v) => v,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return Ok(Err(SAVE));
+        }
+        Err(e) => return Err(e),
+    };
+    let authority = PurchaseAuthority {
+        row: next,
+        revision: saved.snapshot.revision,
+        globals: saved.snapshot.globals.clone(),
+        now,
+        coin_slot: authority.coin_slot,
+        paid: authority.paid + 1,
+        product_slot: Some(slot),
+    };
+    Ok(Ok(Purchase {
+        saved,
+        slot,
+        count: authority.paid,
+        authority,
     }))
 }

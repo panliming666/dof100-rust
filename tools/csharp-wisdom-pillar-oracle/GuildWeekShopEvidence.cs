@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 // modification, earned-state injection, or new permission is used.
 internal static class GuildWeekShopEvidence
 {
-    internal static object Read(CharStore store,MySqlConnection sql,GameSession actor,int id,string owner,Func<object> capture)
+    internal static object Read(CharStore store,MySqlConnection sql,GameSession actor,int id,string owner,Func<object> capture,bool repeatPaid=false)
     {
         const int Coin=490011648,Product=490001533,Price=60;
         void Need(bool valid,string label){if(!valid)throw new InvalidDataException("Guild week source: "+label);}
@@ -79,7 +79,20 @@ internal static class GuildWeekShopEvidence
         var beforeBag=CharStore.GetInventory(original).Where(v=>v.ItemId!=Coin&&v.ItemId!=Product).OrderBy(v=>v.Slot);
         var afterBag=CharStore.GetInventory(final).Where(v=>v.ItemId!=Coin&&v.ItemId!=Product).OrderBy(v=>v.Slot);
         Need(beforeBag.SequenceEqual(afterBag),"unrelated actual inventory unchanged");
-        Need(cases.Count==10&&Revision(Snapshot())==Revision(initial)+2,"two successful atomic writes only");
+        if(repeatPaid)
+        {
+            // The same original untimed unlimited product is a new paid
+            // transaction each time. No asset or authorization is injected.
+            for(int count=2;count<=5;count++)
+            {
+                var next=Action("buy-"+count,GuildAction.Buy,nextWeek,true,Product);
+                Need(Held(Row(),Coin)==300-Price*count&&Held(Row(),Product)==count&&next.Slot==bought.Slot&&next.Count==count,"repeat commits another original cost");
+                Need(JsonSerializer.Serialize(finalView.Self)==JsonSerializer.Serialize(View(nextWeek).Self)&&CharStore.GetGold(Row())==CharStore.GetGold(original),"repeat no extra award");
+            }
+            Action("depleted-buy",GuildAction.Buy,nextWeek,false,Product);
+            Need(Revision(Snapshot())==Revision(initial)+6&&cases.Count==15,"claim and five paid saves");
+        }
+        else Need(cases.Count==10&&Revision(Snapshot())==Revision(initial)+2,"two successful atomic writes only");
         return new{StoreOnly=true,Before=initial,NextWeek=nextWeek.ToUnixTimeSeconds(),AccruedDue=accrued.Self.Due,OldWeek=period.Week,NewWeek=nextPeriod.Week,Cases=cases,After=Snapshot()};
     }
 }
