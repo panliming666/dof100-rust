@@ -1,7 +1,7 @@
 name: Original read-only ElfSong default lobby on already-ready current owner
 on:
   push:
-    branches: ['feat/prd-a115-elf-song-preview-source-20261230']
+    branches: ['hold/prd-a115-elf-song-preview-source-20261230']
     paths:
       - 'tools/csharp-elf-song-preview-source-oracle/**'
       - '.github/workflows/csharp-elf-song-preview-source.yml'
