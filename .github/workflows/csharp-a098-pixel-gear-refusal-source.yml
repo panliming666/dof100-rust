@@ -1,7 +1,7 @@
 name: Original owned Pixel missing equipment and unearned point refusal
 on:
   push:
-    branches: ['hold/prd-a098-pixel-gear-refusal-source']
+    branches: ['draft/prd-a098-pixel-gear-refusal-source']
     paths:
       - 'tools/csharp-pixel-dispatch-return-source-oracle/**'
       - '.github/workflows/csharp-a098-pixel-gear-refusal-source.yml'
