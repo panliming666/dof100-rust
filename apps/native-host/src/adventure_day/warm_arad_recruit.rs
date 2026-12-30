@@ -575,6 +575,16 @@ mod tests {
     #[test]
     #[ignore = "source-warmed isolated MariaDB service; dedicated Actions schema only"]
     fn source_warm_intro_then_paid_recruit_rollback() {
+        source_recruit_fixture(false);
+    }
+
+    #[test]
+    #[ignore = "actual fd72 native intro, paid duplicate, and first earned capsule upgrade; dedicated isolated schema"]
+    fn source_paid_duplicate_then_capsule_upgrade() {
+        source_recruit_fixture(true);
+    }
+
+    fn source_recruit_fixture(upgrade: bool) {
         use crate::store::{AccountRecord, NativeMysqlConfig};
         use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
         eprintln!("ARAD_RECRUIT_STAGE:fixture-load");
@@ -591,6 +601,9 @@ mod tests {
             _ => panic!("unsupported Arad intro source mode"),
         };
         assert_eq!(source["SourceCommit"], expected_source);
+        if upgrade {
+            assert_eq!(expected_source, "fd72e69992bcdf9cf46257469944832420df8a28");
+        }
         assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
         assert_eq!(source["Complete"], true);
         eprintln!("ARAD_RECRUIT_STAGE:fixture-pin");
@@ -667,10 +680,15 @@ mod tests {
                 - source_case["Before"]["Revision"].as_i64().unwrap()
         );
         let now = (source_case["Now"].as_u64().unwrap() / 1000) as i64;
-        let database = std::env::var("RUST_ARAD_RECRUIT_DATABASE").unwrap();
+        let (database_env, prefix) = if upgrade {
+            ("RUST_ARAD_UPGRADE_DATABASE", "dnf100_arad_upgrade_rust_")
+        } else {
+            ("RUST_ARAD_RECRUIT_DATABASE", "dnf100_arad_recruit_rust_")
+        };
+        let database = std::env::var(database_env).unwrap();
         assert!(
             database
-                .strip_prefix("dnf100_arad_recruit_rust_")
+                .strip_prefix(prefix)
                 .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         );
         let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
@@ -879,7 +897,7 @@ mod tests {
         .unwrap();
         assert_eq!(repeat.packets.last().unwrap().body[21], 1);
         eprintln!("ARAD_RECRUIT_STAGE:duplicate-state");
-        let (two, _) = repeat.saved.unwrap();
+        let (two, two_cache) = repeat.saved.unwrap();
         let persisted = store.account_snapshot(owner).unwrap();
         assert_eq!(persisted.globals, two.globals);
         let data = snapshot_data(&persisted);
@@ -894,5 +912,285 @@ mod tests {
             assert_eq!(final_rows[key], paid_before[key]);
         }
         eprintln!("ARAD_RECRUIT_STAGE:complete");
+        if !upgrade {
+            return;
+        }
+
+        // Only the actual previous ordinary paid duplicate above generated
+        // this capsule. No additional fixture rows or reward counters are
+        // initialized. Continue the same actual owner and current cache.
+        eprintln!("ARAD_UPGRADE_STAGE:earned-capsule");
+        use super::super::warm_arad_upgrade::{WarmAradUpgradeScope, warm_arad_upgrade};
+        let catalog = AradCatalog::pinned().unwrap();
+        assert_eq!(duplicate.roster.capsules, 1);
+        let unit = duplicate.roster.mercenaries[0].clone();
+        assert_eq!((unit.grade, unit.exp, unit.reward_level), (1, 0, 0));
+        let request = |character: u32, merc: i32, count: i32| {
+            let mut body = [0u8; 13];
+            body[1..5].copy_from_slice(&character.to_le_bytes());
+            body[5..9].copy_from_slice(&(merc as u32).to_le_bytes());
+            body[9..13].copy_from_slice(&count.to_le_bytes());
+            body
+        };
+        fn upgrade_scope<'a>(
+            row: &'a CharacterRecord,
+            runtime: &'a crate::room_loading::RoomRuntime,
+            cache: &'a AdventureSession,
+            body: &'a [u8],
+            now: i64,
+        ) -> WarmAradUpgradeScope<'a> {
+            WarmAradUpgradeScope {
+                row,
+                cache,
+                body,
+                now,
+                runtime,
+                guild: (0, 0),
+            }
+        }
+        let single = request(0, unit.id, 1);
+        let old_coins = data["Coins"].as_i64().unwrap();
+        let mut wrong_cache = two_cache.clone();
+        wrong_cache.owner = row.id.wrapping_add(1);
+        assert!(
+            warm_arad_upgrade(
+                &store,
+                &two,
+                upgrade_scope(&row, &runtime, &wrong_cache, &single, now)
+            )
+            .unwrap()
+            .is_none()
+        );
+        for body in [
+            request(0, unit.id, 0),
+            request(0, unit.id, -1),
+            request(0, unit.id, 2),
+            request(0, unit.id + 1, 1),
+            request(u32::from(row.id), unit.id, 1),
+        ] {
+            let result = warm_arad_upgrade(
+                &store,
+                &two,
+                upgrade_scope(&row, &runtime, &two_cache, &body, now),
+            )
+            .unwrap()
+            .unwrap();
+            assert!(result.saved.is_none());
+            assert_eq!(result.packets[0].body, vec![0, 1, 0]);
+        }
+        assert_eq!(capture(&mut sql), final_rows);
+        eprintln!("ARAD_UPGRADE_STAGE:first-rollback");
+        sql.query_drop("CREATE TRIGGER arad_upgrade_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated upgrade rollback'").unwrap();
+        assert!(
+            warm_arad_upgrade(
+                &store,
+                &two,
+                upgrade_scope(&row, &runtime, &two_cache, &single, now)
+            )
+            .is_err()
+        );
+        assert_eq!(capture(&mut sql), final_rows);
+        sql.query_drop("DROP TRIGGER arad_upgrade_fault").unwrap();
+        eprintln!("ARAD_UPGRADE_STAGE:first-actual");
+        let result = warm_arad_upgrade(
+            &store,
+            &two,
+            upgrade_scope(&row, &runtime, &two_cache, &single, now),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            result
+                .packets
+                .iter()
+                .map(|p| (p.class, p.opcode))
+                .collect::<Vec<_>>(),
+            vec![(0, 1880), (0, 1882), (0, 1883), (1, 1802)]
+        );
+        assert_eq!(result.packets.last().unwrap().body, [1]);
+        // Only the already proven direct service response, paired with its
+        // actual paid-duplicate physical receipt, may seed the route test.
+        let route_path = std::env::var_os("RUST_ARAD_UPGRADE_ROUTE_EVIDENCE");
+        let route_packets = route_path.as_ref().map(|_| {
+            result
+                .packets
+                .iter()
+                .map(|p| {
+                    json!({
+                        "Class": p.class, "Opcode": p.opcode, "Body": &p.body,
+                        "Compressed": p.compressed,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        let (mut current, mut current_cache) = result.saved.unwrap();
+        let upgraded =
+            AradAccountState::read_native(snapshot_data(&current)["AradState"].as_str()).unwrap();
+        assert_eq!(upgraded.roster.capsules, 0);
+        let first = &upgraded.roster.mercenaries[0];
+        assert_eq!(first.id, unit.id);
+        assert_eq!(
+            (first.exp, catalog.unit_level(first), first.reward_level),
+            (50000, 4, 0)
+        );
+        assert_eq!(snapshot_data(&current)["Coins"], old_coins);
+        let physical_first = capture(&mut sql);
+        let route_receipt = route_packets.map(|packets| {
+            json!({
+                "SourceCommit": source["SourceCommit"],
+                "RustCommit": source["RustCommit"],
+                "Complete": true, "Owner": owner, "Now": source_case["Now"],
+                "Body": single, "Before": &final_rows, "After": &physical_first,
+                "Packets": packets,
+            })
+        });
+        let stale = warm_arad_upgrade(
+            &store,
+            &two,
+            upgrade_scope(&row, &runtime, &two_cache, &single, now),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(stale.saved.is_none());
+        let exhausted = warm_arad_upgrade(
+            &store,
+            &current,
+            upgrade_scope(&row, &runtime, &current_cache, &single, now),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(exhausted.saved.is_none());
+        assert_eq!(capture(&mut sql), physical_first);
+
+        // Five further actual paid duplicate recruits using only the
+        // remaining legitimate welcome tickets. The previous mercenary and
+        // its earned experience remain intact; each genuine payment adds one
+        // capsule. No fixed positive capsule state is created in the test.
+        eprintln!("ARAD_UPGRADE_STAGE:five-paid-duplicates");
+        for expected in 1..=5 {
+            let paid = warm_arad_recruit_with_random(
+                &store,
+                &current,
+                scope(&row, &runtime, &current_cache, now),
+                &mut make_draw(),
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(paid.packets.last().unwrap().body[21], 1);
+            (current, current_cache) = paid.saved.unwrap();
+            let state =
+                AradAccountState::read_native(snapshot_data(&current)["AradState"].as_str())
+                    .unwrap();
+            assert_eq!(state.roster.capsules, expected);
+            assert_eq!(state.roster.mercenaries, upgraded.roster.mercenaries);
+        }
+        let before_milestone = snapshot_data(&current);
+        assert_eq!(before_milestone["Materials"]["Ticket"], 3);
+        let five = request(0, unit.id, 5);
+        let physical_milestone = capture(&mut sql);
+        eprintln!("ARAD_UPGRADE_STAGE:milestone-rollback");
+        sql.query_drop("CREATE TRIGGER arad_milestone_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated milestone rollback'").unwrap();
+        assert!(
+            warm_arad_upgrade(
+                &store,
+                &current,
+                upgrade_scope(&row, &runtime, &current_cache, &five, now)
+            )
+            .is_err()
+        );
+        assert_eq!(capture(&mut sql), physical_milestone);
+        sql.query_drop("DROP TRIGGER arad_milestone_fault").unwrap();
+        eprintln!("ARAD_UPGRADE_STAGE:milestone-actual");
+        let result = warm_arad_upgrade(
+            &store,
+            &current,
+            upgrade_scope(&row, &runtime, &current_cache, &five, now),
+        )
+        .unwrap()
+        .unwrap();
+        let keys = result
+            .packets
+            .iter()
+            .map(|p| (p.class, p.opcode))
+            .collect::<Vec<_>>();
+        assert!(keys.len() > 7);
+        assert_eq!(keys.first(), Some(&(0, 1337)));
+        assert!(keys[1..keys.len() - 6].iter().all(|&p| p == (0, 1765)));
+        assert_eq!(
+            &keys[keys.len() - 6..],
+            &[
+                (0, 1331),
+                (0, 1880),
+                (0, 1882),
+                (0, 1883),
+                (1, 1802),
+                (0, 488)
+            ]
+        );
+        let (leveled, leveled_cache) = result.saved.unwrap();
+        let final_data = snapshot_data(&leveled);
+        let state = AradAccountState::read_native(final_data["AradState"].as_str()).unwrap();
+        let success = &state.roster.mercenaries[0];
+        assert_eq!(success.id, unit.id);
+        assert_eq!(
+            (
+                success.exp,
+                catalog.unit_level(success),
+                success.reward_level
+            ),
+            (300000, 10, 10)
+        );
+        assert_eq!(state.roster.capsules, 0);
+        assert_eq!(final_data["Materials"], before_milestone["Materials"]);
+        assert_eq!(final_data["Coins"], old_coins + 50);
+        let before_ledger: Value =
+            serde_json::from_str(before_milestone["ChallengeState"].as_str().unwrap()).unwrap();
+        let after_ledger: Value =
+            serde_json::from_str(final_data["ChallengeState"].as_str().unwrap()).unwrap();
+        assert_eq!(before_ledger["Distinct"], after_ledger["Distinct"]);
+        for (id, goal) in [(66, 1000), (67, 2000), (68, 5000), (69, 10000), (70, 20000)] {
+            let old = before_ledger["Counts"][id.to_string()]
+                .as_i64()
+                .unwrap_or(0);
+            assert_eq!(after_ledger["Counts"][id.to_string()], (old + 50).min(goal));
+        }
+        let persisted = store.account_snapshot(owner).unwrap();
+        assert_eq!(persisted.globals, leveled.globals);
+        let physical_final = capture(&mut sql);
+        let repeated = warm_arad_upgrade(
+            &store,
+            &leveled,
+            upgrade_scope(&row, &runtime, &leveled_cache, &five, now),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(repeated.saved.is_none());
+        assert_eq!(capture(&mut sql), physical_final);
+        for key in ["Accounts", "Characters", "Documents"] {
+            assert_eq!(physical_final[key], paid_before[key]);
+        }
+        if let (Some(path), Some(receipt)) = (route_path, route_receipt) {
+            // Keep the genuine paid receipt with the existing private
+            // per-run evidence. Do not overwrite an existing file.
+            let path = std::path::PathBuf::from(path);
+            assert_eq!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("native-upgrade-route.json")
+            );
+            let intro_path = std::path::PathBuf::from(
+                std::env::var_os("RUST_ARAD_INTRO_REWARD_EVIDENCE").unwrap(),
+            );
+            assert_eq!(
+                std::fs::canonicalize(path.parent().unwrap()).unwrap(),
+                std::fs::canonicalize(intro_path.parent().unwrap()).unwrap()
+            );
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .unwrap();
+            std::io::Write::write_all(&mut file, &serde_json::to_vec(&receipt).unwrap()).unwrap();
+        }
+        eprintln!("ARAD_UPGRADE_STAGE:complete");
     }
 }

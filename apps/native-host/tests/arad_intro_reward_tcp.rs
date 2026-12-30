@@ -470,3 +470,228 @@ fn source_arad_intro_reward() {
     eprintln!("ARAD_INTRO_STAGE:complete");
     println!("NATIVE_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true");
 }
+
+// The complete #478 service test emits this private receipt only after
+// two genuine paid recruits (one duplicate) and its actual first-use and
+// milestone SQL checks. No positive capsule or other asset is invented by
+// this route proof. Compare the exact first service response in the same
+// original current-owner context through the real C1802 native dispatcher.
+#[test]
+#[ignore = "actual native same-owner Arad capsule route from real paid duplicate receipt; isolated MySQL"]
+fn source_arad_upgrade_route() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("CSHARP_ARAD_INTRO_REWARD_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    let receipt: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("RUST_ARAD_UPGRADE_ROUTE_EVIDENCE").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        receipt["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    assert_eq!(receipt["SourceCommit"], source["SourceCommit"]);
+    assert_eq!(receipt["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    assert_eq!(receipt["RustCommit"], source["RustCommit"]);
+    assert_eq!(receipt["Complete"], true);
+    assert_eq!(source["Complete"], true);
+    let owner = source["Owner"].as_str().unwrap();
+    assert_eq!(receipt["Owner"], owner);
+    assert_eq!(owner, std::env::var("CN100_TEST_GAME_OWNER").unwrap());
+    let intro_case = source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["Label"] == "intro-first")
+        .unwrap();
+    assert_eq!(receipt["Now"], intro_case["Now"]);
+    let request: Vec<u8> = serde_json::from_value(receipt["Body"].clone()).unwrap();
+    assert_eq!(request.len(), 13);
+    assert_eq!(request[0], 0);
+    assert_eq!(&request[1..5], &0u32.to_le_bytes());
+    assert_ne!(&request[5..9], &0u32.to_le_bytes());
+    assert_eq!(&request[9..13], &1u32.to_le_bytes());
+    let world =
+        |snap: &Value| serde_json::from_str::<Value>(snap["Globals"].as_str().unwrap()).unwrap();
+    let before_receipt = world(&receipt["Before"]);
+    let after_receipt = world(&receipt["After"]);
+    let before_data = &before_receipt["AdventureAccounts"][owner];
+    let after_data = &after_receipt["AdventureAccounts"][owner];
+    // The exact paid duplicate has eight remaining intro tickets, one
+    // grade-one mercenary and one capsule. The proven direct service
+    // consumes only that capsule without a new ticket or milestone award.
+    assert_eq!(before_data["Materials"]["Ticket"], 8);
+    assert_eq!(after_data["Materials"], before_data["Materials"]);
+    assert_eq!(after_data["Coins"], before_data["Coins"]);
+    let before_arad = dof100_native_host::arad_state::AradAccountState::read_native(
+        before_data["AradState"].as_str(),
+    )
+    .unwrap();
+    let after_arad = dof100_native_host::arad_state::AradAccountState::read_native(
+        after_data["AradState"].as_str(),
+    )
+    .unwrap();
+    assert!(before_arad.tutorial_gift && before_arad.recruited);
+    assert_eq!(before_arad.roster.capsules, 1);
+    assert_eq!(after_arad.roster.capsules, 0);
+    assert_eq!(before_arad.roster.mercenaries.len(), 1);
+    assert_eq!(after_arad.roster.mercenaries.len(), 1);
+    let old_unit = &before_arad.roster.mercenaries[0];
+    let new_unit = &after_arad.roster.mercenaries[0];
+    assert_eq!(
+        old_unit.id,
+        i32::try_from(u32::from_le_bytes(request[5..9].try_into().unwrap())).unwrap()
+    );
+    assert_eq!(new_unit.id, old_unit.id);
+    assert_eq!(
+        (old_unit.grade, old_unit.exp, old_unit.reward_level),
+        (1, 0, 0)
+    );
+    assert_eq!(
+        (new_unit.grade, new_unit.exp, new_unit.reward_level),
+        (1, 50_000, 0)
+    );
+    assert_eq!(
+        receipt["After"]["Revision"].as_i64().unwrap()
+            - receipt["Before"]["Revision"].as_i64().unwrap(),
+        1
+    );
+    for field in ["Accounts", "Characters", "Documents"] {
+        assert_eq!(receipt["Before"][field], receipt["After"][field]);
+    }
+    let expected = receipt["Packets"].as_array().unwrap();
+    assert_eq!(
+        expected
+            .iter()
+            .map(|p| (p["Class"].as_u64().unwrap(), p["Opcode"].as_u64().unwrap()))
+            .collect::<Vec<_>>(),
+        vec![(0, 1880), (0, 1882), (0, 1883), (1, 1802)]
+    );
+    assert_eq!(expected[3]["Body"], json!([1]));
+
+    let database = std::env::var("RUST_ARAD_UPGRADE_ROUTE_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_arad_upgrade_route_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let db_user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            &db_user,
+            password.clone(),
+        )
+        .unwrap()
+    };
+    let store = NativeMysqlStore::initialize_empty(config()).unwrap();
+    drop(store);
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database.clone()))
+            .user(Some(db_user.clone()))
+            .pass(Some(password.clone())),
+    )
+    .unwrap();
+    // Exact generated actual service receipt, no row edits or asset grants.
+    seed(&mut sql, &json!({"Initial":&receipt["Before"]}));
+    let now = receipt["Now"].as_u64().unwrap();
+    let login = source["Entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["Label"] == "first")
+        .unwrap();
+    let clock = Arc::new(Clock(AtomicU64::new(login["Now"].as_u64().unwrap())));
+    let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
+    let pending = Arc::new(PendingLogins::default());
+    let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let auth_address = auth_listener.local_addr().unwrap();
+    let auth = AuthHttpServer::start_with_clock(
+        auth_listener,
+        Arc::new(AuthService::new(store.clone(), pending.clone())),
+        clock.clone(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let game = NativeGameServer::start_with_clock(
+        listener,
+        store.clone(),
+        pending,
+        NativeGameConfig {
+            public_address: Ipv4Addr::LOCALHOST,
+            relay_port: 20181,
+            roster_slots: 50,
+        },
+        clock.clone(),
+    )
+    .unwrap();
+    eprintln!("ARAD_UPGRADE_ROUTE_STAGE:login");
+    let mut client = arad_connect(auth_address, address, owner, login);
+    // Login uses its exact original recorded timestamp; the selected
+    // command and warm cache use the recorded paid service timestamp.
+    clock.0.store(now, Ordering::SeqCst);
+    let selection = arad_barrier(&mut client, 4, &[0, 0], 2);
+    assert!(selection.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+    arad_barrier(&mut client, 1715, &[0; 16], 1);
+    arad_barrier(&mut client, 1395, &0u16.to_le_bytes(), 1);
+    eprintln!("ARAD_UPGRADE_ROUTE_STAGE:warm-owner");
+    let before = snapshot(&mut sql);
+    assert_eq!(world(&before), before_receipt);
+    for field in ["Accounts", "Characters", "Documents"] {
+        assert_eq!(before[field], receipt["Before"][field]);
+    }
+    let dispatch = |client: &mut Client, body: &[u8]| {
+        let mut frames = arad_barrier(client, 1802, body, 1);
+        let barrier = frames.pop().unwrap();
+        assert_eq!(barrier[..3], [0, 146, 1]);
+        frames
+    };
+    let denied = |frames: &[Vec<u8>]| {
+        assert_eq!(frames.len(), 1);
+        assert_eq!((frames[0][0], op(&frames[0])), (1, 1802));
+        assert_eq!(&frames[0][16..], &[0, 1, 0]);
+    };
+    eprintln!("ARAD_UPGRADE_ROUTE_STAGE:bad-length");
+    denied(&dispatch(&mut client, &request[..12]));
+    assert_eq!(snapshot(&mut sql), before);
+    eprintln!("ARAD_UPGRADE_ROUTE_STAGE:actual-command");
+    let actual = dispatch(&mut client, &request);
+    assert_eq!(actual.len(), expected.len());
+    for (frame, packet) in actual.iter().zip(expected) {
+        assert_eq!(u64::from(frame[0]), packet["Class"].as_u64().unwrap());
+        assert_eq!(u64::from(op(frame)), packet["Opcode"].as_u64().unwrap());
+        assert_eq!(frame[15] != 0, packet["Compressed"].as_bool().unwrap());
+        assert!(!packet["Compressed"].as_bool().unwrap());
+        let bytes: Vec<u8> = serde_json::from_value(packet["Body"].clone()).unwrap();
+        assert_eq!(&frame[16..], bytes);
+    }
+    eprintln!("ARAD_UPGRADE_ROUTE_STAGE:actual-world");
+    let after = snapshot(&mut sql);
+    assert_eq!(
+        after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+        1
+    );
+    assert_eq!(world(&after), after_receipt);
+    for field in ["Accounts", "Characters", "Documents"] {
+        assert_eq!(before[field], after[field]);
+    }
+    eprintln!("ARAD_UPGRADE_ROUTE_STAGE:replay");
+    denied(&dispatch(&mut client, &request));
+    assert_eq!(snapshot(&mut sql), after);
+    client.send(3, &[0]);
+    assert_eq!(client.frame()[..3], [1, 3, 0]);
+    drop(client);
+    drop(game);
+    drop(auth);
+    println!(
+        "NATIVE_ARAD_UPGRADE_ROUTE_PASS paid_duplicate=1 command=13 responses=4 writes=1 rejected=2"
+    );
+}
