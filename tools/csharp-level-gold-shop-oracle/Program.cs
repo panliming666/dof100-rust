@@ -7,7 +7,8 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
+bool observe600x=args.Length==2&&args[0]=="--ordinary-shop-600x-use";
+if(args.Length!=1&&!observe600x)throw new ArgumentException("Explicit evidence output or private observation directory");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
@@ -15,7 +16,16 @@ var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
 if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
     !Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$"))throw new InvalidOperationException("Dedicated source DB");
-var dir=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(dir);
+var dir=observe600x?Path.GetFullPath(args[1]):Path.GetDirectoryName(Path.GetFullPath(args[0]))!;
+if(observe600x){
+    // Caller creates an empty private directory under its own temporary root.
+    // No reusable fixture or raw response is exported in this observation.
+    var temp=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")??Path.GetTempPath());
+    var relative=Path.GetRelativePath(temp,dir);
+    if(!Regex.IsMatch(relative,@"^level-gold-600x-[A-Za-z0-9]+$")||
+        !Directory.Exists(dir)||Directory.EnumerateFileSystemEntries(dir).Any())
+        throw new InvalidOperationException("Dedicated private observation directory");
+}else Directory.CreateDirectory(dir);
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"source-log"));var store=new CharStore(config,log,Path.Combine(dir,"source-world"));
 const string owner="level_gold_shop_owner";
@@ -81,12 +91,20 @@ var listings=new (uint Npc,uint Shop,uint Item,int Price,uint Town,uint Area)[]{
     (610,265,10305900,20000,54,0)
 };
 var cap=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingFlags.NonPublic)!;
-var defs=typeof(GiftCatalog).GetField("Definitions",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
-var giftDefs=(Dictionary<long,string>)defs.GetType().GetProperty("Value")!.GetValue(defs)!;
-string boosterHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(giftDefs[10161084]))).ToLowerInvariant();
-if(boosterHash!="d35a6b3e2b09488a69c467a552dfa32853abcf5ea646044eb4b31d6e7b8ee141")throw new InvalidOperationException("Original Simona booster definition");
+// The optional observation checks only existing ordinary NPC5 shop SKUs.
+uint[] plainCandidates=[6001,6002,6003,6004,6005,6006,6007,6008,6009,6010,6012,6013];
+var observedListings=listings.Where(x=>x.Npc==5&&x.Shop==5&&x.Town==39&&x.Area==4&&plainCandidates.Contains(x.Item)).ToArray();
+if(observe600x&&(observedListings.Length!=12||!observedListings.Select(x=>x.Item).Order().SequenceEqual(plainCandidates)))
+    throw new InvalidOperationException("Exact original 600x shop candidates");
+string boosterHash="";
+if(!observe600x){
+    var defs=typeof(GiftCatalog).GetField("Definitions",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+    var giftDefs=(Dictionary<long,string>)defs.GetType().GetProperty("Value")!.GetValue(defs)!;
+    boosterHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(giftDefs[10161084]))).ToLowerInvariant();
+    if(boosterHash!="d35a6b3e2b09488a69c467a552dfa32853abcf5ea646044eb4b31d6e7b8ee141")throw new InvalidOperationException("Original Simona booster definition");
+}
 var catalog=new List<object>();
-foreach(var entry in listings){
+foreach(var entry in observe600x?observedListings:listings){
     var offer=LevelShops.Find(role,entry.Town,entry.Area,entry.Npc,entry.Shop,entry.Item);
     var maximum=(long)cap.Invoke(null,[(long)entry.Item])!;
     int start=entry.Item is 10000224 or 10160931?121:65;
@@ -140,6 +158,86 @@ async Task Case(string name,byte[] body,bool ok,int level=100,uint questId=3156,
 }
 void Add(JsonObject s,int slot,long item,long amount){var inv=(JsonArray)s["inventory"]!;int at=0;while(at<inv.Count&&inv[at]![0]!.GetValue<int>()<slot)at++;inv.Insert(at,new JsonArray(slot,item,amount));}
 void Full(JsonObject s,bool quick=true){foreach(int slot in Enumerable.Range(65,32))Add(s,slot,3038,1);if(quick)foreach(int slot in Enumerable.Range(3,6))Add(s,slot,3038,1);}
+// Actual source observation only: each tested stack is the exact one
+// purchased through the original current-owner shop from the same source
+// baseline as the existing SKU test. No source stock is granted or seeded,
+// and no generic Rust C44 route is changed. Unexpected/special outcomes are
+// separately counted and are not evidence of ordinary no-effect use.
+if(observe600x){
+    int bought=0,ordinary=0,refused=0,other=0;
+    string[] OwnerPeers()=>Rows("SELECT snapshot_json FROM cn100_characters WHERE character_id<>"+role.Id+" ORDER BY ordinal_value");
+    string[] Accounts()=>Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value");
+    string[] Documents()=>Rows("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key");
+    foreach(var sku in observedListings){
+        if(RegularPotions.Items.ContainsKey(sku.Item)||RegularPotions.RequiresSeparateAction(sku.Item)||
+            ExpertSupplies.Rule(sku.Item)!=null||CharStore.CategoryRange(sku.Item)!=(65,120))
+            throw new InvalidOperationException("Original 600x metadata not ordinary");
+        Seed(sibling);
+        var seed=Seed(role);
+        if(Held(seed,sku.Item)!=0)throw new InvalidOperationException("600x baseline must not contain test item");
+        using var wire=new FaultStream(-1);
+        var game=new GameServer(config,store,log,new AuthPending());
+        var actor=Session(wire,seed,true,"Town",sku.Town,sku.Area);
+        register.Invoke(game,[actor]);
+        if(!(bool)currentPlayer.Invoke(game,[actor])!)
+            throw new InvalidOperationException("600x owner not current");
+        long startRevision=Revision();
+        var docs=Documents();
+        var buyFrames=await Dispatch(game,actor,wire,21,Buy(sku.Item,1,sku.Shop,sku.Npc));
+        var paid=store.FindCharacter(role.Id)!;
+        if(buyFrames.Length<3||!IsAck(buyFrames[0],1)||Op(buyFrames[^1])!=14||
+           Revision()!=startRevision+1||Held(paid,sku.Item)!=1||
+           CharStore.GetGold(seed)-CharStore.GetGold(paid)!=sku.Price||
+           CharStore.GetCera(seed)!=CharStore.GetCera(paid)||!Documents().SequenceEqual(docs)||
+           !(bool)currentPlayer.Invoke(game,[actor])!||actor.Selected?.Id!=paid.Id)
+            throw new InvalidOperationException("600x original paid purchase not established");
+        bought++;
+
+        var held=CharStore.GetInventory(paid).Single(x=>x.ItemId==sku.Item);
+        if(held.Count!=1||!CharStore.AllowedBagPosition(paid,held.ItemId,held.Slot)||
+           CharStore.LockedInBag(paid,held.Slot))
+            throw new InvalidOperationException("600x original paid holding not legal");
+        ushort slot=checked((ushort)held.Slot);
+        const uint instance=1;
+        byte[] useBody=[..BitConverter.GetBytes(slot),0,..BitConverter.GetBytes(instance),..BitConverter.GetBytes(sku.Item),0,0,0,0];
+        byte[] ackBody=[1,..BitConverter.GetBytes(slot),0,..BitConverter.GetBytes(instance),..BitConverter.GetBytes(sku.Item)];
+        var timerBefore=actor.PotionReadyAt.OrderBy(x=>x.Key).ToArray();
+        var before=Physical();var rev=Revision();
+        var peers=OwnerPeers();var accounts=Accounts();
+        string globals=Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1");
+
+        var frames=await Dispatch(game,actor,wire,44,useBody);
+        var saved=store.FindCharacter(role.Id)!;
+        bool sameAncillary=actor.PotionReadyAt.OrderBy(x=>x.Key).SequenceEqual(timerBefore)&&
+            Documents().SequenceEqual(docs)&&OwnerPeers().SequenceEqual(peers)&&
+            Accounts().SequenceEqual(accounts)&&Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1")==globals&&
+            (bool)currentPlayer.Invoke(game,[actor])!&&actor.Selected?.Id==saved.Id&&
+            CharStore.GetGold(saved)==CharStore.GetGold(paid)&&CharStore.GetCera(saved)==CharStore.GetCera(paid);
+        bool plainAck=frames.Length==2&&frames[0][0]==1&&Op(frames[0])==44&&
+            frames[0].AsSpan(16).SequenceEqual(ackBody)&&frames[1][0]==0&&Op(frames[1])==14&&
+            frames[1].AsSpan(16).SequenceEqual(Packets.UpdateItem14(slot,uint.MaxValue,0,CharStore.GetUnsealed(saved),CharStore.GetDurability(saved)));
+        // Compare the complete StateJson except the exact paid inventory
+        // row. This detects any title, cooldown, HP/MP or other durable effect.
+        var expected=JsonNode.Parse(paid.StateJson)!.AsObject();
+        var bag=expected["inventory"]!.AsArray();
+        var purchasedRow=bag.Single(x=>x!.AsArray()[0]!.GetValue<int>()==slot&&
+            x.AsArray()[1]!.GetValue<long>()==sku.Item&&x.AsArray()[2]!.GetValue<long>()==1);
+        bag.Remove(purchasedRow);
+        bool exactOrdinary=plainAck&&sameAncillary&&Revision()==rev+1&&Held(saved,sku.Item)==0&&
+            JsonNode.DeepEquals(JsonNode.Parse(saved.StateJson),expected)&&
+            (saved with {StateJson=paid.StateJson})==paid;
+        bool exactRefused=frames.Length>=1&&frames[0][0]==1&&Op(frames[0])==44&&frames[0][16]==0&&
+            sameAncillary&&Physical()==before;
+        if(exactOrdinary)ordinary++;
+        else if(exactRefused)refused++;
+        else other++;
+    }
+    if(bought!=12||ordinary+refused+other!=12)throw new InvalidOperationException("600x observation incomplete");
+    // Deliberately export only aggregate counts, not stock/rows/frames or
+    // credentials. A nonordinary result never authorizes an implementation.
+    Console.WriteLine($"CSHARP_LEVEL_GOLD_600X_USE_OBSERVED sku=12 paid={bought} ordinary={ordinary} refused={refused} other={other}");
+    return;
+}
 foreach(var sku in listings)await Case("sku-"+sku.Npc+"-"+sku.Item,Buy(sku.Item,1,sku.Shop,sku.Npc),true,town:sku.Town,area:sku.Area,edit:sku.Price>500000?(s=>s["gold"]=sku.Price):null);
 await Case("alternate-west-coast",Buy(3164,1,4,11),true,town:40,area:4);
 await Case("alternate-roger-deferred-parent",Buy(3164,1,49,29),true,town:40,area:3);
