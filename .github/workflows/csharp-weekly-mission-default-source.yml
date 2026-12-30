@@ -1,7 +1,7 @@
 name: Original read-only weekly mission default on actual ready owner
 on:
   push:
-    branches: ['feat/prd-a139-weekly-mission-default-source']
+    branches: ['draft/prd-a139-weekly-mission-default-source']
     paths:
       - 'tools/csharp-weekly-mission-default-source-oracle/**'
       - '.github/workflows/csharp-weekly-mission-default-source.yml'
