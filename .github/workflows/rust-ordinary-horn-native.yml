@@ -187,6 +187,8 @@ jobs:
           grep -Exq '(test ordinary_horn::tests::ordinary_horn_source_guards \.\.\. )?ORDINARY_HORN_GUARDS_PASS actual-paid=1 actual-horn=1 malformed=15 muted-level=2 text=3 candidate-only=2 writes=0' "$raw/guards.log"
           phase=native-route
           if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_horn_tcp source_ordinary_horn_native -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
+            grep -E '^HORN_NEGATIVE:(wrong-action|blank-text|wrong-slot)$' "$raw/native.log" | tail -n 1 || true
+            grep -E '^HORN_FRAME_DIAG:opcode=[0-9]{1,5} actual-len=[0-9]{1,7} source-len=[0-9]{1,7} first-offset=[0-9]{1,7}$' "$raw/native.log" | tail -n 1 || true
             grep -E '^HORN_STAGE:(selection|peer-block|paid-horn|negative|rollback|local-speech|depleted-reselect|relogin)$' "$raw/native.log" | tail -n 3 || true
             grep -Eo '(apps/native-host/)?(src/ordinary_horn|src/game_ordinary_horn|src/online_delivery|src/game|tests/ordinary_horn_tcp|tests/arad_box_shop_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 4 || true
             exit 1
