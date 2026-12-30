@@ -112,7 +112,7 @@ fn count(sql: &mut Conn, query: &str) -> Result<u64, Failure> {
         .ok_or(Failure::Unavailable)
 }
 
-fn schema(sql: &mut Conn) -> Result<(), Failure> {
+pub(super) fn schema(sql: &mut Conn) -> Result<(), Failure> {
     if count(
         sql,
         &format!(
@@ -186,7 +186,7 @@ fn schema(sql: &mut Conn) -> Result<(), Failure> {
     Ok(())
 }
 
-fn data(sql: &mut Conn) -> Result<NativeDatabaseValidationReport, Failure> {
+pub(super) fn data(sql: &mut Conn) -> Result<NativeDatabaseValidationReport, Failure> {
     // Match the existing startup singleton/world requirements without reading
     // the underlying JSON, account metadata or character state into this process.
     if count(sql, "SELECT COUNT(*) FROM cn100_schema")? != 1

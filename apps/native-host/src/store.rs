@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 
 mod adventure_name;
 mod arad;
+#[cfg(target_os = "linux")]
+mod backup;
 mod entry;
 mod journey;
 mod local_gold_trade;
@@ -19,6 +21,8 @@ mod selection;
 mod session;
 mod validation;
 pub use arad::PreparedAradOverview;
+#[cfg(target_os = "linux")]
+pub use backup::PrivateBackupError;
 pub use entry::PreparedTownEntry;
 pub use journey::{JourneyDocument, PreparedJourney, PreparedJourneyProjection};
 pub use local_gold_trade::{
