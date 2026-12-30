@@ -331,11 +331,7 @@ fn positive_first_scope(state: &Value, dynamic_plan: &[u32]) -> bool {
 // 3870 completion from the source-proven C31/C33/C34 path. A missing/other
 // faction, legacy answer, active branch, or held communicator is not
 // authority for a further skip. Later boarding is a different operation.
-fn completed_faction_actor(
-    row: &CharacterRecord,
-    state: &Value,
-    now: i64,
-) -> Option<Bag> {
+fn completed_faction_actor(row: &CharacterRecord, state: &Value, now: i64) -> Option<Bag> {
     if row.level != 96
         || row.job != 0
         || state.get("grow_type").map_or(Some(0), Value::as_u64) != Some(0)
@@ -344,14 +340,19 @@ fn completed_faction_actor(
         || !state
             .get("faction_question_answers")
             .is_none_or(|v| v.is_null() || v.as_object().is_some_and(|m| m.is_empty()))
-        || state.get("quest_airship_used").is_some_and(|v| !v.is_null())
-        || state.get("airship_used_at_ms").is_some_and(|v| !v.is_null())
+        || state
+            .get("quest_airship_used")
+            .is_some_and(|v| !v.is_null())
+        || state
+            .get("airship_used_at_ms")
+            .is_some_and(|v| !v.is_null())
         || !canonical_quests(state)
         || !state.get("npc_quest_ready").is_none_or(|v| {
             v.is_null()
                 || v.as_object().is_some_and(|m| {
                     m.get("3870").is_none()
-                        && m.keys().all(|k| k.parse::<u32>().is_ok_and(|q| q.to_string() == *k))
+                        && m.keys()
+                            .all(|k| k.parse::<u32>().is_ok_and(|q| q.to_string() == *k))
                 })
         })
     {
@@ -376,14 +377,9 @@ fn completed_faction_actor(
     canonical_bag(state, now)
 }
 
-fn positive_second_scope(
-    state: &Value,
-    bag: &Bag,
-    dynamic_plan: &[u32],
-) -> bool {
-    ids(state, "completed_quests").is_ok_and(|v| {
-        !v.contains(&12121) && !v.contains(&12122)
-    }) && !bag.iter().any(|r| r.1 == COMMUNICATOR)
+fn positive_second_scope(state: &Value, bag: &Bag, dynamic_plan: &[u32]) -> bool {
+    ids(state, "completed_quests").is_ok_and(|v| !v.contains(&12121) && !v.contains(&12122))
+        && !bag.iter().any(|r| r.1 == COMMUNICATOR)
         && dynamic_plan.contains(&12121)
         && dynamic_plan.contains(&12122)
         && !dynamic_plan.iter().any(|id| (3870..=3874).contains(id))
@@ -402,8 +398,7 @@ fn completed_second_scope(state: &Value, bag: &Bag) -> bool {
             .eq([1])
         && bag.iter().all(|r| {
             r.1 != COMMUNICATOR
-                || ((3..=8).contains(&r.0)
-                    || (65..=96 + expansion(state)).contains(&r.0))
+                || ((3..=8).contains(&r.0) || (65..=96 + expansion(state)).contains(&r.0))
                     && !locked(state, r.0)
         })
 }
@@ -482,7 +477,11 @@ pub(crate) fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Outc
     }
     let dynamic_plan = manual_past_preview::plan(&logical)?;
     if dynamic_plan.is_empty() {
-        if first || faction.as_ref().is_some_and(|bag| completed_second_scope(&state, bag)) {
+        if first
+            || faction
+                .as_ref()
+                .is_some_and(|bag| completed_second_scope(&state, bag))
+        {
             return unchanged(&snapshot, cached, scope.now);
         }
         return Ok(silent());
@@ -649,7 +648,8 @@ mod tests {
             state_json: json!({
                 "level":96, "grow_type":0, "inventory":[],
                 "accepted_quests":[], "completed_quests":[]
-            }).to_string(),
+            })
+            .to_string(),
             favorite_slot: 0,
             other: Default::default(),
         };
@@ -667,7 +667,11 @@ mod tests {
         state["faction_choice"] = json!(3871);
         assert!(completed_faction_actor(&row, &state, 1).is_none());
         assert!(!positive_second_scope(&state, &vec![], &[12121]));
-        assert!(!positive_second_scope(&state, &vec![], &[12121, 12122, 3870]));
+        assert!(!positive_second_scope(
+            &state,
+            &vec![],
+            &[12121, 12122, 3870]
+        ));
         assert!(!positive_second_scope(
             &state,
             &vec![(65, COMMUNICATOR, 1)],
@@ -675,10 +679,19 @@ mod tests {
         ));
         state["completed_quests"] = json!([3779, 3868, 3870, 12121, 12122]);
         assert!(!completed_second_scope(&state, &vec![]));
-        assert!(!completed_second_scope(&state, &vec![(65, COMMUNICATOR, 2)]));
-        assert!(!completed_second_scope(&state, &vec![(177, COMMUNICATOR, 1)]));
+        assert!(!completed_second_scope(
+            &state,
+            &vec![(65, COMMUNICATOR, 2)]
+        ));
+        assert!(!completed_second_scope(
+            &state,
+            &vec![(177, COMMUNICATOR, 1)]
+        ));
         state["inventory_locks"] = json!({"65": true});
-        assert!(!completed_second_scope(&state, &vec![(65, COMMUNICATOR, 1)]));
+        assert!(!completed_second_scope(
+            &state,
+            &vec![(65, COMMUNICATOR, 1)]
+        ));
     }
 
     #[test]

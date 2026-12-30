@@ -262,8 +262,20 @@ fn source_mia_second_skip_native() {
     assert_eq!(observed["ExactRole"], true);
     assert_eq!(observed["ExactBag"], true);
     assert!(observed["RepeatIds"].as_array().unwrap().is_empty());
-    assert!(observed["Added"].as_array().unwrap().iter().any(|id| id == 12121));
-    assert!(observed["Added"].as_array().unwrap().iter().any(|id| id == 12122));
+    assert!(
+        observed["Added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id == 12121)
+    );
+    assert!(
+        observed["Added"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id == 12122)
+    );
     assert_eq!(
         observed["Carry"]
             .as_array()
@@ -301,7 +313,7 @@ fn source_mia_second_skip_native() {
     assert!(!denied.iter().any(|f| f[0] == 1 && op(f) == 1449));
     assert!(snapshot(&mut sql) == stale);
     sql.exec_drop("UPDATE cn100_characters SET snapshot_json=:row WHERE character_id=:id AND account_id=:owner",params!{"row"=>old,"id"=>changed.id,"owner"=>&owner}).unwrap();
-    assert!(snapshot(&mut sql)==hand_saved);
+    assert!(snapshot(&mut sql) == hand_saved);
 
     eprintln!("MIA_SECOND_STAGE:rollback");
     clock_at(second);
@@ -310,7 +322,12 @@ fn source_mia_second_skip_native() {
     let failed = client.exchange(1449, &[]);
     sql.query_drop("DROP TRIGGER mia_second_fault").unwrap();
     assert!(!failed.iter().any(|f| f[0] == 1 && op(f) == 1449));
-    assert!(quest_packets(&failed).iter().map(|f| op(f)).eq([561, 342, 21]));
+    assert!(
+        quest_packets(&failed)
+            .iter()
+            .map(|f| op(f))
+            .eq([561, 342, 21])
+    );
     assert!(snapshot(&mut sql) == hand_saved);
     no_communicator(&hand_saved);
 
@@ -324,13 +341,22 @@ fn source_mia_second_skip_native() {
         hand_saved["Revision"].as_i64().unwrap() + 1
     );
     for field in ["Accounts", "Globals", "Documents"] {
-        assert!(second_saved[field] == hand_saved[field], "unrelated world changed");
+        assert!(
+            second_saved[field] == hand_saved[field],
+            "unrelated world changed"
+        );
     }
     let state = faction_state(&second_saved);
     let completed = state["completed_quests"].as_array().unwrap();
     assert!(completed.iter().any(|id| id == 12121));
     assert!(completed.iter().any(|id| id == 12122));
-    assert!(!state["accepted_quests"].as_array().unwrap().iter().any(|id| matches!(id.as_u64(), Some(12121 | 12122))));
+    assert!(
+        !state["accepted_quests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| matches!(id.as_u64(), Some(12121 | 12122)))
+    );
     assert!(state["quest_airship_used"].is_null());
     assert!(state["airship_used_at_ms"].is_null());
     let held = state["inventory"]
@@ -346,7 +372,12 @@ fn source_mia_second_skip_native() {
     eprintln!("MIA_SECOND_STAGE:repeat");
     let repeated = client.exchange(1449, &[]);
     assert!(!repeated.iter().any(|f| f[0] == 1 && op(f) == 1449));
-    assert!(quest_packets(&repeated).iter().map(|f| op(f)).eq([561, 342, 21]));
+    assert!(
+        quest_packets(&repeated)
+            .iter()
+            .map(|f| op(f))
+            .eq([561, 342, 21])
+    );
     assert!(snapshot(&mut sql) == second_saved);
     client.send(3, &[0]);
     assert_eq!(client.frame()[..3], [1, 3, 0]);
