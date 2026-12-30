@@ -10436,8 +10436,49 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 1880, &[0, 7, 0])?;
                     }
                 }
+                1449 => {
+                    let current = session.room_runtime.phase == "Town"
+                        && story3147_current_town_owner(&session, services)?;
+                    let outcome = crate::manual_past_skip::execute(
+                        &services.store,
+                        crate::manual_past_skip::Scope {
+                            row: session.selected.as_ref(),
+                            expected: session.owner_snapshot.as_ref(),
+                            current,
+                            warm_ordinary: crate::ordinary_kept_potion::legal_room(
+                                &session.room_runtime,
+                                session.entry_quest_pending,
+                            ) && !session.room_runtime.channel_entry_area_pending
+                                && session.room_runtime.dungeon_id == 0
+                                && session.room_runtime.wisdom.is_none(),
+                            phase: &session.room_runtime.phase,
+                            body: &packet.body,
+                            now: (now / 1000) as i64,
+                        },
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.prepared {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    if let Some(accepted) = outcome.accepted {
+                        session.room_runtime.accepted_quests = accepted;
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
                 1422 => {
-                    // Source manual preview is read-only; C1449 remains unavailable.
+                    // Source manual preview is read-only; C1449 separately validates
+                    // the current original ordinary owner and actual source plan.
                     let current = session.room_runtime.phase == "Town"
                         && current_town_owner(&session, services)?;
                     let logical = if current {

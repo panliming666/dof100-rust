@@ -239,6 +239,12 @@ impl NativeQuestCatalog {
     pub(crate) fn all_step_parent(&self, id: u32) -> bool {
         self.parent(id).is_some_and(|parent| parent.sub_type == 2)
     }
+    pub(crate) fn required_subs(&self, id: u32) -> &[u32] {
+        self.clears
+            .iter()
+            .find(|clear| clear.quest == id)
+            .map_or(&[], |clear| clear.required.as_slice())
+    }
     pub(crate) fn all_steps(&self, id: u32) -> &[u32] {
         self.clears
             .iter()

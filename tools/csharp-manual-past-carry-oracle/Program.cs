@@ -149,9 +149,10 @@ try
         // Also prove repeat planner results no old skips, without running a
         // positive synthetic operation. Original actual faction selects
         // new work only after the intervening real source quest completion.
-        if(PastQuests.Plan(after).Any(id=>done.Contains(id)))
+        var repeat=PastQuests.Plan(after);
+        if(repeat.Any(id=>done.Contains(id)))
             throw new InvalidDataException("Already completed task replanned");
-        observations.Add(new{Label=label,Added=added.Order().ToArray(),Carry=actualCarry.Select(c=>new{c.Item,c.Count}).ToArray(),Placement=placement,ExactRole=true,ExactBag=true});
+        observations.Add(new{Label=label,Added=added.Order().ToArray(),Carry=actualCarry.Select(c=>new{c.Item,c.Count}).ToArray(),Placement=placement,RepeatIds=repeat,ExactRole=true,ExactBag=true});
     }
     phase="evidence";
     File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owner=owner,TransferRows=table.Select(t=>new{t.Quest,t.Item,t.Amount}),Metadata=metadata,Observations=observations,Complete=true}));

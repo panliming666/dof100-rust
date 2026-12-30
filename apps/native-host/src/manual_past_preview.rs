@@ -180,7 +180,7 @@ fn character_matches(q: &Definition, row: &CharacterRecord, branch: i32, stage: 
         && (q.awakening < 0 || q.awakening == stage)
 }
 
-fn plan(row: &CharacterRecord) -> Result<Vec<u32>, StoreError> {
+pub(crate) fn plan(row: &CharacterRecord) -> Result<Vec<u32>, StoreError> {
     let data = catalog()?;
     let quests = NativeQuestCatalog::pinned()?;
     let state = row.state()?;
@@ -222,6 +222,82 @@ fn plan(row: &CharacterRecord) -> Result<Vec<u32>, StoreError> {
         before: completed,
     }
     .plan())
+}
+
+/// Source RetainedActive uses the original before-row character matches
+/// and the resulting completed set only for collision and answer alternatives.
+pub(crate) fn retained_active(
+    row: &CharacterRecord,
+    done: &BTreeSet<u32>,
+) -> Result<Vec<u32>, StoreError> {
+    let data = catalog()?;
+    let quests = NativeQuestCatalog::pinned()?;
+    let state = row.state()?;
+    let before = ids(&state, "completed_quests")?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let accepted = accepted_ids(&state)?;
+    let mut grow = state
+        .get("grow_type")
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+        .ok_or(StoreError::InvalidRecord)?;
+    if matches!(row.job, 9 | 10) && grow & 15 == 1 {
+        grow &= 0xf0;
+    }
+    let (branch, stage) = (i32::from(grow & 15), i32::from(grow >> 4));
+    let mut result = Vec::new();
+    for id in accepted.iter().copied() {
+        if done.contains(&id) || result.contains(&id) {
+            continue;
+        }
+        if let Some(&index) = data.by_id.get(&id) {
+            let q = &data.rows[index];
+            let matches = if northmyre(id) {
+                quests.character_eligible_state(row, &state, id, &accepted, &before)?
+            } else {
+                character_matches(q, row, branch, stage)
+            };
+            if !matches
+                || q.collisions.iter().any(|q| done.contains(q))
+                || q.answers.iter().any(|a| {
+                    a.len() == 2
+                        && data.rows.iter().any(|d| {
+                            done.contains(&d.id)
+                                && d.answers
+                                    .iter()
+                                    .any(|b| b.len() == 2 && a[0] == b[0] && a[1] != b[1])
+                        })
+                })
+            {
+                continue;
+            }
+        }
+        if !quests.parent_id(id).is_some_and(|p| done.contains(&p)) {
+            result.push(id);
+        }
+    }
+    if result.contains(&8736) && !done.contains(&8736) {
+        for trial in quests.required_subs(8736) {
+            if !result.contains(trial) && !done.contains(trial) {
+                result.push(*trial);
+            }
+        }
+    }
+    for parent in result.clone() {
+        if done.contains(&parent) {
+            continue;
+        }
+        if let Some(step) = quests
+            .all_steps(parent)
+            .iter()
+            .find(|step| !done.contains(step))
+            && !result.contains(step)
+        {
+            result.push(*step);
+        }
+    }
+    Ok(result)
 }
 
 pub(crate) fn preview(
