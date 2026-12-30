@@ -1,7 +1,7 @@
 name: Native ordinary grade-one avatar payment focused
 on:
   push:
-    branches: ['feat/prd-ordinary-grade-one-avatar-paid']
+    branches: ['draft/prd-ordinary-grade-one-avatar-paid']
     paths:
       - 'tools/csharp-avatar-disjoint-paid-oracle/Program.cs'
       - 'apps/native-host/src/avatar_cash_purchase.rs'
@@ -23,7 +23,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   focused:
-    if: github.ref == 'refs/heads/feat/prd-ordinary-grade-one-avatar-paid'
+    if: github.ref == 'refs/heads/draft/prd-ordinary-grade-one-avatar-paid'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
