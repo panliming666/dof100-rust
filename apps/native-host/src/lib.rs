@@ -152,6 +152,7 @@ mod ordinary_cargo_tool;
 pub mod ordinary_catalog;
 mod ordinary_fatigue_416;
 mod ordinary_gear_wear;
+mod ordinary_kept_potion;
 mod ordinary_party;
 mod ordinary_recovery;
 mod ordinary_starter_disassembly;
