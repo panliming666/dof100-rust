@@ -366,8 +366,7 @@ impl FruitTimer {
             return Ok(None);
         };
         let total = self.total.checked_add(delta).ok_or_else(invalid)?;
-        if total < 0
-            || total >= 2 * STEP
+        if !(0..2 * STEP).contains(&total)
             || total > next.tick - first.tick
             || total > next.at - first.at
         {
