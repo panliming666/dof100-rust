@@ -13,7 +13,15 @@ const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 if(args.Length!=1)throw new ArgumentException("Explicit evidence output");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
-if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
+// The historical intro oracle retains its original 68 pin by default.
+// The current recruit regression explicitly opts into the complete fd72
+// source world; do not normalize or omit newly persisted source fields.
+var expectedSource=Environment.GetEnvironmentVariable("ARAD_INTRO_SOURCE_MODE") switch {
+    null => "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+    "fd72" => "fd72e69992bcdf9cf46257469944832420df8a28",
+    _ => throw new InvalidOperationException("Unsupported Arad intro source mode")
+};
+if(source!=expectedSource||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
 var dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??throw new InvalidOperationException("Temporary SQL user required");

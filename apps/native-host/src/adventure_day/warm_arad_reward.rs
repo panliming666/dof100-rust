@@ -30,7 +30,7 @@ fn credit_login(state: &mut AradAccountState, today: i32, space: i32) -> i32 {
     }
     paid
 }
-fn reward_plan(
+pub(super) fn reward_plan(
     data: &Value,
     opcode: u16,
     body: &[u8],

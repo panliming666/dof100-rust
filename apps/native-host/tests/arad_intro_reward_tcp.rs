@@ -258,16 +258,20 @@ fn encode(frames: &[Vec<u8>]) -> Vec<String> {
 #[test]
 #[ignore = "actual C# and Rust ordinary warm Arad introduction edit; Actions only"]
 fn source_arad_intro_reward() {
+    eprintln!("ARAD_INTRO_STAGE:fixture-load");
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_ARAD_INTRO_REWARD_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        source["SourceCommit"],
-        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
-    );
+    let expected_source = match std::env::var("ARAD_INTRO_SOURCE_MODE") {
+        Err(std::env::VarError::NotPresent) => "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+        Ok(mode) if mode == "fd72" => "fd72e69992bcdf9cf46257469944832420df8a28",
+        _ => panic!("unsupported Arad intro source mode"),
+    };
+    assert_eq!(source["SourceCommit"], expected_source);
     assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
     assert_eq!(source["Complete"], true);
+    eprintln!("ARAD_INTRO_STAGE:fixture-pin");
     let database = std::env::var("RUST_ARAD_INTRO_REWARD_DATABASE").unwrap();
     assert!(
         database
@@ -285,6 +289,7 @@ fn source_arad_intro_reward() {
         )
         .unwrap()
     };
+    eprintln!("ARAD_INTRO_STAGE:schema-init");
     let store = NativeMysqlStore::initialize_empty(config()).unwrap();
     drop(store);
     let mut sql = Conn::new(
@@ -297,15 +302,20 @@ fn source_arad_intro_reward() {
             .pass(Some(password.clone())),
     )
     .unwrap();
+    eprintln!("ARAD_INTRO_STAGE:physical-seed");
     seed(&mut sql, &source);
     let entries = source["Entries"].as_array().unwrap();
     let cases = source["Cases"].as_array().unwrap();
     assert_eq!(cases.len(), 9);
+    eprintln!("ARAD_INTRO_STAGE:source-owner");
     let owner = source["Owner"].as_str().unwrap();
     assert_eq!(owner, std::env::var("CN100_TEST_GAME_OWNER").unwrap());
     let clock = Arc::new(Clock(AtomicU64::new(0)));
     let mut evidence = Vec::new();
     for (label, start, end) in [("fault", 0, 1), ("first", 1, 7), ("fresh", 7, 9)] {
+        // The three labels are local fixed literals, never fixture content.
+        eprintln!("ARAD_INTRO_STAGE:entry-{label}");
+        eprintln!("ARAD_INTRO_STAGE:owner-store-read");
         let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
         let login = entries.iter().find(|e| e["Label"] == label).unwrap();
         let entered = entries
@@ -315,6 +325,7 @@ fn source_arad_intro_reward() {
         clock
             .0
             .store(login["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        eprintln!("ARAD_INTRO_STAGE:owner-listeners");
         let pending = Arc::new(PendingLogins::default());
         let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let auth_addr = auth_listener.local_addr().unwrap();
@@ -338,31 +349,51 @@ fn source_arad_intro_reward() {
             clock.clone(),
         )
         .unwrap();
+        eprintln!("ARAD_INTRO_STAGE:actual-owner-login");
         let mut client = arad_connect(auth_addr, address, owner, login);
         clock
             .0
             .store(entered["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        eprintln!("ARAD_INTRO_STAGE:actual-role-selection");
         let selection = arad_barrier(&mut client, 4, &[0, 0], 2);
         assert!(selection.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
         assert!(selection.iter().any(|f| f[..3] == [0, 227, 6]));
+        eprintln!("ARAD_INTRO_STAGE:actual-ready");
         arad_barrier(&mut client, 1715, &[0; 16], 1);
         if label == "first" {
+            eprintln!("ARAD_INTRO_STAGE:actual-overview");
             arad_barrier(&mut client, 1395, &0u16.to_le_bytes(), 1);
         }
         let mut closed = false;
         for case in &cases[start..end] {
             let name = case["Label"].as_str().unwrap();
+            // Fixed allowlisted names only. Raw fixture values remain private.
+            let marker = match name {
+                "save-fault" => "save-fault",
+                "bad-intro-length" => "bad-intro-length",
+                "bad-login-length" => "bad-login-length",
+                "intro-first" => "intro-first",
+                "intro-repeat" => "intro-repeat",
+                "login-first" => "login-first",
+                "login-repeat" => "login-repeat",
+                "fresh-intro-repeat" => "fresh-intro-repeat",
+                "fresh-login-repeat" => "fresh-login-repeat",
+                _ => "unknown-label",
+            };
+            eprintln!("ARAD_INTRO_STAGE:case-{marker}");
             let opcode = case["Opcode"].as_u64().unwrap() as u16;
             assert!(matches!(opcode, 1800 | 1805));
             clock
                 .0
                 .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
+            eprintln!("ARAD_INTRO_STAGE:case-before-world");
             let before = snapshot(&mut sql);
             let old_world: Value =
                 serde_json::from_str(before["Globals"].as_str().unwrap()).unwrap();
             let source_world: Value =
                 serde_json::from_str(case["Before"]["Globals"].as_str().unwrap()).unwrap();
             assert_eq!(old_world, source_world, "original warm world {name}");
+            eprintln!("ARAD_INTRO_STAGE:case-command");
             let actual = if case["Fault"] == true {
                 sql.query_drop("CREATE TRIGGER arad_intro_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='arad introduction fixture save failure'").unwrap();
                 client.send(opcode, &decode(&case["Body"]));
@@ -396,7 +427,9 @@ fn source_arad_intro_reward() {
                 frames
             };
             eprintln!("warm Arad introduction case {name}");
+            eprintln!("ARAD_INTRO_STAGE:case-frame-compare");
             compare_list(&actual, &case["Frames"], name);
+            eprintln!("ARAD_INTRO_STAGE:case-after-world");
             let after = snapshot(&mut sql);
             assert_eq!(
                 after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
@@ -411,6 +444,7 @@ fn source_arad_intro_reward() {
                 new_world, expected,
                 "actual account introduction world {name}"
             );
+            eprintln!("ARAD_INTRO_STAGE:case-unrelated-rows");
             for field in ["Characters", "Accounts", "Documents"] {
                 assert_eq!(
                     before[field], after[field],
@@ -420,6 +454,7 @@ fn source_arad_intro_reward() {
             evidence
                 .push(json!({"Label":name,"Frames":encode(&actual),"Before":before,"After":after}));
         }
+        eprintln!("ARAD_INTRO_STAGE:actual-owner-exit");
         if !closed {
             client.send(3, &[0]);
             assert_eq!(client.frame()[..3], [1, 3, 0]);
@@ -428,7 +463,10 @@ fn source_arad_intro_reward() {
         drop(game);
         drop(auth);
     }
+    eprintln!("ARAD_INTRO_STAGE:evidence-count");
     assert_eq!(evidence.len(), 9);
+    eprintln!("ARAD_INTRO_STAGE:evidence-write");
     std::fs::write(std::env::var("RUST_ARAD_INTRO_REWARD_EVIDENCE").unwrap(),serde_json::to_vec(&json!({"SourceCommit":source["SourceCommit"],"RustCommit":source["RustCommit"],"Complete":true,"Cases":evidence})).unwrap()).unwrap();
+    eprintln!("ARAD_INTRO_STAGE:complete");
     println!("NATIVE_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true");
 }

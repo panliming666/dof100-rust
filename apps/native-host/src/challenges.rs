@@ -92,6 +92,150 @@ fn remember(state: &mut ChallengeLedger, rule: &Rule, key: i32, at: i32) -> bool
     true
 }
 impl ChallengeCatalog {
+    /// One kind-0 draw can add at most one distinct mercenary type. The
+    /// caller does not yet implement a newly earned challenge reward, so
+    /// exclude any possible completion before drawing either random number.
+    /// This deliberately avoids making admission depend on the RNG result.
+    pub(crate) fn single_recruit_without_new_completion(
+        &self,
+        data: &Value,
+    ) -> Result<bool, StoreError> {
+        let state = ledger(data)?;
+        Ok(!self.rules.iter().any(|rule| {
+            rule.kind == "arad adventure mercenary pick"
+                && enabled(&state, rule)
+                && state
+                    .distinct
+                    .get(&rule.id)
+                    .map_or(0, BTreeSet::len)
+                    .saturating_add(1)
+                    >= rule.goal.max(0) as usize
+        }))
+    }
+
+    /// Original WithAradChallenges(... mercenaries: roster.Mercenaries)
+    /// runs inside the paid account write, separately from the later profile
+    /// refresh. Do not credit duplicates, grade4, or the player's own heroes.
+    pub(crate) fn observe_recruit_only(
+        &self,
+        data: &Value,
+        roster: &[crate::arad_state::AradUnit],
+        catalog: &AradCatalog,
+        now: i64,
+    ) -> Result<Value, StoreError> {
+        let original = data["ChallengeState"].as_str().ok_or_else(invalid)?;
+        let mut state = ledger(data)?;
+        let at = i32::try_from(now).map_err(|_| invalid())?;
+        let mut appends: Vec<(i32, i32)> = Vec::new();
+        for rule in &self.rules {
+            if rule.kind != "arad adventure mercenary pick" {
+                continue;
+            }
+            for unit in roster {
+                if unit.id > 0
+                    && unit.grade == rule.main + 1
+                    && (1..=3).contains(&unit.grade)
+                    && let Some(actor) = catalog.template(unit)
+                {
+                    let key = actor.job * 16 + actor.grow;
+                    if remember(&mut state, rule, key, at) {
+                        appends.push((rule.id, key));
+                    }
+                }
+            }
+        }
+        if appends.is_empty() {
+            return Ok(data.clone());
+        }
+        // C# Dictionary/HashSet enumeration preserves the existing insertion
+        // order and appends recruits in original roster order. The generic
+        // Rust BTreeSet representation is useful for membership, but must not
+        // reorder these nested persisted arrays as a side effect of a draw.
+        let raw: Value = if original.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(original).map_err(|_| invalid())?
+        };
+        let ordered: Value =
+            serde_json::from_str(&state.serialize_with_order(original)?).map_err(|_| invalid())?;
+        let mut encoded = serde_json::to_value(&state).map_err(|_| invalid())?;
+        encoded["Counts"] = ordered["Counts"].clone();
+        encoded["Finished"] = ordered["Finished"].clone();
+        fn ordered_set(
+            raw: Option<&Value>,
+            expected: &BTreeSet<i32>,
+            tail: &[i32],
+        ) -> Result<Value, StoreError> {
+            let mut seen = BTreeSet::new();
+            let mut values = Vec::new();
+            if let Some(raw) = raw {
+                for value in raw.as_array().ok_or_else(invalid)? {
+                    let n = value
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .ok_or_else(invalid)?;
+                    if expected.contains(&n) && seen.insert(n) {
+                        values.push(n);
+                    }
+                }
+            }
+            for &n in tail {
+                if expected.contains(&n) && seen.insert(n) {
+                    values.push(n);
+                }
+            }
+            // Any prior value not observed in its serialized source shape is
+            // malformed; do not fabricate an insertion order.
+            if &seen != expected {
+                return Err(invalid());
+            }
+            Ok(json!(values))
+        }
+        fn ordered_map(
+            raw: Option<&Value>,
+            expected: &BTreeMap<i32, BTreeSet<i32>>,
+            appends: &[(i32, i32)],
+        ) -> Result<Value, StoreError> {
+            let mut out = serde_json::Map::new();
+            if let Some(raw) = raw {
+                for (key, values) in raw.as_object().ok_or_else(invalid)? {
+                    let id = key.parse::<i32>().map_err(|_| invalid())?;
+                    let set = expected.get(&id).ok_or_else(invalid)?;
+                    let tail: Vec<_> = appends
+                        .iter()
+                        .filter(|(k, _)| *k == id)
+                        .map(|(_, n)| *n)
+                        .collect();
+                    out.insert(id.to_string(), ordered_set(Some(values), set, &tail)?);
+                }
+            }
+            for (id, _) in appends {
+                let key = id.to_string();
+                if out.contains_key(&key) {
+                    continue;
+                }
+                let set = expected.get(id).ok_or_else(invalid)?;
+                let tail: Vec<_> = appends
+                    .iter()
+                    .filter(|(k, _)| k == id)
+                    .map(|(_, n)| *n)
+                    .collect();
+                out.insert(key, ordered_set(None, set, &tail)?);
+            }
+            if out.len() != expected.len() {
+                return Err(invalid());
+            }
+            Ok(Value::Object(out))
+        }
+        encoded["Claimed"] = ordered_set(raw.get("Claimed"), &state.claimed, &[])?;
+        encoded["Distinct"] = ordered_map(raw.get("Distinct"), &state.distinct, &appends)?;
+        encoded["GatheringTeams"] =
+            ordered_map(raw.get("GatheringTeams"), &state.gathering_teams, &[])?;
+        let mut next = data.clone();
+        next["ChallengeState"] = json!(encoded.to_string());
+        Ok(next)
+    }
+
     /// Wisdom's ordinary clear is neither a raid nor a special run. Only the
     /// original recommended/specific clear switch arms can apply here.
     pub(crate) fn wisdom_clear(
