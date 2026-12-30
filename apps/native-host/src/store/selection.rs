@@ -2,7 +2,7 @@
 //! recomputes the next stage after the actual result and publishes its packets
 //! at the source boundary. No complete C4 transaction is created here.
 use super::{
-    AccountRecord, CharacterRecord, NativeAccountSnapshot, NativeMysqlStore,
+    AccountRecord, CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlStore,
     PreparedSessionCommand, StoreError, roles,
 };
 use crate::selection_switch::SelectionStagePlan;
@@ -99,12 +99,13 @@ pub(super) fn prepare_missing_account_cera(
 /// recover missing baseline wallets across owners, and mail credits mirror
 /// only the owner of the explicitly validated credit; purchase debits use
 /// their own strictly positive, owner-checked entry point.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CeraSaveMode {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CeraSaveMode<'a> {
     Preserve,
     ReconcileMissingWallets,
     MirrorCreditedOwner,
     MirrorDebitedOwner,
+    PandaMail(&'a JourneyDocument),
 }
 
 impl NativeMysqlStore {
@@ -979,6 +980,36 @@ impl NativeMysqlStore {
         })
     }
 
+    /// Source role receipt / exact current owner Panda/Bamboo material save.
+    /// The independent mailbox header commit remains later, under the
+    /// standard mailbox gate. No generic mail currency is accepted here.
+    pub(crate) fn save_mail_panda_coin_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        next: &CharacterRecord,
+        attachment: &crate::panda_match::PandaAttachment,
+        now: i64,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let before = expected
+            .characters
+            .first()
+            .ok_or(StoreError::InvalidRecord)?;
+        let globals = attachment.claim_globals(expected, next, now)?;
+        let saved = self.save_native_world_stage_inner(
+            expected,
+            before,
+            next,
+            &globals,
+            true,
+            CeraSaveMode::PandaMail(attachment.document_guard()),
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: saved.snapshot,
+            character: saved.character,
+            packets: Vec::new(),
+        })
+    }
+
     fn save_native_world_stage_inner(
         &self,
         expected: &NativeAccountSnapshot,
@@ -986,7 +1017,7 @@ impl NativeMysqlStore {
         next_row: &CharacterRecord,
         next_globals: &Value,
         attempted: bool,
-        cera_mode: CeraSaveMode,
+        cera_mode: CeraSaveMode<'_>,
     ) -> Result<PreparedSelectionStage, StoreError> {
         if expected.account.id != before_row.account_id
             || next_row.id != before_row.id
@@ -1038,6 +1069,31 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let before = roles::read_roles(&mut tx)?;
+        if let CeraSaveMode::PandaMail(doc) = cera_mode {
+            if before.as_slice() != std::slice::from_ref(before_row)
+                || expected.characters != before
+                || doc.revision <= 0
+                || doc.document.is_none()
+            {
+                return Err(StoreError::RevisionConflict);
+            }
+            let stored:Option<(i64,String)>=tx.query_first("SELECT revision,payload FROM cn100_documents WHERE document_key='auction-mailbox' FOR UPDATE")
+                .map_err(|_|StoreError::Unavailable)?;
+            let Some((doc_revision, doc_raw)) = stored else {
+                return Err(StoreError::RevisionConflict);
+            };
+            let doc_value: Value =
+                serde_json::from_str(&doc_raw).map_err(|_| StoreError::InvalidRecord)?;
+            if doc_revision != doc.revision || doc.document.as_ref() != Some(&doc_value) {
+                return Err(StoreError::RevisionConflict);
+            }
+            if source_cera(before_row)? != source_cera(next_row)?
+                || next_globals.get("AccountCera") != expected.globals.get("AccountCera")
+                || physical_fixed_row(expected, next_row)? != *next_row
+            {
+                return Err(StoreError::InvalidRecord);
+            }
+        }
         if !before.iter().any(|row| row == before_row) {
             return Err(StoreError::RevisionConflict);
         }
@@ -1082,6 +1138,7 @@ impl NativeMysqlStore {
                     }
                 }
                 CeraSaveMode::Preserve
+                | CeraSaveMode::PandaMail(_)
                 | CeraSaveMode::MirrorCreditedOwner
                 | CeraSaveMode::MirrorDebitedOwner => {}
             }

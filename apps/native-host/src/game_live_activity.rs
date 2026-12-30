@@ -7,6 +7,7 @@ use std::io;
 
 pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<()> {
     let view = services.journey_schedule.refresh()?;
+    super::panda_delivery::observe_profile(session, &view.schedule);
     if session.live_activity.observe(&view) {
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.

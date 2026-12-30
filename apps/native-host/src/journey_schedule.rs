@@ -23,6 +23,7 @@ pub struct JourneySchedule {
     /// Exact isolated 615 status-only profile and explicit valid closed baseline.
     pub(crate) jar_shop_default_read_only: bool,
     pub(crate) jar_shop_default_closed: bool,
+    pub(crate) panda_first_chance: bool,
     /// Exact isolated current-owner Jar03 read-only pulse; no general N108.
     pub(crate) jar_progress_default_read_only: bool,
     pub(crate) jar_progress_default_closed: bool,
@@ -118,6 +119,12 @@ impl JourneySchedule {
                     && snapshot.events.iter().any(|e| e.id == 615 && e.enabled)
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled || e.id == 615),
+                panda_first_chance: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| {
+                        e.id == 2637 && e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
+                    })
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 2637),
                 jar_shop_default_closed: snapshot.events.iter().any(|e| e.id == 615 && !e.enabled)
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled),
@@ -197,6 +204,7 @@ impl JourneySchedule {
             destiny_default_read_only: false,
             jar_shop_default_read_only: false,
             jar_shop_default_closed: false,
+            panda_first_chance: false,
             jar_progress_default_read_only: false,
             jar_progress_default_closed: false,
             jar_progress_start: None,
@@ -224,6 +232,12 @@ impl JourneySchedule {
     /// A read-only account-specific roster view never enables the generic
     /// activity packet or an unimplemented selected-character action.
     pub(crate) fn visibility_for_roster(&self, owned: bool) -> std::io::Result<Vec<u8>> {
+        self.visibility_with(owned, false)
+    }
+    pub(crate) fn panda_visibility(&self) -> std::io::Result<Vec<u8>> {
+        self.visibility_with(false, self.panda_first_chance)
+    }
+    fn visibility_with(&self, owned: bool, panda: bool) -> std::io::Result<Vec<u8>> {
         let mut ids = vec![414u16, 462, 482, 2449];
         if self.enabled {
             ids.extend([312, 389]);
@@ -236,6 +250,9 @@ impl JourneySchedule {
         }
         if self.privilege_read_only && owned {
             ids.push(2484);
+        }
+        if panda {
+            ids.push(2637);
         }
         ids.sort_unstable();
         let mut raw = Vec::new();
@@ -422,5 +439,27 @@ mod explicit_offset_metadata_tests {
         // Keeping the active parser unchanged is intentional: detached
         // acceptance is not permission to load an activity profile.
         assert!(parse_offset("2026-01-01T12:34:56.12345678+08:00").is_none());
+    }
+}
+
+#[cfg(test)]
+mod panda_isolated_profile_tests {
+    use super::*;
+
+    #[test]
+    fn panda_requires_explicit_disabled_implicit_golden_dust() {
+        fn profile(dust: Option<bool>) -> JourneySchedule {
+            let mut events = vec![serde_json::json!({"Id":2637,"Name":"Panda","Enabled":true})];
+            if let Some(enabled) = dust {
+                events.push(serde_json::json!({"Id":2403,"Name":"GoldenDust","Enabled":enabled}));
+            }
+            JourneySchedule::from_shared_json(
+                &serde_json::json!({"Revision":1,"MasterEnabled":true,"Events":events}).to_string(),
+            )
+            .unwrap()
+        }
+        assert!(profile(Some(false)).panda_first_chance);
+        assert!(!profile(None).panda_first_chance);
+        assert!(!profile(Some(true)).panda_first_chance);
     }
 }
