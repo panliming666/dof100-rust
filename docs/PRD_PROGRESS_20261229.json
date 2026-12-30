@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "c80850e3bcc3f520313b9453d3947e84123dd8f2",
+  "rust_dev": "38c3256d69eb8a4ea6a6a1b147d100dbb133290f",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
   "counts_scope": "613 unique existing leaves; F-020 F-113 F-117 F-118 F-120 F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
@@ -62,7 +62,11 @@
     432,
     442,
     443,
-    444
+    444,
+    446,
+    447,
+    448,
+    449
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
@@ -147,10 +151,12 @@
       "head": "8b3fc4361add18a5f91518703315d929b12cfac3",
       "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
       "runs": [
-        52646384413
+        52646384413,
+        52653507874
       ],
-      "ci_status": "first8passed,lastauthorityTCPfailed;originalassertions retained;Linuxfollowupongoing",
-      "scope": "17Stage0 slot tickets C44/C507130;RootnormalSQL/TCP34/340 activepassSQL/TCP2/25 edges35/10IO authorityTCP4/22 passSQL34rollback1;othercontextsopen"
+      "ci_status": "initial failure preserved;448isolatesSourceactivitydirs;finalall9success52653507874/job162944260789",
+      "scope": "17Stage0 slot tickets C44/C507130;RootnormalSQL/TCP34/340 activepassSQL/TCP2/25 edges35/10IO authorityTCP4/22 passSQL34rollback1;othercontextsopen",
+      "followup_pr": 448
     },
     {
       "id": "F-118",
