@@ -19,6 +19,8 @@ pub(crate) mod forest_display_evidence;
 mod growth_gate_denial;
 mod honey_first;
 mod jar_free_wood;
+mod fruit_welfare_first;
+pub(crate) use fruit_welfare_first::{FruitWelfareRead, KnownFruitMinute};
 pub(crate) use jar_free_wood::WoodOwnerView;
 mod jar_quote;
 pub(crate) use jar_quote::JarQuoteOwnerView;

@@ -71,6 +71,8 @@ mod guild_creation_delivery;
 mod guild_hall_delivery;
 #[path = "game_honey_first.rs"]
 mod honey_first_delivery;
+#[path = "game_fruit_welfare_first.rs"]
+pub(crate) mod fruit_welfare_first_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
 #[path = "game_jar_free_wood.rs"]
@@ -621,6 +623,7 @@ struct Session {
     forest_first_display: forest_first_display_delivery::State,
     jar_quote: jar_quote_delivery::State,
     honey_first: honey_first_delivery::State,
+    fruit_welfare: fruit_welfare_first_delivery::State,
     flower_default: flower_default_delivery::State,
     jar_free_wood: jar_free_wood_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
@@ -2960,7 +2963,7 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same thirteen optional source observation profiles.
+// Private tuple alias for the same fourteen optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
@@ -2975,6 +2978,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<airship_first_fleet_delivery::SelectionProfile>,
     &'a Option<jar_free_wood_delivery::Profile>,
     &'a Option<forest_first_display_delivery::Profile>,
+    &'a Option<fruit_welfare_first_delivery::Profile>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -3002,6 +3006,7 @@ fn try_staged_selection(
         airship_profile,
         wood_profile,
         forest_display_profile,
+        fruit_profile,
     ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3444,6 +3449,7 @@ fn try_staged_selection(
             session
                 .jar_free_wood
                 .completed_selection(row.id, wood_profile.as_ref().cloned());
+            session.fruit_welfare.completed_selection(row.id, fruit_profile.as_ref().cloned());
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -5711,6 +5717,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         forest_first_display: Default::default(),
         jar_quote: Default::default(),
         honey_first: Default::default(),
+        fruit_welfare: Default::default(),
         flower_default: Default::default(),
         jar_free_wood: Default::default(),
         destiny_default_selection: None,
@@ -5807,6 +5814,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut honey = std::mem::take(&mut session.honey_first);
                     honey_first_delivery::publish_selection(&session, services, &mut honey);
                     session.honey_first = honey;
+                    let mut fruit = std::mem::take(&mut session.fruit_welfare);
+                    fruit_welfare_first_delivery::publish_selection(&session, services, &mut fruit);
+                    session.fruit_welfare = fruit;
                     let mut wood = std::mem::take(&mut session.jar_free_wood);
                     jar_free_wood_delivery::publish_selection(&session, services, &mut wood);
                     session.jar_free_wood = wood;
@@ -5885,6 +5895,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 let mut honey = std::mem::take(&mut session.honey_first);
                 honey_first_delivery::observe_current_owner(&session, services, &mut honey);
                 session.honey_first = honey;
+                let mut fruit = std::mem::take(&mut session.fruit_welfare);
+                fruit_welfare_first_delivery::observe_current_owner(&session, services, &mut fruit);
+                session.fruit_welfare = fruit;
                 let mut wood = std::mem::take(&mut session.jar_free_wood);
                 jar_free_wood_delivery::observe_current_owner(&session, services, &mut wood);
                 session.jar_free_wood = wood;
@@ -5907,6 +5920,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 let mut honey = std::mem::take(&mut session.honey_first);
                 honey_first_delivery::observe_current_owner(&session, services, &mut honey);
                 session.honey_first = honey;
+                let mut fruit = std::mem::take(&mut session.fruit_welfare);
+                fruit_welfare_first_delivery::observe_current_owner(&session, services, &mut fruit);
+                session.fruit_welfare = fruit;
                 let mut wood = std::mem::take(&mut session.jar_free_wood);
                 jar_free_wood_delivery::observe_current_owner(&session, services, &mut wood);
                 session.jar_free_wood = wood;
@@ -8191,6 +8207,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.jar_quote.retire();
                         session.jewel_refusal.retire();
                         session.honey_first.retire();
+                        session.fruit_welfare.retire();
                         session.flower_default.retire();
                         session.jar_free_wood.retire();
                         session.selected = None;
@@ -10185,6 +10202,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &session, services, &selected,
                     );
                     let wood_profile = jar_free_wood_delivery::capture_profile(services);
+                    let fruit_profile = fruit_welfare_first_delivery::capture_profile(services);
                     if try_staged_selection(
                         &mut writer,
                         &mut session,
@@ -10206,6 +10224,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &airship_profile,
                             &wood_profile,
                             &forest_display_profile,
+                            &fruit_profile,
                         ),
                     )? {
                         continue;
@@ -10338,6 +10357,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .jar_free_wood
                             .completed_selection(row.id, wood_profile);
+                        session.fruit_welfare.completed_selection(row.id, fruit_profile);
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -13152,12 +13172,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
                 }
                 1715 if packet.body.len() >= 16 => {
-                    send(
-                        &mut writer,
-                        1,
-                        1715,
-                        &[1, packet.body[13], packet.body[14], packet.body[15], 0],
-                    )?;
+                    let heartbeat_ack = [1, packet.body[13], packet.body[14], packet.body[15], 0];
+                    send(&mut writer, 1, 1715, &heartbeat_ack)?;
                     complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
                     let activity_current = current_town_owner(&session, services)?
                         && matches!(
@@ -13200,10 +13216,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         } else {
                             false
                         };
+                    let fruit_handled = if packet.key.class == 1 && packet.body == [0u8;16] && activity_current && !panda_delivery::shown(&session) && !pixel_handled && !forest_handled && session.fruit_welfare.tracking() {
+                        let mut fruit = std::mem::take(&mut session.fruit_welfare);
+                        let result = fruit_welfare_first_delivery::publish_actual_pulse(&mut writer, &mut session, services, &mut fruit, &packet.body, &heartbeat_ack);
+                        session.fruit_welfare = fruit;
+                        result?
+                    } else { false };
                     let portal_handled = if activity_current
                         && !panda_delivery::shown(&session)
                         && !pixel_handled
                         && !forest_handled
+                        && !fruit_handled
                     {
                         let mut portal = std::mem::take(&mut session.world_tree_portal);
                         let result = world_tree_portal_delivery::publish_ready(
@@ -13221,6 +13244,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         && !panda_delivery::shown(&session)
                         && !pixel_handled
                         && !forest_handled
+                        && !fruit_handled
                         && !portal_handled
                     {
                         live_activity_delivery::publish_changed(
@@ -13323,6 +13347,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         honey_first_delivery::observe_ready(&session, services, &mut honey);
                     session.honey_first = honey;
                     result?;
+                    if packet.key.class == 1 && packet.body == [0u8;16] && heartbeat_ack == [1u8,0,0,0,0] {
+                        let mut fruit = std::mem::take(&mut session.fruit_welfare);
+                        fruit_welfare_first_delivery::observe_closed_ready(&session, services, &mut fruit);
+                        session.fruit_welfare = fruit;
+                    }
                     let mut flower = std::mem::take(&mut session.flower_default);
                     let result = flower_default_delivery::publish_ready(
                         &mut writer,
@@ -13373,6 +13402,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jar_quote.retire();
                     session.jewel_refusal.retire();
                     session.honey_first.retire();
+                    session.fruit_welfare.retire();
                     session.flower_default.retire();
                     session.jar_free_wood.retire();
                     panda_delivery::clear_selection(&mut session);
@@ -15936,6 +15966,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
     session.honey_first.retire();
+    session.fruit_welfare.retire();
     session.flower_default.retire();
     session.jar_free_wood.retire();
     let invitation_cleanup = guild_application_delivery::clear_invites(services, &session);
