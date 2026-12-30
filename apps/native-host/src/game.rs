@@ -7841,6 +7841,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                // A092/A093 exact original current owner no-write refusals only.
+                681 if packet.key.class == 1
+                    && crate::pixel_default_refusal::exact_request(&packet.body)
+                    && pixel_entry_delivery::try_default_refusal(
+                        &mut writer,
+                        &session,
+                        services,
+                        &session.pixel_entry,
+                        &packet.body,
+                    )? => {}
                 681 if crate::pixel_entry::dispatch::exact_dispatch_request(&packet.body)
                     || crate::pixel_entry::dispatch::exact_projected_return_request(
                         &packet.body,

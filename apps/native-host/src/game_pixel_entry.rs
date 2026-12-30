@@ -2,6 +2,8 @@
 //! No building, sale, trip, claim or reward route.
 //! A094 permits only the first natural visitor after actual own entry;
 //! later guest-dependent actions remain conservatively blocked.
+#[path = "game_pixel_default_refusal.rs"]
+mod default_refusal_delivery;
 #[path = "game_pixel_dispatch.rs"]
 pub(crate) mod dispatch_delivery;
 #[path = "pixel_market_observed.rs"]
@@ -130,6 +132,9 @@ pub(super) struct State {
     fresh_auth: Option<dispatch_delivery::FreshConnection>,
     first_dispatch: Option<dispatch_delivery::FirstEntry>,
     fresh_shown: Option<dispatch_delivery::FreshShown>,
+    // A092/A093 read-only fresh proof is separate from dispatch authority.
+    default_refusal: default_refusal_delivery::RefusalState,
+    default_refusal_selection: Option<default_refusal_delivery::PendingFresh>,
 }
 impl State {
     pub(super) fn completed_selection(&mut self, id: u16, captured: Option<ExactProfile>) {
@@ -137,7 +142,11 @@ impl State {
         first_market.clear_confirmed_view();
         let fresh_auth = self.fresh_auth.take();
         let auth_observed = self.auth_observed;
+        let mut default_refusal = std::mem::take(&mut self.default_refusal);
+        let default_refusal_selection = default_refusal.completed_selection();
         *self = Self::default();
+        self.default_refusal = default_refusal;
+        self.default_refusal_selection = default_refusal_selection;
         self.first_market = first_market;
         self.auth_observed = auth_observed;
         self.fresh_auth = fresh_auth;
@@ -150,11 +159,18 @@ impl State {
         let mut first_market = std::mem::take(&mut self.first_market);
         first_market.clear_confirmed_view();
         let auth_observed = self.auth_observed;
+        let mut default_refusal = std::mem::take(&mut self.default_refusal);
+        default_refusal.retire();
         *self = Self::default();
+        self.default_refusal = default_refusal;
         self.first_market = first_market;
         self.auth_observed = auth_observed;
     }
     fn observe(&mut self, profile: Option<&ExactProfile>) {
+        self.default_refusal.observe_profile(profile);
+        if profile.is_none() {
+            self.default_refusal_selection = None;
+        }
         if self
             .first_dispatch
             .as_ref()
@@ -223,6 +239,7 @@ pub(super) fn observe_authenticated(session: &Session, state: &mut State) {
     if !state.auth_observed {
         state.auth_observed = true;
         state.fresh_auth = dispatch_delivery::capture_new_auth(session);
+        state.default_refusal.authenticated(session);
     }
 }
 pub(super) fn apply_dispatch(
@@ -233,6 +250,23 @@ pub(super) fn apply_dispatch(
     request: &[u8],
 ) -> io::Result<()> {
     dispatch_delivery::apply_dispatch(writer, session, services, state, request)
+}
+
+pub(super) fn try_default_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    default_refusal_delivery::try_refusal(
+        writer,
+        session,
+        services,
+        state,
+        &state.default_refusal,
+        body,
+    )
 }
 
 fn now_seconds(services: &Services) -> io::Result<i64> {
@@ -568,6 +602,11 @@ pub(super) fn publish_selection(
     } else {
         None
     };
+    let default_refusal_fresh = if actual_completed {
+        state.default_refusal_selection.take()
+    } else {
+        None
+    };
     let Some((id, captured)) = state.pending.take() else {
         return Ok(());
     };
@@ -666,6 +705,23 @@ pub(super) fn publish_selection(
         return Ok(());
     }
     panel(writer, &body)?;
+    // Actual canonical owned N1940 only; optional refusal observation
+    // never changes ordinary C4 success or existing Pixel authority.
+    if let Some(fresh) = default_refusal_fresh {
+        let _ = default_refusal_delivery::remember_fresh_default_view(
+            &mut state.default_refusal,
+            fresh,
+            session,
+            services,
+            default_refusal_delivery::PublishedDefaultView {
+                profile: &initial,
+                identity: &identity,
+                snapshot: &snapshot,
+                document: &saved,
+                body: &body,
+            },
+        );
+    }
     state.active_selection = Some(identity);
     Ok(())
 }
@@ -766,6 +822,13 @@ pub(super) fn publish_ready(
         {
             state.fresh_shown = None;
         }
+        // This existing actual C1715 ready path alone may confirm the
+        // source-verified fresh read-only default refusal observation.
+        let _ = default_refusal_delivery::observe_actual_ready(
+            &mut state.default_refusal,
+            session,
+            services,
+        );
         if state.visitor_due_unverified {
             let mut market = std::mem::take(&mut state.first_market);
             let result = market.tick_first_actual_ready(writer, session, services, state);
