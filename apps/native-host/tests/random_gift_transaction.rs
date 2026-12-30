@@ -4,12 +4,25 @@ use sha2::{Digest, Sha256};
 #[path = "support/random_gift_observed.rs"]
 mod random_gift_observed;
 
-fn random_source() -> Value {
-    let bytes = std::fs::read(std::env::var("CSHARP_RANDOM_GIFT_HOST_JSON").unwrap()).unwrap();
+fn random_source(late: bool) -> Value {
+    let bytes = std::fs::read(
+        std::env::var(if late {
+            "CSHARP_RANDOM_GIFT_LATE_JSON"
+        } else {
+            "CSHARP_RANDOM_GIFT_HOST_JSON"
+        })
+        .unwrap(),
+    )
+    .unwrap();
     assert!(bytes.len() < 67_108_864);
     assert_eq!(
         format!("{:x}", Sha256::digest(&bytes)),
-        std::env::var("CSHARP_RANDOM_GIFT_HOST_SHA256").unwrap()
+        std::env::var(if late {
+            "CSHARP_RANDOM_GIFT_LATE_SHA256"
+        } else {
+            "CSHARP_RANDOM_GIFT_HOST_SHA256"
+        })
+        .unwrap()
     );
     let source: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -22,9 +35,24 @@ fn random_source() -> Value {
 #[test]
 #[ignore = "actual original C160/510, positive pool, single commit, current-ID cache and lazy IO prefixes"]
 fn actual_fd72_random_gift_atomic_store_and_publication() {
-    let source = random_source();
+    run_random_sql(false);
+}
+#[test]
+#[ignore = "actual first-fit then later distinct-result full batch rejection, isolated SQL"]
+fn actual_fd72_random_gift_late_batch_store() {
+    run_random_sql(true);
+}
+fn run_random_sql(late: bool) {
+    let source = random_source(late);
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 29);
+    if late {
+        assert_eq!(source["LateBag"], true);
+        assert!((1..=32).contains(&cases.len()));
+        assert_eq!(cases.last().unwrap()["Saved"], false);
+        assert_eq!(cases.last().unwrap()["LateCapacityRejection"], true);
+    } else {
+        assert_eq!(cases.len(), 29);
+    }
     let (store, mut sql) = database("RUST_GOLDEN_CAPSULE_TEST_DATABASE", "dnf100_golden_rust_");
     let mut frame_count = 0;
     for (index, case) in cases.iter().enumerate() {
@@ -84,6 +112,34 @@ fn actual_fd72_random_gift_atomic_store_and_publication() {
         } else {
             same_row(&before, &row(&case["Selected"]));
         }
+        if late && case["Saved"] == false {
+            assert!(case["LateCapacityRejection"].as_bool().unwrap());
+            // Both possible rejected distinct-result orders have the same
+            // observed source effect; neither is claimed as the hidden draw.
+            let opposite = random_gift::execute_observed(
+                &store,
+                Some(&before),
+                &decode(&case["Body"]),
+                &context,
+                &[1000, 0],
+            )
+            .unwrap()
+            .unwrap();
+            assert!(opposite.prepared.is_none());
+            let mut packets = Vec::new();
+            random_gift::publish::<StoreError>(
+                opposite,
+                || Ok(now),
+                |packet| {
+                    packets.push(packet);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(packets.len(), 1);
+            assert_eq!(packets[0].body, decode(&case["Frames"][0])[16..]);
+            check_physical(&mut sql, &case["After"]);
+        }
         check_cache(&roster, &authority, &case["CacheAfter"]);
         let mut frames = Vec::new();
         let permitted = case["FailAt"].as_u64().map(|v| v as usize);
@@ -112,7 +168,14 @@ fn actual_fd72_random_gift_atomic_store_and_publication() {
         frame_count += frames.len();
         check_physical(&mut sql, &case["After"]);
     }
-    println!(
-        "\nNATIVE_FD72_RANDOM_GIFT_SQL_PASS cases=29 frames={frame_count} raw-state=true current-cache-only=true"
-    );
+    if late {
+        println!(
+            "\nNATIVE_FD72_RANDOM_GIFT_LATE_SQL_PASS firstFits=true lateRejected=true rollback=true cases={} frames={frame_count}",
+            cases.len()
+        );
+    } else {
+        println!(
+            "\nNATIVE_FD72_RANDOM_GIFT_SQL_PASS cases=29 frames={frame_count} raw-state=true current-cache-only=true"
+        );
+    }
 }
