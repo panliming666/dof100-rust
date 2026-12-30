@@ -1,7 +1,7 @@
 name: Original fd72 Destiny default exact C4 stage
 on:
   push:
-    branches: ['feat/prd-f219-destiny-stage-source-20261230']
+    branches: ['hold/prd-f219-destiny-stage-source-20261230']
     paths:
       - 'tools/csharp-destiny-default-profile-oracle/**'
       - '.github/workflows/rust-source-f219-destiny-stage.yml'
