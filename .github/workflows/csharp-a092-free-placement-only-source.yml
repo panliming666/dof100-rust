@@ -1,7 +1,7 @@
 name: Original owned Pixel free placement and fresh retention
 on:
   push:
-    branches: ['hold/prd-a092-free-placement-only-source']
+    branches: ['draft/prd-a092-free-placement-only-source']
     paths:
       - 'tools/csharp-pixel-free-product-source-oracle/**'
       - '.github/workflows/csharp-a092-free-placement-only-source.yml'
