@@ -48,6 +48,8 @@ mod forest_title_delivery;
 mod golden_capsule_delivery;
 #[path = "game_growth_equip_ticket.rs"]
 mod growth_equip_ticket_delivery;
+#[path = "game_growth_gate_denial.rs"]
+mod growth_gate_denial_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -5882,8 +5884,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             // payment, event skill, combat, card or settlement.
             // Preserve connection-local receipt rollover above, then fence
             // before generic handlers and business/post-command effects.
-            if crate::story3150_entry::first_slice_active(&session.room_runtime)
-                && crate::story3150_entry::downstream_blocked(packet.key.opcode)
+            if (crate::story3150_entry::first_slice_active(&session.room_runtime)
+                && crate::story3150_entry::downstream_blocked(packet.key.opcode))
+                || (crate::story3151_entry::first_slice_active(&session.room_runtime)
+                    && crate::story3151_entry::downstream_blocked(packet.key.opcode))
             {
                 match packet.key.opcode {
                     40 | 46 | 117 => {}
@@ -9088,6 +9092,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     }
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
+                        // Exact source owner refusal only; no special admission.
+                        if growth_gate_denial_delivery::try_denial(
+                            &mut writer,
+                            &session,
+                            services,
+                            &packet.body,
+                        )? {
+                            continue;
+                        }
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
                     }
@@ -9130,7 +9143,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
-                    let story_entered_ticks = if story3147 || story3148 || story3149 || story3150 {
+                    // Preserve the existing ordinary wrong-gate rejection;
+                    // only the original 38/2 gate invokes the exact story preflight.
+                    let story3151 = if let Some(row) = session.selected.as_ref() {
+                        session.room_runtime.town == 38
+                            && session.room_runtime.area == 2
+                            && crate::story3151_entry::requested(row, &session.room_runtime, dungeon)
+                                .map_err(db)?
+                    } else {
+                        false
+                    };
+                    let story_entered_ticks = if story3147 || story3148 || story3149 || story3150 || story3151 {
                         Some(crate::room_session::entered_at_ticks(now).map_err(db)?)
                     } else {
                         None
@@ -9148,7 +9171,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .store
                                 .account_snapshot(&row.account_id)
                                 .map_err(db)?;
-                            let supported = if story3150 {
+                            let supported = if story3151 {
+                                crate::story3151_entry::preflight(
+                                    &snapshot, row, &session.room_runtime, true, packet.body[4],
+                                    (now / 1000) as i64, entered_ticks,
+                                )
+                                .map_err(db)?
+                                .is_some()
+                            } else if story3150 {
                                 crate::story3150_entry::preflight(
                                     &snapshot,
                                     row,
@@ -9217,7 +9247,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if remember_admitted {
                         remember_public_town(&mut session, services, now)?;
                     }
-                    if (story3147 || story3148 || story3149 || story3150)
+                    if (story3147 || story3148 || story3149 || story3150 || story3151)
                         && !story3147_current_town_owner(&session, services)?
                     {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
@@ -10068,9 +10098,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 37 | 42 | 45 => {
                     let story3150 =
                         crate::story3150_entry::first_slice_active(&session.room_runtime);
-                    // Exact source current-owner first/second cell and
-                    // incomplete return only, checked against physical state.
-                    let first3150_snapshot = if story3150 {
+                    let story3151 =
+                        crate::story3151_entry::first_slice_active(&session.room_runtime);
+                    // Exact source current-owner room and incomplete return
+                    // only, checked against physical state.
+                    let first3150_snapshot = if story3150 || story3151 {
                         let Some(row) = session.selected.as_ref() else {
                             send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                             continue;
@@ -10086,7 +10118,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .store
                             .account_snapshot(&row.account_id)
                             .map_err(db)?;
-                        let current = if packet.key.opcode == 42 {
+                        let current = if story3151 {
+                            match packet.key.opcode {
+                                37 | 42 => crate::story3151_entry::loading_scope(
+                                    &physical,
+                                    row,
+                                    &session.room_runtime,
+                                    true,
+                                    (now / 1000) as i64,
+                                    packet.key.opcode == 42,
+                                ),
+                                _ => Ok(false),
+                            }
+                        } else if packet.key.opcode == 42 {
                             crate::story3150_entry::retreat_scope(
                                 &physical,
                                 row,
@@ -10190,7 +10234,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             pending_clear: false,
                             unclaimed_free_card: false,
                         };
-                        if story3150 {
+                        if story3150 || story3151 {
                             let preview =
                                 crate::ordinary3_exit::plan(snapshot, row, &packet.body, &context)
                                     .map_err(db)?;
@@ -10228,6 +10272,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             );
                         }
                         session.room_runtime = step.runtime;
+                        if story3151 && session.room_runtime.phase == "Town" {
+                            session.room_runtime.story3151_entry = None;
+                        }
                         session.selected = Some(step.character);
                         session.adopt_roster_snapshot(&step.snapshot);
                         session.owner_snapshot = Some(step.snapshot);
@@ -10237,7 +10284,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             // the quest snapshot; only the historical town
                             // exit publisher retains legacy N345. Keep that
                             // publisher unchanged outside this proven route.
-                            if story3150 && packet.class == 0 && packet.opcode == 345 {
+                            if (story3150 || story3151) && packet.class == 0 && packet.opcode == 345 {
                                 continue;
                             }
                             observe_full_rest_profile(&mut session, services, &packet)?;
@@ -10308,7 +10355,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             packet.compressed,
                         )?;
                     }
-                    if packet.key.opcode == 37 && session.room_runtime.phase == "Dungeon" {
+                    if packet.key.opcode == 37 && session.room_runtime.phase == "Dungeon" && !story3151 {
                         run_ordinary_toby_object(
                             &mut writer,
                             &mut session,

@@ -9,6 +9,7 @@ mod assault_gift;
 #[cfg(target_os = "linux")]
 mod backup;
 mod entry;
+mod growth_gate_denial;
 mod journey;
 mod local_gold_trade;
 mod native_options;

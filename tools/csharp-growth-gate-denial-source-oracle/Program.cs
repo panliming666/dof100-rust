@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original growth source gate denial invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool receiptOnly=args.Length==2&&args[1]=="--native-receipt";
+Need((args.Length==1||receiptOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -84,7 +85,7 @@ async Task SelectAndReady(Peer peer){
     var before=Capture();
     await peer.Exchange(1715,new byte[16]);actor=Current();
     Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&actor.Selected!.Level==1&&actor.Town!=GrowthCommand.Town&&actor.GrowthRun==null,"real ordinary unqualified selected owner in original Town");
-    Need(!CharStore.GetCompletedQuests(actor.Selected).Contains(8895u)&&!CharStore.GetAcceptedQuests(actor.Selected).Contains(8895u)&&store.GetBladeSong(owner,role.Id).CharId!=role.Id,"no activity qualification, quest or registration seeded");
+    Need(!CharStore.GetCompletedQuests(actor.Selected!).Contains(8895u)&&!CharStore.GetAcceptedQuests(actor.Selected!).Contains(8895u)&&store.GetBladeSong(owner,role.Id).CharId!=role.Id,"no activity qualification, quest or registration seeded");
     Same(before,Capture());
 }
 async Task Exit(Peer peer){
@@ -108,6 +109,7 @@ void Configure(bool enabled){
     Same(before,Capture());
 }
 byte[] Feedback(string text,byte mode){var raw=Encoding.GetEncoding(54936).GetBytes(text);var body=new byte[5+raw.Length];body[0]=mode;BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(1),raw.Length);raw.CopyTo(body,5);return body;}
+var actualCases=new List<object>();
 async Task Denied(Peer peer,string stage,bool enabled){
     Console.WriteLine("CSHARP_GROWTH_GATE_DENIAL_STAGE:"+stage);
     var actor=Current();
@@ -125,6 +127,10 @@ async Task Denied(Peer peer,string stage,bool enabled){
     Need(messages.Length==2&&messages[0].AsSpan(16).SequenceEqual(Feedback(hint,2))&&messages[1].AsSpan(16).SequenceEqual(Feedback(hint,3))&&Array.IndexOf(frames,ack[0])<Array.IndexOf(frames,messages[0]),"actual original private exact two source denial feedbacks");
     Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,29)||Key(f,0,31)||Key(f,0,34)||Key(f,0,35)||Key(f,0,99)||Key(f,1,46)),"no source entry, debit, combat or reward notice");
     Same(before,Capture());
+    actualCases.Add(new{Enabled=enabled,Request=Convert.ToHexString(body),Level=row.Level,Job=row.Job,Grow=CharStore.GetGrowType(row),
+        AckClass=ack[0][0],AckOpcode=BinaryPrimitives.ReadUInt16LittleEndian(ack[0].AsSpan(1)),Ack=Convert.ToHexString(ack[0].AsSpan(16)),
+        FeedbackCount=messages.Length,Detail=Convert.ToHexString(messages[0].AsSpan(16)),Summary=Convert.ToHexString(messages[1].AsSpan(16)),
+        NoPlayerWrite=true,NoEntryCardReward=true});
 }
 try{
     using var peer=await Authenticate("closed-auth");
@@ -135,6 +141,11 @@ try{
     await Denied(peer,"enabled-repeat-reject",true);
     Configure(false);await Denied(peer,"reclosed-reject",false);
     Same(baseline,Capture());await Exit(peer);Need(online.Count==0,"actual owner retired");
+    if(receiptOnly){
+        Need(actualCases.Count==4,"actual four original case observations");
+        using var output=new FileStream(Path.Combine(dir,"growth-gate-denial-receipt.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(output,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Cases=actualCases,ActualCaseCount=actualCases.Count,NoPlayerWrite=true,NoEntryCardReward=true});
+    }
     Console.WriteLine("CSHARP_GROWTH_GATE_DENIAL_PASS real_auth=1 C16_denials=4 closed_feedback=2 unqualified_feedback=2 owner_private_feedback=4 no_player_write=true no_entry_card_reward=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
