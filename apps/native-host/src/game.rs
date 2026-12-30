@@ -48,6 +48,8 @@ mod forest_title_delivery;
 mod golden_capsule_delivery;
 #[path = "game_growth_equip_ticket.rs"]
 mod growth_equip_ticket_delivery;
+#[path = "game_growth_gate_denial.rs"]
+mod growth_gate_denial_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -9088,6 +9090,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     }
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
+                        // Exact source owner refusal only; no special admission.
+                        if growth_gate_denial_delivery::try_denial(
+                            &mut writer,
+                            &session,
+                            services,
+                            &packet.body,
+                        )? {
+                            continue;
+                        }
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
                     }

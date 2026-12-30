@@ -31,6 +31,8 @@ pub struct JourneySchedule {
     /// Isolated source2615 owner status and first same-day login only.
     pub(crate) weekly_mission_active: bool,
     pub(crate) weekly_mission_closed: bool,
+    /// Isolated source2107 negative feedback only, never entry/visibility.
+    pub(crate) growth_refusal_profile: crate::growth_gate_denial::RefusalProfile,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -55,7 +57,7 @@ impl JourneySchedule {
     /// that case Journey is off and the original coupon path is untouched.
     /// If Journey is requested, require its strictly supported profile.
     pub fn from_shared_json(json: &str) -> std::io::Result<Self> {
-        crate::activity_control::ActivitySnapshot::parse(json)?;
+        let validated = crate::activity_control::ActivitySnapshot::parse(json)?;
         let snapshot: Snapshot = serde_json::from_str(json).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid activity file")
         })?;
@@ -143,6 +145,9 @@ impl JourneySchedule {
                 weekly_mission_closed: snapshot.events.iter().any(|e| e.id == 2615 && !e.enabled)
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled),
+                growth_refusal_profile: crate::growth_gate_denial::RefusalProfile::from_snapshot(
+                    &validated,
+                ),
             })
         }
     }
@@ -210,6 +215,7 @@ impl JourneySchedule {
             jar_progress_start: None,
             weekly_mission_active: false,
             weekly_mission_closed: false,
+            growth_refusal_profile: crate::growth_gate_denial::RefusalProfile::Unsupported,
         })
     }
     pub(crate) fn weekly_mission_profile(

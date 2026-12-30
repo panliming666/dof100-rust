@@ -113,6 +113,7 @@ mod game_roger_ordinary_proof;
 mod game_texture_ordinary_proof;
 pub mod gold_contract_purchase;
 pub mod golden_growth_capsule;
+mod growth_gate_denial;
 pub mod guild;
 pub mod guild_packets;
 mod inherit_ordinary;
