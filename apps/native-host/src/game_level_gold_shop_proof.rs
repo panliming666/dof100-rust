@@ -716,3 +716,206 @@ fn actual_csharp_level_gold_tcp() {
         "NATIVE_LEVEL_GOLD_PASS catalog=50 cases=103 commits=83 sendFaults=4 tcp=34 tcpCommits=17 retiredTcp=2 deferredArea=4"
     );
 }
+
+// Reuse the original C# shop oracle's exact paid 1000-stack case. The
+// consumption portion is a Rust service/SQL test, not a C# C44 or TCP oracle.
+#[test]
+#[ignore = "existing source gold fixture and dedicated empty local MySQL schema, Actions only"]
+fn actual_source_shop_snake_use_rollback() {
+    use crate::{ordinary_recovery as recovery, terranium_sale::Context};
+    use std::collections::BTreeMap;
+
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("LEVEL_GOLD_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    let case = source["Cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["Name"] == "fish-quantity-exact")
+        .unwrap();
+    assert_eq!(case["Committed"], true);
+    assert_eq!(case["Owner"], true);
+    assert_eq!(case["SaveFault"], false);
+    assert_eq!(case["Phase"], "Town");
+    let selected = row(&case["Selected"]);
+    let now = case["Now"].as_i64().unwrap();
+    let runtime = crate::room_loading::RoomRuntime {
+        phase: "Town".into(),
+        town: case["Town"].as_u64().unwrap() as u32,
+        area: case["Area"].as_u64().unwrap() as u32,
+        x: case["X"].as_i64().unwrap() as i32,
+        y: case["Y"].as_i64().unwrap() as i32,
+        ..Default::default()
+    };
+    assert_eq!((runtime.town, runtime.area), (54, 0));
+
+    // This test cannot share the original shop test's schema and never drops
+    // any schema: store initialization refuses nonempty databases.
+    let db = std::env::var("RUST_SNAKE_USE_DATABASE").unwrap();
+    assert!(
+        db.strip_prefix("dnf100_snake_use_rust_")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let store = NativeMysqlStore::initialize_empty(
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &db,
+            "cn100_audit",
+            password.clone(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(db))
+            .user(Some("cn100_audit"))
+            .pass(Some(password)),
+    )
+    .unwrap();
+
+    seed(&mut sql, &case["Before"]);
+    let docs = documents(&mut sql);
+    let shop = crate::level_gold_shop::execute(
+        &store,
+        &Context {
+            selected: Some(&selected),
+            owner: true,
+            runtime: &runtime,
+            window: None,
+            now,
+        },
+        &decode(&case["Body"]),
+        case["SelectedFixedRevision"].as_i64(),
+    )
+    .unwrap();
+    let purchased = shop.saved.as_ref().unwrap().character.clone();
+    let mut shop_packets = Vec::new();
+    crate::level_gold_shop::publish(shop, now, |p| {
+        shop_packets.push(p);
+        Ok(())
+    })
+    .unwrap();
+    compare_packets(&shop_packets, &case["Frames"], "snake original purchase");
+    compare(&mut sql, &case["After"], "snake original purchase");
+    assert_eq!(documents(&mut sql), docs);
+    let original = store.account_snapshot(&purchased.account_id).unwrap();
+    let view = purchased.state().unwrap();
+    let stacks: Vec<_> = crate::tutorial_flags::inventory(&view, now)
+        .into_iter()
+        .filter(|r| r.1 == 10305900)
+        .collect();
+    assert_eq!(stacks.len(), 1);
+    let (slot, _, count) = stacks[0];
+    assert_eq!(count, 1000);
+    assert_eq!(view["gold"], 0);
+
+    let slot = u16::try_from(slot).unwrap();
+    let mut use_body = slot.to_le_bytes().to_vec();
+    use_body.extend(1u32.to_le_bytes());
+    use_body.extend(10305900u32.to_le_bytes());
+    let use_item = recovery::parse(&use_body).unwrap();
+    let context = |snapshot: &crate::store::NativeAccountSnapshot, tick| recovery::Context {
+        current: true,
+        legal: true,
+        now,
+        tick,
+        fixed_revision: crate::selection_session::fixed_view_revision(
+            snapshot,
+            &purchased.account_id,
+        )
+        .unwrap(),
+    };
+    let mut ready = BTreeMap::new();
+    let before = physical(&mut sql);
+
+    // Fail the actual world-revision UPDATE inside the store transaction,
+    // not a detached helper. The same held item can immediately retry.
+    sql.query_drop("CREATE TRIGGER snake_use_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated snake use failure'").unwrap();
+    let fault = recovery::execute(
+        &store,
+        Some(&purchased),
+        use_item,
+        context(&original, 100),
+        &mut ready,
+    );
+    sql.query_drop("DROP TRIGGER snake_use_fault").unwrap();
+    let fault = fault.unwrap();
+    let assert_denied = |o: &recovery::Outcome| {
+        assert!(o.prepared.is_none());
+        assert_eq!(o.packets.len(), 1);
+        assert_eq!((o.packets[0].class, o.packets[0].opcode), (1, 44));
+        assert_eq!(&o.packets[0].body[..4], &[0, 20, 0, 0]);
+    };
+    assert_denied(&fault);
+    assert!(ready.is_empty());
+    assert_eq!(physical(&mut sql), before);
+    assert_eq!(documents(&mut sql), docs);
+
+    let used = recovery::execute(
+        &store,
+        Some(&purchased),
+        use_item,
+        context(&original, 100),
+        &mut ready,
+    )
+    .unwrap();
+    assert_eq!(used.packets.len(), 2);
+    assert_eq!((used.packets[0].class, used.packets[0].opcode), (1, 44));
+    assert_eq!(used.packets[0].body.first(), Some(&1));
+    assert_eq!((used.packets[1].class, used.packets[1].opcode), (0, 14));
+    assert_eq!(ready, BTreeMap::from([(10, 10100)]));
+    let prepared = used.prepared.unwrap();
+
+    // Check the entire saved owner/other-character state: only the physical
+    // purchased stack changes, one world revision, no wallet or document write.
+    let mut expected = case["After"].clone();
+    expected["Revision"] = json!(original.revision + 1);
+    let raw = expected["Characters"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| row(v).id == purchased.id)
+        .unwrap();
+    let mut expected_row = row(raw);
+    let mut state = expected_row.state().unwrap();
+    let target = state["inventory"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r[0] == i64::from(slot) && r[1] == 10305900)
+        .unwrap();
+    target[2] = json!(999);
+    expected_row.state_json = state.to_string();
+    *raw = serde_json::to_value(expected_row).unwrap();
+    compare(&mut sql, &expected, "snake committed consumption");
+    assert_eq!(documents(&mut sql), docs);
+    let after = physical(&mut sql);
+    let persisted = store.account_snapshot(&purchased.account_id).unwrap();
+    assert_eq!(persisted.revision, prepared.snapshot.revision);
+
+    let repeat = recovery::execute(
+        &store,
+        Some(&prepared.character),
+        use_item,
+        context(&prepared.snapshot, 10099),
+        &mut ready,
+    )
+    .unwrap();
+    assert_denied(&repeat);
+    assert_eq!(ready, BTreeMap::from([(10, 10100)]));
+    assert_eq!(physical(&mut sql), after);
+    assert_eq!(documents(&mut sql), docs);
+    println!("NATIVE_SNAKE_SHOP_USE_PASS paid=1000 used=1 held=999 rollback=true cooldown=true");
+}

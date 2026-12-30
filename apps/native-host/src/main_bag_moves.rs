@@ -162,20 +162,28 @@ fn unmapped(state: &Value, cargo: bool) -> bool {
     })
 }
 pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack) -> bool {
-    // The two group-2 supplies and four source ordinary alchemy products
-    // are admitted only to this existing consumable route, not independent
-    // move, warehouse, or mailbox catalogs.
-    let allowed = if matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117) {
+    // The two group-2 supplies, four source ordinary alchemy products and
+    // source gold-shop skewer are held-only in this consumable route; no
+    // additional move, warehouse, or mailbox catalogs are opened here.
+    let held_only = matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117 | 10305900);
+    let allowed = if held_only {
         ((3..=8).contains(&stack.0)
             || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&stack.0))
             && !crate::tutorial_flags::locked(state, stack.0)
     } else {
         allowed_bag(state, stack.1, stack.0)
     };
-    (ordinary_recovery(stack.1) || matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117))
+    // This finite original Gold-shop stack limit applies only to use;
+    // do not widen the ordinary custody/move/merge catalogs.
+    let cap = if stack.1 == 10305900 {
+        1000
+    } else {
+        stack_cap(stack.1)
+    };
+    (ordinary_recovery(stack.1) || held_only)
         && crate::period_inventory::classify(stack.1) == 0
         && stack.2 > 0
-        && stack.2 <= stack_cap(stack.1)
+        && stack.2 <= cap
         && allowed
         && exact_triple(state, false, stack)
         && !unmapped(state, false)
@@ -1137,6 +1145,26 @@ mod remy_move_tests {
             target,
             second,
         }
+    }
+
+    #[test]
+    fn purchased_snake_skewer_is_held_use_only_not_new_custody() {
+        assert!(!ordinary_recovery_move(10305900));
+        assert!(!ordinary_custody_stack(10305900));
+        assert!(!supported(10305900));
+        assert!(!merge_material(10305900));
+        for count in [1, 1000] {
+            let state = json!({"inventory":[[65,10305900,count]]});
+            assert!(ordinary_recovery_consumption_safe(
+                &state,
+                (65, 10305900, count)
+            ));
+        }
+        let state = json!({"inventory":[[65,10305900,1001]]});
+        assert!(!ordinary_recovery_consumption_safe(
+            &state,
+            (65, 10305900, 1001)
+        ));
     }
 
     fn ordinary_move_case(item: u32) {
