@@ -2,6 +2,7 @@ using FreshRoot;
 using MySqlConnector;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
@@ -28,6 +29,26 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("assault-held-gift-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+// Optional future same-run source comparison artifact: no packet body,
+// owner/role identifier, account authentication or physical row is exported.
+string? sourceReceipt=Environment.GetEnvironmentVariable("A026_SOURCE_MAIL_RECEIPT");
+var sourceMailCases=new List<object>();
+if(sourceReceipt!=null){
+    if(!OperatingSystem.IsLinux())throw new InvalidOperationException("Private source receipt requires Linux");
+    string receiptRoot=Path.GetFullPath(Env("RUNNER_TEMP"));
+    string expected=Path.Combine(dir,"assault-attachment-source.json");
+    Need(Path.IsPathFullyQualified(sourceReceipt)&&Path.IsPathFullyQualified(Env("RUNNER_TEMP"))&&
+        Directory.Exists(receiptRoot)&&new DirectoryInfo(receiptRoot).LinkTarget==null&&
+        Path.GetFullPath(sourceReceipt)==expected&&Path.GetDirectoryName(dir)==receiptRoot&&
+        Regex.IsMatch(Path.GetFileName(dir),"^assault-held-gift-[A-Za-z0-9]{6}$")&&
+        new DirectoryInfo(dir).LinkTarget==null&&!File.Exists(expected)&&!Directory.Exists(expected),
+        "exact private generated source mail receipt destination");
+    var privateMode=File.GetUnixFileMode(dir);
+    Need((privateMode&(UnixFileMode.GroupRead|UnixFileMode.GroupWrite|UnixFileMode.GroupExecute|
+        UnixFileMode.OtherRead|UnixFileMode.OtherWrite|UnixFileMode.OtherExecute))==0,
+        "private generated source mail receipt directory");
+}
+
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -193,6 +214,124 @@ byte[] AckBody(byte[][] frames,ushort op){
 }
 byte[] MailRequest(ulong claim)=>[..BitConverter.GetBytes(1u),..BitConverter.GetBytes(claim)];
 byte[] MailAck(ulong claim,ulong mail)=>[1,..BitConverter.GetBytes(1u),..BitConverter.GetBytes(mail),..BitConverter.GetBytes(claim),0,0,0,0];
+
+// Fixed-source exact frame evidence for the same already tested original
+// mail path. No new route, C160 action, eligibility, or physical fixture.
+// Only actual validated timestamps and the actual current own display-name
+// prefix are normalized; all remaining decoded bytes are hashed unchanged.
+string Sha(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+byte[] MailViewDigestBody(byte[] body,JsonNode mail,bool claimed,long started,long ended){
+    var normalized=body.ToArray();
+    using var stream=new MemoryStream(body,false);using var reader=new BinaryReader(stream);
+    string ReadDStr(int max){
+        int len=reader.ReadInt32();Need(len>=0&&len<=max,"bounded source mail view string");
+        var bytes=reader.ReadBytes(len);Need(bytes.Length==len,"complete source mail view string");
+        return Encoding.GetEncoding(54936).GetString(bytes);
+    }
+    ulong mailId=checked((ulong)Number(mail,"Id"));
+    Need(mailId==1&&started<=ended&&Number(mail,"CreatedAt")<=ended&&
+        Number(mail,"ExpiresAt")>ended,"actual own first unexpired source mail");
+    Need(reader.ReadByte()==(claimed?0:1)&&reader.ReadByte()==0,"exact source visible or consumed summary");
+    if(!claimed){
+        Need(reader.ReadUInt64()==mailId*1000+1&&reader.ReadUInt32()==0&&
+            ReadDStr(29)==mail["Sender"]!.GetValue<string>()&&
+            reader.ReadUInt32()==0&&reader.ReadUInt32()==490024725,"exact source visible summary identity");
+        var summary=reader.ReadBytes(16);var item=reader.ReadBytes(153);
+        Need(summary.Length==16&&item.Length==153&&BitConverter.ToUInt32(item,2)==490024725&&
+            BitConverter.ToUInt32(item,6)==1,"exact source earned visible row");
+        int remainingOffset=checked((int)stream.Position);
+        uint remaining=reader.ReadUInt32();
+        long expires=Number(mail,"ExpiresAt");
+        Need(remaining>0&&remaining>=expires-ended&&remaining<=expires-started,
+            "actual source remaining time within exchange");
+        normalized.AsSpan(remainingOffset,4).Clear();
+        Need(reader.ReadUInt64()==mailId&&reader.ReadByte()==0,"exact visible own mail identifier");
+    }
+    Need(reader.ReadUInt16()==0&&reader.ReadUInt16()==1&&reader.ReadUInt64()==mailId&&
+        reader.ReadUInt32()==0&&ReadDStr(29)==mail["Sender"]!.GetValue<string>()&&
+        ReadDStr(511)==mail["Body"]!.GetValue<string>(),"exact own source mail header and body");
+    int createdOffset=checked((int)stream.Position);
+    Need(reader.ReadUInt32()==Number(mail,"CreatedAt")&&
+        reader.ReadUInt16()==(claimed?2:1)&&reader.ReadByte()==0&&stream.Position==stream.Length,
+        "exact source stored timestamp and read flag");
+    normalized.AsSpan(createdOffset,4).Clear();
+    return normalized;
+}
+byte[] FeedbackDigestBody(byte[] body,CharRow current,bool received,int kind,int slot){
+    Need(body.Length>=5&&body[0]==kind,"exact source mail feedback kind");
+    int len=BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(1));
+    Need(len>0&&len<=1000&&len==body.Length-5,"complete bounded source mail feedback");
+    var encoding=Encoding.GetEncoding(54936);
+    string text=encoding.GetString(body.AsSpan(5));
+    Need(encoding.GetBytes(text).SequenceEqual(body.AsSpan(5).ToArray()),"canonical source mail feedback encoding");
+    if(received){
+        string prefix=$"邮箱 · {current.Name} · ";
+        string tab=slot is >=3 and <=8?"快捷栏":"消耗品栏";
+        Need((slot is >=3 and <=8||slot is >=65 and <=120)&&
+            text.StartsWith(prefix,StringComparison.Ordinal)&&
+            text.EndsWith($" ×1 已放入{tab}",StringComparison.Ordinal)&&text.Length>prefix.Length,
+            "actual own source bag receipt detail");
+        // Remove only the independently known actual current own display
+        // name, not the source label, count or actual target tab.
+        text="邮箱 · <own> · "+text[prefix.Length..];
+    }else{
+        Need(text=="邮箱 · 本次成功 0 项。1 项已无可取内容，列表已刷新。","exact source stale feedback");
+    }
+    byte[] canonicalText=encoding.GetBytes(text);
+    return [(byte)kind,..BitConverter.GetBytes(canonicalText.Length),..canonicalText];
+}
+void CaptureMailCase(string label,byte[][] frames,JsonNode mail,CharRow current,long started,long ended,int slot=0){
+    if(sourceReceipt==null)return;
+    bool isOpen=label=="visible",received=label=="claim",claimed=received||label=="repeat";
+    Need(isOpen||received||label=="wrong"||label=="repeat","fixed source mail receipt case");
+    (byte Class,ushort Opcode)[] expected=isOpen?[(1,96),(0,97),(0,99)]:
+        received?[(1,95),(0,97),(0,99),(0,13),(0,13),(0,13),(0,13),(0,53),(0,488),(0,488)]:
+        [(1,95),(0,97),(0,99),(0,488),(0,488)];
+    Need(frames.Length==expected.Length&&frames.Select(f=>(f[0],Op(f))).SequenceEqual(expected),
+        "exact original mail response sequence");
+    var row=Current(current).Selected!;
+    Need(row.Id==current.Id&&row.AccountId==owner,"actual current own source mail reply");
+    var records=new List<object>();
+    byte[]? firstFeedback=null;
+    for(int i=0;i<frames.Length;i++){
+        var frame=frames[i];Need(frame.Length is >=16 and <=262144,"bounded actual source mail frame");
+        byte[] body=Body(frame);Need(body.Length is >0 and <=131072,"bounded decoded source mail frame");
+        byte[] canonical=body;
+        string normalization="none";
+        if(i==0){
+            byte[] ack=isOpen?[1,0,0]:received?MailAck(1001,1):[1,0,0,0,0];
+            Need(body.SequenceEqual(ack),"exact source mail receipt ACK");
+        }else if(i==1){
+            canonical=MailViewDigestBody(body,mail,claimed,started,ended);
+            normalization=claimed?"source-created":"source-created-remaining";
+        }else if(i==2){
+            Need(body.SequenceEqual(new byte[]{(byte)(claimed?0:1),0}),"actual own source unread count");
+        }else if(received&&i==3){
+            Need(body.SequenceEqual(Packets.ItemMain13Town(
+                (uint)Math.Max(0,CharStore.GetGold(row)),CharStore.GetInventory(row),
+                CharStore.GetExpansionExtraSlots(row),CharStore.GetUnsealed(row),CharStore.GetDurability(row))),
+                "actual source main bag projection after own claim");
+        }else if(received&&i is >=4 and <=6){
+            Need(body.SequenceEqual(new byte[]{(byte)(i==4?47:i==5?48:38),0,0}),
+                "actual source empty dedicated inventories");
+        }else if(received&&i==7){
+            Need(body.SequenceEqual(Packets.CeraWallet53(CharStore.GetCera(row))),
+                "actual source unchanged wallet projection");
+        }else{
+            int kind=i==frames.Length-2?2:3;
+            canonical=FeedbackDigestBody(body,row,received,kind,slot);
+            normalization=received?"actual-own-display-name":"none";
+            if(kind==2)firstFeedback=canonical;
+            else Need(firstFeedback!=null&&firstFeedback.AsSpan(1).SequenceEqual(canonical.AsSpan(1)),
+                "exact source detail and short text pair");
+        }
+        records.Add(new{Index=i,Class=expected[i].Class,Opcode=expected[i].Opcode,
+            Compressed=frame[15]==1,DecodedLength=body.Length,CanonicalLength=canonical.Length,
+            Normalization=normalization,BodySha256=Sha(canonical)});
+    }
+    sourceMailCases.Add(new{Label=label,ActualCurrentOwn=true,Frames=records});
+}
+
 byte[] Use(ushort slot,uint item)=>[..BitConverter.GetBytes(slot),..BitConverter.GetBytes(123u),..BitConverter.GetBytes(item)];
 byte[] UseRejected(byte[] request){
     Need(request.Length==10,"exact original compact use request");
@@ -233,16 +372,24 @@ try{
     var giftEnd=DateTimeOffset.UtcNow;
     var earned=Capture();ExactClaim(beforeGift,earned,day,giftStart,giftEnd);
     Console.WriteLine("CSHARP_ASSAULT_HELD_GIFT_STAGE:visible-mail");
+    long visibleStart=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var opened=await peer.Exchange(96,[]);
+    long visibleEnd=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     Need(AckBody(opened,96).SequenceEqual(new byte[]{1,0,0})&&JsonNode.DeepEquals(earned,Capture()),"actual source mailbox read no write");
     var visible=VisibleBox(opened);
     var actualMail=Auction(earned)!["Mails"]![0]!;
     Need((ulong)Number(actualMail,"Id")==visible.Mail,"visible mailbox receipt is actual earned gift");
+    CaptureMailCase("visible",opened,actualMail,Current(role).Selected!,visibleStart,visibleEnd);
+    long wrongStart=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var wrong=await peer.Exchange(95,MailRequest(visible.Claim+1));
+    long wrongEnd=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     Need(AckBody(wrong,95).SequenceEqual(new byte[]{1,0,0,0,0})&&JsonNode.DeepEquals(earned,Capture()),"actual wrong attachment no write");
     var originalRole=Current(role).Selected!;
+    CaptureMailCase("wrong",wrong,actualMail,originalRole,wrongStart,wrongEnd);
     Console.WriteLine("CSHARP_ASSAULT_HELD_GIFT_STAGE:actual-mail-claim");
+    long claimStart=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var actual=await peer.Exchange(95,MailRequest(visible.Claim));
+    long claimEnd=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     Need(AckBody(actual,95).SequenceEqual(MailAck(visible.Claim,visible.Mail)),"actual original own box attachment claim");
     var heldRole=Current(role).Selected!;var held=Capture();
     PhysicalRoleOnly(earned,held);ExactBagDelta(originalRole,heldRole,0,490024725);
@@ -258,8 +405,12 @@ try{
     Need(DocRev(held)==DocRev(earned)+1,"exact one source header commit");
     var shown=CharStore.GetInventory(heldRole).Single(x=>x.ItemId==490024725&&x.Count==1);
     ushort slot=(ushort)shown.Slot;
+    CaptureMailCase("claim",actual,heldMailbox["Mails"]![0]!,heldRole,claimStart,claimEnd,slot);
+    long repeatStart=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     var repeatMail=await peer.Exchange(95,MailRequest(visible.Claim));
+    long repeatEnd=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     Need(AckBody(repeatMail,95).SequenceEqual(new byte[]{1,0,0,0,0})&&JsonNode.DeepEquals(held,Capture()),"duplicate original attachment no new gift");
+    CaptureMailCase("repeat",repeatMail,heldMailbox["Mails"]![0]!,Current(role).Selected!,repeatStart,repeatEnd);
     Console.WriteLine("CSHARP_ASSAULT_HELD_GIFT_STAGE:direct-use-refusal");
     var wrongRequest=Use(slot,490024725);
     var wrongUse=await peer.Exchange(44,wrongRequest);
@@ -308,6 +459,17 @@ try{
     Need(DayNow()==day&&OwnReceipt()!.GetValue<int>()==day,"actual one daily source receipt survives gift open");
     await Exit(peer,role);
     Need(online.Count==0,"normal generated owner retired");
+    if(sourceReceipt!=null){
+        if(!OperatingSystem.IsLinux())throw new InvalidOperationException("Private source receipt requires Linux");
+        Need(sourceMailCases.Count==4&&DayNow()==day,"complete actual same-day source mail cases");
+        using var receipt=new FileStream(sourceReceipt,new FileStreamOptions{
+            Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,
+            UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+        JsonSerializer.Serialize(receipt,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),
+            Scope="original-own-earned-assault-attachment-response",ActualSourceTcp=true,
+            GeneratedOwnAccount=true,SourceOwnRoles=1,WholePhysicalVerified=true,ServiceDay=day,
+            CapturedC160=false,Cases=sourceMailCases});
+    }
     Console.WriteLine("CSHARP_ASSAULT_HELD_GIFT_PASS real_auth=1 earned_mail=1 actual_attachment=1 direct_use_denied=1 closed_open_denied=1 open_rollback=1 actual_proper_open=1 potion=490024726 count=1 wrong_class_denied=1 duplicate=2 no_potion_effect_or_other_assets=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
