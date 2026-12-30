@@ -568,6 +568,8 @@ struct Session {
     journey_shown: Option<crate::journey::JourneyView>,
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     live_activity: crate::live_activity_schedule::ActivitySession,
+    weekly_mission_lifecycle: crate::weekly_mission_default_lifecycle::WeeklyDefaultLifecycle,
+    weekly_mission_selection: Option<(u16, crate::journey_schedule::JourneySchedule)>,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -3295,6 +3297,10 @@ fn try_staged_selection(
                     .jar_progress_mark_unverified_selection(row.id);
             }
         }
+        if let Some(row) = session.selected.as_ref() {
+            session.weekly_mission_selection =
+                Some((row.id, jar_progress_selection_schedule.clone()));
+        }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
         session.completion_projection_character = None;
@@ -3318,6 +3324,11 @@ fn try_staged_selection(
         session
             .live_activity
             .jar_progress_mark_unverified_selection(row.id);
+        session.weekly_mission_lifecycle.selected(
+            row.id,
+            crate::weekly_mission_default_lifecycle::WeeklyDefaultProfile::Unsupported,
+            false,
+        );
     }
     Ok(true)
 }
@@ -5540,6 +5551,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         journey_shown: None,
         weekly_clock: None,
         live_activity: crate::live_activity_schedule::ActivitySession::default(),
+        weekly_mission_lifecycle: Default::default(),
+        weekly_mission_selection: None,
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5631,6 +5644,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 growth_equip_ticket_delivery::post(&mut writer, &mut session, services)?;
                 sync_peer_binding(&mut session, services)?;
                 if post.opcode == 4 {
+                    live_activity_delivery::publish_weekly_mission_selection(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        post.now,
+                    )?;
                     live_activity_delivery::publish_destiny_default(
                         &mut writer,
                         &mut session,
@@ -7573,6 +7592,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.live_activity.clear_assault_gift();
                         session.live_activity.clear_jar_shop();
                         session.live_activity.clear_jar_progress();
+                        session.weekly_mission_lifecycle.clear();
+                        session.weekly_mission_selection = None;
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -9475,6 +9496,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 4 => {
                     session.destiny_default_selection = None;
+                    session.weekly_mission_selection = None;
                     let Some(account) = session.account.as_deref() else {
                         send(&mut writer, 1, 4, &[0, 1, 0])?;
                         retry(&mut writer, &mut session)?;
@@ -9584,6 +9606,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     session.selected = Some(prepared.character);
+                    if let Some(row) = session.selected.as_ref() {
+                        session.weekly_mission_selection =
+                            Some((row.id, jar_progress_selection_schedule.clone()));
+                    }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
                         || services.journey_schedule.current() != jar_progress_selection_schedule
@@ -12412,6 +12438,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         now,
                     )?;
+                    live_activity_delivery::publish_weekly_mission_ready(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        now,
+                    )?;
                 }
                 7 if session.account.is_some() => {
                     remember_public_town(&mut session, services, now)?;
@@ -12428,6 +12460,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.live_activity.clear_assault_gift();
                     session.live_activity.clear_jar_shop();
                     session.live_activity.clear_jar_progress();
+                    session.weekly_mission_lifecycle.clear();
+                    session.weekly_mission_selection = None;
                     session.selected = None;
                     session.selected_resume_view = None;
                     session

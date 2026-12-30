@@ -311,6 +311,9 @@ pub mod worn_inventory;
 pub(crate) mod sale;
 pub(crate) mod temporary_relic_sale;
 pub mod weekly_attendance;
+mod weekly_mission_default;
+mod weekly_mission_default_lifecycle;
+mod weekly_mission_login;
 
 pub(crate) mod terranium_sale;
 

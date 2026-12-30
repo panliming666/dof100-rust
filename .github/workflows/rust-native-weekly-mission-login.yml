@@ -1,0 +1,154 @@
+name: Original and native isolated own weekly task8 current-owner login
+on:
+  push:
+    branches: ['feat/prd-a139-native-weekly-combined']
+    paths:
+      - 'tools/csharp-weekly-mission-login-source-oracle/**'
+      - 'apps/native-host/**'
+      - '.github/workflows/rust-native-weekly-mission-login.yml'
+permissions:
+  contents: read
+concurrency:
+  group: weekly-mission-login-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-native-weekly-mission-login:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          8abcb9ba0b25e89f9d896dc4f30d1a4de562097e GameServer.WeeklyWindow.cs
+          4126c2d00bff033e5ade5faf8e3e3d20d84d6b98 GameServer.FestivalWeek.cs
+          bc77934456067545712faaae736f0a9f210906d8 FestivalWeek.Pvf.cs
+          9a4797400a88f794dfcd6570787532b9fb3124bd Activities03/GameServer.RecommendedTasks03.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          BLOBS
+          git diff --check
+      - name: Exact targeted Rust scope (only after serial integration)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/weekly_mission_login.rs apps/native-host/src/store/weekly_mission_login.rs apps/native-host/tests/weekly_mission_login_receipt.rs apps/native-host/tests/weekly_mission_login_tcp.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test weekly_mission_login_tcp --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline weekly_mission_login::tests
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test weekly_mission_login_tcp --locked --offline --no-run
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test weekly_mission_login_tcp --locked --offline actual_fixture_name_encoding -- --exact
+      - name: Actual original and native own weekly login, separate disposable databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="weekly-mission-login-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/weekly-mission-login-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? target="${cid:-$label}" observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || status=1
+            elif [[ -n "$observed" || -n "$cid" ]]; then status=1; fi
+            rm -rf -- "$private_dir" || status=1
+            trap - EXIT
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_weekly_mission_login_source_$suffix"
+          export A139_NATIVE_DATABASE="dnf100_a139_login_native_$suffix" A139_NATIVE_OWNER="fixture_$(openssl rand -hex 6)" A139_NATIVE_PASSWORD="$(openssl rand -hex 24)" A139_NATIVE_MAC="$(openssl rand -hex 6)" A139_NATIVE_PRIVATE="$private_dir"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db" "$A139_NATIVE_DATABASE" "$A139_NATIVE_OWNER" "$A139_NATIVE_PASSWORD" "$A139_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A139_NATIVE_DATABASE" "$A139_NATIVE_DATABASE" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-weekly-mission-login-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" --native-receipt > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_WEEKLY_LOGIN_STAGE:(closed-auth|closed-entry|operator-enable|operator-close|rollback-auth|rollback-entry|first-weekly-auth|first-weekly-entry|reopen-earned|same-day-reselect|same-day-fresh-auth|same-day-fresh-entry)' "$private_dir/source.log" | tail -12 || true
+            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            echo 'Original own weekly mission login failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_WEEKLY_LOGIN_PASS real_auth=4 actual_first_weekly_login=1 task8=1 one_document_delta=1 physical_other_equal=1 same_day_reselect_zero=1 fresh_relogin_zero=1 no_claim_reward_battle=true' "$private_dir/source.log"
+          echo 'CSHARP_WEEKLY_LOGIN_PASS real_auth=4 actual_first_weekly_login=1 task8=1 one_document_delta=1 physical_other_equal=1 same_day_reselect_zero=1 fresh_relogin_zero=1 no_claim_reward_battle=true'
+          grep -Fxq "CSHARP_WEEKLY_LOGIN_RECOVERY_PASS rollback=1 close_before_ready_earned=1 reopened_count1=1 repeat_zero=1" "$private_dir/source.log"
+          echo "CSHARP_WEEKLY_LOGIN_RECOVERY_PASS rollback=1 close_before_ready_earned=1 reopened_count1=1 repeat_zero=1"
+          test -s "$private_dir/weekly-login-receipt.json"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test weekly_mission_login_tcp --locked --offline actual_native_own_weekly_login_task8_transaction -- --exact --ignored --nocapture > "$private_dir/native.log" 2>&1; then
+            grep -Ex 'NATIVE_WEEKLY_LOGIN_STAGE:(receipt|closed-auth|closed-select|closed-ready|closed-exit|baseline|rollback-auth|rollback-select|rollback-ready|rollback-exit|first-auth|first-select|first-physical|close-before-ready|reopen-earned|invalid-select|same-day-roster|same-day-select|same-day-exit|fresh-auth|fresh-select|fresh-ready|fresh-exit)|NATIVE_WEEKLY_LOGIN_IO:(header|body):(UnexpectedEof|WouldBlock|TimedOut|ConnectionReset|ConnectionAborted|BrokenPipe|Interrupted|NotConnected|Other)' "$private_dir/native.log" | tail -n 12 || true
+            grep -oE 'error\[E[0-9]{4}\]|weekly_mission_login_tcp.rs:[0-9]{1,5}' "$private_dir/native.log" | sort -u | tail -n 8 || true
+            echo 'A139 actual native login test failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_WEEKLY_LOGIN_PASS actual_auth=4 rollback_zero=1 first_task8=1 close_before_ready_earned=1 reopened_count1=1 same_day_reselect_zero=1 fresh_relogin_zero=1 no_other_writes=true'
+          grep -Fxq "$marker" "$private_dir/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="weekly-mission-login-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)"
+          if [[ -n "$observed" ]]; then
+            test "$observed" = "/$label $label"
+            docker rm -fv "$label" >/dev/null 2>&1
+          fi
