@@ -1,7 +1,7 @@
 name: Native isolated own first free wood draw
 on:
   push:
-    branches: ['hold/prd-a072-free-wood-native-20261230']
+    branches: ['draft/prd-a072-free-wood-native-20261230']
     paths:
       - 'apps/native-host/src/jar_free_wood.rs'
       - 'apps/native-host/src/store/jar_free_wood.rs'
