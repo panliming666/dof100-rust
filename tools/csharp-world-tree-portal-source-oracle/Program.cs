@@ -50,8 +50,8 @@ Need(Event==10003&&WorldTreeStory.Town==156&&WorldTreeStory.Area==0,"fixed origi
 Need(!initial.MasterEnabled&&!initial.Events.Single(e=>e.Id==Event).Enabled&&!game.Activities.VisibleEventIds().Contains(Event),"original factory portal closed");
 byte[] Expected(bool enabled){
     ushort[] ids=enabled?[414,462,482,2449,10003]:[414,462,482,2449];
-    var bytes=new byte[2+11*ids.Length+1];BinaryPrimitives.WriteUInt16LittleEndian(bytes,(ushort)ids.Length);
-    for(int n=0;n<ids.Length;n++){BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2+11*n,2),ids[n]);bytes[4+11*n]=1;}
+    var bytes=new byte[2+15*ids.Length+1];BinaryPrimitives.WriteUInt16LittleEndian(bytes,(ushort)ids.Length);
+    for(int n=0;n<ids.Length;n++){BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2+15*n,2),ids[n]);bytes[4+15*n]=1;}
     // No timed extra parameters for this exact isolated event profile.
     Need(game.Activities.VisibleEventIds().SequenceEqual(ids)&&game.Activities.VisibilityPacket().SequenceEqual(bytes),"fixed source portal visibility shape");
     return bytes;
