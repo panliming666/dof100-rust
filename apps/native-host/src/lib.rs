@@ -129,6 +129,7 @@ pub(crate) mod instant_emotes;
 pub mod inventory;
 pub mod item_options_source_read;
 pub mod jar_contract;
+mod jar_free_wood;
 mod jar_progress_panel;
 mod jar_shop_display;
 mod jar_shop_quote_refusal;

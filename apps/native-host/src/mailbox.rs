@@ -406,6 +406,24 @@ fn prepare_mail_inner(
                 support["Panda03"] = defaults["Panda03"].clone();
             }
         }
+        // A072 exact existing same-day current own first free wood archive.
+        // Validate the original whole document, not a merged/normalized
+        // substitute. Only temporary support projection changes; the stored
+        // Jars and unclaimed one source mail remain untouched.
+        if let Some(raw) = saved_festival.and_then(|saved| saved.get("Jars")) {
+            let defaults = catalog.normalize_account(None)?;
+            if raw != &defaults["Jars"] {
+                if festival.get("Jars") != Some(raw)
+                    || !document.is_some_and(|original| {
+                        original == &doc
+                            && crate::jar_free_wood::readable_archive(row, original, now)
+                    })
+                {
+                    return Err(invalid());
+                }
+                support["Jars"] = defaults["Jars"].clone();
+            }
+        }
         // Retain the prior unsupported-activity gate for every other field.
         catalog.require_supported(&support)?;
     }
