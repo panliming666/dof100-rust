@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::OnceLock};
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
@@ -261,6 +262,44 @@ fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError
         .as_ref()
         .map_err(|error| *error)
 }
+// Pure source level15 rule table and relevant item metadata, independently
+// checked against original fd72 3150 actor effects in #507. This resource
+// has no base map/admission provider and cannot be used for another actor.
+fn story3150_event_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        const BYTES: &[u8] =
+            include_bytes!("../resources/native-entry/story3150-one-event-provider.json");
+        if format!("{:x}", Sha256::digest(BYTES))
+            != "7f1cc28551a6a973d6142d78e0962756c3a8ff8f9199a7f81129cfe638acfd05"
+        {
+            return Err(invalid());
+        }
+        let data: Catalog = serde_json::from_slice(BYTES).map_err(|_| invalid())?;
+        if data.schema != 1
+            || data.source_commit != "fd72e69992bcdf9cf46257469944832420df8a28"
+            || data.dungeon != 8
+            || data.level != 15
+            || data.monsters != [4]
+            || data.story_drop_without_accepted
+            || data.rules.gear.len() != 422
+            || data.rules.stacks.len() != 8
+            || data.stack_weights.len() != 8
+            || data.world_materials.len() != 6
+            || data.items.len() != 436
+            || !data.independent.is_empty()
+            || !data.story_stones.is_empty()
+            || !data.books.sources.is_empty()
+            || !data.books.pools.is_empty()
+        {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct StoryLootCatalog {
@@ -1027,6 +1066,26 @@ struct CombatMap {
 struct CombatMaps {
     maps: Vec<CombatMap>,
 }
+fn story3150_event_maps() -> &'static CombatMaps {
+    static DATA: OnceLock<CombatMaps> = OnceLock::new();
+    DATA.get_or_init(|| CombatMaps {
+        maps: vec![CombatMap {
+            map: 76172,
+            room_monster_count: 5,
+            boss_room: false,
+            // Other four original enemies remain unsupported. No map
+            // completion is inferred from this one verified placement.
+            actors: vec![Monster {
+                id: 404,
+                code: 4,
+                level: 15,
+                kind: 0,
+                special: 0,
+                friend: false,
+            }],
+        }],
+    })
+}
 fn maps(dungeon: u32) -> Result<&'static CombatMaps, StoreError> {
     if let Some((index, route)) = crate::ordinary_catalog::additional(dungeon) {
         static DATA_EXTRA: [OnceLock<Result<CombatMaps, StoreError>>;
@@ -1182,6 +1241,7 @@ enum CombatRoute {
     Story3147,
     Story3148,
     Story3149,
+    Story3150OneEvent,
 }
 fn plan39_core(
     snapshot: &NativeAccountSnapshot,
@@ -1224,6 +1284,14 @@ fn plan39_core(
         CombatRoute::Story3149 => {
             crate::story3149_combat::route_supported(snapshot, row, runtime, context.current_owner)?
         }
+        CombatRoute::Story3150OneEvent => crate::story3150_entry::event_request_scope(
+            snapshot,
+            row,
+            runtime,
+            body,
+            context.now,
+            context.current_owner,
+        )?,
     };
     if !story_scope {
         // Original C39 confirms a current map's already processed actor
@@ -1289,6 +1357,8 @@ fn plan39_core(
         story3148_combat_maps()?
     } else if route == CombatRoute::Story3149 {
         story3149_combat_maps()?
+    } else if route == CombatRoute::Story3150OneEvent {
+        story3150_event_maps()
     } else {
         maps(runtime.dungeon_id)?
     };
@@ -1340,6 +1410,17 @@ fn plan39_core(
                     context.current_owner,
                     actor,
                 )?,
+                CombatRoute::Story3150OneEvent => {
+                    actor == 404
+                        && crate::story3150_entry::event_request_scope(
+                            snapshot,
+                            row,
+                            runtime,
+                            body,
+                            context.now,
+                            context.current_owner,
+                        )?
+                }
                 CombatRoute::Base => false,
             }
         {
@@ -1395,6 +1476,7 @@ fn plan39_core(
                 CombatRoute::Story3147 => story3147_loot_catalog(monster.level)?,
                 CombatRoute::Story3148 => story3148_loot_catalog(monster.level)?,
                 CombatRoute::Story3149 => story3149_loot_catalog(monster.level)?,
+                CombatRoute::Story3150OneEvent => story3150_event_catalog()?,
                 CombatRoute::Base => loot_catalog(runtime.dungeon_id, i32::from(monster.level))?,
             },
             actor as u16,
@@ -1702,6 +1784,44 @@ pub(crate) fn plan39_story3149(
                     members: 1,
                     equipment_percent: context.equipment_percent,
                     world_percent: context.world_percent,
+                    allow_items: true,
+                },
+                random,
+            )
+        },
+    )
+}
+
+pub(crate) fn plan39_story3150_one_event(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryCombatContext<'_>,
+    random: &mut impl LootRandom,
+) -> Result<OrdinaryCombatPlan, StoreError> {
+    plan39_core(
+        snapshot,
+        row,
+        body,
+        context,
+        CombatRoute::Story3150OneEvent,
+        |monster| {
+            if (monster.id, monster.code, monster.level, monster.kind) != (404, 4, 15, 0) {
+                return Err(invalid());
+            }
+            roll_loot_data(
+                story3150_event_catalog()?,
+                &LootContext {
+                    dungeon: 8,
+                    map: 76172,
+                    actor: 404,
+                    monster: 4,
+                    level: 15,
+                    kind: 0,
+                    difficulty: 0,
+                    members: 1,
+                    equipment_percent: 100,
+                    world_percent: 100,
                     allow_items: true,
                 },
                 random,

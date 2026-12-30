@@ -5,14 +5,17 @@
 //! from entry; only the original adjacent first-to-second move is supported.
 use crate::{
     ordinary3_entry::Ordinary3Layout,
-    room_loading::RoomRuntime,
+    room_loading::{RoomGroundDrop, RoomRuntime},
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     town_entry::EntryPacket,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 const DATA: &[u8] = include_bytes!("../resources/native-entry/story3150-first-entry.json");
 const HASH: &str = "6e03306c79343d285629e27a7f2a9824f6ec59c1f589c6a27a9ac87243f9096f";
@@ -322,6 +325,22 @@ pub(super) fn first_room_scope(
     now: i64,
     require_loaded: bool,
 ) -> Result<bool, StoreError> {
+    Ok(runtime.kills == 0
+        && runtime.room_kills.is_empty()
+        && runtime.killed_by_map.is_empty()
+        && runtime.ground_drops.is_empty()
+        && runtime.story3150_event.is_none()
+        && cell_scope(snapshot, row, runtime, current_owner, now, require_loaded)?)
+}
+
+fn cell_scope(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    now: i64,
+    require_loaded: bool,
+) -> Result<bool, StoreError> {
     if !current_owner
         || snapshot.account.id != row.account_id
         || snapshot
@@ -341,12 +360,8 @@ pub(super) fn first_room_scope(
         || runtime.entry_pet_serial != 0
         || runtime.pet_fatigue_paid != 0
         || runtime.player_dead
-        || runtime.kills != 0
         || runtime.op43_count != 0
         || runtime.op31_sent
-        || !runtime.room_kills.is_empty()
-        || !runtime.killed_by_map.is_empty()
-        || !runtime.ground_drops.is_empty()
         || !runtime.picked_drops.is_empty()
         || !runtime.destroyed_quest_objects.is_empty()
         || runtime.pending_story_object.is_some()
@@ -399,6 +414,212 @@ pub(super) fn first_room_scope(
         && runtime.pending_room.is_none()
         && runtime.loaded_rooms.as_slice() == loaded;
     Ok(ready || !require_loaded && pending)
+}
+
+// Nonserialized observation of the *actual successful* single event.
+// A report, static room metadata or a serialized kill flag cannot create it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStory3150Event {
+    row: CharacterRecord,
+    revision: i64,
+    entered: i64,
+    ground: BTreeMap<u32, RoomGroundDrop>,
+}
+
+fn one_event_shape(runtime: &RoomRuntime) -> bool {
+    runtime.map_id == 76172
+        && runtime.kills == 1
+        && runtime.room_kills == BTreeSet::from([404])
+        && runtime.killed_by_map.len() == 1
+        && runtime.killed_by_map.get(&76172) == Some(&runtime.room_kills)
+        && runtime.ground_drops.len() <= 9
+        && runtime
+            .ground_drops
+            .iter()
+            .enumerate()
+            .all(|(index, (key, drop))| {
+                drop.map == 76172
+                    && !drop.picked
+                    && drop.item >= 0
+                    && drop.count > 0
+                    && drop.slot == -1
+                    && drop.raw.is_none()
+                    && drop.coin_source.is_none()
+                    && usize::from(drop.scene) == 2000 + index
+                    && *key == drop.key
+                    && *key == 200000 + u32::from(drop.scene)
+            })
+}
+
+fn same_event_revision(current: i64, observed: i64) -> bool {
+    current == observed
+}
+
+#[cfg(test)]
+#[test]
+fn changed_revision_is_not_current_event_authority() {
+    assert!(!same_event_revision(24, 23));
+    assert!(!same_event_revision(22, 23));
+}
+
+fn committed_event_scope(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    now: i64,
+    current_owner: bool,
+) -> Result<bool, StoreError> {
+    let Some(proof) = runtime.story3150_event.as_ref() else {
+        return Ok(false);
+    };
+    Ok(one_event_shape(runtime)
+        && proof.row == *row
+        && proof.entered == runtime.dungeon_entered_at_ticks
+        && same_event_revision(snapshot.revision, proof.revision)
+        && proof.ground == runtime.ground_drops
+        && cell_scope(snapshot, row, runtime, current_owner, now, true)?)
+}
+
+// An ordinary first wear must not enter the unproven break/auto-repair path.
+fn safe_wear(row: &CharacterRecord, now: i64) -> Result<bool, StoreError> {
+    let state = row.state()?;
+    if crate::skill_switch_projection::prune_missing_on_commit(row, &state, now)? != state {
+        return Ok(false);
+    }
+    if let Some(equipment) = state.get("equipment").and_then(Value::as_array) {
+        for entry in equipment {
+            let Some(part) = entry.get(0).and_then(Value::as_i64) else {
+                continue;
+            };
+            if !matches!(part, 11 | 12..=16 | 25) {
+                continue;
+            }
+            let Some(item) = entry
+                .get(1)
+                .and_then(Value::as_u64)
+                .and_then(|id| u32::try_from(id).ok())
+                .filter(|id| *id > 0 && *id <= i32::MAX as u32)
+            else {
+                continue;
+            };
+            let max = crate::repair_catalog::max_durability(item)?;
+            let current = state
+                .get("durability")
+                .and_then(|d| d.get((65536 + part).to_string()))
+                .and_then(Value::as_i64)
+                .filter(|v| (0..=i64::from(i32::MAX)).contains(v))
+                .unwrap_or(i64::from(max))
+                .min(i64::from(max));
+            if current == 1 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn event_request_scope(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+    now: i64,
+    current_owner: bool,
+) -> Result<bool, StoreError> {
+    if body.len() != 38
+        || body[4..].iter().any(|&b| b != 0)
+        || u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?) != 404
+        || runtime.map_id != 76172
+    {
+        return Ok(false);
+    }
+    if committed_event_scope(snapshot, row, runtime, now, current_owner)? {
+        return Ok(true);
+    }
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
+    Ok(row.level < 17
+        && !premium.active(84, now)
+        && first_room_scope(snapshot, row, runtime, current_owner, now, true)?
+        && safe_wear(row, now)?)
+}
+
+/// The only creator is the successful existing source XP/wear commit chain.
+/// Bind exact after-row, current run, unchanged account/other rows/globals,
+/// and actual produced ground; no completion or reward authority is granted.
+pub(super) fn record_event_after_commit(
+    before: &NativeAccountSnapshot,
+    old: &CharacterRecord,
+    original: &RoomRuntime,
+    after: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &mut RoomRuntime,
+    now: i64,
+) -> Result<(), StoreError> {
+    if !first_room_scope(before, old, original, true, now, true)?
+        || original.map_id != 76172
+        || runtime.dungeon_entered_at_ticks != original.dungeon_entered_at_ticks
+        || runtime.story3150_event.is_some()
+        || !one_event_shape(runtime)
+        || !cell_scope(after, row, runtime, true, now, true)?
+        || before.account != after.account
+        || before.globals != after.globals
+        || !before
+            .characters
+            .iter()
+            .filter(|r| r.id != old.id)
+            .eq(after.characters.iter().filter(|r| r.id != row.id))
+        || row.level >= 70
+    {
+        return Err(invalid());
+    }
+    let mut identity = old.clone();
+    identity.level = row.level;
+    identity.state_json = row.state_json.clone();
+    if identity != *row {
+        return Err(invalid());
+    }
+    let a = old.state()?;
+    let b = row.state()?;
+    let a = a.as_object().ok_or_else(invalid)?;
+    let b = b.as_object().ok_or_else(invalid)?;
+    let keys = a.keys().chain(b.keys()).collect::<BTreeSet<_>>();
+    let changed = keys
+        .into_iter()
+        .filter(|k| a.get(*k) != b.get(*k))
+        .collect::<Vec<_>>();
+    if changed.iter().any(|k| {
+        !matches!(
+            k.as_str(),
+            "exp" | "level" | "skills" | "sp_spent" | "expert_job" | "durability"
+        )
+    }) {
+        return Err(invalid());
+    }
+    let growth = changed.iter().any(|k| k.as_str() != "durability");
+    let wear = changed.iter().any(|k| k.as_str() == "durability");
+    if after.revision - before.revision != i64::from(growth) + i64::from(wear) {
+        return Err(invalid());
+    }
+    runtime.story3150_event = Some(VerifiedStory3150Event {
+        row: row.clone(),
+        revision: after.revision,
+        entered: runtime.dungeon_entered_at_ticks,
+        ground: runtime.ground_drops.clone(),
+    });
+    Ok(())
+}
+
+pub(super) fn retreat_scope(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    now: i64,
+    current_owner: bool,
+) -> Result<bool, StoreError> {
+    Ok(
+        first_room_scope(snapshot, row, runtime, current_owner, now, true)?
+            || committed_event_scope(snapshot, row, runtime, now, current_owner)?,
+    )
 }
 
 // The only newly proven source movement: loaded first cell to the original

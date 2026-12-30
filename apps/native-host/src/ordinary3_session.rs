@@ -658,8 +658,21 @@ where
             || selected_authority(&result.state.snapshot, &before, receipt_reader).is_ok())
         && crate::ordinary_catalog::native_ordinary(result.state.runtime.dungeon_id)
         && result.state.runtime.phase == "Dungeon";
-    let completed = if !valid {
+    let story3150 = result.state.runtime.siroco_chain_quest == 3150;
+    let completed = if !valid || (story3150 && (context.opcode != 39 || observed.is_some() || full))
+    {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
+    } else if story3150 {
+        // No generic scene-power, pickup, post-dispatch, or observed
+        // client/test loot path for this original one-event scope.
+        combat(
+            store,
+            &mut result,
+            context,
+            None,
+            &mut clock,
+            &mut publisher,
+        )
     } else if context.opcode == 39 {
         match crate::ordinary3_pickup::is_gate19_power_report(&result.state.runtime, context.body) {
             Ok(true) => scene_power(store, &mut result, context, &mut clock, &mut publisher),
@@ -709,6 +722,31 @@ where
         result.failure = Some(error);
     }
     result
+}
+
+// A caught partial failure is not a committed consequence; even an
+// already published XP frame never substitutes for the missing stage.
+fn require_one_event_commit_complete(
+    caught: &[OrdinaryServiceFault],
+    pending: &[EntryPacket],
+) -> Result<(), OrdinaryServiceFault> {
+    if let Some(fault) = caught.first() {
+        return Err(*fault);
+    }
+    if !pending.is_empty() {
+        return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn one_event_partial_wear_failure_is_not_complete() {
+    for error in [StoreError::Unavailable, StoreError::RevisionConflict] {
+        let result =
+            require_one_event_commit_complete(&[failure(OrdinaryStage::WearSave, error)], &[]);
+        assert!(result.is_err());
+    }
 }
 
 fn verify_scene_power_authority(
@@ -816,7 +854,10 @@ where
         && original_runtime.active_dungeon_route.is_some();
     let story3149 = original_runtime.siroco_chain_quest == 3149
         && original_runtime.active_dungeon_route.is_some();
-    let before = if story3145 || story3146 || story3147 || story3148 || story3149 {
+    let story3150 = original_runtime.siroco_chain_quest == 3150
+        && original_runtime.active_dungeon_route.is_some();
+    let event_before = story3150.then(|| result.state.snapshot.clone());
+    let before = if story3145 || story3146 || story3147 || story3148 || story3149 || story3150 {
         // Only the current physical selected role and real production entropy.
         if observed.is_some() {
             return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
@@ -882,6 +923,13 @@ where
             &no_wear,
             &mut TrustedLootRandom,
         ),
+        None if story3150 => crate::ordinary3_combat::plan39_story3150_one_event(
+            &result.state.snapshot,
+            &before,
+            context.body,
+            &no_wear,
+            &mut TrustedLootRandom,
+        ),
         None => plan39(
             &result.state.snapshot,
             &before,
@@ -905,6 +953,7 @@ where
     if !story3147
         && !story3148
         && !story3149
+        && !story3150
         && let Some(district) = crate::ordinary_catalog::district(original_runtime.dungeon_id)
     {
         let actor = u32::from_le_bytes(
@@ -1005,7 +1054,7 @@ where
         selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
-        if story3145 || story3146 || story3147 || story3148 || story3149 {
+        if story3145 || story3146 || story3147 || story3148 || story3149 || story3150 {
             return Err(failure(
                 OrdinaryStage::ExperienceSave,
                 StoreError::RevisionConflict,
@@ -1125,12 +1174,34 @@ where
                 }
             }
             Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                if story3150 {
+                    // A failed wear save cannot establish a fully observed
+                    // one-event consequence. The previous XP commit and
+                    // published frames stand; terminate this connection.
+                    return Err(failure(OrdinaryStage::WearSave, error));
+                }
                 result.caught.push(failure(OrdinaryStage::WearSave, error))
             }
             Err(error) => return Err(failure(OrdinaryStage::WearSave, error)),
         }
     }
     result.state.runtime = planned.runtime;
+    if let Some(event_before) = event_before {
+        require_one_event_commit_complete(&result.caught, &planned.packets)?;
+        let physical = selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+        crate::story3150_entry::record_event_after_commit(
+            &event_before,
+            &before,
+            &original_runtime,
+            &result.state.snapshot,
+            &physical,
+            &mut result.state.runtime,
+            clock(),
+        )
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+        return Ok(());
+    }
     if story3145 {
         let current = selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;

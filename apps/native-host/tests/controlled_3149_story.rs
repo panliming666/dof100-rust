@@ -152,28 +152,34 @@ fn controlled_reselect(client: &mut Client, sql: &mut Conn, observer: &Controlle
 #[test]
 #[ignore = "actual source and native controlled ordinary fifth visit in an isolated database only"]
 fn actual_source_controlled_3149_story() {
-    controlled_3149_story(false, false, false);
+    controlled_3149_story(false, false, false, false);
 }
 
 #[test]
 #[ignore = "actual fixed source and native 3150 acceptance/reselection after the same controlled fifth visit only"]
 fn actual_source_controlled_3150_accept_reselect() {
-    controlled_3149_story(true, false, false);
+    controlled_3149_story(true, false, false, false);
 }
 
 #[test]
 #[ignore = "actual fd72 first-room directory and same-owner 3150 ordinary entry; no post-entry combat"]
 fn actual_source_controlled_3150_entry() {
-    controlled_3149_story(true, true, false);
+    controlled_3149_story(true, true, false, false);
 }
 
 #[test]
 #[ignore = "actual fd72 adjacent second cell and ordinary retreat, no combat"]
 fn actual_source_controlled_3150_adjacent() {
-    controlled_3149_story(true, true, true);
+    controlled_3149_story(true, true, true, false);
 }
 
-fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool) {
+#[test]
+#[ignore = "actual fd72 single current original event and same-owner incomplete retreat"]
+fn actual_source_controlled_3150_one_event() {
+    controlled_3149_story(true, true, true, true);
+}
+
+fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool, one_event: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
             std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
@@ -779,6 +785,7 @@ fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool) {
                 clock.as_ref(),
                 &observed,
                 adjacent,
+                one_event,
             );
         }
     }
@@ -796,6 +803,7 @@ fn observe_next3150_entry(
     clock: &SystemHostClock,
     observed: &Controlled3149Observation,
     adjacent: bool,
+    one_event: bool,
 ) {
     use sha2::{Digest, Sha256};
     let directory = &source["Directory"];
@@ -886,8 +894,8 @@ fn observe_next3150_entry(
             && maps[0]["Body29Sha256"] == format!("{:x}", Sha256::digest(&first)),
         "original first room serializer body"
     );
-    let after = snapshot(sql);
-    let current = story_role(&after);
+    let mut after = snapshot(sql);
+    let mut current = story_role(&after);
     observed.next_accepted(&current);
     assert!(controlled_revision(&after) == controlled_revision(&before) + 1);
     controlled_unchanged_other(&before, &after);
@@ -1089,6 +1097,187 @@ fn observe_next3150_entry(
         controlled_reply(&client.exchange(39, &[]), 39, false);
         controlled_reply(&client.exchange(43, &[]), 43, false);
         assert!(snapshot(sql) == after);
+        if one_event {
+            let one = &source["OneEvent"];
+            let effects = &source["Effects"];
+            assert!(
+                one["ActualEvent"] == 1
+                    && one["DuplicateZero"] == 1
+                    && one["NoClear"] == true
+                    && one["NoPickup"] == true
+                    && one["NoSettlement"] == true
+                    && effects["ExactCharacterProjection"] == true
+                    && effects["GlobalsUnchanged"] == true
+                    && effects["DocumentsUnchanged"] == true
+                    && effects["AccountsUnchanged"] == true
+                    && effects["Provider"]["PureRuleTableEqual"] == true
+                    && effects["Provider"]["StaticMaterialTableEqual"] == true
+                    && effects["Provider"]["StaticItemMetadataEqual"] == true
+                    && effects["Provider"]["ExtraProviderZero"] == true
+                    && effects["Provider"]["ModifiersDisabled"] == true
+                    && effects["GroundWireExact"] == true
+                    && effects["DuplicateGroundWireExact"] == true
+            );
+            // The actual source current room already returned its original
+            // N29; derive this event's only supported actor from that proof.
+            let actor =
+                u16::try_from(static_maps[1]["Room"]["Monsters"][0][0].as_u64().unwrap()).unwrap();
+            assert_eq!(actor, 404);
+            let mut event = [0u8; 38];
+            event[..4].copy_from_slice(&u32::from(actor).to_le_bytes());
+            let mut malformed = event;
+            malformed[37] = 1;
+            controlled_reply(&client.exchange(39, &malformed), 39, false);
+            let mut other = event;
+            other[..4].copy_from_slice(&405u32.to_le_bytes());
+            controlled_reply(&client.exchange(39, &other), 39, false);
+            assert!(snapshot(sql) == after);
+            println!("NATIVE_CONTROLLED_3150_ENTRY_CASE one-event");
+            let hit = client.exchange(39, &event);
+            let after_event = snapshot(sql);
+            let updated = story_role(&after_event);
+            observed.next_accepted(&updated);
+            controlled_unchanged_other(&after, &after_event);
+            assert_eq!(after_event["Characters"].as_array().unwrap().len(), 1);
+            let total = current.effective_experience().unwrap() + one["ExpDelta"].as_u64().unwrap();
+            assert!(
+                updated.effective_experience().unwrap() == total
+                    && controlled_fatigue(&updated, clock) == controlled_fatigue(&current, clock)
+                    && story_assets(&updated) == story_assets(&current)
+                    && controlled_wallet(&updated, "gold") == controlled_wallet(&current, "gold")
+                    && controlled_wallet(&updated, "cera") == controlled_wallet(&current, "cera")
+            );
+            let level = dof100_domain::native_level_progression::level_for_experience(total);
+            let projected = dof100_native_host::premium_reconcile::grant_growth_experience(
+                &current, total, level,
+            )
+            .unwrap();
+            let mut expect = projected.state().unwrap();
+            let actual = updated.state().unwrap();
+            let old_dur = expect["durability"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            let new_dur = actual["durability"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            let changed = old_dur
+                .keys()
+                .chain(new_dur.keys())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .filter(|k| old_dur.get(*k) != new_dur.get(*k))
+                .collect::<Vec<_>>();
+            for key in &changed {
+                let part = key.parse::<i32>().unwrap() - 65536;
+                assert!(matches!(part, 11 | 12..=16 | 25));
+                let value = new_dur[*key].as_i64().unwrap();
+                assert!(value > 0);
+                if let Some(before) = old_dur.get(*key).and_then(Value::as_i64) {
+                    assert_eq!(value, before - 1);
+                }
+            }
+            assert!(
+                changed.len() <= 3
+                    && changed
+                        .iter()
+                        .filter(|k| matches!(k.parse::<i32>().unwrap() - 65536, 12..=16))
+                        .count()
+                        <= 1
+            );
+            if !changed.is_empty() {
+                expect["durability"] = actual["durability"].clone();
+            }
+            assert!(
+                expect == actual
+                    && updated.level == level
+                    && controlled_revision(&after_event)
+                        == controlled_revision(&after)
+                            + i64::from(projected != current)
+                            + i64::from(!changed.is_empty())
+            );
+            assert_eq!(
+                effects["LevelChanged"],
+                json!(current.level != updated.level)
+            );
+            assert_eq!(
+                effects["SkillChanged"],
+                json!(current.state().unwrap()["skills"] != actual["skills"])
+            );
+            assert_eq!(
+                effects["SpChanged"],
+                json!(current.state().unwrap()["sp_spent"] != actual["sp_spent"])
+            );
+            assert_eq!(
+                effects["ExpertChanged"],
+                json!(current.state().unwrap()["expert_job"] != actual["expert_job"])
+            );
+            // Independent server-owned wear draws may legitimately differ.
+            // Compare every other source frame in original order, and
+            // account for each actual source-shaped native wear response.
+            let core = hit
+                .iter()
+                .filter(|f| !(f[0] == 0 && op(f) == 14))
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut expected_ops = one["EventOps"].as_array().unwrap().clone();
+            expected_ops.retain(|k| k != &json!([0, 14]));
+            require_order("one-event", &core, &json!(expected_ops));
+            assert_eq!(
+                hit.iter().filter(|f| f[0] == 0 && op(f) == 14).count(),
+                changed.len()
+            );
+            let exp = controlled_view(&hit, 37);
+            assert_eq!(exp[0], updated.level);
+            assert_eq!(u64::from_le_bytes(exp[1..9].try_into().unwrap()), total);
+            let provider: Value = serde_json::from_str(include_str!(
+                "../resources/native-entry/story3150-one-event-provider.json"
+            ))
+            .unwrap();
+            assert_eq!(
+                effects["Provider"]["ItemCount"],
+                json!(provider["Items"].as_array().unwrap().len())
+            );
+            let ground = controlled_ground(&hit, actor);
+            for (index, (key, item, count)) in ground.iter().enumerate() {
+                assert_eq!(*key, 202000 + u32::try_from(index).unwrap());
+                if *item == 0 {
+                    let base = provider["Rules"]["Gold"][1].as_u64().unwrap();
+                    let range = provider["Rules"]["Gold"][2].as_u64().unwrap();
+                    assert!(
+                        (base * (100 - range) / 100).max(1) <= u64::from(*count)
+                            && u64::from(*count) <= (base * (100 + range) / 100).max(1)
+                    );
+                } else {
+                    assert!(
+                        *count == 1
+                            && provider["Items"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|i| i["Item"] == *item)
+                    );
+                }
+            }
+            assert!(
+                !controlled_notice(&hit, 31)
+                    && !controlled_notice(&hit, 34)
+                    && !controlled_notice(&hit, 35)
+            );
+            println!("NATIVE_CONTROLLED_3150_ENTRY_CASE one-event-duplicate");
+            let duplicate = client.exchange(39, &event);
+            require_order("one-event-duplicate", &duplicate, &one["DuplicateOps"]);
+            assert!(
+                controlled_ground(&duplicate, actor).is_empty() && snapshot(sql) == after_event
+            );
+            controlled_reply(&client.exchange(39, &other), 39, false);
+            controlled_reply(&client.exchange(43, &[]), 43, false);
+            require_move_rejection(&client.exchange(45, &unsupported));
+            assert!(snapshot(sql) == after_event);
+            current = updated;
+            after = after_event;
+        }
     }
     println!("NATIVE_CONTROLLED_3150_ENTRY_CASE incomplete-return");
     let returned = client.exchange(42, &[]);
@@ -1139,7 +1328,23 @@ fn observe_next3150_entry(
             && controlled_wallet(&restored, "gold") == controlled_wallet(&current, "gold")
             && controlled_wallet(&restored, "cera") == controlled_wallet(&current, "cera")
     );
-    if adjacent {
+    if one_event {
+        // A genuine prior event has already completed and returned. Its
+        // original report cannot establish another event in the reselected
+        // town phase, nor resurrect a cleared connection-local observation.
+        let phase_snapshot = snapshot(sql);
+        let mut prior_event = [0u8; 38];
+        prior_event[..4].copy_from_slice(&404u32.to_le_bytes());
+        let stale = client.exchange(39, &prior_event);
+        assert!(
+            !controlled_notice(&stale, 37)
+                && !controlled_notice(&stale, 38)
+                && snapshot(sql) == phase_snapshot
+        );
+        println!(
+            "NATIVE_CONTROLLED_3150_ONE_EVENT_PASS provider-equal=1 physical-exact=1 duplicate-zero=1 no-clear=1 no-pickup=1 no-settlement=1 incomplete-return=1 rest=600"
+        );
+    } else if adjacent {
         println!(
             "NATIVE_CONTROLLED_3150_ADJACENT_PASS first-load-zero=1 nonadjacent-zero=1 next-cell=76172 next-enemies=5 move-zero=1 second-load-zero=1 incomplete-return=1 rest=600 no-reward=1"
         );
