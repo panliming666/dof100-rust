@@ -4,11 +4,32 @@ use sha2::{Digest, Sha256};
 #[test]
 #[ignore = "actual fd72 HTTP/585/C8/C4, selection and batch, source repeat/full/lock/SQL refusal with full state"]
 fn actual_fd72_nested_selection_native_tcp() {
-    let bytes = std::fs::read(std::env::var("CSHARP_NESTED_SELECTION_HOST_JSON").unwrap()).unwrap();
+    run_nested_tcp(false);
+}
+#[test]
+#[ignore = "actual uninterrupted parent-to-child-to-gear and cold reconnect"]
+fn actual_fd72_nested_selection_parent_chain_tcp() {
+    run_nested_tcp(true);
+}
+fn run_nested_tcp(chain: bool) {
+    let bytes = std::fs::read(
+        std::env::var(if chain {
+            "CSHARP_NESTED_SELECTION_CHAIN_JSON"
+        } else {
+            "CSHARP_NESTED_SELECTION_HOST_JSON"
+        })
+        .unwrap(),
+    )
+    .unwrap();
     assert!(bytes.len() < 67_108_864);
     assert_eq!(
         format!("{:x}", Sha256::digest(&bytes)),
-        std::env::var("CSHARP_NESTED_SELECTION_HOST_SHA256").unwrap()
+        std::env::var(if chain {
+            "CSHARP_NESTED_SELECTION_CHAIN_SHA256"
+        } else {
+            "CSHARP_NESTED_SELECTION_HOST_SHA256"
+        })
+        .unwrap()
     );
     let source: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -17,7 +38,8 @@ fn actual_fd72_nested_selection_native_tcp() {
     );
     assert_eq!(source["Host"], true);
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 34);
+    assert_eq!(cases.len(), if chain { 2 } else { 34 });
+    let count = if chain { 2 } else { 31 };
     let owner = row(&cases[0]["SelectedBefore"]).account_id;
     let database = std::env::var("RUST_GOLDEN_CAPSULE_TEST_DATABASE").unwrap();
     assert!(database.strip_prefix("dnf100_golden_rust_").is_some_and(
@@ -100,7 +122,7 @@ fn actual_fd72_nested_selection_native_tcp() {
     barrier(&mut stream, true, true);
     check_physical(&mut sql, &source["AfterEntry"]);
     let mut frames = 0;
-    for (index, case) in cases.iter().take(31).enumerate() {
+    for (index, case) in cases.iter().take(count).enumerate() {
         eprintln!("NESTED_SELECTION_TCP_CASE index={index}");
         assert!(case["FailAt"].is_null());
         clock
@@ -233,7 +255,13 @@ fn actual_fd72_nested_selection_native_tcp() {
     drop(stream);
     server.stop();
     check_physical(&mut sql, &relogin["After"]);
-    println!(
-        "\nNATIVE_FD72_NESTED_SELECTION_TCP_PASS cases=31 frames={frames} positivePool=true coldRelogin=true"
-    );
+    if chain {
+        println!(
+            "\nNATIVE_FD72_NESTED_SELECTION_CHAIN_TCP_PASS commands=2 frames={frames} parentToChild=true childToGear=true coldRelogin=true"
+        );
+    } else {
+        println!(
+            "\nNATIVE_FD72_NESTED_SELECTION_TCP_PASS cases=31 frames={frames} positivePool=true coldRelogin=true"
+        );
+    }
 }

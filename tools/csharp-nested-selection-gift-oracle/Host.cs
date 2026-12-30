@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 internal static class NestedSelectionHost
 {
- public static async Task Read(string output)
+ public static async Task Read(string output,bool chain=false)
  {
   string checkpoint="preflight";
   try{
@@ -29,7 +29,7 @@ internal static class NestedSelectionHost
    long Revision(){using var q=new MySqlCommand("SELECT revision FROM cn100_world",sql);return Convert.ToInt64(q.ExecuteScalar());}
    async Task<byte[][]> Frames(MemoryStream stream){using var input=new MemoryStream(stream.ToArray());var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));return frames.ToArray();}
    byte[] Body(long item,uint count=1,byte category=0){var body=new byte[14];BitConverter.GetBytes((ushort)65).CopyTo(body,0);BitConverter.GetBytes(count).CopyTo(body,2);body[6]=category;BitConverter.GetBytes((uint)item).CopyTo(body,8);return body;}
-   checkpoint="archive";Archive(10304375,1);string initial=Physical();long initialMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+   checkpoint="archive";Archive(chain?10304847:10304375,1);string initial=Physical();long initialMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
    var pending=new AuthPending();var auth=new AuthHttpHost(store,log,pending);var login=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account,password=secret,mac}),null])!;if(login.Item1!=200)throw new InvalidDataException("Original HTTP login");
    var game=new GameServer(config,store,log,pending);using var stream=new MemoryStream();var session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};var dispatch=typeof(GameServer).GetMethod("DispatchTestSerializedAsync",hidden)!;
    async Task<byte[][]> Call(ushort opcode,byte[] body,NestedPrefixStream? fault=null){stream.SetLength(0);stream.Position=0;Stream target=fault??(Stream)stream;session.Stream=target;var args=new object?[dispatch.GetParameters().Length];args[0]=target;args[1]=session;args[2]="nested-selection";args[3]=opcode;args[4]=body;await(Task)dispatch.Invoke(game,args)!;return await Frames(fault?.Captured??stream);}
@@ -46,9 +46,10 @@ internal static class NestedSelectionHost
     try{frames=await Call(opcode,body,fault);}catch(Exception failure){error=failure.GetBaseException().GetType().Name;frames=await Frames(fault?.Captured??stream);}finally{if(sqlDenied||worldDenied)new MySqlCommand("DROP TRIGGER selection_deny",sql).ExecuteNonQuery();}
     long delta=Revision()-revision;
     if(delta!=(saved?1:0)||error!=(failAt.HasValue?"IOException":null)||!failAt.HasValue&&(frames.Length<1||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=opcode||frames[0][16]!=(saved?1:0)))throw new InvalidDataException("Original selection save/ACK boundary changed");
-    cases.Add(new{Name=name,Opcode=opcode,Body=body,Before=before,After=Physical(),SelectedBefore=selected,Selected=session.Selected,CacheBefore=cache,CacheAfter=Cache(),Phase=session.Phase,NowMillis=now,FixedRevision=fixedProperty.GetValue(selected),Saved=saved,FailAt=failAt,Error=error,SqlDenied=sqlDenied,WorldDenied=worldDenied,Frames=frames});Console.WriteLine($"NESTED_SELECTION_HOST_CASE index={cases.Count-1} saved={saved} frames={frames.Length} io={failAt.HasValue}");
+    cases.Add(new{Name=name,Family=CharStore.GetInventory(selected).FirstOrDefault(entry=>entry.Slot==65).ItemId==10304847?"parent":"nested",Opcode=opcode,Body=body,Before=before,After=Physical(),SelectedBefore=selected,Selected=session.Selected,CacheBefore=cache,CacheAfter=Cache(),Phase=session.Phase,NowMillis=now,FixedRevision=fixedProperty.GetValue(selected),Saved=saved,FailAt=failAt,Error=error,SqlDenied=sqlDenied,WorldDenied=worldDenied,Frames=frames});Console.WriteLine($"NESTED_SELECTION_HOST_CASE index={cases.Count-1} saved={saved} frames={frames.Length} io={failAt.HasValue}");
    }
    void OldCopy(JsonObject state,long item){state["inventory"]!.AsArray().Add(new JsonArray(9,item,1));state["equipment_craft"]=JsonSerializer.SerializeToNode(new Dictionary<int,CharStore.CraftState>{{9,new(item,Upgrade:3)}});}
+   if(!chain){
    foreach(var choice in new (long Box,long Item)[]{(10304375,100312095),(10304375,100300212),(10304375,100321954),(10304376,100343175),(10304376,100352106)})foreach(int profile in new[]{0,1}){
     await Prepare(choice.Box,profile+1,profile==0?null:state=>OldCopy(state,choice.Item));await Case("option-"+cases.Count,Body(choice.Item,(uint)(profile+1)),true);await Case("spent-repeat-"+cases.Count,Body(choice.Item,(uint)(profile+1)),false);
    }
@@ -61,16 +62,19 @@ internal static class NestedSelectionHost
    await Prepare(10304375,1);await Case("role-sql-failure",Body(100312095),false,sqlDenied:true);await Case("role-sql-retry",Body(100312095),true);
    await Prepare(10304375,1);await Case("world-sql-failure",Body(100312095),false,worldDenied:true);await Case("world-sql-retry",Body(100312095),true);
    await Prepare(10304375,2,state=>OldCopy(state,100312095));await Case("durable-old-and-new-copy",Body(100312095),true);
+   }else{await Case("parent-to-child",Body(10304375),true);await Case("child-to-gear",Body(100312095),true);}
    var reloginBefore=Physical();typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
    var coldStore=new CharStore(config,log,Path.Combine(directory,"selection-source-world"));pending=new AuthPending();auth=new AuthHttpHost(coldStore,log,pending);var coldLogin=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account,password=secret,mac}),null])!;if(coldLogin.Item1!=200)throw new InvalidDataException("Original cold HTTP login failed");game=new GameServer(config,coldStore,log,pending);session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};long reloginMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var loginFrames=await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());var rosterFrames=await Call(8,[]);await Call(637,[]);var coldRoster=Physical();var selectionFrames=await Call(4,[0,0]);await Call(637,[]);var relogin=new{Before=reloginBefore,NowMillis=reloginMillis,LoginFrames=loginFrames,RosterFrames=rosterFrames,AfterRoster=coldRoster,SelectionFrames=selectionFrames,After=Physical(),Selected=session.Selected,Cache=Cache()};
    // Keep the SQL store authority fresh after the genuine cold-load boundary.
    store=coldStore;
+   if(!chain){
    for(int prefix=0;prefix<3;prefix++){
     if(prefix>0){var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original reconnect failed");session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
     await Prepare(10304375,2,state=>OldCopy(state,100312095));await Case("send-prefix-"+prefix,Body(100312095),true,failAt:prefix);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
    }
-   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Relogin=relogin,Setup=setup,Cases=cases}));
-   Console.WriteLine($"CSHARP_FD72_NESTED_SELECTION_HOST_PASS cases={cases.Count} boxes=2 products=5 positivePool=true coldRelogin=true");
+   }
+   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,Chain=chain,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Relogin=relogin,Setup=setup,Cases=cases}));
+   Console.WriteLine(chain?"CSHARP_FD72_NESTED_SELECTION_CHAIN_PASS commands=2 parentToChild=true childToGear=true coldRelogin=true":$"CSHARP_FD72_NESTED_SELECTION_HOST_PASS cases={cases.Count} boxes=2 products=5 positivePool=true coldRelogin=true");
   }catch(Exception error){Console.Error.WriteLine($"NESTED_SELECTION_HOST_FAILURE checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");foreach(var frame in new System.Diagnostics.StackTrace(error.GetBaseException(),true).GetFrames().Take(6))Console.Error.WriteLine($"NESTED_SELECTION_HOST_STACK method={frame.GetMethod()?.Name} line={frame.GetFileLineNumber()}");Environment.ExitCode=1;}
  }
 }

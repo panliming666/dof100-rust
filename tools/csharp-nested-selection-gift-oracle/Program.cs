@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+if(args.Length==2&&args[0]=="--chain"){await NestedSelectionHost.Read(args[1],true);return;}
 if(args.Length==2&&args[0]=="--host"){try{NestedCases.Run(args[1]+".plan.json");await NestedSelectionHost.Read(args[1]);}catch(Exception error){Console.Error.WriteLine("NESTED_SELECTION_HOST_FAILURE type="+error.GetBaseException().GetType().Name);Environment.ExitCode=1;}return;}
 if(args.Length==2&&args[0]=="--cases"){try{NestedCases.Run(args[1]);}catch(Exception error){Console.Error.WriteLine("NESTED_SELECTION_PLAN_FAILURE type="+error.GetBaseException().GetType().Name);Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 try{

@@ -2,12 +2,25 @@ include!("protection_authority.rs");
 use dof100_native_host::{nested_selection_gift, store::StoreError};
 use sha2::{Digest, Sha256};
 
-fn nested_source() -> Value {
-    let bytes = std::fs::read(std::env::var("CSHARP_NESTED_SELECTION_HOST_JSON").unwrap()).unwrap();
+fn nested_source(chain: bool) -> Value {
+    let bytes = std::fs::read(
+        std::env::var(if chain {
+            "CSHARP_NESTED_SELECTION_CHAIN_JSON"
+        } else {
+            "CSHARP_NESTED_SELECTION_HOST_JSON"
+        })
+        .unwrap(),
+    )
+    .unwrap();
     assert!(bytes.len() < 67_108_864);
     assert_eq!(
         format!("{:x}", Sha256::digest(&bytes)),
-        std::env::var("CSHARP_NESTED_SELECTION_HOST_SHA256").unwrap()
+        std::env::var(if chain {
+            "CSHARP_NESTED_SELECTION_CHAIN_SHA256"
+        } else {
+            "CSHARP_NESTED_SELECTION_HOST_SHA256"
+        })
+        .unwrap()
     );
     let source: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -20,9 +33,17 @@ fn nested_source() -> Value {
 #[test]
 #[ignore = "actual original C160/510, positive pool, single commit, current-ID cache and lazy IO prefixes"]
 fn actual_fd72_nested_selection_atomic_store_and_publication() {
-    let source = nested_source();
+    run_nested_sql(false);
+}
+#[test]
+#[ignore = "actual level85 parent-to-child-to-gear same-session source and SQL"]
+fn actual_fd72_nested_selection_parent_chain_store() {
+    run_nested_sql(true);
+}
+fn run_nested_sql(chain: bool) {
+    let source = nested_source(chain);
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 34);
+    assert_eq!(cases.len(), if chain { 2 } else { 34 });
     let (store, mut sql) = database("RUST_GOLDEN_CAPSULE_TEST_DATABASE", "dnf100_golden_rust_");
     let mut frame_count = 0;
     for (index, case) in cases.iter().enumerate() {
@@ -42,10 +63,18 @@ fn actual_fd72_nested_selection_atomic_store_and_publication() {
         if case["SqlDenied"] == true || case["WorldDenied"] == true {
             sql.query_drop(format!("CREATE TRIGGER selection_deny BEFORE UPDATE ON {} FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic selection persistence boundary'",if case["WorldDenied"]==true{"cn100_world"}else{"cn100_characters"})).unwrap();
         }
-        let outcome =
+        let outcome = if case["Family"] == "parent" {
+            dof100_native_host::selection_gift::execute(
+                &store,
+                Some(&before),
+                &decode(&case["Body"]),
+                &context,
+            )
+        } else {
             nested_selection_gift::execute(&store, Some(&before), &decode(&case["Body"]), &context)
-                .unwrap()
-                .unwrap();
+        }
+        .unwrap()
+        .unwrap();
         if case["SqlDenied"] == true || case["WorldDenied"] == true {
             sql.query_drop("DROP TRIGGER selection_deny").unwrap();
         }
@@ -95,7 +124,13 @@ fn actual_fd72_nested_selection_atomic_store_and_publication() {
         frame_count += frames.len();
         check_physical(&mut sql, &case["After"]);
     }
-    println!(
-        "\nNATIVE_FD72_NESTED_SELECTION_SQL_PASS cases=34 frames={frame_count} raw-state=true current-cache-only=true"
-    );
+    if chain {
+        println!(
+            "\nNATIVE_FD72_NESTED_SELECTION_CHAIN_SQL_PASS commands=2 frames={frame_count} parentToChild=true childToGear=true"
+        );
+    } else {
+        println!(
+            "\nNATIVE_FD72_NESTED_SELECTION_SQL_PASS cases=34 frames={frame_count} raw-state=true current-cache-only=true"
+        );
+    }
 }
