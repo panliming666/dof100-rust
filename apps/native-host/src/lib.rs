@@ -52,6 +52,7 @@ pub(crate) mod character_order;
 pub(crate) mod character_rename;
 pub mod classic_jar;
 pub(crate) mod client_view_settings;
+mod destiny_default_read;
 pub use client_view_settings::ClientViewSettings;
 pub mod clone_visual;
 pub mod closed_market;
