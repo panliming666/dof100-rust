@@ -144,6 +144,7 @@ mod medal_gem_ordinary;
 mod medal_moves_ordinary;
 pub mod medal_rune;
 pub(crate) mod mia_faction_prereq;
+mod miang_no_input_refusal;
 pub mod monthly_capsule_feedback;
 mod mood;
 pub mod native_payment;

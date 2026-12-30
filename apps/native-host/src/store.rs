@@ -15,6 +15,7 @@ pub(crate) use jar_quote::JarQuoteOwnerView;
 pub(crate) mod jewel_refusal;
 mod journey;
 mod local_gold_trade;
+pub(crate) mod miang_refusal;
 mod native_options;
 mod ordinary3;
 mod panda;
