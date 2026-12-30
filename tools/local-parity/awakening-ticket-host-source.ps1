@@ -120,7 +120,7 @@ try {
     }
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--disable-parallel','--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES)+$properties) 'source-restore' -ExtraEnvironment $fixtureEnvironment
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build' -ExtraEnvironment $fixtureEnvironment
-    $sourceResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--host',$fixture)) 'source' -ExtraEnvironment $fixtureEnvironment
+    $sourceResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--host-normal',$fixture)) 'source' -ExtraEnvironment $fixtureEnvironment
     if ($sourceLock) {$sourceLock.Dispose();$sourceLock=$null}
     RequirePass $sourceResult.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
