@@ -295,10 +295,9 @@ fn unchanged(
     })
 }
 
-// Only the genuine source-tested ordinary initial Lv96 job0/grow0 owner
-// can mutate. The complete original planner remains available for private
-// source vector comparison, but the second native route requires a real
-// future faction meet+hand-in, not a saved source fixture or arbitrary plan.
+// Two original verified ordinary scopes only: initial owner and genuine
+// single completed 3870 owner. No external or client task list is accepted;
+// the actual current role must satisfy the original plan independently.
 fn initial_actor_shape(row: &CharacterRecord, state: &Value, now: i64) -> bool {
     row.level == 96
         && row.job == 0
@@ -326,6 +325,82 @@ fn positive_first_scope(state: &Value, dynamic_plan: &[u32]) -> bool {
         && !dynamic_plan
             .iter()
             .any(|id| (3870..=3874).contains(id) || matches!(id, 12121 | 12122))
+}
+
+// The second positive scope uses the same ordinary actor and genuine saved
+// 3870 completion from the source-proven C31/C33/C34 path. A missing/other
+// faction, legacy answer, active branch, or held communicator is not
+// authority for a further skip. Later boarding is a different operation.
+fn completed_faction_actor(row: &CharacterRecord, state: &Value, now: i64) -> Option<Bag> {
+    if row.level != 96
+        || row.job != 0
+        || state.get("grow_type").map_or(Some(0), Value::as_u64) != Some(0)
+        || state.get("blade_song").is_some_and(|v| !v.is_null())
+        || state.get("faction_choice").and_then(Value::as_u64) != Some(3870)
+        || !state
+            .get("faction_question_answers")
+            .is_none_or(|v| v.is_null() || v.as_object().is_some_and(|m| m.is_empty()))
+        || state
+            .get("quest_airship_used")
+            .is_some_and(|v| !v.is_null())
+        || state
+            .get("airship_used_at_ms")
+            .is_some_and(|v| !v.is_null())
+        || !canonical_quests(state)
+        || !state.get("npc_quest_ready").is_none_or(|v| {
+            v.is_null()
+                || v.as_object().is_some_and(|m| {
+                    m.get("3870").is_none()
+                        && m.keys()
+                            .all(|k| k.parse::<u32>().is_ok_and(|q| q.to_string() == *k))
+                })
+        })
+    {
+        return None;
+    }
+    let accepted = accepted_ids(state).ok()?;
+    let completed = ids(state, "completed_quests").ok()?;
+    if accepted
+        .iter()
+        .any(|id| (3868..=3874).contains(id) || matches!(id, 12121 | 12122))
+        || !completed.contains(&3779)
+        || !completed.contains(&3868)
+        || completed.contains(&3869)
+        || !completed
+            .iter()
+            .filter(|id| (3870..=3874).contains(*id))
+            .copied()
+            .eq([3870])
+    {
+        return None;
+    }
+    canonical_bag(state, now)
+}
+
+fn positive_second_scope(state: &Value, bag: &Bag, dynamic_plan: &[u32]) -> bool {
+    ids(state, "completed_quests").is_ok_and(|v| !v.contains(&12121) && !v.contains(&12122))
+        && !bag.iter().any(|r| r.1 == COMMUNICATOR)
+        && dynamic_plan.contains(&12121)
+        && dynamic_plan.contains(&12122)
+        && !dynamic_plan.iter().any(|id| (3870..=3874).contains(id))
+}
+
+// Source after the actual second manual skip has both completed prior
+// quests and one retained legal communicator, with no active boarding fact
+// and no cooldown until actual item use. Only an empty original repeat
+// plan is read-published under this shape, never another mutation.
+fn completed_second_scope(state: &Value, bag: &Bag) -> bool {
+    ids(state, "completed_quests").is_ok_and(|v| v.contains(&12121) && v.contains(&12122))
+        && bag
+            .iter()
+            .filter(|r| r.1 == COMMUNICATOR)
+            .map(|r| r.2)
+            .eq([1])
+        && bag.iter().all(|r| {
+            r.1 != COMMUNICATOR
+                || ((3..=8).contains(&r.0) || (65..=96 + expansion(state)).contains(&r.0))
+                    && !locked(state, r.0)
+        })
 }
 
 pub(crate) fn same_physical_authority(
@@ -395,14 +470,26 @@ pub(crate) fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Outc
     // hidden fixed material state. No client-supplied plan or grant.
     let logical = crate::selection_switch::source_selected_runtime(&snapshot, cached)?;
     let state = logical.state()?;
-    if !initial_actor_shape(&logical, &state, scope.now) {
+    let first = initial_actor_shape(&logical, &state, scope.now);
+    let faction = completed_faction_actor(&logical, &state, scope.now);
+    if !first && faction.is_none() {
         return Ok(silent());
     }
     let dynamic_plan = manual_past_preview::plan(&logical)?;
     if dynamic_plan.is_empty() {
-        return unchanged(&snapshot, cached, scope.now);
+        if first
+            || faction
+                .as_ref()
+                .is_some_and(|bag| completed_second_scope(&state, bag))
+        {
+            return unchanged(&snapshot, cached, scope.now);
+        }
+        return Ok(silent());
     }
-    if !positive_first_scope(&state, &dynamic_plan) {
+    let second = faction
+        .as_ref()
+        .is_some_and(|bag| positive_second_scope(&state, bag, &dynamic_plan));
+    if !(first && positive_first_scope(&state, &dynamic_plan) || second) {
         return Ok(silent());
     }
     let planned = match plan(&logical, scope.now) {
@@ -412,6 +499,15 @@ pub(crate) fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Outc
         }
         Err(e) => return Err(e),
     };
+    if second {
+        let after = planned.state()?;
+        let Some(bag) = completed_faction_actor(&planned, &after, scope.now) else {
+            return Ok(silent());
+        };
+        if !completed_second_scope(&after, &bag) {
+            return Ok(silent());
+        }
+    }
     let Some(next) = unchanged_commit_projection(&snapshot, cached, &planned, scope.now)? else {
         return unchanged(&snapshot, cached, scope.now);
     };
@@ -538,6 +634,66 @@ mod tests {
         denied["inventory"] = json!([[65, COMMUNICATOR, 1]]);
         assert!(!initial_actor_shape(&row, &denied, 1));
     }
+    #[test]
+    fn later_scope_requires_actual_faction_and_held_unique_item() {
+        // Pure admission negatives and source-derived plan-shape checks only.
+        // The genuine positive actor and every reward come from actual TCP.
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "synthetic-owner".into(),
+            slot: 0,
+            name: "initial".into(),
+            level: 96,
+            job: 0,
+            state_json: json!({
+                "level":96, "grow_type":0, "inventory":[],
+                "accepted_quests":[], "completed_quests":[]
+            })
+            .to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let mut state = row.state().unwrap();
+        assert!(completed_faction_actor(&row, &state, 1).is_none());
+        state["faction_choice"] = json!(3870);
+        state["completed_quests"] = json!([3779, 3868]);
+        assert!(completed_faction_actor(&row, &state, 1).is_none());
+        state["completed_quests"] = json!([3779, 3868, 3870, 3871]);
+        assert!(completed_faction_actor(&row, &state, 1).is_none());
+        state["completed_quests"] = json!([3779, 3868, 3870]);
+        state["accepted_quests"] = json!([3870]);
+        assert!(completed_faction_actor(&row, &state, 1).is_none());
+        state["accepted_quests"] = json!([]);
+        state["faction_choice"] = json!(3871);
+        assert!(completed_faction_actor(&row, &state, 1).is_none());
+        assert!(!positive_second_scope(&state, &vec![], &[12121]));
+        assert!(!positive_second_scope(
+            &state,
+            &vec![],
+            &[12121, 12122, 3870]
+        ));
+        assert!(!positive_second_scope(
+            &state,
+            &vec![(65, COMMUNICATOR, 1)],
+            &[12121, 12122]
+        ));
+        state["completed_quests"] = json!([3779, 3868, 3870, 12121, 12122]);
+        assert!(!completed_second_scope(&state, &vec![]));
+        assert!(!completed_second_scope(
+            &state,
+            &vec![(65, COMMUNICATOR, 2)]
+        ));
+        assert!(!completed_second_scope(
+            &state,
+            &vec![(177, COMMUNICATOR, 1)]
+        ));
+        state["inventory_locks"] = json!({"65": true});
+        assert!(!completed_second_scope(
+            &state,
+            &vec![(65, COMMUNICATOR, 1)]
+        ));
+    }
+
     #[test]
     #[ignore = "exact private original #512 actual C1449 physical vectors; read-only native projection only"]
     fn source_existing_actual_skip_vectors() {
