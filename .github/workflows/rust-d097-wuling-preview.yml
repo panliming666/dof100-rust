@@ -1,7 +1,7 @@
 name: Native isolated own Wuling read-only area preview
 on:
   push:
-    branches: ['hold/prd-d097-native-wuling-preview']
+    branches: ['draft/prd-d097-wuling-preview-native-20261230']
     paths:
       - 'apps/native-host/tests/wuling_preview_tcp.rs'
       - '.github/workflows/rust-d097-wuling-preview.yml'
