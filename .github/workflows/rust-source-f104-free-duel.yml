@@ -1,7 +1,7 @@
 name: Original fd72 current-owner free-duel room creation
 on:
   push:
-    branches: ['feat/prd-f104-free-duel-source-20261230']
+    branches: ['draft/prd-f104-free-duel-source-20261230']
     paths:
       - 'tools/csharp-free-duel-create-oracle/**'
       - '.github/workflows/rust-source-f104-free-duel.yml'
