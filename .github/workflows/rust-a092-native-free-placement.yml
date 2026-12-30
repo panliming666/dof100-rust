@@ -1,7 +1,7 @@
 name: Original and native isolated current owner Pixel free placement and fresh retention
 on:
   push:
-    branches: ['draft/prd-a092-native-free-placement']
+    branches: ['hold/prd-a092-native-free-placement']
     paths:
       - 'tools/csharp-pixel-free-product-source-oracle/**'
       - 'apps/native-host/tests/pixel_free_shop_tcp.rs'
