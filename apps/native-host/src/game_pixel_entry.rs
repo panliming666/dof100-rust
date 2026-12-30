@@ -2,6 +2,8 @@
 //! No building, sale, trip, claim or reward route.
 //! A094 permits only the first natural visitor after actual own entry;
 //! later guest-dependent actions remain conservatively blocked.
+#[path = "game_pixel_decoration.rs"]
+pub(crate) mod decoration_delivery;
 #[path = "game_pixel_default_refusal.rs"]
 mod default_refusal_delivery;
 #[path = "game_pixel_dispatch.rs"]
@@ -135,6 +137,7 @@ pub(super) struct State {
     // A092/A093 read-only fresh proof is separate from dispatch authority.
     default_refusal: default_refusal_delivery::RefusalState,
     default_refusal_selection: Option<default_refusal_delivery::PendingFresh>,
+    decoration: decoration_delivery::DecorationState,
 }
 impl State {
     pub(super) fn completed_selection(&mut self, id: u16, captured: Option<ExactProfile>) {
@@ -144,12 +147,15 @@ impl State {
         let auth_observed = self.auth_observed;
         let mut default_refusal = std::mem::take(&mut self.default_refusal);
         let default_refusal_selection = default_refusal.completed_selection();
+        let mut decoration = std::mem::take(&mut self.decoration);
+        decoration.completed_selection();
         *self = Self::default();
         self.default_refusal = default_refusal;
         self.default_refusal_selection = default_refusal_selection;
         self.first_market = first_market;
         self.auth_observed = auth_observed;
         self.fresh_auth = fresh_auth;
+        self.decoration = decoration;
         self.market_selection = Some(id);
         self.pending = captured.map(|p| (id, p));
     }
@@ -161,13 +167,17 @@ impl State {
         let auth_observed = self.auth_observed;
         let mut default_refusal = std::mem::take(&mut self.default_refusal);
         default_refusal.retire();
+        let mut decoration = std::mem::take(&mut self.decoration);
+        decoration.retire();
         *self = Self::default();
         self.default_refusal = default_refusal;
         self.first_market = first_market;
         self.auth_observed = auth_observed;
+        self.decoration = decoration;
     }
     fn observe(&mut self, profile: Option<&ExactProfile>) {
         self.default_refusal.observe_profile(profile);
+        self.decoration.observe_profile(profile);
         if profile.is_none() {
             self.default_refusal_selection = None;
         }
@@ -240,6 +250,7 @@ pub(super) fn observe_authenticated(session: &Session, state: &mut State) {
         state.auth_observed = true;
         state.fresh_auth = dispatch_delivery::capture_new_auth(session);
         state.default_refusal.authenticated(session);
+        state.decoration.observe_authenticated(session);
     }
 }
 pub(super) fn apply_dispatch(
@@ -250,6 +261,20 @@ pub(super) fn apply_dispatch(
     request: &[u8],
 ) -> io::Result<()> {
     dispatch_delivery::apply_dispatch(writer, session, services, state, request)
+}
+
+pub(super) fn try_decoration(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    let mut decoration = std::mem::take(&mut state.decoration);
+    let result =
+        decoration_delivery::try_action(writer, session, services, state, &mut decoration, request);
+    state.decoration = decoration;
+    result
 }
 
 pub(super) fn try_default_refusal(
@@ -492,6 +517,7 @@ pub(crate) fn exact_current_archive(
             .is_some_and(|day| {
                 pixel_entry::exact_entered_archive(raw, day)
                     || pixel_entry::dispatch::exact_relogin_archive(raw, day, row.id)
+                    || pixel_entry::decoration::exact_reselect_image(raw, day)
             })
 }
 fn cache_equal(saved: &JourneyDocument, shared: &Option<JourneyDocument>) -> bool {
@@ -607,6 +633,11 @@ pub(super) fn publish_selection(
     } else {
         None
     };
+    let decoration_fresh = if actual_completed {
+        state.decoration.take_fresh()
+    } else {
+        None
+    };
     let Some((id, captured)) = state.pending.take() else {
         return Ok(());
     };
@@ -653,6 +684,22 @@ pub(super) fn publish_selection(
         state.active_selection = Some(identity);
         state.fresh_shown = Some(shown);
         return Ok(());
+    }
+    if let Some(auth) = decoration_fresh {
+        let mut decoration = std::mem::take(&mut state.decoration);
+        let result = decoration_delivery::publish_fresh(
+            writer,
+            session,
+            services,
+            state,
+            &mut decoration,
+            auth,
+            (id, &initial),
+        );
+        state.decoration = decoration;
+        if result? {
+            return Ok(());
+        }
     }
     let shared = services
         .auction
@@ -815,6 +862,10 @@ pub(super) fn publish_ready(
         state.visitor_due_unverified = true;
     }
     if state.active_seen {
+        let mut decoration = std::mem::take(&mut state.decoration);
+        let result = decoration_delivery::mark_ready(session, services, state, &mut decoration);
+        state.decoration = decoration;
+        result?;
         // Actual C1715 has now completed real ready. A source fresh C4
         // projection alone never permits next ordinary entry.
         if let Some(shown) = state.fresh_shown.as_mut()
@@ -1121,6 +1172,11 @@ pub(super) fn apply_entry(
                 )?;
             }
             state.first_dispatch = dispatch_delivery::remember_published_first_entry(&committed);
+            let mut decoration = std::mem::take(&mut state.decoration);
+            let result =
+                decoration_delivery::remember_published_first(&mut decoration, state, &committed);
+            state.decoration = decoration;
+            result?;
             return Ok(());
         }
     };

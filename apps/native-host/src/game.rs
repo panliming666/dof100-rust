@@ -5910,6 +5910,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            // Exact source paid decoration placement/removal for the current owner only.
+            // Before generic mutation/post hooks; otherwise the old unsupported path remains.
+            if packet.key.class == 1
+                && packet.key.opcode == 681
+                && crate::pixel_entry::decoration::exact_request(&packet.body)
+            {
+                let mut pixel = std::mem::take(&mut session.pixel_entry);
+                let result = pixel_entry_delivery::try_decoration(
+                    &mut writer,
+                    &session,
+                    services,
+                    &mut pixel,
+                    &packet.body,
+                );
+                session.pixel_entry = pixel;
+                if result? {
+                    drop(command_guard.take());
+                    continue;
+                }
+            }
             // Exact current-own Lv1 C1287 denial before generic post hooks;
             // no history/race lookup, activity visibility or physical write.
             if packet.key.class == 1 && packet.key.opcode == 1287 {
