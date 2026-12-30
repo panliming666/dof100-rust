@@ -7982,6 +7982,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.pixel_entry = pixel;
                         result?
                     } => {}
+                // A093 exact source current first held recipe or insufficient10 only.
+                681 if packet.key.class == 1
+                    && (crate::pixel_free_shop_model::product_body_matches(&packet.body)
+                        || crate::pixel_free_shop_model::insufficient_product_request(
+                            &packet.body,
+                        ))
+                    && {
+                        let mut pixel = std::mem::take(&mut session.pixel_entry);
+                        let result = pixel_entry_delivery::try_held_product(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut pixel,
+                            &packet.body,
+                        );
+                        session.pixel_entry = pixel;
+                        result?
+                    } => {}
                 // A092/A093 exact original current owner no-write refusals only.
                 681 if packet.key.class == 1
                     && crate::pixel_default_refusal::exact_request(&packet.body)
