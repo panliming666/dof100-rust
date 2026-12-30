@@ -271,7 +271,83 @@ fn actual_fd72_wisdom_paid_host_tcp() {
         let repeat = command(&mut socket, &mut sequence, 39, &kill(pillar));
         assert!(!repeat.iter().any(|p| opcode(p) == 38 || opcode(p) == 31));
         let mut old_pickup_key = None;
-        if source["PickupFlow"] == true {
+        if source["InventoryBoundary"] == true {
+            let carried = granted.iter().find(|p| opcode(p) == 38).unwrap();
+            let rows = u16::from_le_bytes(carried[18..20].try_into().unwrap()) as usize;
+            let (key, item, count) = carried[20..20 + 161 * rows]
+                .chunks_exact(161)
+                .map(|r| check_ground(r, difficulty))
+                .find(|(_, item, _)| *item == 10313459)
+                .expect("original always-material published by native paid run");
+            let before = store.account_snapshot(owner).unwrap();
+            assert_eq!(
+                before.globals["AccountFixedMaterials"][owner]["Counts"][0],
+                23
+            );
+            let previous = before.characters.iter().find(|r| r.id == id).unwrap();
+            assert!(
+                !previous.state().unwrap()["inventory"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r[1] == 3033)
+            );
+            let full = family["InventoryFull"].as_bool().unwrap();
+            if full {
+                assert_eq!(
+                    previous.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|r| r[0].as_i64().is_some_and(|n| (121..=152).contains(&n)))
+                        .count(),
+                    32
+                );
+            }
+            let picked = command(&mut socket, &mut sequence, 43, &key.to_le_bytes());
+            let after = store.account_snapshot(owner).unwrap();
+            let current = after.characters.iter().find(|r| r.id == id).unwrap();
+            assert_eq!(
+                after.globals["AccountFixedMaterials"][owner],
+                before.globals["AccountFixedMaterials"][owner],
+                "pickup never changes the shared pool"
+            );
+            if full {
+                assert_eq!(picked.len(), 1);
+                assert_eq!(&picked[0][16..], &[0, 22, 0]);
+                assert_eq!(current, previous);
+                assert_eq!(after.revision, before.revision);
+            } else {
+                assert_eq!(
+                    picked.iter().map(|p| (p[0], opcode(p))).collect::<Vec<_>>(),
+                    vec![(1, 43), (0, 39), (0, 14), (0, 53)]
+                );
+                assert_eq!(&picked[0][16..], &[1]);
+                assert_eq!(after.revision, before.revision + 1);
+                assert_eq!(held(current, item) - held(previous, item), count);
+            }
+            let repeated = command(&mut socket, &mut sequence, 43, &key.to_le_bytes());
+            if full {
+                assert_eq!(repeated.len(), 1);
+                assert_eq!(&repeated[0][16..], &[0, 22, 0]);
+            } else {
+                assert_eq!(
+                    repeated
+                        .iter()
+                        .map(|p| (p[0], opcode(p)))
+                        .collect::<Vec<_>>(),
+                    vec![(1, 43), (0, 39), (0, 53)]
+                );
+            }
+            assert_eq!(
+                store.account_snapshot(owner).unwrap().revision,
+                after.revision
+            );
+            assert_eq!(self::current(&store, owner, id), *current);
+            drop(socket);
+            server.stop();
+            continue;
+        } else if source["PickupFlow"] == true {
             for body in [vec![0], u32::MAX.to_le_bytes().to_vec()] {
                 let before = store.account_snapshot(owner).unwrap().revision;
                 let rejected = command(&mut socket, &mut sequence, 43, &body);
@@ -529,6 +605,11 @@ fn actual_fd72_wisdom_paid_host_tcp() {
         server.stop();
     }
     assert!(total_kills >= 40);
+    if source["InventoryBoundary"] == true {
+        println!(
+            "NATIVE_FD72_WISDOM_INVENTORY_TCP_PASS families=2 positive-pool=true full-materials=true actual-c4-entry=true duplicate-zero-write=true"
+        );
+    }
     if source["PickupFlow"] == true {
         println!(
             "NATIVE_FD72_WISDOM_PICKUP_TCP_PASS families=2 source-pool=true exact-delta=true duplicate-zero-write=true old-instance-rejected=true"
