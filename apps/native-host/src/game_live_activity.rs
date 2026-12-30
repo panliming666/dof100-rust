@@ -46,6 +46,15 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .world_tree_portal
         .observe_profile(portal_profile.as_ref());
+    let forest_profile = if session.forest_first_display.tracking() {
+        super::forest_first_display_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session
+        .forest_first_display
+        .observe_profile(forest_profile.as_ref());
     let honey_profile = if view.schedule.honey_first_profile
         != crate::honey_first_claim::HoneyProfileKind::Unsupported
     {
