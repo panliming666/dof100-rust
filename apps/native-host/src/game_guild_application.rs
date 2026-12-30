@@ -1131,6 +1131,148 @@ pub(super) fn account_join_chat(
     publish(writer, &feedback(&message, true).map_err(db)?)
 }
 
+/// Exact ordinary own-founder donation; no generic funds or membership
+/// changes. Source C17 emits no command ACK, only wallet, view and feedback.
+pub(super) fn first_contract_donation(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    amount: i32,
+    now: u64,
+) -> io::Result<()> {
+    let Some(binding) = membership_town_binding(session, services)? else {
+        return Ok(());
+    };
+    let Some(row) = session
+        .selected
+        .as_ref()
+        .filter(|r| r.id == binding.character && r.account_id == binding.account)
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let (snapshot, roster) = services
+        .store
+        .account_snapshot_with_all_characters(&binding.account)
+        .map_err(db)?;
+    let now = (now / 1000) as i64;
+    if app::view_for(&snapshot, &row, &roster, now)
+        .map_err(db)?
+        .is_none()
+    {
+        return publish(writer, &feedback("请先加入公会。", true).map_err(db)?);
+    }
+    let scope = guild::facility::Scope {
+        expected: &snapshot,
+        row: &row,
+        account: &binding.account,
+        current_owner: true,
+        phase: &session.room_runtime.phase,
+        now,
+    };
+    let result = match guild::facility::donate_first_contract(&services.store, &scope, amount)
+        .map_err(db)?
+    {
+        Ok(result) => result,
+        Err(message) => return publish(writer, &feedback(message, true).map_err(db)?),
+    };
+    let Some(saved) = result.saved else {
+        return Ok(());
+    };
+    adopt(session, saved);
+    let Some((snapshot, row, roster)) = snapshot_for(services, &binding)? else {
+        return Ok(());
+    };
+    let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else {
+        return Ok(());
+    };
+    let runtime = online_runtime(&peers(services)?, session.guild_circles.clone());
+    // Same source wallet14 and GuildShow bodies as creation, excluding the
+    // creation-only notification71 and rank127. The latter is unchanged.
+    let packets = crate::guild_packets::created(&row, &view, now, &runtime)
+        .map_err(db)?
+        .into_iter()
+        .filter(|p| !matches!(p.opcode, 71 | 127))
+        .collect::<Vec<_>>();
+    publish(writer, &packets)?;
+    session.guild_circles = view.group["Extension"]["Circles"].clone();
+    publish(writer, &feedback(&result.message, true).map_err(db)?)
+}
+
+/// Source C1762 action2 restricted to the already proven own sole founder,
+/// fixed trainer Level1 contract, first day, paid from the exact donation.
+/// The request header is never an account/guild authority.
+pub(super) fn first_contract(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    let fail = |writer: &mut SharedWriter| send(writer, 1, 1762, &[0, 34, 0]);
+    let Some(binding) = membership_town_binding(session, services)? else {
+        return fail(writer);
+    };
+    if body.len() < 25
+        || body[25..].iter().any(|&b| b != 0)
+        || u32::from_le_bytes(body[13..17].try_into().unwrap()) != 2
+        || u32::from_le_bytes(body[17..21].try_into().unwrap()) != 400001064
+        || u32::from_le_bytes(body[21..25].try_into().unwrap()) != 0
+    {
+        return fail(writer);
+    }
+    let Some(row) = session
+        .selected
+        .as_ref()
+        .filter(|r| r.id == binding.character && r.account_id == binding.account)
+        .cloned()
+    else {
+        return fail(writer);
+    };
+    let (snapshot, roster) = services
+        .store
+        .account_snapshot_with_all_characters(&binding.account)
+        .map_err(db)?;
+    let now = (now / 1000) as i64;
+    let Some(view) = app::view_for(&snapshot, &row, &roster, now).map_err(db)? else {
+        return fail(writer);
+    };
+    let receipt = session.guild_grade_receipts.key(row.id, 1762);
+    let input = GradeReceipts::input(body);
+    let scope = guild::facility::Scope {
+        expected: &snapshot,
+        row: &row,
+        account: &binding.account,
+        current_owner: true,
+        phase: &session.room_runtime.phase,
+        now,
+    };
+    let result =
+        match guild::facility::open_first_contract(&services.store, &scope, &receipt, &input)
+            .map_err(db)?
+        {
+            Ok(result) => result,
+            Err(message) => {
+                // Original GuildExtensionPackets.Action(action,14), followed by
+                // feedback; malformed requests instead use Fail(34) above.
+                send(writer, 1, 1762, &circle_action(2, 14))?;
+                return publish(writer, &feedback(message, true).map_err(db)?);
+            }
+        };
+    if let Some(saved) = result.saved {
+        adopt(session, saved);
+    }
+    send(writer, 1, 1762, &circle_action(2, 0))?;
+    // The source RefreshGuildExtensionAsync rebuilds only the current
+    // guild's real online view; no other role or rank is changed.
+    let committed = app::GradeOutcome {
+        saved: None,
+        guild: guild::n(&view.group, "Id").map_err(db)?,
+        previous_circles: view.group["Extension"]["Circles"].clone(),
+    };
+    refresh_grade_views(writer, session, services, &committed, now)
+}
+
 pub(super) fn hall_readonly(
     writer: &mut SharedWriter,
     session: &mut Session,

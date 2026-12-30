@@ -1159,6 +1159,31 @@ pub(crate) fn readonly_chat(body: &[u8]) -> Result<Option<ReadOnlyChat>, StoreEr
     })
 }
 
+/// Source normal Town C17 donation command. Invalid amounts remain guild
+/// feedback, not public chat. The first-contract service alone admits the
+/// exact verified 60,000 own-founder donation.
+pub(crate) fn first_contract_donation_chat(body: &[u8]) -> Result<Option<i32>, StoreError> {
+    if body.len() < 11 || !matches!(body[0], 2 | 3) {
+        return Ok(None);
+    }
+    let mut at = 7;
+    let Some(line) = read_text(body, &mut at, 154)?.filter(|_| at == body.len()) else {
+        return Ok(None);
+    };
+    let mut parts = line.trim().splitn(2, ' ');
+    if parts.next().unwrap_or_default().trim() != "公会捐款" {
+        return Ok(None);
+    }
+    Ok(Some(
+        parts
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .parse::<i32>()
+            .unwrap_or(0),
+    ))
+}
+
 /// The source hall request may complete due guild crafts. That is a
 /// separate unimplemented reward/production transaction; never simulate its
 /// success or deliver anything from this strictly read-only route.

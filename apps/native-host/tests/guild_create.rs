@@ -104,9 +104,10 @@ fn open(
     mac: &str,
     now: u64,
 ) -> (Client, Vec<Vec<u8>>) {
+    let password = std::env::var("GUILD_FACILITY_TEST_GAME_PASSWORD")
+        .unwrap_or_else(|_| "social-test-only".into());
     let login =
-        serde_json::to_vec(&json!({"account":account,"password":"social-test-only","mac":mac}))
-            .unwrap();
+        serde_json::to_vec(&json!({"account":account,"password":password,"mac":mac})).unwrap();
     assert_eq!(auth.login(&login, now).unwrap().status, 200);
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -250,14 +251,46 @@ fn create_case(
 #[test]
 #[ignore = "pinned C# guild creation plus isolated native TCP/MySQL; GitHub Actions only"]
 fn source_guild_creation_intents_and_durable_fee() {
+    source_guild_create_fixture(false);
+}
+
+#[test]
+#[ignore = "current fd72 source exact own guild create/donate/first contract, isolated native TCP and MySQL"]
+fn source_guild_create_then_donate_and_contract() {
+    source_guild_create_fixture(true);
+}
+
+fn source_guild_create_fixture(facility: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_GUILD_CREATE_JSON").unwrap()).unwrap(),
     )
     .unwrap();
-    let database = std::env::var("RUST_GUILD_CREATE_TEST_DATABASE").unwrap();
+    if facility {
+        assert_eq!(
+            source["SourceCommit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+        assert!(
+            std::env::var("GUILD_FACILITY_TEST_GAME_PASSWORD")
+                .is_ok_and(|p| p.len() == 48 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+        );
+    }
+    let (database_env, prefix) = if facility {
+        (
+            "RUST_GUILD_FACILITY_HOST_DATABASE",
+            "dnf100_guild_facility_host_rust_",
+        )
+    } else {
+        (
+            "RUST_GUILD_CREATE_TEST_DATABASE",
+            "dnf100_guild_create_rust_",
+        )
+    };
+    let database = std::env::var(database_env).unwrap();
     assert!(
         database
-            .strip_prefix("dnf100_guild_create_rust_")
+            .strip_prefix(prefix)
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
     );
     let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
@@ -360,6 +393,10 @@ fn source_guild_creation_intents_and_durable_fee() {
     let prompt = peer.exchange(17, &chat(&format!("创建公会 {name}")));
     assert!(prompt.iter().any(|f| f[0] == 0 && op(f) == 488));
     create_case(&mut peer, &store, &mut sql, &cases[12], true);
+    if facility {
+        eprintln!("GUILD_FACILITY_HOST_STAGE:actual-founders");
+        actual_first_contract_pair(&source, &store, &mut sql, &mut owner, &mut peer, &clock);
+    }
     let _ = peer.exchange(7, &[]);
     let selected = peer.select_town(0);
     assert!(selected.iter().any(|f| f[0] == 0 && op(f) == 58));
@@ -368,4 +405,225 @@ fn source_guild_creation_intents_and_durable_fee() {
         name
     );
     println!("GUILD_CREATE_NATIVE_PASS cases=13 intent=true expiry=true cancel=true durable=true");
+}
+
+/// Compare only the connection-local receipt identity through its real key.
+/// All other durable guild fields, receipt input/message/value, wallet and
+/// revision remain exact original source comparisons.
+fn actual_first_contract_pair(
+    source: &Value,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    owner: &mut Client,
+    peer: &mut Client,
+    clock: &Clock,
+) {
+    let cases = source["FacilityCases"].as_array().unwrap();
+    assert_eq!(cases.len(), 9);
+    let mut receipt_sequence = None;
+    let mut native_receipt: Option<String> = None;
+    let mut native_receipt_value: Option<Value> = None;
+    let owner_row = store.characters("guild_owner").unwrap()[0].clone();
+    // Only the exact ordinary action2 fixture is admitted, not any other
+    // facility or upgrade route. Invalid shapes cannot change the world.
+    eprintln!("GUILD_FACILITY_HOST_STAGE:malformed-guard");
+    let revision = store.world_revision().unwrap();
+    let old = store.world_globals().unwrap();
+    let mut unsupported = decode(&cases[0]["Body"]);
+    unsupported[13..17].copy_from_slice(&1u32.to_le_bytes());
+    for request in [&[][..], &unsupported[..]] {
+        let frames = owner.exchange(1762, request);
+        ack(&frames, 1762, &[0, 34, 0]);
+        assert_eq!(store.world_revision().unwrap(), revision);
+        assert_eq!(store.world_globals().unwrap(), old);
+    }
+    for case in cases {
+        let marker = match case["Label"].as_str().unwrap() {
+            "unfunded" => "unfunded",
+            "invalid donation" => "invalid-donation",
+            "donation rollback" => "donation-rollback",
+            "actual donation" => "actual-donation",
+            "other guild unfunded" => "other-guild",
+            "contract rollback" => "contract-rollback",
+            "actual contract" => "actual-contract",
+            "contract replay" => "contract-replay",
+            "contract changed replay" => "changed-replay",
+            _ => panic!("unknown source contract case"),
+        };
+        eprintln!("GUILD_FACILITY_HOST_STAGE:{marker}");
+        clock
+            .0
+            .store(case["Now"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+        let account = case["Account"].as_str().unwrap();
+        let client = if account == "guild_owner" {
+            &mut *owner
+        } else {
+            assert_eq!(account, "guild_peer");
+            &mut *peer
+        };
+        let before = store.world_revision().unwrap();
+        let before_world = store.world_globals().unwrap();
+        let before_roles: Vec<String> = sql
+            .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+            .unwrap();
+        if case["Fault"] == true {
+            sql.query_drop("CREATE TRIGGER guild_facility_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated guild facility rollback'").unwrap();
+        }
+        let opcode = case["Opcode"].as_u64().unwrap() as u16;
+        let bytes = if opcode == 17 {
+            chat(&format!("公会捐款 {}", case["Amount"].as_i64().unwrap()))
+        } else {
+            decode(&case["Body"])
+        };
+        let sequence = client.outbound;
+        if marker == "actual-contract" {
+            receipt_sequence = Some(sequence);
+        }
+        if matches!(marker, "contract-replay" | "changed-replay") {
+            client.outbound = receipt_sequence.unwrap();
+        }
+        let frames = client.exchange(opcode, &bytes);
+        if matches!(marker, "contract-replay" | "changed-replay") {
+            client.outbound = sequence;
+        }
+        if case["Fault"] == true {
+            sql.query_drop("DROP TRIGGER guild_facility_fault").unwrap();
+        }
+        if opcode == 1762 {
+            ack(&frames, 1762, &decode(&case["Ack"]));
+        } else {
+            assert!(!frames.iter().any(|f| f[0] == 1 && op(f) == 17));
+        }
+        if !case["MessageBytes"].is_null() {
+            feedback(&frames, case);
+        } else {
+            assert!(!frames.iter().any(|f| f[0] == 0 && op(f) == 488));
+        }
+        let expected_packets = case["Packets"].as_array().unwrap();
+        let shown: Vec<_> = frames
+            .iter()
+            .filter(|f| {
+                f[0] == 0
+                    && matches!(
+                        op(f),
+                        14 | 127 | 70 | 283 | 1819 | 1821 | 1822 | 1912 | 1914
+                    )
+            })
+            .collect();
+        assert_eq!(shown.len(), expected_packets.len());
+        for (frame, want) in shown.iter().zip(expected_packets) {
+            assert_eq!(u64::from(op(frame)), want["Opcode"].as_u64().unwrap());
+            assert_eq!(&frame[16..], decode(&want["Body"]));
+        }
+        if opcode == 1762 && case["Success"] == true {
+            let scene = frames
+                .iter()
+                .find(|f| f[0] == 0 && op(f) == 2)
+                .expect("actual current guild actor summary");
+            let scene = &scene[16..];
+            let template = include_bytes!("../resources/native-entry/TownUserInfo637.bin");
+            let old = u32::from_le_bytes(template[147..151].try_into().unwrap()) as isize;
+            let new = u32::from_le_bytes(scene[147..151].try_into().unwrap()) as isize;
+            let offset = (536isize + new - old) as usize;
+            assert_eq!(
+                u32::from_le_bytes(scene[offset..offset + 4].try_into().unwrap()),
+                case["GuildId"].as_u64().unwrap() as u32
+            );
+            assert_eq!(
+                u32::from_le_bytes(scene[offset + 4..offset + 8].try_into().unwrap()),
+                0
+            );
+            let applications = frames.iter().find(|f| f[0] == 1 && op(f) == 352).unwrap();
+            assert_eq!(&applications[16..], decode(&case["Applications"]));
+        }
+        assert_eq!(
+            store.characters(account).unwrap()[0].state().unwrap()["gold"],
+            case["Gold"]
+        );
+        let expected_world: Value =
+            serde_json::from_str(case["After"]["Globals"].as_str().unwrap()).unwrap();
+        let actual_world = store.world_globals().unwrap();
+        let mut unrelated_before = before_world.clone();
+        let mut unrelated_after = actual_world.clone();
+        unrelated_before.as_object_mut().unwrap().remove("Guilds");
+        unrelated_after.as_object_mut().unwrap().remove("Guilds");
+        assert_eq!(unrelated_before, unrelated_after);
+        let after_roles: Vec<String> = sql
+            .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+            .unwrap();
+        assert_eq!(before_roles.len(), after_roles.len());
+        for (prior, next) in before_roles.iter().zip(&after_roles) {
+            let mut prior: CharacterRecord = serde_json::from_str(prior).unwrap();
+            let mut next: CharacterRecord = serde_json::from_str(next).unwrap();
+            if prior.account_id == account && opcode == 17 && case["Success"] == true {
+                let mut a = prior.state().unwrap();
+                let mut b = next.state().unwrap();
+                a.as_object_mut().unwrap().remove("gold");
+                b.as_object_mut().unwrap().remove("gold");
+                assert_eq!(a, b);
+                prior.state_json.clear();
+                next.state_json.clear();
+            }
+            assert_eq!(prior, next);
+        }
+        let mut expected = expected_world["Guilds"].clone();
+        let actual = &actual_world["Guilds"];
+        if let Some(value) = expected["Groups"]["1"]["Extension"]["Receipts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("own-contract")
+        {
+            let receipts = actual["Groups"]["1"]["Extension"]["Receipts"]
+                .as_object()
+                .unwrap();
+            assert_eq!(receipts.len(), 1);
+            let (key, observed) = receipts.iter().next().unwrap();
+            let parts: Vec<_> = key.split(':').collect();
+            assert_eq!(parts.len(), 5);
+            assert_eq!(parts[0], owner_row.id.to_string());
+            assert_eq!(parts[1].len(), 32);
+            assert!(parts[1].bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(parts[2].parse::<u64>().is_ok());
+            assert_eq!(parts[3], receipt_sequence.unwrap().to_string());
+            assert_eq!(parts[4], "1762");
+            assert_eq!(*observed, value);
+            if let Some(previous) = native_receipt.as_ref() {
+                assert_eq!(key, previous);
+            } else {
+                native_receipt = Some(key.clone());
+                native_receipt_value = Some(observed.clone());
+            }
+            assert_eq!(Some(observed), native_receipt_value.as_ref());
+            expected["Groups"]["1"]["Extension"]["Receipts"][key] = value;
+        }
+        assert_eq!(*actual, expected);
+        assert_eq!(
+            store.world_revision().unwrap() - before,
+            case["After"]["Revision"].as_i64().unwrap()
+                - case["Before"]["Revision"].as_i64().unwrap()
+        );
+        // The second guild must not receive the first guild's live refresh.
+        let other = if account == "guild_owner" {
+            peer.probe()
+        } else {
+            owner.probe()
+        };
+        assert!(
+            !other
+                .iter()
+                .any(|f| f[0] == 0 && matches!(op(f), 127 | 70 | 1819 | 1821 | 1822))
+        );
+    }
+    let _ = owner.exchange(7, &[]);
+    let selected = owner.select_town(0);
+    assert!(selected.iter().any(|f| f[0] == 0 && op(f) == 58));
+    assert_eq!(
+        store.characters("guild_owner").unwrap()[0].state().unwrap()["gold"],
+        140000
+    );
+    assert_eq!(
+        store.world_globals().unwrap()["Guilds"]["Groups"]["1"]["Funds"],
+        57000
+    );
+    eprintln!("GUILD_FACILITY_HOST_STAGE:complete");
 }

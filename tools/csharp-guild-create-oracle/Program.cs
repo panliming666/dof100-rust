@@ -5,7 +5,15 @@ using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
 
-const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+// Historical F057 remains exactly pinned. The separate first-contract
+// regression opts into the complete current fd72 source.
+string? mode=Environment.GetEnvironmentVariable("GUILD_FACILITY_SOURCE_MODE");
+bool facilityMode=mode=="fd72";
+if(mode!=null&&!facilityMode)throw new InvalidDataException("Unknown guild facility source mode");
+string Pin=facilityMode?"fd72e69992bcdf9cf46257469944832420df8a28":"68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+string RustPin=facilityMode?Environment.GetEnvironmentVariable("RUST_COMMIT")??"":"";
+string fixturePassword=facilityMode?Environment.GetEnvironmentVariable("GUILD_FACILITY_TEST_GAME_PASSWORD")??"":"social-test-only";
+if(facilityMode&&(!Regex.IsMatch(RustPin,"^[a-f0-9]{40}$")||!Regex.IsMatch(fixturePassword,"^[a-f0-9]{48}$")))throw new InvalidDataException("Dedicated facility fixture identity required");
 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated fixture required");
 var options=new MySqlConnectionStringBuilder(connection);
@@ -27,7 +35,7 @@ foreach(var (account,name,level,gold) in new[]{
     ("guild_owner","GuildOwner",20,500000),("guild_peer","GuildPeer",20,500000),
     ("guild_low","GuildLow",9,500000),("guild_short","GuildShort",20,100000)})
 {
-    if(!store.CreateAccount(account,"social-test-only"))throw new InvalidDataException("Source account creation rejected");
+    if(!store.CreateAccount(account,fixturePassword))throw new InvalidDataException("Source account creation rejected");
     var row=store.CreateCharacter(account,name,0,0,0)??throw new InvalidDataException("Source role creation rejected");
     var state=JsonNode.Parse(row.StateJson)!.AsObject();
     state["tutorial_finished"]=true;state["accepted_quests"]=new JsonArray();state["completed_quests"]=new JsonArray();
@@ -93,7 +101,90 @@ Case("already member","guild_owner","另一公会",GuildAction.Check,false);
 Case("second check","guild_peer","苍月Guild2",GuildAction.Check,true);
 Case("sql fault","guild_peer","苍月Guild2",GuildAction.Create,false,true);
 Case("second creates","guild_peer","苍月Guild2",GuildAction.Create,true);
-File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases},
+if(facilityMode)
+{
+    // Both real source transactions run on the ordinary founder just
+    // created above. No guild balance, facility or permission is seeded.
+    var facilityCases=new List<object>();
+    CharRow Role(string account)=>store.FindCharacter(players[account].Id)!;
+    object[] ViewPackets(CharRow row,GuildView view,bool donation,long at)
+    {
+        var list=new List<object>();
+        if(donation)list.Add(new{Opcode=14,Body=Packets.GoldWallet14((uint)CharStore.GetGold(row))});
+        else list.Add(new{Opcode=127,Body=new byte[]{GuildExtensionRules.Grade(view.Group,row.Id)}});
+        list.AddRange(new object[]{
+            new{Opcode=70,Body=Packets.GuildInfo(view,99,id=>id==row.Id?((byte)99,(byte)14):null)},
+            new{Opcode=283,Body=GuildExtensionPackets.Actor(view)},
+            new{Opcode=1819,Body=GuildExtensionPackets.Facilities(view.Group)},
+            new{Opcode=1821,Body=GuildExtensionPackets.Benefits(view.Group,row.Id,at)},
+            new{Opcode=1822,Body=new byte[16]},
+            new{Opcode=1912,Body=GuildExtensionPackets.Circles(view,99)},
+            new{Opcode=1914,Body=GuildExtensionPackets.CircleMembers(view,99)}
+        });
+        return list.ToArray();
+    }
+    byte[] Body(bool padded=false)
+    {
+        var body=new byte[padded?26:25];
+        BitConverter.GetBytes(2u).CopyTo(body,13);
+        BitConverter.GetBytes(400001064u).CopyTo(body,17);
+        return body;
+    }
+    void Donation(string label,int amount,bool success,bool fault=false)
+    {
+        var at=DateTimeOffset.UtcNow;
+        var prior=Capture();
+        var row=Role("guild_owner");
+        if(fault)Sql("CREATE TRIGGER guild_facility_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated donation fault'");
+        GuildReply result;
+        try{result=store.GuildDo(row,GuildAction.Donate,at,amount.ToString(),amount);}
+        finally{if(fault)Sql("DROP TRIGGER guild_facility_fault");}
+        if(result.Ok!=success)throw new InvalidDataException("Source donation result");
+        var after=Capture();
+        var current=Role("guild_owner");
+        var view=store.GuildFor(current,now)!;
+        if(success&&(CharStore.GetGold(current)!=CharStore.GetGold(row)-amount||view.Group.Funds!=60000))
+            throw new InvalidDataException("Source actual donation conservation");
+        if(!success&&(prior.Revision!=after.Revision||prior.Globals!=after.Globals||!prior.Characters.SequenceEqual(after.Characters)))
+            throw new InvalidDataException("Source donation rejection changed persistence");
+        facilityCases.Add(new{Label=label,Account="guild_owner",Opcode=17,Amount=amount,Success=success,Fault=fault,Before=prior,After=after,Now=at.ToUnixTimeSeconds(),Gold=CharStore.GetGold(current),MessageBytes=System.Text.Encoding.GetEncoding(54936).GetBytes(result.Message),Packets=success?ViewPackets(current,view,true,at.ToUnixTimeSeconds()):Array.Empty<object>()});
+    }
+    void Contract(string label,string account,string receipt,bool success,bool fault=false,bool replay=false,bool changed=false)
+    {
+        var prior=Capture();
+        var row=Role(account);
+        var body=Body(changed);
+        if(fault)Sql("CREATE TRIGGER guild_facility_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated contract fault'");
+        GuildExtensionResult result;
+        try{result=store.GuildFacilityAction(row,receipt,Convert.ToHexString(body),400001064,2,0);}
+        finally{if(fault)Sql("DROP TRIGGER guild_facility_fault");}
+        if(result.Ok!=success||result.Replayed!=replay)throw new InvalidDataException("Source contract result");
+        var after=Capture();var current=Role(account);
+        var view=store.GuildFor(current,DateTimeOffset.UtcNow)!;
+        long at=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if(success)
+        {
+            if(view.Group.Funds!=57000||CharStore.GetGold(current)!=140000||current!=row)
+                throw new InvalidDataException("Source actual contract conservation");
+            if(!replay)at=GuildExtensionRules.Facility(view.Group,400001064).Contract-86400;
+        }
+        if((!success||replay)&&(prior.Revision!=after.Revision||prior.Globals!=after.Globals||!prior.Characters.SequenceEqual(after.Characters)))
+            throw new InvalidDataException("Source contract rejection/replay changed persistence");
+        facilityCases.Add(new{Label=label,Account=account,Opcode=1762,Body=body,Receipt=receipt,Success=success,Fault=fault,Replay=replay,Changed=changed,Before=prior,After=after,Now=at,Gold=CharStore.GetGold(current),Ack=GuildExtensionPackets.Action(2,result.Ok?0u:14u),MessageBytes=success?null:System.Text.Encoding.GetEncoding(54936).GetBytes(result.Message),Packets=success?ViewPackets(current,view,false,at):Array.Empty<object>(),Applications=success?GuildApplicationPackets.Applications(store.GuildApplications(current)!):null,GuildId=view.Group.Id});
+    }
+    Contract("unfunded", "guild_owner","unfunded",false);
+    Donation("invalid donation",0,false);
+    Donation("donation rollback",60000,false,true);
+    Donation("actual donation",60000,true);
+    Contract("other guild unfunded","guild_peer","other",false);
+    Contract("contract rollback","guild_owner","fault",false,true);
+    Contract("actual contract","guild_owner","own-contract",true);
+    Contract("contract replay","guild_owner","own-contract",true,replay:true);
+    Contract("contract changed replay","guild_owner","own-contract",false,changed:true);
+    File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=Pin,RustCommit=RustPin,Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases,FacilityCases=facilityCases},new JsonSerializerOptions{WriteIndented=true}));
+    Console.WriteLine("GUILD_FIRST_CONTRACT_SOURCE_PASS cases="+facilityCases.Count);
+}
+else File.WriteAllText(output,JsonSerializer.Serialize(new{Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases},
     new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine("GUILD_CREATE_SOURCE_PASS cases="+cases.Count);
 record Physical(long Revision,string Globals,string[] Accounts,string[] Characters);
