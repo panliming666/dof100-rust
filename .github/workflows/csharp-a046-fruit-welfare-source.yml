@@ -1,7 +1,7 @@
 name: Original current own natural first fruit welfare delivery
 on:
   push:
-    branches: ['hold/prd-a046-fruit-welfare-source']
+    branches: ['draft/prd-a046-fruit-welfare-source']
     paths:
       - 'tools/csharp-fruit-welfare-source-oracle/**'
       - '.github/workflows/csharp-a046-fruit-welfare-source.yml'
