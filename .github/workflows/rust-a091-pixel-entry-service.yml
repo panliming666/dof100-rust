@@ -76,8 +76,21 @@ jobs:
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
           rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/pixel_entry_source_receipt.rs
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline -- -D warnings
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline rejects_noncanonical_response_hex -- --exact
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline native_pixel_entry_service_fixture_name_preflight -- --exact
+          preflight_dir="$(mktemp -d "$RUNNER_TEMP/a091-pure-XXXXXX")"
+          trap 'rm -rf -- "$preflight_dir"' EXIT
+          for test_name in rejects_noncanonical_response_hex native_pixel_entry_service_fixture_name_preflight; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline "$test_name" -- --exact > "$preflight_dir/$test_name.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|pixel_entry_source_receipt.rs:[0-9]{1,5}' "$preflight_dir/$test_name.log" | sort -u | head -8 || true
+              echo "A091 pure preflight $test_name failed"
+              exit 1
+            fi
+            if ! grep -Fxq "test $test_name ... ok" "$preflight_dir/$test_name.log" ||
+               ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$preflight_dir/$test_name.log"; then
+              echo "A091 pure preflight $test_name incorrect pass count"
+              exit 1
+            fi
+            echo "A091 pure preflight $test_name pass=1"
+          done
       - name: Actual original owner and detached separate native document-only CAS
         shell: bash
         run: |
