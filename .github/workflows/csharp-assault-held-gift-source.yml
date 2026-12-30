@@ -1,7 +1,7 @@
 name: Original Assault earned held gift route split
 on:
   push:
-    branches: ['feat/prd-a026-assault-held-gift-source-20261230']
+    branches: ['hold/prd-a026-assault-held-gift-source-20261230']
     paths:
       - 'tools/csharp-assault-held-gift-oracle/**'
       - '.github/workflows/csharp-assault-held-gift-source.yml'
