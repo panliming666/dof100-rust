@@ -11,6 +11,7 @@ try
   throw new InvalidDataException("Explicit original fd72 reference");
  if(args.Length==2&&args[0]=="--store"){NativeAwakeningTicketStore.Read(args[1]);return;}
  if(args.Length==2&&args[0]=="--host"){await NativeAwakeningTicketHost.Read(args[1]);return;}
+ if(args.Length==2&&args[0]=="--host-normal"){await NativeAwakeningTicketHost.Read(args[1],false);return;}
  if(args.Length!=2||args[0]!="--metadata")throw new InvalidDataException("Explicit metadata operation required");
  var rules=CompletionTickets.Active.Where(pair=>pair.Value.Stage is 1 or 2).OrderBy(pair=>pair.Key)
   .Select(pair=>new{Item=pair.Key,pair.Value.Level,pair.Value.Stage,pair.Value.SlotBit,pair.Value.Quests,pair.Value.Single,

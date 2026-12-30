@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 internal static class NativeAwakeningTicketHost
 {
- internal static async Task Read(string output)
+ internal static async Task Read(string output,bool legacy=true)
  {
   string checkpoint="preflight";
   try
@@ -44,7 +44,7 @@ internal static class NativeAwakeningTicketHost
      if(used.Row==null||(CharStore.GetGrowType(used.Row)>>4)!=1)throw new InvalidDataException("Original consumed first-ticket prerequisite");
      prerequisite=new{Before=held,After=used.Row,Route=route};row=used.Row;prerequisiteCount++;
     }
-    row=Hold(row,pair.Key,AdventureRules.Product(pair.Key)!=null?1:variant+1,variant==1);inputs.Add((pair.Key,variant,row,prerequisite));
+    row=Hold(row,pair.Key,AdventureRules.Product(pair.Key)!=null?1:variant+1,legacy&&variant==1);inputs.Add((pair.Key,variant,row,prerequisite));
    }
    using var sql=new MySqlConnection(connection);sql.Open();
    string Physical(){string[] Rows(string query){using var q=new MySqlCommand(query,sql);using var r=q.ExecuteReader();var rows=new List<string>();while(r.Read())rows.Add(r.GetString(0));return rows.ToArray();}return JsonSerializer.Serialize(new{Accounts=Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id"),Characters=Rows("SELECT snapshot_json FROM cn100_characters ORDER by ordinal_value,character_id"),World=Rows("SELECT CONCAT(revision,':',globals_json) FROM cn100_world"),Documents=Rows("SELECT CONCAT(document_key,':',revision,':',payload) FROM cn100_documents ORDER BY document_key")});}
@@ -68,7 +68,19 @@ internal static class NativeAwakeningTicketHost
    {
     int index=cases.Count;checkpoint="entry-"+index;string beforeEntry=Physical();
     if(index!=0){await Call(7,[]);await Call(8,[]);await Call(637,[]);}
-    await Call(4,BitConverter.GetBytes((ushort)input.Row.Slot));await Call(637,[]);
+    try {await Call(4,BitConverter.GetBytes((ushort)input.Row.Slot));await Call(637,[]);}
+    catch(Exception error) when(legacy&&index==1&&error.GetBaseException() is NullReferenceException)
+    {
+     // Preserve the exact old null-craft input and its real failed C4 prefix.
+     // It remains a distinct observation from the ordinary-craft host suite.
+     using var captured=new MemoryStream(stream.Captured.ToArray());var frames=new List<byte[]>();while(captured.Position<captured.Length)frames.Add(await Wire.ReadServerFrameAsync(captured,CancellationToken.None));
+     var method=new System.Diagnostics.StackTrace(error.GetBaseException(),true).GetFrames()[0].GetMethod();
+     if(method?.Name!="ApplyCraftAttributes")throw;
+     var failure=new{Input=input.Row,Before=beforeEntry,After=Physical(),Selected=session.Selected,Cache=Cache(),Frames=frames,Error="NullReferenceException",Method=method.Name};
+     typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
+     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,LegacyEntry=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,EntryEntropy=entropy,PriorCases=cases,Failure=failure,AfterClose=Physical()}));
+     Console.WriteLine("CSHARP_FD72_AWAKENING_LEGACY_ENTRY_PASS prior=1 refused=1 failure=NullReferenceException original-entry=true native=false");return;
+    }
     if(session.Selected?.Id!=input.Row.Id||session.Phase!="Town")throw new InvalidDataException("Original selected Town role");
     string afterEntry=Physical();
     if(entropy==null){var world=JsonSerializer.Deserialize<JsonElement>(afterEntry).GetProperty("World")[0].GetString()!;var campaign=JsonNode.Parse(JsonNode.Parse(world[(world.IndexOf(':')+1)..])!["AdventureAccounts"]![owner]!["AradState"]!.GetValue<string>())!["Campaign"]!;entropy=new{LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};}
@@ -91,7 +103,7 @@ internal static class NativeAwakeningTicketHost
     Console.WriteLine($"AWAKENING_TICKET_HOST_CASE index={index} stage={rule.Stage} frames={success.Length}");
    }
    await Call(7,[]);
-   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,EntryEntropy=entropy,Cases=cases,AfterClose=Physical(),PrerequisiteSaves=prerequisiteCount}));
+   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,LegacyEntry=legacy,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,EntryEntropy=entropy,Cases=cases,AfterClose=Physical(),PrerequisiteSaves=prerequisiteCount}));
    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=owner,LoginPassword=secret,Mac=mac}));
    Console.WriteLine($"CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9 cases={cases.Count} saves={cases.Count} frames={total} negatives={cases.Count*3} repeats={cases.Count} first-prerequisites={prerequisiteCount} original-entry=true");
   }
