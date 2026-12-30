@@ -1,0 +1,249 @@
+name: Original and native isolated current-owner Airship first fleet and side list
+on:
+  push:
+    branches: ['hold/prd-a103-native-first-fleet']
+    paths:
+      - 'tools/csharp-airship-default-login-source-oracle/**'
+      - 'apps/native-host/src/airship_first_fleet.rs'
+      - 'apps/native-host/src/game_airship_first_fleet.rs'
+      - 'apps/native-host/src/store/airship_first_fleet.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_live_activity.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/mailbox.rs'
+      - 'apps/native-host/tests/airship_first_fleet_login.rs'
+      - 'apps/native-host/tests/airship_first_fleet_source_receipt.rs'
+      - '.github/workflows/rust-native-first-fleet-login.yml'
+permissions:
+  contents: read
+concurrency:
+  group: airship-default-login-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-native-airship-default-login:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          0bdc9dd1232bec888ed5f0d0b4e4ba3ee534d0db Activities03/GameServer.SkyView03.cs
+          4c60629268b386ff99380ea1a3f96590f693b020 Activities03/GameServer.SkyChanges03.cs
+          edb18ddee5da0a156ac672a8a4c6eb8a862430b9 Activities03/GameServer.SkyRoutes03.cs
+          cae7ecafa4e077773d33fa6124696fac6fe3a3d9 Activities03/GameServer.FestivalAirship.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          f92d25f2c3446b7d86027ef52ee2c18399ff3b59 Activities03/AirMap.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          BLOBS
+          git diff --check
+      - name: Exact focused native Airship first fleet preflight before SQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/a103-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A103 fetch failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{airship_first_fleet,game_airship_first_fleet,game,game_live_activity,lib,mailbox,store}.rs apps/native-host/src/store/airship_first_fleet.rs apps/native-host/tests/airship_first_fleet_login.rs apps/native-host/tests/airship_first_fleet_source_receipt.rs >"$private/fmt.log" 2>&1; then
+            echo 'A103 affected format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test airship_first_fleet_login --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_airship_first_fleet|airship_first_fleet|airship_first_fleet_login|game|mailbox|store)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A103 exact strict check failed (private log withheld)'
+            exit 1
+          fi
+          for full in airship_first_fleet::tests::genuine_entropy_membership_canonical_first_login_same_day_stable airship_first_fleet::tests::ordinary_archive_exact_only_and_prior_adventure_fact_not_created_by_scope airship_first_fleet::tests::malformed_nondefault_stale_foreign_state_fail_closed game::airship_first_fleet_delivery::tests::pending_c4_prior_fact_lost_on_real_observed_profile_change; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/unit.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(airship_first_fleet|game_airship_first_fleet|airship_first_fleet_login|airship_first_fleet_source_receipt)\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              echo "A103 exact pure $full failed (private log withheld)"
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/unit.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/unit.log"
+            echo "A103 exact pure $full pass=1"
+          done
+          target=actual_fixture_name_encoding
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test airship_first_fleet_login --locked --offline "$target" -- --exact >"$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|airship_first_fleet_login\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'A103 native fixture name preflight failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in [0-9.]+s$' "$private/name.log"
+          echo 'A103 exact name preflight pass=1'
+      - name: Actual original and native independent own first fleet and same-day read
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a103-airship-default-login-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          source_private=''
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$? found observed
+            trap - EXIT
+            set +e
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            if [[ -n "$source_private" ]]; then rm -rf -- "$source_private" || status=1; fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          source_private="$(mktemp -d "$RUNNER_TEMP/airship-default-login-XXXXXX")"
+          native_private="$(mktemp -d "$RUNNER_TEMP/airship-default-login-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          source_user="audit_$(openssl rand -hex 6)"
+          source_password="$(openssl rand -hex 24)"
+          source_owner="fixture_$(openssl rand -hex 6)"
+          source_game_password="$(openssl rand -hex 24)"
+          source_mac="$(openssl rand -hex 6)"
+          native_user="audit_$(openssl rand -hex 6)"
+          native_password="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_airship_default_login_source_$suffix"
+          export A103_NATIVE_DATABASE="dnf100_a103_native_$suffix"
+          export A103_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A103_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A103_NATIVE_MAC="$(openssl rand -hex 6)"
+          [[ "$source_user" != "$native_user" && "$source_password" != "$native_password" && "$source_owner" != "$A103_NATIVE_OWNER" && "$source_game_password" != "$A103_NATIVE_PASSWORD" && "$source_mac" != "$A103_NATIVE_MAC" ]]
+          export A103_SOURCE_PRIVATE="$source_private" A103_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$source_user" "$source_password" "$source_owner" "$source_game_password" "$source_mac" "$source_db" "$native_user" "$native_password" "$A103_NATIVE_DATABASE" "$A103_NATIVE_OWNER" "$A103_NATIVE_PASSWORD" "$A103_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$source_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$source_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$source_user" "$source_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$source_user"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$native_user" "$native_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A103_NATIVE_DATABASE" "$A103_NATIVE_DATABASE" "$native_user"
+          } | sql >"$source_private/setup.log" 2>&1
+          owns_schema() {
+            docker exec -e "MYSQL_PWD=$2" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$1" --database="$3" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          }
+          owns_schema "$source_user" "$source_password" "$source_db"
+          owns_schema "$native_user" "$native_password" "$A103_NATIVE_DATABASE"
+          if owns_schema "$source_user" "$source_password" "$A103_NATIVE_DATABASE" || owns_schema "$native_user" "$native_password" "$source_db"; then
+            echo 'A103 isolated per-schema grant boundary failed'
+            exit 1
+          fi
+          unset MYSQL_ROOT_PASSWORD root_password
+          export RUST_AUTH_TEST_USER="$source_user" RUST_AUTH_TEST_PASSWORD="$source_password"
+          export CN100_TEST_GAME_OWNER="$source_owner" CN100_TEST_GAME_PASSWORD="$source_game_password" CN100_TEST_GAME_MAC="$source_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$source_user;Password=$source_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-airship-default-login-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$source_private" --native-receipt >"$source_private/source.log" 2>&1; then
+            grep -Ex 'CSHARP_AIRSHIP_DEFAULT_LOGIN_STAGE:(closed-auth|closed-entry|operator-enable|first-fleet-auth|first-fleet-entry|same-day-repeat|same-day-reselect|operator-close|reclosed-pulse|reopened-pulse|second-repeat-pulse|same-day-fresh-auth|same-day-fresh-entry|final-close-pulse)' "$source_private/source.log" | tail -8 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$source_private/source.log" | sort -u | head -8 || true
+            echo 'Original own Airship first fleet failed (private log withheld)'
+            exit 1
+          fi
+          marker='CSHARP_AIRSHIP_DEFAULT_LOGIN_PASS real_auth=3 first_active_c4=1 source_fleet_version=1 gift_sites=10 treasure_sites=3 side_rows=45 spare_rows=19 login_daily=1 n2072_exact=4 one_document_delta=1 physical_other_equal=true repeat_reselect_relogin_zero=true close_reopen_read_only=true real_day_guard=true no_collect_sail_trade_claim_reward=true'
+          grep -Fxq "$marker" "$source_private/source.log"
+          echo "$marker"
+          receipt="$source_private/airship-default-login-receipt.json"
+          test -f "$receipt" && test -s "$receipt"
+          test ! -L "$receipt"
+          test "$(stat -c '%a' "$receipt")" = 600
+          test "$(stat -c '%h' "$receipt")" = 1
+          test "$(stat -c '%s' "$receipt")" -le 2048
+          read -r A103_SOURCE_RECEIPT_SHA256 _ < <(sha256sum "$receipt")
+          [[ "$A103_SOURCE_RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          export A103_SOURCE_RECEIPT_SHA256
+          unset CN100_MYSQL_CONNECTION CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD
+          unset source_password source_user source_game_password source_owner source_mac
+          export RUST_AUTH_TEST_USER="$native_user" RUST_AUTH_TEST_PASSWORD="$native_password"
+          target=actual_native_own_first_fleet_login
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test airship_first_fleet_login --locked --offline "$target" -- --exact --ignored --nocapture >"$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(airship_first_fleet|game_airship_first_fleet|airship_first_fleet_login|airship_first_fleet_source_receipt)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | head -8 || true
+            echo 'A103 actual current owner first fleet failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A103_FIRST_FLEET_PASS real_auth=3 source_invariant_exact=4 actual_native_full_equal=4 gift_membership=10 treasure_membership=3 one_own_document_delta=1 same_day_no_redraw=true no_other_physical_or_claim_sail_trade_reward=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in [0-9.]+s$' "$native_private/native.log"
+          read -r checked _ < <(sha256sum "$receipt")
+          test "$checked" = "$A103_SOURCE_RECEIPT_SHA256"
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a103-airship-default-login-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A103 exact isolated cleanup failed'
+            exit 1
+          fi
