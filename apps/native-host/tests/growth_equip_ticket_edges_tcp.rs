@@ -108,8 +108,18 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
             &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
         );
         client(&mut stream, 8, &[]);
+        eprintln!(
+            "FIXTURE_CHECKPOINT ticket_auth_roster index={}",
+            usize::from(hidden)
+        );
         barrier(&mut stream, false, true);
-        client(&mut stream, 4, &selected.slot.to_le_bytes());
+        assert_eq!(row(&stale["CacheBefore"][0]["Row"]).id, selected.id);
+        // Original Host.Prepare selects roster index zero, not CharRow.Slot.
+        client(&mut stream, 4, &[0, 0]);
+        eprintln!(
+            "FIXTURE_CHECKPOINT ticket_auth_selection index={}",
+            usize::from(hidden)
+        );
         barrier(&mut stream, true, true);
         check_physical(&mut sql, &stale["BeforeExternal"]);
         for (index, step) in stale["ExternalSteps"]
@@ -136,6 +146,7 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
         }
         check_physical(&mut sql, &stale["Before"]);
         for case in [stale, fresh] {
+            eprintln!("FIXTURE_CHECKPOINT ticket_auth_command index={}", total);
             clock
                 .0
                 .store(case["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
