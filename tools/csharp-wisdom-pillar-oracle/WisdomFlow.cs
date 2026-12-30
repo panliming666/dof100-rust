@@ -20,7 +20,7 @@ internal static class WisdomFlow
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){Frame(bytes.Span);return ValueTask.CompletedTask;}
         public override Task WriteAsync(byte[] bytes,int offset,int count,CancellationToken token){Frame(bytes.AsSpan(offset,count));return Task.CompletedTask;}
     }
-    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false)
+    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
@@ -41,7 +41,9 @@ internal static class WisdomFlow
         var file=typeof(CharStore).GetField("_file",Instance)!;
         JsonElement Runtime(GameSession s)=>JsonSerializer.SerializeToElement(new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.PreDungeonTown,s.PreDungeonArea,s.PreDungeonX,s.PreDungeonY,s.PreDungeonDir,s.NeedTownAvatarResend,s.TownAvatarRefreshPending,s.AcceptedQuests,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,PendingRoom=s.PendingRoom is {} pending?new uint[]{pending.X,pending.Y,pending.Map}:null,LoadedRooms=s.LoadedRooms.Select(p=>new uint[]{p.Key.X,p.Key.Y,p.Value}).ToArray(),DungeonEnteredAtTicks=s.DungeonEnteredAt.UtcTicks,s.WisdomBossMap,s.WisdomPillarInitialized,s.WisdomLootGranted,WisdomRewardPlan=s.WisdomRewardPlan is {} p?new{p.NativeType,p.PillarType,Rewards=p.Rewards.Select(r=>new[]{r.Item,r.Count}).ToArray()}:null,WisdomLootPlan=s.WisdomLootPlan?.Select(r=>new[]{r.Item,r.Count}).ToArray(),s.Kills,s.RoomKills,s.KilledByMap,s.GroundDrops,s.SettlementStarted,s.SettlementPublished,s.PlayerDead,s.BackpackInitSent,RoomLoad=s.RoomLoad!=null,s.EntryPetSerial,s.PetFatiguePaid,s.MaterialRunPaid,s.PcRoomBuff,s.PrivilegeBuffEntry});
         var families=new List<object>();object? pickupFacts=null;
-        var scenarios=pickupFaults
+        var scenarios=inventoryBoundary
+            ? Enumerable.Range(0,2).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"pickup-inventory")).ToArray()
+            : pickupFaults
             ? Enumerable.Range(0,3).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"pickup-fault")).ToArray()
             : pickupPublication
             ? Enumerable.Range(0,4).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"pickup-io")).ToArray()
@@ -61,9 +63,9 @@ internal static class WisdomFlow
         {
             byte difficulty=scenario.Difficulty;
             Stage="wisdom-family-"+difficulty;
-            string owner="wisdom_owner_"+difficulty+(pickupFaults||pickupPublication||guildFlow||petFlow||roomPublication||settlementPublication||settlementFaults?"_"+scenario.Target.Replace('-','_')+"_f"+scenario.Stop:publication?"_f"+scenario.Stop:"");
+            string owner="wisdom_owner_"+difficulty+(inventoryBoundary||pickupFaults||pickupPublication||guildFlow||petFlow||roomPublication||settlementPublication||settlementFaults?"_"+scenario.Target.Replace('-','_')+"_f"+scenario.Stop:publication?"_f"+scenario.Stop:"");
             if(!store.CreateAccount(owner,"wisdom-fixture-only"))throw new InvalidDataException("Wisdom fixture owner");
-            var created=store.CreateCharacter(owner,"WisdomOwner"+(pickupFaults||pickupPublication||guildFlow||petFlow||roomPublication||settlementPublication||settlementFaults?families.Count:publication?scenario.Stop:difficulty),0,0,0)!;
+            var created=store.CreateCharacter(owner,"WisdomOwner"+(inventoryBoundary||pickupFaults||pickupPublication||guildFlow||petFlow||roomPublication||settlementPublication||settlementFaults?families.Count:publication?scenario.Stop:difficulty),0,0,0)!;
             // Existing normal character with the actual gate and door quests completed.
             // Admission is still dispatched through the original complete C16 checks/payment.
             var state=JsonNode.Parse(created.StateJson)!.AsObject();
@@ -85,6 +87,15 @@ internal static class WisdomFlow
             var staged=created with{Level=96,StateJson=state.ToJsonString()};
             var all=(System.Collections.IEnumerable)file.GetValue(store)!.GetType().GetProperty("Characters")!.GetValue(file.GetValue(store))!;
             int index=all.Cast<CharRow>().ToList().FindIndex(r=>r.Id==created.Id);save.Invoke(store,[index,staged]);
+            if(inventoryBoundary){
+                var current=store.FindCharacter(created.Id)!;
+                var bag=CharStore.GetInventory(current);bag.Add((363,3033,23));
+                if(scenario.Stop==1)for(int slot=121;slot<=152;slot++)bag.Add((slot,10313659,1));
+                var inventory=typeof(CharStore).GetMethod("WithInventory",Static,null,[typeof(string),typeof(List<(int,long,long)>)],null)!;
+                string next=(string)inventory.Invoke(null,[current.StateJson,bag])!;
+                var committed=(CharRow?)commit.Invoke(store,[current,next]);
+                if(committed==null||CharStore.GetInventory(store.FindCharacter(created.Id)!).Single(i=>i.Slot==363).Count!=23)throw new InvalidDataException("Actual canonical shared-material commit");
+            }
             if(guildFlow){
                 var built=store.GuildDo(store.FindCharacter(created.Id)!,GuildAction.Create,DateTimeOffset.UtcNow,text:"WisdomGuild"+families.Count);
                 if(!built.Ok)throw new InvalidDataException("Original qualified guild creation");
@@ -97,7 +108,7 @@ internal static class WisdomFlow
             async Task<byte[][]> Step(string name,ushort op,byte[] body)
             {
                 Stage=name;
-                var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeAdventure=Adventure(actor);var beforeRow=actor.Selected;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();long clockBefore=DateTimeOffset.UtcNow.UtcTicks;
+                var before=Snapshot();var beforeRuntime=Runtime(actor);var beforeAdventure=Adventure(actor);var beforeRow=actor.Selected;bool rawMatchesCurrent=beforeRow!=null&&store.FindCharacter(beforeRow.Id)?.StateJson==beforeRow.StateJson;long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();long clockBefore=DateTimeOffset.UtcNow.UtcTicks;
                 wire.SetLength(0);wire.Position=0;
                 wire.Published.Clear();
                 wire.Observe=hostFlow?()=>new{Sql=Snapshot(),Selected=actor.Selected,Runtime=Runtime(actor),Adventure=Adventure(actor)}:null;
@@ -107,7 +118,7 @@ internal static class WisdomFlow
                 try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!(pickupPublication&&name==scenario.Target)&&!guildFaults&&(!(publication||roomPublication||settlementPublication||settlementFaults)||name!=scenario.Target))throw;}
                 finally{wire.Observe=null;}
                 using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));
-                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,ClockBefore=clockBefore,ClockAfter=DateTimeOffset.UtcNow.UtcTicks,Error=error,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),AdventureBefore=beforeAdventure,AdventureAfter=Adventure(actor),Frames=frames,Published=wire.Published.ToArray()});
+                steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,ClockBefore=clockBefore,ClockAfter=DateTimeOffset.UtcNow.UtcTicks,Error=error,RawMatchesCurrent=rawMatchesCurrent,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),AdventureBefore=beforeAdventure,AdventureAfter=Adventure(actor),Frames=frames,Published=wire.Published.ToArray()});
                 return frames.ToArray();
             }
             await Step("select",4,[0,0]);if(actor.Selected?.Id!=created.Id)throw new InvalidDataException("Original Wisdom C4");
@@ -148,6 +159,18 @@ internal static class WisdomFlow
             var replay=await Step("pillar-repeat",39,Death(pillar));
             if(replay.Any(f=>f[0]==0&&BitConverter.ToUInt16(f,1)==38))throw new InvalidDataException("Original granted pillar silent repeat");
             uint? oldPickupKey=null;
+            if(inventoryBoundary){
+                if(CharStore.GetInventory(actor.Selected!).Single(i=>i.Slot==363).Count!=23)throw new InvalidDataException("Original paid run retains positive shared pool");
+                var drop=actor.GroundDrops.Values.Single(d=>d.Map==actor.MapId&&d.Item==10313459&&!d.Picked);
+                if(scenario.Stop==1&&CharStore.GetInventory(actor.Selected!).Count(i=>i.Slot is >=121 and <=152)!=32)throw new InvalidDataException("Original full effective material cells");
+                long revision=long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"));
+                var response=await Step("pickup-inventory",43,BitConverter.GetBytes(drop.Key));
+                bool accepted=scenario.Stop==0;
+                if(actor.GroundDrops[drop.Key].Picked!=accepted||long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"))!=revision+(accepted?1:0)||!response.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f[16]==(accepted?1:0)))throw new InvalidDataException("Original positive-pool full-bag pickup boundary");
+                await Step("pickup-inventory-repeat",43,BitConverter.GetBytes(drop.Key));
+                if(long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"))!=revision+(accepted?1:0))throw new InvalidDataException("Original inventory boundary repeat no write");
+                families.Add(new{Difficulty=difficulty,InventoryFull=scenario.Stop==1,Owner=owner,Created=created,Seed=staged,Commands=steps});continue;
+            }
             if(pickupFaults||pickupPublication){
                 var drop=actor.GroundDrops.Values.Single(d=>d.Map==actor.MapId&&d.Item==10313459&&!d.Picked);
                 string receipt=$"pickup:{actor.DungeonEnteredAt.UtcTicks}:{drop.Key}";
@@ -252,7 +275,7 @@ internal static class WisdomFlow
         }
 
         if(pickupFlow&&(guildFlow||petFlow||families.Count!=(pickupFaults?3:pickupPublication?4:2)))throw new InvalidDataException("Dedicated original pickup family count");
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),PickupFlow=pickupFlow,PickupFaults=pickupFaults,PickupPublication=pickupPublication,PickupFacts=pickupFacts,GuildFlow=guildFlow,GuildFaults=guildFaults,PetFlow=petFlow,PublicationKind=settlementPublication?"settlement-io":settlementFaults?"settlement-faults":"normal",GuildFacts=guildFlow?GuildClearMetadata.Read():null,CombatFacts=hostFlow?CombatMetadata.Read():null,SettlementFacts=hostFlow?SettlementMetadata.Read():null,WisdomFlow=new{Families=families}}));
-        Console.WriteLine(pickupFaults?"CSHARP_FD72_WISDOM_PICKUP_FAULT_PASS cases=3 actual-trigger=true literal-cas=true retry=true":pickupPublication?"CSHARP_FD72_WISDOM_PICKUP_IO_PASS cases=4 actual-paid-ground=true committed-prefix=true":pickupFlow?"CSHARP_FD72_WISDOM_PICKUP_FLOW_PASS families=2 actual-pillar-ground=true actual-repeat=true old-map=true":guildFaults?"CSHARP_FD72_WISDOM_GUILD_FAULT_PASS cases=3 actual-trigger=true actual-feedback=true":guildFlow?"CSHARP_FD72_WISDOM_GUILD_FLOW_PASS families=3 actual-create=true actual-clear=true":petFlow && settlementPublication?"CSHARP_FD72_WISDOM_PET_IO_PASS cases=15 actual-entry=true actual-prefix=true":petFlow && settlementFaults?"CSHARP_FD72_WISDOM_PET_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":petFlow?"CSHARP_FD72_WISDOM_PET_FLOW_PASS families=4 actual-entry=true actual-pet-fatigue=true":settlementFaults?"CSHARP_FD72_WISDOM_SETTLEMENT_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":settlementPublication?"CSHARP_FD72_WISDOM_SETTLEMENT_IO_PASS cases=7 actual-entry=true actual-prefix=true":hostFlow?"CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true":roomPublication?"CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true":publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),PickupFlow=pickupFlow,InventoryBoundary=inventoryBoundary,PickupFaults=pickupFaults,PickupPublication=pickupPublication,PickupFacts=pickupFacts,GuildFlow=guildFlow,GuildFaults=guildFaults,PetFlow=petFlow,PublicationKind=settlementPublication?"settlement-io":settlementFaults?"settlement-faults":"normal",GuildFacts=guildFlow?GuildClearMetadata.Read():null,CombatFacts=hostFlow?CombatMetadata.Read():null,SettlementFacts=hostFlow?SettlementMetadata.Read():null,WisdomFlow=new{Families=families}}));
+        Console.WriteLine(inventoryBoundary?"CSHARP_FD72_WISDOM_INVENTORY_BOUNDARY_PASS cases=2 original-positive-pool=true original-full-materials=true":pickupFaults?"CSHARP_FD72_WISDOM_PICKUP_FAULT_PASS cases=3 actual-trigger=true literal-cas=true retry=true":pickupPublication?"CSHARP_FD72_WISDOM_PICKUP_IO_PASS cases=4 actual-paid-ground=true committed-prefix=true":pickupFlow?"CSHARP_FD72_WISDOM_PICKUP_FLOW_PASS families=2 actual-pillar-ground=true actual-repeat=true old-map=true":guildFaults?"CSHARP_FD72_WISDOM_GUILD_FAULT_PASS cases=3 actual-trigger=true actual-feedback=true":guildFlow?"CSHARP_FD72_WISDOM_GUILD_FLOW_PASS families=3 actual-create=true actual-clear=true":petFlow && settlementPublication?"CSHARP_FD72_WISDOM_PET_IO_PASS cases=15 actual-entry=true actual-prefix=true":petFlow && settlementFaults?"CSHARP_FD72_WISDOM_PET_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":petFlow?"CSHARP_FD72_WISDOM_PET_FLOW_PASS families=4 actual-entry=true actual-pet-fatigue=true":settlementFaults?"CSHARP_FD72_WISDOM_SETTLEMENT_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":settlementPublication?"CSHARP_FD72_WISDOM_SETTLEMENT_IO_PASS cases=7 actual-entry=true actual-prefix=true":hostFlow?"CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true":roomPublication?"CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true":publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
     }
 }
