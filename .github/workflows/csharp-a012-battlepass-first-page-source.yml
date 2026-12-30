@@ -1,7 +1,7 @@
 name: Original own first battlepass page
 on:
   push:
-    branches: ['hold/prd-a012-battlepass-first-page-source-20261230']
+    branches: ['draft/prd-a012-battlepass-first-page-source-20261230']
     paths:
       - 'tools/csharp-battlepass-first-page-source-oracle/**'
       - '.github/workflows/csharp-a012-battlepass-first-page-source.yml'
