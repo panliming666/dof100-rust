@@ -166,7 +166,7 @@ internal static class Controlled3149Story
         CharStore store, GameServer game, CharRow born, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
-        Action<string> phase, string sourceCommit, string rustCommit)
+        Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -431,7 +431,7 @@ internal static class Controlled3149Story
             && QuestCatalog.CanAccept(final,Next,game.Activities)
             && QuestCatalog.Available(final,game.Activities).Contains(Next)
             && CharStore.GetAcceptedQuests(final).Count==0);
-        return new {
+        var originalSummary = new {
             SourceCommit=sourceCommit,RustCommit=rustCommit,ControlledPriorInitial=true,
             InitialLevel=initial.Level,InitialExperience=CharStore.GetExp(initial),InitialFatigue=CharStore.GetFatigue(initial),
             PriorReceiptCount=7,Rooms=visited.Count,Revisits=revisits,Kills=kills,PickupTransactions=pickups,
@@ -444,5 +444,116 @@ internal static class Controlled3149Story
             QuestRewardStacks=reward.Items.Count,QuestRewardCount=reward.Items.Sum(x=>x.Count),
             ArchivePreserved=true
         };
+        if (!observeNext3150) return originalSummary;
+
+        // Continue only after this same isolated owner has just completed
+        // and reselected the genuine 3149 visit above. Never construct a
+        // 3150 quest, current admission, card or pickup receipt in a fixture.
+        return new {
+            Prior3149=originalSummary,
+            Next3150=await ObserveNext3150Async(game, final, capture, role, current, step,
+                quest, area, phase)
+        };
+    }
+
+    static async Task<object> ObserveNext3150Async(
+        GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
+        Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
+        Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Action<string> phase)
+    {
+        const uint Next=3150, NextDungeon=8;
+        CharRow Row()=>role(capture())??throw new InvalidDataException();
+        GameSession Live()=>current(capture())??throw new InvalidDataException();
+        JsonObject State(CharRow row)=>JsonNode.Parse(row.StateJson)!.AsObject();
+        var baseline=State(final);
+        long previous=baseline["story_clear_entry"]!.GetValue<long>();
+        var receipts=baseline["dungeon_reward_receipts"]!.AsObject().DeepClone().AsObject();
+        Require(previous>0&&receipts[$"card:{previous}"]?.GetValue<bool>()==true
+            && CharStore.GetCompletedQuests(final).Contains(QuestId)
+            && CharStore.GetAcceptedQuests(final).Count==0
+            && !CharStore.GetCompletedQuests(final).Contains(Next)
+            && final.Level>=13&&QuestCatalog.CharacterEligible(final,Next)
+            && QuestCatalog.RequirementsMet(final,Next)
+            && QuestCatalog.CanAccept(final,Next,game.Activities));
+        bool Empty(JsonObject state,string key)=>state[key] is null
+            || state[key] is JsonObject {Count:0};
+        void SameClosedHistory(CharRow row)
+        {
+            var state=State(row);
+            Require(row.Id==final.Id&&row.AccountId==final.AccountId
+                && CharStore.GetCompletedQuests(row).SequenceEqual(CharStore.GetCompletedQuests(final))
+                && CharStore.GetAcceptedQuests(row).SequenceEqual(new[]{Next})
+                && !CharStore.WisdomReady(row,Next)
+                && state["story_clear_entry"]?.GetValue<long>()==previous
+                && JsonNode.DeepEquals(state["dungeon_reward_receipts"],receipts)
+                && Empty(state,"pending_story_cards")&&Empty(state,"pending_story_card_mail")
+                && CharStore.GetExp(row)==CharStore.GetExp(final)
+                && CharStore.GetGold(row)==CharStore.GetGold(final)
+                && CharStore.GetCera(row)==CharStore.GetCera(final)
+                && SameBag(Bag(final),row));
+        }
+        Require(Live().Phase=="Town"&&Live().Account==final.AccountId&&Live().Selected?.Id==final.Id);
+        var beforeAccept=capture();
+        phase("controlled-3150-accept");
+        Require(Reply(await step("controlled-3150-accept",31,quest(31,Next),false),31));
+        var accepted=Row();
+        SameClosedHistory(accepted);
+        Require(capture().Revision==beforeAccept.Revision+1
+            && CharStore.GetFatigue(accepted)==CharStore.GetFatigue(final));
+        // The ordinary accept adds exactly the task, not a new reward,
+        // stage clear, receipt or auxiliary progression.
+        var expected=baseline.DeepClone().AsObject();
+        expected["accepted_quests"]=new JsonArray(Next);
+        Require(JsonNode.DeepEquals(State(accepted),expected));
+        phase("controlled-3150-repeat-accept");
+        Require(Reply(await step("controlled-3150-repeat-accept",31,quest(31,Next),true),31));
+        SameClosedHistory(Row());
+
+        phase("controlled-3150-reselect-list");
+        Require((await step("controlled-3150-reselect-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7));
+        Require(current(capture())==null);
+        phase("controlled-3150-reselect-role");
+        Require(Reply(await step("controlled-3150-reselect-role",4,[0,0],false),4));
+        SameClosedHistory(Row());
+        Require(CharStore.GetFatigue(Row())==CharStore.GetFatigue(final));
+
+        // Verify the source town/gate conditions using the same existing
+        // ordinary selection driver; a wrong gate may not start an entry.
+        var selection=new byte[25];
+        BitConverter.GetBytes(NextDungeon).CopyTo(selection,0);
+        phase("controlled-3150-wrong-gate");
+        Require(Notice(await step("controlled-3150-wrong-gate",36,area(0),false),23));
+        phase("controlled-3150-wrong-gate-reject");
+        Require(Reply(await step("controlled-3150-wrong-gate-reject",16,selection,true),16,false));
+        SameClosedHistory(Row());
+        phase("controlled-3150-original-gate");
+        Require(Notice(await step("controlled-3150-original-gate",36,area(2),false),23));
+        var gate=StoryEntry.At(Live().Town,Live().Area);
+        var door=StoryEntry.ForSelection(Row(),NextDungeon);
+        var layout=SirocoQuestChain.ForDungeon(NextDungeon,CharStore.GetAcceptedQuests(Row()),Row());
+        Require(Live().Phase=="Town"&&Live().Town==38&&Live().Area==2&&Live().SpecialRunKind==0
+            && Live().PartyId==0&&gate is {Id:2,Level:1}&&door is {Gate:2,Level:13,StartCost:1,FixedDifficulty:0}
+            && StoryEntry.Check(Live(),door!,1,0)==null
+            && layout is {Quest:Next,Dungeon:NextDungeon,Maze:1,First:76171,Boss:76176,Target:76176,Secondary:false}
+            && layout.Rooms.Length==6);
+        phase("controlled-3150-selector");
+        Require(Reply(await step("controlled-3150-selector",15,[],false),15));
+        SameClosedHistory(Row());
+        var priorEntry=Row();var beforeEntry=capture();
+        phase("controlled-3150-entry");
+        var entry=await step("controlled-3150-entry",16,selection,false);
+        var live=Live();var entered=Row();
+        SameClosedHistory(entered);
+        Require(Reply(entry,16)&&Notice(entry,29)&&live.Phase=="DungeonSelect"
+            && live.DungeonId==NextDungeon&&live.ActiveDungeonRoute?.Quest==Next
+            && live.MapId==layout!.First&&live.DungeonEnteredAt.UtcTicks>previous
+            && !live.SettlementStarted&&!live.SettlementPublished
+            && capture().Revision==beforeEntry.Revision+1
+            && CharStore.GetFatigue(entered)==CharStore.GetFatigue(priorEntry)-1);
+        // Aggregate evidence only. No raw packet/state or sampled reward
+        // is exported, and no kill, clear, card or hand-in is attempted.
+        return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true};
     }
 }
