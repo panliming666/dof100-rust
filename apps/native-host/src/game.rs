@@ -88,6 +88,8 @@ mod unique_avatar_delivery;
 mod wisdom_delivery;
 #[path = "game_world_tree.rs"]
 pub(crate) mod world_tree_delivery;
+#[path = "game_pixel_entry.rs"]
+pub(crate) mod pixel_entry_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -580,6 +582,7 @@ struct Session {
     weekly_mission_lifecycle: crate::weekly_mission_default_lifecycle::WeeklyDefaultLifecycle,
     weekly_mission_selection: Option<(u16, crate::journey_schedule::JourneySchedule)>,
     world_tree: world_tree_delivery::State,
+    pixel_entry: pixel_entry_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -2927,6 +2930,7 @@ fn try_staged_selection(
     now: u64,
     jar_progress_selection_schedule: &crate::journey_schedule::JourneySchedule,
     world_tree_profile: &Option<world_tree_delivery::Profile>,
+    pixel_profile: &Option<pixel_entry_delivery::ExactProfile>,
 ) -> io::Result<bool> {
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3191,10 +3195,18 @@ fn try_staged_selection(
                     session.live_activity.weekly_published();
                 }
                 if packet.class == 0 && packet.opcode == 108 {
-                    packet.body = crate::live_activity_schedule::visibility_body(
-                        &services.journey_schedule.current(),
-                    )
-                    .map_err(|_| StoreError::Unavailable)?;
+                    packet.body = match pixel_entry_delivery::selection_visibility(
+                        session,
+                        services,
+                        pixel_profile.as_ref(),
+                        &publication.state.snapshot,
+                    ) {
+                        Some(body) => body,
+                        None => crate::live_activity_schedule::visibility_body(
+                            &services.journey_schedule.current(),
+                        )
+                        .map_err(|_| StoreError::Unavailable)?,
+                    };
                 }
                 if packet.class == 0 && packet.opcode == 273 {
                     packet.body = role_friend_delivery::selected_body(session, services, now)?;
@@ -3315,6 +3327,9 @@ fn try_staged_selection(
             session
                 .world_tree
                 .completed_selection(row.id, world_tree_profile.as_ref().cloned());
+            session
+                .pixel_entry
+                .completed_selection(row.id, pixel_profile.as_ref().cloned());
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -5570,6 +5585,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         weekly_mission_lifecycle: Default::default(),
         weekly_mission_selection: None,
         world_tree: Default::default(),
+        pixel_entry: Default::default(),
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5680,6 +5696,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &mut tree,
                     );
                     session.world_tree = tree;
+                    result?;
+                    let mut pixel = std::mem::take(&mut session.pixel_entry);
+                    let result = pixel_entry_delivery::publish_selection(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &mut pixel,
+                    );
+                    session.pixel_entry = pixel;
                     result?;
                 }
                 sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
@@ -7583,6 +7608,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 {
                     journey_claim(&mut writer, &mut session, services, &packet.body, now)?;
                 }
+                681 if crate::pixel_entry::exact_entry_request(&packet.body) => {
+                    let mut pixel = std::mem::take(&mut session.pixel_entry);
+                    let result = pixel_entry_delivery::apply_entry(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut pixel,
+                        &packet.body,
+                    );
+                    session.pixel_entry = pixel;
+                    result?;
+                }
                 681 if packet.body.get(..4) == Some(&2637u32.to_le_bytes()) => {
                     panda_delivery::publish_or_action(
                         &mut writer,
@@ -7643,6 +7680,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.weekly_mission_lifecycle.clear();
                         session.weekly_mission_selection = None;
                         session.world_tree.retire();
+                        session.pixel_entry.retire();
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -9574,6 +9612,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.live_activity.clear_jar_shop();
                     let jar_progress_selection_schedule = services.journey_schedule.current();
                     let world_tree_profile = world_tree_delivery::capture_profile(services);
+                    let pixel_profile = pixel_entry_delivery::profile(services)?;
                     if try_staged_selection(
                         &mut writer,
                         &mut session,
@@ -9582,6 +9621,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                         &jar_progress_selection_schedule,
                         &world_tree_profile,
+                        &pixel_profile,
                     )? {
                         continue;
                     }
@@ -9675,6 +9715,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .world_tree
                             .completed_selection(row.id, world_tree_profile);
+                        session
+                            .pixel_entry
+                            .completed_selection(row.id, pixel_profile.as_ref().cloned());
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -9722,9 +9765,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             observe_full_rest_profile(&mut session, services, &packet)?;
                         }
                         if packet.class == 0 && packet.opcode == 108 {
-                            packet.body = crate::live_activity_schedule::visibility_body(
-                                &services.journey_schedule.current(),
-                            )?;
+                            packet.body = match pixel_entry_delivery::selection_visibility(
+                                &session,
+                                services,
+                                pixel_profile.as_ref(),
+                                &prepared.snapshot,
+                            ) {
+                                Some(body) => body,
+                                None => crate::live_activity_schedule::visibility_body(
+                                    &services.journey_schedule.current(),
+                                )?,
+                            };
                         }
                         if packet.class == 0 && packet.opcode == 273 {
                             packet.body =
@@ -12473,7 +12524,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             None,
                         )?;
                     }
-                    if activity_current && !panda_delivery::shown(&session) {
+                    let pixel_handled = if activity_current {
+                        let mut pixel = std::mem::take(&mut session.pixel_entry);
+                        let result = pixel_entry_delivery::publish_ready(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &mut pixel,
+                        );
+                        session.pixel_entry = pixel;
+                        result?
+                    } else {
+                        false
+                    };
+                    if activity_current && !panda_delivery::shown(&session) && !pixel_handled {
                         live_activity_delivery::publish_changed(
                             &mut writer,
                             &mut session,
@@ -12547,6 +12611,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.weekly_mission_lifecycle.clear();
                     session.weekly_mission_selection = None;
                     session.world_tree.retire();
+                    session.pixel_entry.retire();
                     panda_delivery::clear_selection(&mut session);
                     session.selected = None;
                     session.selected_resume_view = None;

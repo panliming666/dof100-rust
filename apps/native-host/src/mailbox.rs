@@ -325,6 +325,26 @@ fn prepare_mail_inner(
                 support["Tree"] = defaults["Tree"].clone();
             }
         }
+        // Exact source current same-day own Pixel book only. Check the full
+        // raw normalized image before any other support clone adjustments.
+        if let Some(raw_owner) = saved_festival {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_owner
+                .get("Town601")
+                .is_some_and(|v| v != &defaults["Town601"])
+                || raw_owner
+                    .get("Pixel")
+                    .is_some_and(|v| v != &defaults["Pixel"])
+            {
+                if !crate::game::pixel_entry_delivery::exact_current_archive(
+                    row, raw_owner, &festival, now,
+                ) {
+                    return Err(invalid());
+                }
+                support["Town601"] = defaults["Town601"].clone();
+                support["Pixel"] = defaults["Pixel"].clone();
+            }
+        }
         if let Some(raw) = saved_festival.and_then(|saved| saved.get("Journey")) {
             let defaults = catalog.normalize_account(None)?;
             if raw != &defaults["Journey"] {
