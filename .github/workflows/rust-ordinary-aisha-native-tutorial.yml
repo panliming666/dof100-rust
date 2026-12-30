@@ -1,7 +1,7 @@
 name: Native ordinary Aisha tutorial prerequisite focused
 on:
   push:
-    branches: ['feat/prd-ordinary-aisha-native-tutorial']
+    branches: ['draft/prd-ordinary-aisha-native-tutorial']
     paths:
       - 'tools/csharp-ordinary-aisha-source-oracle/Program.cs'
       - 'apps/native-host/tests/ordinary_aisha_tutorial_tcp.rs'
@@ -20,7 +20,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   focused:
-    if: github.ref == 'refs/heads/feat/prd-ordinary-aisha-native-tutorial'
+    if: github.ref == 'refs/heads/draft/prd-ordinary-aisha-native-tutorial'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
