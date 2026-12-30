@@ -73,16 +73,22 @@ fn check_ground(row: &[u8], difficulty: u8) -> (u32, i64, i64) {
 #[test]
 #[ignore = "real fd72 Wisdom admission/loading/pillar/explicit settlement and direct return; independent trusted RNG"]
 fn actual_fd72_wisdom_paid_host_tcp() {
-    wisdom_paid_host_tcp(false);
+    wisdom_paid_host_tcp(false, false);
 }
 
 #[test]
 #[ignore = "actual fd72 same-owner first guild clear and isolated direct next-week claim, no live claim or shop"]
 fn actual_fd72_first_guild_week_claim_service() {
-    wisdom_paid_host_tcp(true);
+    wisdom_paid_host_tcp(true, false);
 }
 
-fn wisdom_paid_host_tcp(first_claim: bool) {
+#[test]
+#[ignore = "actual fd72 genuine first guild contribution, direct weekly claim, five paid store-only exchanges"]
+fn actual_fd72_first_guild_week_paid_service() {
+    wisdom_paid_host_tcp(true, true);
+}
+
+fn wisdom_paid_host_tcp(first_claim: bool, paid: bool) {
     let path = std::env::var("CSHARP_WISDOM_FLOW_JSON").unwrap();
     assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
     let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -126,7 +132,14 @@ fn wisdom_paid_host_tcp(first_claim: bool) {
     .unwrap();
     let guild_flow = first_claim || source["GuildFlow"] == true;
     let families: Vec<&Value> = if first_claim {
-        assert_eq!(source["Scope"], "source-store-explicit-calendar-only");
+        assert_eq!(
+            source["Scope"],
+            if paid {
+                "source-store-explicit-calendar-paid-only"
+            } else {
+                "source-store-explicit-calendar-only"
+            }
+        );
         assert_eq!(source["WeekShop"]["StoreOnly"], true);
         assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
         vec![&source["ContributionFlow"]]
@@ -681,11 +694,17 @@ fn wisdom_paid_host_tcp(first_claim: bool) {
         drop(socket);
         server.stop();
         if first_claim {
-            first_guild_week_claim(&store, &mut sql, owner, id, now, &source["WeekShop"]);
+            first_guild_week_claim(&store, &mut sql, owner, id, now, &source["WeekShop"], paid);
         }
     }
     if first_claim {
         assert!(total_kills > 0);
+        if paid {
+            println!(
+                "NATIVE_F082_FIRST_WEEK_PAID_PASS actual-clear=1 claim=1 purchase=5 cost=60 depleted=1 rollback=2 live-claim=false live-shop=false"
+            );
+            return;
+        }
         println!(
             "NATIVE_F082_FIRST_WEEK_CLAIM_PASS actual-clear=1 explicit-store-week=1 coins=300 rollback=1 repeated-zero=1 live-claim=false shop=false"
         );
@@ -715,8 +734,11 @@ fn first_guild_week_claim(
     id: u16,
     actual_now: u64,
     evidence: &Value,
+    paid: bool,
 ) {
-    use dof100_native_host::guild::week_claim::claim_first_week;
+    use dof100_native_host::guild::week_claim::{
+        Purchase, buy_first_week_product, claim_first_week,
+    };
     fn capture(sql: &mut Conn) -> Value {
         let (revision, globals): (i64, String) = sql
             .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
@@ -850,4 +872,140 @@ fn first_guild_week_claim(
             .is_err()
     );
     assert_no_write(sql, &after);
+    if !paid {
+        return;
+    }
+    const PRODUCT: i64 = 490001533;
+    let cases = evidence["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 15);
+    let find = |label: &str| cases.iter().find(|c| c["Label"] == label).unwrap();
+    let mut last: Option<Purchase> = None;
+    let mut current = final_snap;
+    let mut before = after;
+    for count in 1..=5 {
+        let row = current.characters.iter().find(|r| r.id == id).unwrap();
+        let proof = last
+            .as_ref()
+            .map_or(claim.purchase_authority(), |p| p.purchase_authority());
+        if count == 1 {
+            for (item, quantity) in [(PRODUCT, 0), (PRODUCT, 6), (490001534, 1)] {
+                assert!(
+                    buy_first_week_product(store, &current, row, proof, at, item, quantity)
+                        .unwrap()
+                        .is_err()
+                );
+                assert_no_write(sql, &before);
+            }
+            let mut wrong = row.clone();
+            wrong.account_id.push_str("_different");
+            assert!(
+                buy_first_week_product(store, &current, &wrong, proof, at, PRODUCT, 1)
+                    .unwrap()
+                    .is_err()
+            );
+            assert_no_write(sql, &before);
+            assert!(
+                buy_first_week_product(
+                    store,
+                    &current,
+                    row,
+                    proof,
+                    (actual_now / 1000) as i64,
+                    PRODUCT,
+                    1
+                )
+                .unwrap()
+                .is_err()
+            );
+            assert_no_write(sql, &before);
+            sql.query_drop("CREATE TRIGGER f082_guild_buy_fault AFTER UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated native guild paid exchange'").unwrap();
+            let fault = buy_first_week_product(store, &current, row, proof, at, PRODUCT, 1);
+            sql.query_drop("DROP TRIGGER f082_guild_buy_fault").unwrap();
+            assert_eq!(
+                fault.unwrap().err(),
+                Some("存档写入失败，未扣费或发放奖励，请稍后重试。")
+            );
+            assert_no_write(sql, &before);
+        }
+        let bought = buy_first_week_product(store, &current, row, proof, at, PRODUCT, 1)
+            .unwrap()
+            .unwrap_or_else(|m| panic!("native scoped paid exchange rejected {m}"));
+        let next = store.account_snapshot(owner).unwrap();
+        let after_row = next.characters.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(bought.saved.character, *after_row);
+        assert_eq!(next.revision, current.revision + 1);
+        assert_eq!(next.globals, current.globals);
+        assert_eq!(held(after_row, 490011648), 300 - 60 * count);
+        assert_eq!(held(after_row, PRODUCT), count);
+        assert_eq!(bought.count, count);
+        let label = if count == 1 {
+            "buy".to_string()
+        } else {
+            format!("buy-{count}")
+        };
+        let source = find(&label);
+        assert_eq!(source["Success"], true);
+        assert_eq!(source["Coins"], 300 - 60 * count);
+        assert_eq!(source["Product"], count);
+        let sr: CharacterRecord =
+            serde_json::from_value(source["After"]["Characters"][0].clone()).unwrap();
+        let source_state = sr.state().unwrap();
+        assert!(
+            source_state["inventory"]
+                .as_array()
+                .unwrap()
+                .contains(&json!([bought.slot, PRODUCT, count]))
+        );
+        let mut prior_state = row.state().unwrap();
+        let mut next_state = after_row.state().unwrap();
+        let prior_bag = prior_state
+            .as_object_mut()
+            .unwrap()
+            .remove("inventory")
+            .unwrap();
+        let actual_bag = next_state
+            .as_object_mut()
+            .unwrap()
+            .remove("inventory")
+            .unwrap();
+        assert_eq!(prior_state, next_state);
+        let mut expected_bag = prior_bag
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r[1] != 490011648 && r[1] != PRODUCT)
+            .cloned()
+            .collect::<Vec<_>>();
+        if count < 5 {
+            expected_bag.push(json!([claim.slot, 490011648, 300 - 60 * count]));
+        }
+        expected_bag.push(json!([bought.slot, PRODUCT, count]));
+        expected_bag.sort_by_key(|r| r[0].as_i64().unwrap());
+        assert_eq!(actual_bag, json!(expected_bag));
+        let mut expected_globals = source["After"]["Globals"]["Guilds"].clone();
+        expected_globals["People"][&member_key]["LastClear"] = json!(native_ticks);
+        assert_eq!(next.globals["Guilds"], expected_globals);
+        let physical = capture(sql);
+        for field in ["Accounts", "Documents"] {
+            assert_eq!(before[field], physical[field]);
+        }
+        assert!(
+            buy_first_week_product(store, &current, row, proof, at, PRODUCT, 1)
+                .unwrap()
+                .is_err()
+        );
+        assert_no_write(sql, &physical);
+        last = Some(bought);
+        current = next;
+        before = physical;
+    }
+    let row = current.characters.iter().find(|r| r.id == id).unwrap();
+    let proof = last.as_ref().unwrap().purchase_authority();
+    assert_eq!(find("depleted-buy")["Success"], false);
+    assert!(
+        buy_first_week_product(store, &current, row, proof, at, PRODUCT, 1)
+            .unwrap()
+            .is_err()
+    );
+    assert_no_write(sql, &before);
 }

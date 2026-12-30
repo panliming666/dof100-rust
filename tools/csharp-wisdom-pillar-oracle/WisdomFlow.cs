@@ -20,7 +20,7 @@ internal static class WisdomFlow
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){Frame(bytes.Span);return ValueTask.CompletedTask;}
         public override Task WriteAsync(byte[] bytes,int offset,int count,CancellationToken token){Frame(bytes.AsSpan(offset,count));return Task.CompletedTask;}
     }
-    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false,bool lifeFaults=false,bool lifePublication=false,bool lifePositive=false,bool guildWeekShop=false)
+    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false,bool lifeFaults=false,bool lifePublication=false,bool lifePositive=false,bool guildWeekShop=false,bool guildWeekPaid=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
@@ -357,9 +357,9 @@ internal static class WisdomFlow
             if(guildWeekShop)
             {
                 Stage="guild-week-store";
-                var proof=GuildWeekShopEvidence.Read(store,sql,actor,created.Id,owner,Snapshot);
-                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Scope="source-store-explicit-calendar-only",ContributionFlow=new{Owner=owner,Created=created,Seed=staged,Commands=steps},WeekShop=proof}));
-                Console.WriteLine("CSHARP_FD72_GUILD_WEEK_SHOP_PASS genuine-clear=1 weekly-due=300 claim=1 purchase=1 cost=60 rollback=2 store-only=true");
+                var proof=GuildWeekShopEvidence.Read(store,sql,actor,created.Id,owner,Snapshot,guildWeekPaid);
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Scope=guildWeekPaid?"source-store-explicit-calendar-paid-only":"source-store-explicit-calendar-only",ContributionFlow=new{Owner=owner,Created=created,Seed=staged,Commands=steps},WeekShop=proof}));
+                Console.WriteLine(guildWeekPaid?"CSHARP_FD72_GUILD_WEEK_PAID_PASS genuine-clear=1 claim=1 purchase=5 cost=60 depleted=1 rollback=2 store-only=true":"CSHARP_FD72_GUILD_WEEK_SHOP_PASS genuine-clear=1 weekly-due=300 claim=1 purchase=1 cost=60 rollback=2 store-only=true");
                 return;
             }
             families.Add(new{Difficulty=difficulty,Owner=owner,Created=created,Seed=staged,Commands=steps});
