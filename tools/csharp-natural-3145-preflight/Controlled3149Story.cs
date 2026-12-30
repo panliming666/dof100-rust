@@ -1140,14 +1140,14 @@ internal static class Controlled3149Story
                                     var settlement=await Observe3150SettlementAsync(store,game,Row,Live,capture,current,step,quest,phase);
                                     return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout.Rooms.Length,
                                         Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,WrongGateZero=1,FreshEntry=1,
-                                        EntryDebit=1,ArchivePreserved=true,Directory=directory,Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
+                                        EntryDebit=1,ArchivePreserved=true,Directory=directory,FirstLoadOps=PacketKeys(loadedFrames),Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
                                         WholeCell=wholeCell,MiddleCells=middleCells,Terminal=terminalObservation,Settlement=settlement};
                                 }
                                 // Isolated source-only terminal mode stops
                                 // here without executing C46/C42/C34.
                                 return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout.Rooms.Length,
                                     Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,WrongGateZero=1,FreshEntry=1,
-                                    EntryDebit=1,ArchivePreserved=true,Directory=directory,Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
+                                    EntryDebit=1,ArchivePreserved=true,Directory=directory,FirstLoadOps=PacketKeys(loadedFrames),Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
                                     WholeCell=wholeCell,MiddleCells=middleCells,Terminal=terminalObservation};
                             }
                         }
