@@ -1,0 +1,110 @@
+name: Native ordinary permanent shoes132 purchase regression
+
+on:
+  push:
+    branches: ['feat/prd-avatar-shoes132-*']
+    paths:
+      - 'apps/native-host/src/avatar_cash_purchase.rs'
+      - 'apps/native-host/tests/fixtures/permanent-shoes-family-132-fd72.json'
+      - '.github/workflows/rust-native-avatar-shoes132.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-avatar-shoes132-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+
+jobs:
+  isolated-avatar-shoes132:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify fixed ordinary permanent shoes132 family module
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/avatar_cash_purchase.rs
+          private_log="$(mktemp "$RUNNER_TEMP/avatar-shoes132-unit-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib avatar_cash_purchase::tests:: > "$private_log" 2>&1; then
+            echo 'Ordinary permanent shoes132 family module failed (private test log withheld)'
+            exit 1
+          fi
+          grep -q '^test result: ok. 8 passed; 0 failed; 6 ignored;' "$private_log"
+          echo 'Ordinary permanent shoes132 family module passed'
+      - name: Verify 132 paid shoes with rollback and owner isolation in disposable MySQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="native-avatar-shoes132-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dir="$(mktemp -d "$RUNNER_TEMP/avatar-shoes132-sql-XXXXXX")"
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -f "$target" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$private_dir"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          database="dnf100_avatar_purchase_$suffix"
+          user="cn100_audit_$suffix"
+          test "${#user}" -le 32
+          test "${#database}" -le 64
+          for secret in "$root_password" "$password" "$user" "$database"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          export RUST_AVATAR_PURCHASE_DATABASE="$database"
+          export RUST_AVATAR_PURCHASE_SQL_USER="$user"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib avatar_cash_purchase::tests::actual_isolated_permanent_shoes_family_paid_132 -- --ignored --exact > "$private_dir/test.log" 2>&1; then
+            echo 'Ordinary permanent shoes132 family SQL failed (private test log withheld)'
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/test.log"
+          echo 'Ordinary permanent shoes132 family SQL rollback and current-owner test passed'
+      - name: Recover only this run's disposable MySQL container
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="native-avatar-shoes132-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -f "$label" >/dev/null 2>&1
+          fi
