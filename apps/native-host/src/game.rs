@@ -10639,6 +10639,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
+                    let current = if crate::mia_faction_prereq::targets(&packet.body) {
+                        if !crate::mia_faction_prereq::warm_location(
+                            &session.room_runtime,
+                            session.entry_quest_pending,
+                        ) {
+                            send(&mut writer, 1, 34, &[0, 7, 0])?;
+                            continue;
+                        }
+                        current && story3147_current_town_owner(&session, services)?
+                    } else {
+                        current
+                    };
                     let result = crate::quest_complete::execute_scoped(
                         &services.store,
                         crate::quest_complete::FinishScope {
@@ -10795,21 +10807,33 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 33 if crate::quest_arrival::request(&packet.body) => {
-                    let result = crate::quest_arrival::execute(
-                        &services.store,
-                        crate::quest_arrival::Scope {
-                            row: session.selected.as_ref(),
-                            account: session.account.as_deref(),
-                            current: current_town_owner(&session, services)?,
-                            authority: session
-                                .selected
-                                .as_ref()
-                                .and_then(|row| session.roster_authority.get(&row.id)),
-                            runtime: &session.room_runtime,
-                            body: &packet.body,
-                            now: (now / 1000) as i64,
+                    let mia = crate::mia_faction_prereq::targets(&packet.body);
+                    let scope = crate::quest_arrival::Scope {
+                        row: session.selected.as_ref(),
+                        account: session.account.as_deref(),
+                        current: if mia {
+                            story3147_current_town_owner(&session, services)?
+                        } else {
+                            current_town_owner(&session, services)?
                         },
-                    )
+                        authority: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id)),
+                        runtime: &session.room_runtime,
+                        body: &packet.body,
+                        now: (now / 1000) as i64,
+                    };
+                    let result = if mia {
+                        crate::quest_arrival::execute_mia(
+                            &services.store,
+                            scope,
+                            session.owner_snapshot.as_ref(),
+                            session.entry_quest_pending,
+                        )
+                    } else {
+                        crate::quest_arrival::execute(&services.store, scope)
+                    }
                     .map_err(db)?;
                     if let Some(saved) = result {
                         crate::quest_abandon::adopt_saved(

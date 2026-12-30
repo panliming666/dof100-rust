@@ -368,11 +368,56 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
                 return Err(invalid());
             }
         }
+        let witness = mia_reward_witness(&data)?;
+        if data.quests.insert(3870, Some(witness)).is_some() {
+            return Err(invalid());
+        }
         Ok(data)
     })
     .as_ref()
     .map_err(|e| *e)
 }
+/// Only the actual original source 3870 ordinary reward row; no item
+/// reward, selection, broader branch or authority is introduced.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct MiaRewardWitness {
+    source_commit: String,
+    quest: u32,
+    entry: Reward,
+    exp_table_sha256: String,
+    gold_table_sha256: String,
+}
+fn mia_reward_witness(data: &Rewards) -> Result<Reward, StoreError> {
+    use sha2::{Digest, Sha256};
+    let raw = include_bytes!("../resources/native-entry/mia-faction-3870-reward.json");
+    if format!("{:x}", Sha256::digest(raw))
+        != "910892c247d73cf98138b57ceb408395f31c5e352178ecc89c28f4f77384d3d1"
+    {
+        return Err(invalid());
+    }
+    let w: MiaRewardWitness = serde_json::from_slice(raw).map_err(|_| invalid())?;
+    let exp = serde_json::to_vec(&data.exp_table).map_err(|_| invalid())?;
+    let gold = serde_json::to_vec(&data.gold_table).map_err(|_| invalid())?;
+    if w.source_commit != "fd72e69992bcdf9cf46257469944832420df8a28"
+        || w.quest != 3870
+        || w.exp_table_sha256 != format!("{:x}", Sha256::digest(exp))
+        || w.gold_table_sha256 != format!("{:x}", Sha256::digest(gold))
+        || w.entry.lv != 85
+        || w.entry.exp != 710417
+        || w.entry.diff != 30
+        || w.entry.epic != 1
+        || w.entry.ign != 0
+        || w.entry.gold != 0
+        || !w.entry.fix.is_empty()
+        || !w.entry.sel.is_empty()
+        || data.gold_table.get(85) != Some(&7344)
+    {
+        return Err(invalid());
+    }
+    Ok(w.entry)
+}
+
 fn midline_catalog() -> Result<&'static Rewards, StoreError> {
     static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -633,6 +678,13 @@ fn plan(
         return Ok(None);
     }
     let state = logical.state()?;
+    if id == crate::mia_faction_prereq::QUEST
+        && (phase != "Town"
+            || choice != u16::MAX
+            || !crate::mia_faction_prereq::eligible(&logical, now, true)?)
+    {
+        return Ok(None);
+    }
     if state.get("blade_song").is_some_and(|v| !v.is_null()) {
         return Ok(None);
     }
@@ -693,6 +745,14 @@ fn plan(
     let mut gold = crate::ordinary3_pickup::wallet(&state, "gold");
     let prior_gold = gold;
     let costs = progress.ordinary_finish_costs(id);
+    if id == crate::mia_faction_prereq::QUEST
+        && (award.exp != 2_841_668
+            || award.gold != 7_344
+            || !award.items.is_empty()
+            || !costs.is_empty())
+    {
+        return Ok(None);
+    }
     // Original TitleBook.CorrectReward and zero-cost checks for these exact
     // fixed titles. Existing receipt and balance logic remains unchanged.
     let fixed_title = if id == 6577 {
@@ -865,7 +925,11 @@ fn plan(
     candidate = if let Some(globals) = globals.as_ref() {
         shared::physical_after(row, &candidate, snapshot, globals, now)?
     } else {
-        crate::selection_switch::commit_projection(snapshot, row, &candidate, now)?
+        let projected = crate::selection_switch::commit_projection(snapshot, row, &candidate, now)?;
+        if id == crate::mia_faction_prereq::QUEST && projected != candidate {
+            return Ok(None);
+        }
+        projected
     };
     // Original characters already at Lv100 contribute the earned quest EXP
     // to the account and eligible character mastery, not ordinary row EXP.
@@ -966,6 +1030,10 @@ pub fn execute_scoped(
     let choice = body.get(4..6).map_or(u16::MAX, |v| {
         u16::from_le_bytes(v.try_into().expect("two bytes"))
     });
+    let is_mia = id == crate::mia_faction_prereq::QUEST;
+    if is_mia && !crate::mia_faction_prereq::exact_finish(body) {
+        return Ok(fail());
+    }
     let is_shared = shared::delta(id).is_some();
     let feedback = if is_shared {
         let Some(scope) = selected_snapshot else {
@@ -981,6 +1049,20 @@ pub fn execute_scoped(
         let physical = if is_shared {
             let scope = selected_snapshot.ok_or(StoreError::RevisionConflict)?;
             shared::physical_selected(scope, &snapshot, row)?
+        } else if is_mia {
+            let expected = selected_snapshot.ok_or(StoreError::RevisionConflict)?;
+            let cached = expected
+                .characters
+                .iter()
+                .find(|r| r.id == row.id && r.account_id == account)
+                .ok_or(StoreError::RevisionConflict)?;
+            if !crate::manual_past_skip::same_physical_authority(expected, &snapshot, cached)
+                || (row != cached
+                    && crate::selection_switch::source_selected_runtime(expected, cached)? != *row)
+            {
+                return Err(StoreError::RevisionConflict);
+            }
+            cached.clone()
         } else {
             if !snapshot.characters.iter().any(|r| r == row) {
                 return Err(StoreError::RevisionConflict);
@@ -1027,7 +1109,9 @@ pub fn execute_scoped(
         Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
             Ok(FinishResult { feedback, ..fail() })
         }
-        Err(StoreError::InvalidRecord) if is_shared => Ok(FinishResult { feedback, ..fail() }),
+        Err(StoreError::InvalidRecord) if is_shared || is_mia => {
+            Ok(FinishResult { feedback, ..fail() })
+        }
         Err(error) => Err(error),
     }
 }
