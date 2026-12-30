@@ -1,0 +1,213 @@
+name: Native isolated current owner Pixel first boss reward unqualified refusals
+on:
+  push:
+    branches: ['hold/prd-a097-native-boss-refusal']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/game_pixel_entry.rs'
+      - 'apps/native-host/src/game_pixel_dispatch.rs'
+      - 'apps/native-host/src/game_pixel_boss_refusal.rs'
+      - 'apps/native-host/src/pixel_boss_refusal.rs'
+      - 'apps/native-host/src/store/pixel_boss_refusal.rs'
+      - 'apps/native-host/tests/pixel_boss_refusal_tcp.rs'
+      - '.github/workflows/rust-a097-native-boss-refusal.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a097-pixel-boss-refusal-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A097_SOURCE_ACTUAL_HEAD: a9929da3852e158b9492137a8a68837c965d67d9
+  A097_SOURCE_ACTUAL_RUN: '52757683909'
+  A097_SOURCE_ACTUAL_JOB: '163290170925'
+jobs:
+  native-pixel-boss-refusal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a9929da3852e158b9492137a8a68837c965d67d9
+          path: .a097-source-proof
+          sparse-checkout: |
+            tools/csharp-pixel-boss-refusal-source-oracle/Program.cs
+            tools/csharp-pixel-boss-refusal-source-oracle/Oracle.csproj
+            .github/workflows/csharp-a097-pixel-boss-refusal-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify fixed original source and prior actual boss refusal evidence without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          49ae1c0eb202782d53af1b915be63b5c1d5cf615 Activities03/GameServer.PixelTown.cs
+          dfa0854365e2c78e86d8c7f703b321ddc0b8c78c Activities03/GameServer.PixelView03.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          212811d32e14204227625f76cadda2375f905804 Activities03/GameServer.PixelExpedition03.cs
+          3ba19c8ead248a85f191dc1da3f69569f6d22321 Activities03/GameServer.PixelCustomers03.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          0a5c71035d4340701855f28001c46f865c32e720 AuctionSettlement.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          1ac77d1846d738065287867019f7e218a9286715 Activities03/GameServer.PixelDecoration03.cs
+          7c58154b39a4673ed7b85aa92e5a615ce841569f Activities03/GameServer.PixelEquipment03.cs
+          028c5615ec2dbee1f4f948f75f17030525da482e Activities03/PixelGoods03.Pvf.cs
+          fea931d8da70e586f8f776618250db3d06f8b32d GameServer.BladeSong.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          BLOBS
+          # Prior exact original actual #682: closed/active unqualified
+          # current owner, genuine ordinary first entry, no boss wins/owed.
+          # Verify historical code/workflow only, no source execution/import.
+          test "$(git -C .a097-source-proof rev-parse HEAD)" = "$A097_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .a097-source-proof rev-parse 'HEAD:tools/csharp-pixel-boss-refusal-source-oracle/Program.cs')" = f01f8021ccc022231f923d40203b3ab02ed6aa59
+          test "$(git -C .a097-source-proof rev-parse 'HEAD:tools/csharp-pixel-boss-refusal-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a097-source-proof rev-parse 'HEAD:.github/workflows/csharp-a097-pixel-boss-refusal-source.yml')" = 6012e8c9eb82151a7acc79161f4d1ec5593d25f1
+          git diff --check
+      - name: Exact current native boss refusal guards and fixture preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a097-boss-refusal-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A097 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/store.rs apps/native-host/src/game_pixel_entry.rs apps/native-host/src/game_pixel_dispatch.rs apps/native-host/src/game_pixel_boss_refusal.rs apps/native-host/src/pixel_boss_refusal.rs apps/native-host/src/store/pixel_boss_refusal.rs apps/native-host/tests/pixel_boss_refusal_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A097 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test pixel_boss_refusal_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|game_pixel_boss_refusal|pixel_boss_refusal_tcp|pixel_boss_refusal|game)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A097 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          for full in pixel_boss_refusal::tests::fixed_closed_and_unqualified_expected_only; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(pixel_boss_refusal|game_pixel_boss_refusal|game_pixel_entry)\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+              echo 'A097 exact source boss refusal guard failed (private log withheld)'
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+            echo "A097 guard $full pass=1"
+          done
+          target=native_pixel_boss_refusal_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_boss_refusal_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A097 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A097 actual fixture name pass=1'
+      - name: Actual native own boss refusal and fresh retention, one disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a097-pixel-boss-refusal-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/pixel-boss-refusal-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export RUST_AUTH_TEST_USER="audit_$(openssl rand -hex 6)" RUST_AUTH_TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A097_BOSS_REFUSAL_DATABASE="dnf100_a097_boss_refusal_$suffix" A097_BOSS_REFUSAL_OWNER="fixture_$(openssl rand -hex 6)" A097_BOSS_REFUSAL_PASSWORD="$(openssl rand -hex 24)" A097_BOSS_REFUSAL_MAC="$(openssl rand -hex 6)" A097_BOSS_REFUSAL_PRIVATE="$private"
+          for value in "$root_password" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD" "$A097_BOSS_REFUSAL_DATABASE" "$A097_BOSS_REFUSAL_OWNER" "$A097_BOSS_REFUSAL_PASSWORD" "$A097_BOSS_REFUSAL_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A097_BOSS_REFUSAL_DATABASE" "$A097_BOSS_REFUSAL_DATABASE" "$RUST_AUTH_TEST_USER"
+          } | sql >"$private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$RUST_AUTH_TEST_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$RUST_AUTH_TEST_USER" --database="$A097_BOSS_REFUSAL_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          target=actual_native_own_pixel_first_boss_refusals
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_boss_refusal_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|game_pixel_boss_refusal|pixel_boss_refusal_tcp|pixel_boss_refusal|game)\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+            echo 'A097 actual own boss refusal failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A097_PIXEL_BOSS_REFUSAL_PASS original_source_run=52757683909 actual_auth=2 actual_entry=1 source_C680=4 closed=2 unqualified=2 exact_own_doc_commits=1 no_boss_combat_reward_asset=true all_refusal_no_write=4'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a097-pixel-boss-refusal-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A097 exact isolated cleanup failed'
+            exit 1
+          fi
