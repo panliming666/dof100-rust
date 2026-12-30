@@ -2,7 +2,7 @@ name: Source controlled 3151 original layered first room and safe return
 
 on:
   push:
-    branches: ['held/prd-controlled-3151-first-room-source']
+    branches: ['draft/prd-controlled-3151-first-room-source']
     paths:
       - 'tools/csharp-natural-3145-preflight/**'
       - 'apps/native-host/tests/support/story3150-static-room-directory.json'
