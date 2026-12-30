@@ -1,0 +1,186 @@
+name: Original and native isolated own growth gate denial
+on:
+  push:
+    branches: ['draft/prd-a154-native-growth-gate-denial']
+    paths:
+      - 'tools/csharp-growth-gate-denial-source-oracle/**'
+      - 'apps/native-host/**'
+      - '.github/workflows/rust-native-growth-gate-denial.yml'
+permissions:
+  contents: read
+concurrency:
+  group: growth-gate-denial-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-native-growth-gate-denial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          6ae7372a499e1cdfc1ee4743d820056e90069013 GameServer.GrowthDungeons.cs
+          86368bcce518e404bd8ce89440fbbbc9ef2c2d11 GrowthDungeons.cs
+          d8f9402f57c7e98ff67bd025f041c875becbccf6 GameServer.GrowthCommand.cs
+          fea931d8da70e586f8f776618250db3d06f8b32d GameServer.BladeSong.cs
+          6529bc5b77aa19c3635e92aca2d4919cf9ca2553 CharStore.BladeSong.cs
+          3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          df76fc0d9c82dff7f16a06a0737f209ff1eca3b2 StoryEntry.Pvf.cs
+          BLOBS
+          git diff --check
+      - name: Exact targeted Rust scope (only after serial integration)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/growth_gate_denial.rs apps/native-host/src/store/growth_gate_denial.rs apps/native-host/src/game_growth_gate_denial.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/store.rs apps/native-host/src/journey_schedule.rs apps/native-host/tests/growth_gate_denial_tcp.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test growth_gate_denial_tcp --locked --offline -- -D warnings
+          umask 077
+          unit_log=$(mktemp "$RUNNER_TEMP/a154-unit.XXXXXXXX")
+          trap 'rm -f -- "$unit_log"' EXIT
+          for test_name in exact_negative_original_ack_and_private_feedback_only unrelated_route_and_unsupported_actor_or_configuration_are_not_planned exact_profile_and_live_generation_reject_mixed_stale_or_invalid; do
+            full="growth_gate_denial::tests::$test_name"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$unit_log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|growth_gate_denial\.rs:[0-9]{1,5}' "$unit_log" | sort -u | head -8 || true
+              echo "A154 guard $test_name failed"
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$unit_log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$unit_log"
+            echo "A154 guard $test_name pass=1"
+          done
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_gate_denial_tcp --locked --offline actual_fixture_name_encoding -- --exact >"$unit_log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|growth_gate_denial_tcp\.rs:[0-9]{1,5}' "$unit_log" | sort -u | head -8 || true
+            echo 'A154 name preflight failed'
+            exit 1
+          fi
+          grep -Fxq 'test actual_fixture_name_encoding ... ok' "$unit_log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$unit_log"
+          echo 'A154 actual fixture name pass=1'
+      - name: Actual original and native own growth gate refusal, separate disposable databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="growth-gate-denial-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/growth-gate-denial-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "/$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private_dir" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_growth_gate_denial_source_$suffix"
+          export A154_NATIVE_DATABASE="dnf100_a154_native_$suffix" A154_NATIVE_OWNER="fixture_$(openssl rand -hex 6)" A154_NATIVE_PASSWORD="$(openssl rand -hex 24)" A154_NATIVE_MAC="$(openssl rand -hex 6)" A154_NATIVE_PRIVATE="$private_dir"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db" "$A154_NATIVE_DATABASE" "$A154_NATIVE_OWNER" "$A154_NATIVE_PASSWORD" "$A154_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A154_NATIVE_DATABASE" "$A154_NATIVE_DATABASE" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-growth-gate-denial-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" --native-receipt > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_GROWTH_GATE_DENIAL_STAGE:(closed-auth|closed-entry|operator-enable|operator-close|closed-reject|enabled-unqualified-reject|enabled-repeat-reject|reclosed-reject)' "$private_dir/source.log" | tail -12 || true
+            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            echo 'Original own growth gate refusal failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_GROWTH_GATE_DENIAL_PASS real_auth=1 C16_denials=4 closed_feedback=2 unqualified_feedback=2 owner_private_feedback=4 no_player_write=true no_entry_card_reward=true' "$private_dir/source.log"
+          echo 'CSHARP_GROWTH_GATE_DENIAL_PASS real_auth=1 C16_denials=4 closed_feedback=2 unqualified_feedback=2 owner_private_feedback=4 no_player_write=true no_entry_card_reward=true'
+          test -s "$private_dir/growth-gate-denial-receipt.json"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_gate_denial_tcp --locked --offline actual_native_own_growth_gate_denial_read_only -- --exact --ignored --nocapture > "$private_dir/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|growth_gate_denial_tcp.rs:[0-9]{1,5}' "$private_dir/native.log" | sort -u | tail -n 8 || true
+            echo 'A154 actual native source gate denial test failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_GROWTH_GATE_DENIAL_PASS actual_auth=1 real_C16=4 source_closed=2 source_unqualified=2 exact_private_feedback=4 no_player_write=true no_entry_card_reward=true no_general_visibility=true'
+          grep -Eq "^(test actual_native_own_growth_gate_denial_read_only \.\.\. )?$marker$" "$private_dir/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private_dir/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="growth-gate-denial-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A154 exact isolated cleanup failed'
+            exit 1
+          fi
