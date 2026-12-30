@@ -162,11 +162,14 @@ fn unmapped(state: &Value, cargo: bool) -> bool {
     })
 }
 pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack) -> bool {
-    // Existing group-2/ordinary alchemy supplies, source gold-shop skewer
-    // and exact Seria fallback consumables are admitted only when held; no
-    // additional move, warehouse, or mailbox catalog is expanded.
+    // Existing group-2/ordinary alchemy supplies, source gold-shop skewer,
+    // Seria and exact level-gold fallback consumables are admitted when
+    // held; no additional move, warehouse, or mailbox catalog is expanded.
     let held_only = matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117 | 10305900)
-        || u32::try_from(stack.1).is_ok_and(crate::ordinary_recovery::seria_plain);
+        || u32::try_from(stack.1).is_ok_and(|item| {
+            crate::ordinary_recovery::seria_plain(item)
+                || crate::ordinary_recovery::level_gold_plain(item)
+        });
     let allowed = if held_only {
         ((3..=8).contains(&stack.0)
             || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&stack.0))
@@ -1116,6 +1119,29 @@ mod remy_move_tests {
                 (65, item, i64::from(i32::MAX))
             ));
         }
+    }
+
+    #[test]
+    fn level_gold_plain_held_only_does_not_widen_existing_custody() {
+        for item in [
+            6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6012, 6013,
+        ] {
+            assert!(!ordinary_recovery_move(item));
+            assert!(!ordinary_custody_stack(item));
+            assert!(!merge_material(item));
+            // 6002/6004 had already been supported by existing positional
+            // main-bag rules; none of the other ten is newly admitted.
+            assert_eq!(supported(item), matches!(item, 6002 | 6004));
+            let state = json!({"inventory":[[65,item,i32::MAX]]});
+            assert!(ordinary_recovery_consumption_safe(
+                &state,
+                (65, item, i64::from(i32::MAX))
+            ));
+        }
+        assert!(!ordinary_recovery_consumption_safe(
+            &json!({"inventory":[[65,6011,1]]}),
+            (65, 6011, 1)
+        ));
     }
 
     fn fixture(inventory: Value) -> NativeAccountSnapshot {
