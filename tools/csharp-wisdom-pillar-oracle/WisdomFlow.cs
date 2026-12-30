@@ -20,7 +20,7 @@ internal static class WisdomFlow
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){Frame(bytes.Span);return ValueTask.CompletedTask;}
         public override Task WriteAsync(byte[] bytes,int offset,int count,CancellationToken token){Frame(bytes.AsSpan(offset,count));return Task.CompletedTask;}
     }
-    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false,bool lifeFaults=false,bool lifePublication=false,bool lifePositive=false)
+    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false,bool lifeFaults=false,bool lifePublication=false,bool lifePositive=false,bool guildWeekShop=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
@@ -53,6 +53,8 @@ internal static class WisdomFlow
             ? Enumerable.Range(0,3).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"pickup-fault")).ToArray()
             : pickupPublication
             ? Enumerable.Range(0,4).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"pickup-io")).ToArray()
+            : guildWeekShop
+            ? new[]{(Difficulty:(byte)0,Stop:0,Target:"guild")}
             : guildFlow
             ? Enumerable.Range(0,3).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"guild")).ToArray()
             : petFlow && !(settlementFaults||settlementPublication)
@@ -70,7 +72,14 @@ internal static class WisdomFlow
             byte difficulty=scenario.Difficulty;
             Stage="wisdom-family-"+difficulty;
             string owner="wisdom_owner_"+difficulty+(lifeFlow||inventoryBoundary||pickupFaults||pickupPublication||guildFlow||petFlow||roomPublication||settlementPublication||settlementFaults?"_"+scenario.Target.Replace('-','_')+"_f"+scenario.Stop:publication?"_f"+scenario.Stop:"");
-            if(!store.CreateAccount(owner,"wisdom-fixture-only"))throw new InvalidDataException("Wisdom fixture owner");
+            string password="wisdom-fixture-only";
+            if(guildWeekShop)
+            {
+                owner=Environment.GetEnvironmentVariable("F082_FIXTURE_OWNER")??"";
+                password=Environment.GetEnvironmentVariable("F082_FIXTURE_PASSWORD")??"";
+                if(!Regex.IsMatch(owner,"^f082_[a-f0-9]{12}$")||!Regex.IsMatch(password,"^[a-f0-9]{48}$"))throw new InvalidDataException("Explicit disposable guild week fixture");
+            }
+            if(!store.CreateAccount(owner,password))throw new InvalidDataException("Wisdom fixture owner");
             var created=store.CreateCharacter(owner,"WisdomOwner"+(lifeFlow||inventoryBoundary||pickupFaults||pickupPublication||guildFlow||petFlow||roomPublication||settlementPublication||settlementFaults?families.Count:publication?scenario.Stop:difficulty),0,0,0)!;
             // Existing normal character with the actual gate and door quests completed.
             // Admission is still dispatched through the original complete C16 checks/payment.
@@ -345,6 +354,14 @@ internal static class WisdomFlow
                 if(stale.Count(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f[16]==0&&f[17]==22)!=1)throw new InvalidDataException("Original old ground after actual return rejected");
             }
             if(difficulty==1&&(exit.Any(f=>BitConverter.ToUInt16(f,1)==1140)||JsonSerializer.SerializeToElement(beforeExit).GetProperty("Revision").GetInt64()!=JsonSerializer.SerializeToElement(Snapshot()).GetProperty("Revision").GetInt64()))throw new InvalidDataException("Original C42 does not substitute Wisdom C46");
+            if(guildWeekShop)
+            {
+                Stage="guild-week-store";
+                var proof=GuildWeekShopEvidence.Read(store,sql,actor,created.Id,owner,Snapshot);
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Scope="source-store-explicit-calendar-only",ContributionFlow=new{Owner=owner,Created=created,Seed=staged,Commands=steps},WeekShop=proof}));
+                Console.WriteLine("CSHARP_FD72_GUILD_WEEK_SHOP_PASS genuine-clear=1 weekly-due=300 claim=1 purchase=1 cost=60 rollback=2 store-only=true");
+                return;
+            }
             families.Add(new{Difficulty=difficulty,Owner=owner,Created=created,Seed=staged,Commands=steps});
         }
 
