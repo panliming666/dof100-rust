@@ -76,10 +76,10 @@ fn scope(row: &CharacterRecord, state: &Value, slot: i32, seconds: i64) -> bool 
 /// the trusted-clock ready() and authoritative physical/fixed snapshot CAS.
 pub(crate) fn reselect_archive(row: &CharacterRecord, state: &Value) -> bool {
     if !actor_scope(row, state)
-        || !state
+        || state
             .get(STAMP)
             .and_then(Value::as_i64)
-            .is_some_and(|v| v >= 0)
+            .is_none_or(|v| v < 0)
         || !canonical_position_metadata(state)
         || unmapped(state, false)
     {
@@ -110,10 +110,10 @@ pub(crate) fn reselect_archive(row: &CharacterRecord, state: &Value) -> bool {
         {
             return false;
         }
-        if item == ITEM {
-            if count != 1 || communicator.replace(slot).is_some() || !lawful_slot(state, slot) {
-                return false;
-            }
+        if item == ITEM
+            && (count != 1 || communicator.replace(slot).is_some() || !lawful_slot(state, slot))
+        {
+            return false;
         }
     }
     communicator.is_some()

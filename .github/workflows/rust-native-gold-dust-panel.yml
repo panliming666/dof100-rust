@@ -1,7 +1,7 @@
 name: Original and native isolated own default GoldenDust panel
 on:
   push:
-    branches: ['feat/prd-a060-native-gold-dust-panel-20261230']
+    branches: ['hold/prd-a060-native-gold-dust-panel-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-gold-dust-panel-source-oracle/**'
