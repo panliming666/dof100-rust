@@ -1,7 +1,7 @@
 name: Original own Arad first-floor battlepass fact
 on:
   push:
-    branches: ['hold/prd-a013-battlepass-arad-fact-source-20261230']
+    branches: ['draft/prd-a013-battlepass-arad-fact-source-20261230']
     paths:
       - 'tools/csharp-battlepass-arad-fact-source-oracle/**'
       - '.github/workflows/csharp-a013-battlepass-arad-fact-source.yml'
