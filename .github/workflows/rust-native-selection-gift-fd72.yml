@@ -1,0 +1,95 @@
+name: Native fd72 ordinary parent selection gifts
+on:
+  push:
+    branches: ['feat/prd-selection-gift-candidate-20261230']
+    paths:
+      - 'apps/native-host/**'
+      - 'tools/csharp-selection-gift-oracle/**'
+      - '.github/workflows/rust-native-selection-gift-fd72.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-selection-gift-fd72-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  ordinary-selection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.100'
+      - name: Check the affected host and codecs
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/selection_gift.rs apps/native-host/src/game_selection_gift.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/dark_remodel.rs apps/native-host/src/dark_remodel/receipt.rs apps/native-host/src/dark_remodel/service.rs apps/native-host/tests/selection_gift.rs apps/native-host/tests/selection_gift_transaction.rs apps/native-host/tests/selection_gift_tcp.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --test selection_gift --test selection_gift_transaction --test selection_gift_tcp -- -D warnings
+          git diff --check
+      - name: Original ordinary C160/510 and complete SQL and TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_GOLDEN_CAPSULE_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export RUST_GOLDEN_CAPSULE_ACCOUNT="goldenfd72_$(openssl rand -hex 4)"
+          export RUST_GOLDEN_CAPSULE_LOGIN_PASSWORD="$(openssl rand -hex 24)"
+          export RUST_GOLDEN_CAPSULE_MAC="$(openssl rand -hex 6)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$RUST_GOLDEN_CAPSULE_SQL_USER" "$RUST_GOLDEN_CAPSULE_ACCOUNT" "$RUST_GOLDEN_CAPSULE_LOGIN_PASSWORD" "$RUST_GOLDEN_CAPSULE_MAC"; do echo "::add-mask::$secret"; done
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-selection-gift-fd72-XXXXXX")"
+          chmod 700 "$fixture_dir"
+          label="native-selection-gift-fd72-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          trap 'if [[ "$(docker inspect --format "{{index .Config.Labels \"dof100-audit\"}}" "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -- "$fixture_dir"' EXIT
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_GOLDEN_CAPSULE_SQL_USER" "$password"; for kind in source rust; do for part in 1; do database="dnf100_golden_${kind}_${suffix}${part}"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_GOLDEN_CAPSULE_SQL_USER"; done; done; } | sql > "$fixture_dir/setup.log" 2>&1
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_BAG_PROTECTION_SQL_USER="$RUST_GOLDEN_CAPSULE_SQL_USER"
+          export CSHARP_SELECTION_GIFT_HOST_JSON="$fixture_dir/core.json"
+          export CSHARP_SELECTION_GIFT_JSON="$fixture_dir/core.json.plan.json"
+          project=tools/csharp-selection-gift-oracle/Oracle.csproj
+          property="-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          dotnet build "$project" "$property" > "$fixture_dir/build.log" 2>&1 || { echo 'ORDINARY_SELECTION_CI_FAIL category=source-build'; grep -oE 'error CS[0-9]{4}' "$fixture_dir/build.log" | sort -u || true; exit 1; }
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_GOLDEN_CAPSULE_SQL_USER;Password=$password;Database=dnf100_golden_source_${suffix}1;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          dotnet run --project "$project" "$property" --no-build --no-restore -- --host "$CSHARP_SELECTION_GIFT_HOST_JSON" > "$fixture_dir/source.log" 2>&1 || { echo 'ORDINARY_SELECTION_CI_FAIL category=source'; grep -E '^ORDINARY_SELECTION_HOST_(CASE|FAILURE|STACK) ' "$fixture_dir/source.log" | tail -3 || true; exit 1; }
+          grep -Fx 'CSHARP_ORDINARY_SELECTION_PLAN_PASS cases=45 host=false store=false' "$fixture_dir/source.log"
+          grep -Fx 'CSHARP_FD72_ORDINARY_SELECTION_HOST_PASS cases=34 options=6 positivePool=true original-entry=true' "$fixture_dir/source.log"
+          export CSHARP_SELECTION_GIFT_HOST_SHA256="$(sha256sum "$CSHARP_SELECTION_GIFT_HOST_JSON" | cut -d' ' -f1)"
+          export CSHARP_SELECTION_GIFT_SHA256="$(sha256sum "$CSHARP_SELECTION_GIFT_JSON" | cut -d' ' -f1)"
+          native() {
+            local target="$1" exact="$2" marker="$3"
+            local selection=(--test "$target")
+            if [[ "$target" == @lib ]]; then selection=(--lib); fi
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${selection[@]}" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/$target.log" 2>&1 || { echo "ORDINARY_SELECTION_CI_FAIL category=native-$target"; grep -E '^ORDINARY_SELECTION_(SQL|TCP)_CASE index=[0-9]+' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/$target.log"
+            grep -Eo "$marker$" "$fixture_dir/$target.log"
+          }
+          export RUST_GOLDEN_CAPSULE_TEST_DATABASE="dnf100_golden_rust_${suffix}1"
+          native selection_gift actual_fd72_ordinary_selection_plan_and_receipt 'NATIVE_FD72_ORDINARY_SELECTION_PLAN_PASS cases=45 accepted=30 host=false store=false'
+          native selection_gift_transaction actual_fd72_ordinary_selection_atomic_store_and_publication 'NATIVE_FD72_ORDINARY_SELECTION_SQL_PASS cases=34 frames=53 raw-state=true current-cache-only=true'
+          native selection_gift_tcp actual_fd72_ordinary_selection_native_tcp 'NATIVE_FD72_ORDINARY_SELECTION_TCP_PASS cases=31 frames=50 positivePool=true original-entry=true sqlFailure=true'
