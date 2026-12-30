@@ -9,4 +9,5 @@
     <Reference Include="FreshRoot"><HintPath>$(CSharpReferenceAssembly)</HintPath></Reference>
     <Reference Include="MySqlConnector"><HintPath>$([System.IO.Path]::GetDirectoryName('$(CSharpReferenceAssembly)'))/MySqlConnector.dll</HintPath></Reference>
   </ItemGroup>
+  <ItemGroup><Compile Include="../csharp-growth-equip-ticket-oracle/CaptureStream.cs" Link="CaptureStream.cs" /></ItemGroup>
 </Project>
