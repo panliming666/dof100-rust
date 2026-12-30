@@ -4,11 +4,32 @@ use sha2::{Digest, Sha256};
 #[test]
 #[ignore = "actual fd72 HTTP/585/C8/C4, selection and batch, source repeat/full/lock/SQL refusal with full state"]
 fn actual_fd72_ordinary_selection_native_tcp() {
-    let bytes = std::fs::read(std::env::var("CSHARP_SELECTION_GIFT_HOST_JSON").unwrap()).unwrap();
+    run_selection_tcp(false);
+}
+#[test]
+#[ignore = "actual external current raw, same-value hidden version and sibling cached selection"]
+fn actual_fd72_ordinary_selection_retained_authority_tcp() {
+    run_selection_tcp(true);
+}
+fn run_selection_tcp(authority_mode: bool) {
+    let bytes = std::fs::read(
+        std::env::var(if authority_mode {
+            "CSHARP_SELECTION_GIFT_AUTHORITY_JSON"
+        } else {
+            "CSHARP_SELECTION_GIFT_HOST_JSON"
+        })
+        .unwrap(),
+    )
+    .unwrap();
     assert!(bytes.len() < 67_108_864);
     assert_eq!(
         format!("{:x}", Sha256::digest(&bytes)),
-        std::env::var("CSHARP_SELECTION_GIFT_HOST_SHA256").unwrap()
+        std::env::var(if authority_mode {
+            "CSHARP_SELECTION_GIFT_AUTHORITY_SHA256"
+        } else {
+            "CSHARP_SELECTION_GIFT_HOST_SHA256"
+        })
+        .unwrap()
     );
     let source: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -17,7 +38,7 @@ fn actual_fd72_ordinary_selection_native_tcp() {
     );
     assert_eq!(source["Host"], true);
     let cases = source["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 34);
+    assert_eq!(cases.len(), if authority_mode { 3 } else { 34 });
     let owner = row(&cases[0]["SelectedBefore"]).account_id;
     let database = std::env::var("RUST_GOLDEN_CAPSULE_TEST_DATABASE").unwrap();
     assert!(database.strip_prefix("dnf100_golden_rust_").is_some_and(
@@ -100,7 +121,11 @@ fn actual_fd72_ordinary_selection_native_tcp() {
     barrier(&mut stream, true, true);
     check_physical(&mut sql, &source["AfterEntry"]);
     let mut frames = 0;
-    for (index, case) in cases.iter().take(31).enumerate() {
+    for (index, case) in cases
+        .iter()
+        .take(if authority_mode { 3 } else { 31 })
+        .enumerate()
+    {
         eprintln!("ORDINARY_SELECTION_TCP_CASE index={index}");
         assert!(case["FailAt"].is_null());
         clock
@@ -135,6 +160,13 @@ fn actual_fd72_ordinary_selection_native_tcp() {
             barrier(&mut stream, true, true);
             check_physical(&mut sql, &setup["After"]);
         }
+        if authority_mode {
+            check_physical(&mut sql, &case["BeforeExternal"]);
+            for step in case["ExternalSteps"].as_array().unwrap() {
+                external_authority(&store, &owner, step);
+                check_physical(&mut sql, &step["After"]);
+            }
+        }
         check_physical(&mut sql, &case["Before"]);
         if case["SqlDenied"] == true {
             sql.query_drop("CREATE TRIGGER selection_deny BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic selection persistence boundary'").unwrap();
@@ -154,10 +186,34 @@ fn actual_fd72_ordinary_selection_native_tcp() {
         }
         check_physical(&mut sql, &case["After"]);
     }
+    if authority_mode {
+        let selection = &source["SiblingSelection"];
+        check_physical(&mut sql, &selection["Before"]);
+        client(&mut stream, 4, &[1, 0]);
+        for expected in selection["Frames"].as_array().unwrap() {
+            compare(&frame(&mut stream), expected);
+            frames += 1;
+        }
+        barrier(&mut stream, true, false);
+        check_physical(&mut sql, &selection["After"]);
+    }
     drop(stream);
     server.stop();
-    check_physical(&mut sql, &cases[30]["After"]);
-    println!(
-        "\nNATIVE_FD72_ORDINARY_SELECTION_TCP_PASS cases=31 frames={frames} positivePool=true original-entry=true sqlFailure=true"
+    check_physical(
+        &mut sql,
+        if authority_mode {
+            &source["SiblingSelection"]["After"]
+        } else {
+            &cases[30]["After"]
+        },
     );
+    if authority_mode {
+        println!(
+            "\nNATIVE_FD72_ORDINARY_SELECTION_AUTHORITY_TCP_PASS cases=3 frames={frames} raw=true hidden=true sibling=true"
+        );
+    } else {
+        println!(
+            "\nNATIVE_FD72_ORDINARY_SELECTION_TCP_PASS cases=31 frames={frames} positivePool=true original-entry=true sqlFailure=true"
+        );
+    }
 }

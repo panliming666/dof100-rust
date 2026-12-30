@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+if(args.Length==2&&args[0]=="--authority"){await SelectionHost.Read(args[1],true);return;}
 if(args.Length==2&&args[0]=="--host"){SelectionCases.Run(args[1]+".plan.json");if(Environment.ExitCode==0)await SelectionHost.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--cases"){SelectionCases.Run(args[1]);return;}
 try{
