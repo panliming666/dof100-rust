@@ -248,11 +248,11 @@ fn aisha_guidance(
         || !crate::quests::ids(&state, "completed_quests")
             .map_err(db)?
             .contains(&3156)
-        || !crate::town_resume::TownResumeCatalog::pinned()
+        || !crate::town_movement::resume::TownResumeCatalog::pinned()
             .map_err(db)?
             .allowed(
                 &row,
-                crate::town_resume::Position {
+                crate::town_movement::resume::Position {
                     town: runtime.town,
                     area: runtime.area,
                     x: runtime.x,
