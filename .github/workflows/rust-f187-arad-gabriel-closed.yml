@@ -1,7 +1,7 @@
 name: Original and native isolated current-own Arad default closed Gabriel refusal
 on:
   push:
-    branches: ['hold/prd-f187-arad-gabriel-closed']
+    branches: ['draft/prd-f187-arad-gabriel-closed']
     paths:
       - 'tools/csharp-arad-region-oracle/**'
       - 'apps/native-host/src/arad_gabriel_closed_refusal.rs'
