@@ -190,9 +190,10 @@ fn actual_a072_source_shape_predicate_only() {
             .user(Some(user))
             .pass(Some(password)),
     )
-    .ok()
-    .expect("isolated local SQL expression");
-    let tables: Vec<String> = sql.query("SHOW TABLES").expect("isolated schema metadata");
+    .unwrap_or_else(|_| panic!("isolated local SQL expression"));
+    let tables: Vec<String> = sql
+        .query("SHOW TABLES")
+        .unwrap_or_else(|_| panic!("isolated schema metadata"));
     assert!(tables.is_empty());
 
     let exact = predicate();
