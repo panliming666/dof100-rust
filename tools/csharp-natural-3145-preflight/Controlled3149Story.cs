@@ -168,7 +168,7 @@ internal static class Controlled3149Story
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
         bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
-        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false)
+        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -454,7 +454,7 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(game, final, capture, role, current, step,
-                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent)
+                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent)
         };
     }
 
@@ -462,13 +462,14 @@ internal static class Controlled3149Story
         GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move, Action<string> phase,
-        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent)
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
         GameSession Live()=>current(capture())??throw new InvalidDataException();
         JsonObject State(CharRow row)=>JsonNode.Parse(row.StateJson)!.AsObject();
         var baseline=State(final);
+        CharRow? observedEventRow=null;
         long previous=baseline["story_clear_entry"]!.GetValue<long>();
         var receipts=baseline["dungeon_reward_receipts"]!.AsObject().DeepClone().AsObject();
         Require(previous>0&&receipts[$"card:{previous}"]?.GetValue<bool>()==true
@@ -490,7 +491,7 @@ internal static class Controlled3149Story
                 && state["story_clear_entry"]?.GetValue<long>()==previous
                 && JsonNode.DeepEquals(state["dungeon_reward_receipts"],receipts)
                 && Empty(state,"pending_story_cards")&&Empty(state,"pending_story_card_mail")
-                && CharStore.GetExp(row)==CharStore.GetExp(final)
+                && CharStore.GetExp(row)==CharStore.GetExp(observedEventRow??final)
                 && CharStore.GetGold(row)==CharStore.GetGold(final)
                 && CharStore.GetCera(row)==CharStore.GetCera(final)
                 && SameBag(Bag(final),row));
@@ -567,6 +568,7 @@ internal static class Controlled3149Story
 
         object? firstReturn=null;
         object? adjacent=null;
+        object? oneEvent=null;
         if(observeFirstReturn)
         {
             // Actual source first-room loading is not the target ready/clear.
@@ -632,6 +634,55 @@ internal static class Controlled3149Story
                     Body29Length=nextBody.Length,
                     Body29Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(nextBody)).ToLowerInvariant(),
                     RejectOps=PacketKeys(rejected),MoveOps=PacketKeys(moved),SecondLoadOps=PacketKeys(secondLoaded)};
+                if(observeOneEvent)
+                {
+                    // Use only the existing ordinary source fixture's
+                    // actor-event driver on one actual visible current
+                    // enemy from the verified second room. No other room,
+                    // clear, pickup, settlement or reward claim.
+                    var originalEnemies=Packets.BaseRoomMonsters(next.Id)
+                        .Where(a=>a.Item5!=1&&!Packets.IsExtendedFriend(next.Id,a.Item1)).ToArray();
+                    Require(originalEnemies.Length==5&&currentSecond.Kills==0
+                        && currentSecond.RoomKills.Count==0&&currentSecond.GroundDrops.Count==0
+                        && (currentSecond.KilledByMap.GetValueOrDefault(next.Id)?.Count is null or 0));
+                    var actor=originalEnemies[0];
+                    Require(currentSecond.Account==final.AccountId&&currentSecond.Selected?.Id==final.Id
+                        && !currentSecond.PlayerDead&&actor.Item1==404);
+                    var beforeEvent=capture();
+                    byte[] report=new byte[38];BitConverter.GetBytes((uint)actor.Item1).CopyTo(report,0);
+                    phase("controlled-3150-one-event");
+                    var hit=await step("controlled-3150-one-event",39,report,false);
+                    var afterEvent=Row();var liveEvent=Live();
+                    Require(Notice(hit,38)&&Notice(hit,37)&&!Notice(hit,31)&&!Notice(hit,34)&&!Notice(hit,35)
+                        && liveEvent.Account==final.AccountId&&liveEvent.Selected?.Id==final.Id
+                        && liveEvent.Phase=="Dungeon"&&liveEvent.MapId==next.Id&&liveEvent.DungeonEnteredAt.UtcTicks==ticks
+                        && liveEvent.Kills==1&&liveEvent.RoomKills.Count==1&&liveEvent.RoomKills.Contains(actor.Item1)
+                        && liveEvent.KilledByMap.GetValueOrDefault(next.Id)?.SetEquals(new[]{(uint)actor.Item1})==true
+                        && !liveEvent.SettlementStarted&&!liveEvent.SettlementPublished&&!liveEvent.Op31Sent
+                        && CharStore.GetExp(afterEvent)>=CharStore.GetExp(secondRow)
+                        && CharStore.GetFatigue(afterEvent)==CharStore.GetFatigue(entered)
+                        && afterEvent.Level<70
+                        && liveEvent.GroundDrops.Values.All(drop=>drop.Map==next.Id&&drop.Count>0&&!drop.Picked));
+                    observedEventRow=afterEvent;
+                    SameClosedHistory(afterEvent);
+                    var groundKeys=liveEvent.GroundDrops.Keys.ToHashSet();
+                    var eventRevisionDelta=capture().Revision-beforeEvent.Revision;
+                    Require(eventRevisionDelta>=0);
+                    phase("controlled-3150-one-event-duplicate");
+                    var duplicate=await step("controlled-3150-one-event-duplicate",39,report,true);
+                    Require(!Notice(duplicate,31)&&!Notice(duplicate,34)&&!Notice(duplicate,35)
+                        && Live().Kills==1&&Live().RoomKills.Count==1
+                        && Live().GroundDrops.Keys.ToHashSet().SetEquals(groundKeys));
+                    SameClosedHistory(Row());
+                    Require(JsonNode.DeepEquals(State(Row()),State(afterEvent)));
+                    // Only aggregate effects; no raw actor payload, drops,
+                    // current character, archive, or private packet body.
+                    oneEvent=new {ActualEvent=1,DuplicateZero=1,CurrentMap=next.Id,
+                        RevisionDelta=eventRevisionDelta,ExpDelta=CharStore.GetExp(afterEvent)-CharStore.GetExp(secondRow),
+                        GroundCount=groundKeys.Count,NoClear=true,NoPickup=true,NoSettlement=true,
+                        EventOps=PacketKeys(hit),DuplicateOps=PacketKeys(duplicate)};
+                    loaded=afterEvent;
+                }
             }
             var beforeReturn=capture();
             phase("controlled-3150-incomplete-return");
@@ -672,6 +723,11 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
             Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         Require(CharStore.RestSeconds(restored)==600);
+        if(observeOneEvent)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
+            FirstReturn=firstReturn,Adjacent=adjacent,OneEvent=oneEvent,
+            Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         if(observeAdjacent)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
             Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
