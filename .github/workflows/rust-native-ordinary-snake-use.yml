@@ -153,8 +153,12 @@ jobs:
             grep -oE 'error\[E[0-9]{4}\]|game_level_gold_shop_proof\.rs:[0-9]+:[0-9]+' "$fixture_dir/rust.log" | sort -u || true
             exit 1
           fi
-          grep -Fxq 'NATIVE_SNAKE_SHOP_USE_PASS paid=1000 used=1 held=999 rollback=true cooldown=true' "$fixture_dir/rust.log"
+          phase=native-host-test-count
           grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$fixture_dir/rust.log"
+          phase=native-host-pass-marker
+          # With one test thread libtest prefixes the first println. Accept
+          # only this exact expected test name, or an otherwise exact line.
+          grep -Exq '(test game::game_level_gold_shop_proof::actual_source_shop_snake_use_rollback \.\.\. )?NATIVE_SNAKE_SHOP_USE_PASS paid=1000 used=1 held=999 rollback=true cooldown=true' "$fixture_dir/rust.log"
           echo 'NATIVE_SNAKE_SHOP_USE_PASS paid=1000 used=1 held=999 rollback=true cooldown=true'
           echo 'test result: ok. 1 passed'
           phase=complete
