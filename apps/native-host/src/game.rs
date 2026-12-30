@@ -7686,6 +7686,61 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    // Exact #511 paid ordinary grade-one avatar; the existing
+                    // generic family deliberately continues to reject SKU120038.
+                    if let Some(request) =
+                        crate::avatar_cash_purchase::grade_one::parse_request(&packet.body)
+                    {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let original_town = session.room_runtime.phase == "Town"
+                            && session.room_runtime.town == 38
+                            && session.room_runtime.area == 1
+                            && session.room_runtime.backpack_init_sent
+                            && !session.entry_quest_pending
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.pending_story_walk.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0
+                            && session.room_runtime.dungeon_id == 0
+                            && !session.room_runtime.player_dead;
+                        let outcome = crate::avatar_cash_purchase::grade_one::execute(
+                            &services.store,
+                            logical.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|r| session.roster_authority.get(&r.id)),
+                            story3147_current_town_owner(&session, services)?,
+                            original_town,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for packet in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        if let Some(error) = outcome.publication_failure {
+                            return Err(db(error));
+                        }
+                        continue;
+                    }
                     // This exact single-style path is only for the normal
                     // already initialized Town selection. Source C64's lazy
                     // backpack prefix is outside this candidate; keep cold

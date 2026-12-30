@@ -16,9 +16,10 @@ using System.Text.RegularExpressions;
 const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
 const uint item=39000, product=120038;
 const int price=1320;
+bool paidOnly=args.Length==2&&args[1]=="--paid-only";
 string phase="arguments";
 try{
-if(args.Length!=1)throw new ArgumentException("Explicit private evidence output required");
+if(args.Length!=1&&!paidOnly)throw new ArgumentException("Explicit private evidence output required");
 phase="pins";
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
@@ -226,6 +227,14 @@ try{
         Need(AvatarServices.DisjointGrade(paidRow,item,held.Ability)==1&&CharStore.AvatarTints(paidRow).Count==0&&CharStore.GetInventory(paidRow).All(i=>!pool.Contains((uint)i.ItemId)));
         phase="second-unfunded";
         await Step(client,"second-unfunded",64,Buy(),false,()=>Need(CharStore.GetAvatarInventory(Row()).SequenceEqual(CharStore.GetAvatarInventory(paidRow))));
+        if(paidOnly){
+            phase="paid-relogin";
+            await Exit(client);await Restart();
+            using var fresh=await Join("paid-fresh");
+            Need(CharStore.GetAvatarInventory(Row()).SequenceEqual(CharStore.GetAvatarInventory(paidRow))&&CharStore.GetCera(Row())==0);
+            await Step(fresh,"fresh-unfunded",64,Buy(),false,()=>Need(CharStore.GetAvatarInventory(Row()).SequenceEqual(CharStore.GetAvatarInventory(paidRow))));
+            await Exit(fresh);
+        }else{
         phase="wrong-avatar";
         await Step(client,"wrong-avatar",202,Disjoint(slot,item+1),false,()=>Need(CharStore.GetAvatarInventory(Row()).SequenceEqual(CharStore.GetAvatarInventory(paidRow))));
         phase="source-rollback";
@@ -256,14 +265,16 @@ try{
         using var fresh=await Join("fresh");Need(CharStore.GetAvatarInventory(Row()).Count==0&&CharStore.GetCera(Row())==0&&CharStore.GetInventory(Row()).Where(i=>pool.Contains((uint)i.ItemId)).SequenceEqual(gained));
         await Step(fresh,"fresh-repeat",202,Disjoint(slot),false,()=>Need(CharStore.GetAvatarInventory(Row()).Count==0));
         await Exit(fresh);
+        }
     }
     phase="evidence";
-    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=entries,Cases=cases,Final=Capture(),ControlledBalanceOnly=true,PaidOrdinaryAvatar=true,Complete=true}));
+    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=entries,Cases=cases,Final=Capture(),ControlledBalanceOnly=true,PaidOrdinaryAvatar=true,PaidOnly=paidOnly,Complete=true}));
 }
 finally{
     auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();
 }
-    Console.WriteLine("CSHARP_AVATAR_DISJOINT_PAID_PASS controlled-balance=1 paid-C64=1 ordinary-grade1=1 C202=1 draws=4 source-pool=40 rollback=1 repeat=1 reload=1 title-pass-noop=1");
+    if(paidOnly)Console.WriteLine("CSHARP_AVATAR_PAID_ONLY_PASS controlled-balance=1 paid-C64=1 ordinary-grade1=1 repeat=1 reload=1");
+    else Console.WriteLine("CSHARP_AVATAR_DISJOINT_PAID_PASS controlled-balance=1 paid-C64=1 ordinary-grade1=1 C202=1 draws=4 source-pool=40 rollback=1 repeat=1 reload=1 title-pass-noop=1");
 }
 catch(Exception ex){
     // Output only fixed exception class names, never original messages,
