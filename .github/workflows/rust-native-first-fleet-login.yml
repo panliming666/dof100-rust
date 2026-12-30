@@ -1,7 +1,7 @@
 name: Original and native isolated current-owner Airship first fleet and side list
 on:
   push:
-    branches: ['hold/prd-a103-native-first-fleet']
+    branches: ['draft/prd-a103-native-first-fleet']
     paths:
       - 'tools/csharp-airship-default-login-source-oracle/**'
       - 'apps/native-host/src/airship_first_fleet.rs'
