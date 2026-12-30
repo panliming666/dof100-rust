@@ -6870,6 +6870,55 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    // This exact single-style path is only for the normal
+                    // already initialized Town selection. Source C64's lazy
+                    // backpack prefix is outside this candidate; keep cold
+                    // requests with the prior dispatcher, without faking it.
+                    if session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && let Some(request) =
+                            crate::avatar_cash_purchase::parse_request(&packet.body)
+                    {
+                        let logical = command_selected_view(&session).map_err(db)?;
+                        let outcome = crate::avatar_cash_purchase::execute(
+                            &services.store,
+                            logical.as_ref(),
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id)),
+                            current_town_owner(&session, services)?,
+                            &session.room_runtime.phase,
+                            request,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            crate::gold_contract_purchase::adopt_current_cache(
+                                &saved.snapshot,
+                                &saved.character,
+                                &mut session.roster,
+                                &mut session.roster_authority,
+                            )
+                            .map_err(db)?;
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot);
+                        }
+                        for packet in outcome.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )?;
+                        }
+                        if let Some(error) = outcome.publication_failure {
+                            return Err(db(error));
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::stack_cash_purchase::parse_request(&packet.body) {
                         let logical = command_selected_view(&session).map_err(db)?;
                         let outcome = crate::stack_cash_purchase::execute(
