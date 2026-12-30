@@ -1,7 +1,7 @@
 name: Original own Airship first ordinary manual departure
 on:
   push:
-    branches: ['hold/prd-a106-airship-first-departure-source-20261230']
+    branches: ['draft/prd-a106-airship-first-departure-source-20261230']
     paths:
       - 'tools/csharp-airship-first-departure-source-oracle/**'
       - '.github/workflows/csharp-airship-first-departure-source.yml'
