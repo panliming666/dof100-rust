@@ -179,6 +179,21 @@ fn actual_source_controlled_3150_one_event() {
     controlled_3149_story(true, true, true, true);
 }
 
+#[test]
+#[ignore = "actual fd72 whole second cell and next third-cell load/retreat in an isolated database"]
+fn actual_source_controlled_3150_whole_cell() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(
+            std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
+                .expect("private whole-cell source fixture"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(source["Next3150"]["WholeCell"]["SecondActualEvents"] == 5);
+    controlled_3149_story(true, true, true, true);
+}
+
 fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool, one_event: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
@@ -806,6 +821,7 @@ fn observe_next3150_entry(
     one_event: bool,
 ) {
     use sha2::{Digest, Sha256};
+    let whole_cell = source["WholeCell"].is_object();
     let directory = &source["Directory"];
     let cleanup = &source["Cleanup"];
     let first_return = &source["FirstReturn"];
@@ -1092,7 +1108,9 @@ fn observe_next3150_entry(
         let mut unsupported = vec![0; 64];
         require_move_rejection(&client.exchange(45, &unsupported));
         unsupported[0] = 1;
-        unsupported[1] = 1;
+        // Source #531 now admits the adjacent third cell (1,1);
+        // the still-unproven nonadjacent fourth (1,2) remains denied.
+        unsupported[1] = 2;
         require_move_rejection(&client.exchange(45, &unsupported));
         controlled_reply(&client.exchange(39, &[]), 39, false);
         controlled_reply(&client.exchange(43, &[]), 43, false);
@@ -1130,7 +1148,9 @@ fn observe_next3150_entry(
             malformed[37] = 1;
             controlled_reply(&client.exchange(39, &malformed), 39, false);
             let mut other = event;
-            other[..4].copy_from_slice(&405u32.to_le_bytes());
+            // 405..408 are now valid current second-room actors (#531).
+            // 409 belongs to the next cell, never the current room.
+            other[..4].copy_from_slice(&409u32.to_le_bytes());
             controlled_reply(&client.exchange(39, &other), 39, false);
             assert!(snapshot(sql) == after);
             println!("NATIVE_CONTROLLED_3150_ENTRY_CASE one-event");
@@ -1280,6 +1300,168 @@ fn observe_next3150_entry(
             assert!(snapshot(sql) == after_event);
             current = updated;
             after = after_event;
+            if whole_cell {
+                let whole = &source["WholeCell"];
+                assert!(
+                    whole["SecondActualEvents"] == 5
+                        && whole["SecondCellCleared"] == true
+                        && whole["SourceFullClearRequired"] == false
+                        && whole["NextMap"] == 76173
+                        && whole["NextEnemies"] == 6
+                        && whole["MoveZero"] == 1
+                        && whole["LoadZero"] == 1
+                );
+                let remaining = whole["RemainingEvents"].as_array().unwrap();
+                assert_eq!(remaining.len(), 4);
+                let mut ground_count = ground.len();
+                for (index, original) in remaining.iter().enumerate() {
+                    println!(
+                        "NATIVE_CONTROLLED_3150_ENTRY_CASE whole-cell-event-{}",
+                        index + 2
+                    );
+                    let facts = &original["Effects"];
+                    assert!(
+                        original["Ordinal"] == index + 2
+                            && facts["Provider"]["PureRuleTableEqual"] == true
+                            && facts["Provider"]["StaticMaterialTableEqual"] == true
+                            && facts["Provider"]["StaticItemMetadataEqual"] == true
+                            && facts["Provider"]["ExtraProviderZero"] == true
+                            && facts["Provider"]["ModifiersDisabled"] == true
+                            && facts["ExactCharacterProjection"] == true
+                            && facts["AccountsUnchanged"] == true
+                            && facts["OtherRowsUnchanged"] == true
+                            && facts["DocumentsUnchanged"] == true
+                            && facts["GlobalsUnchanged"] == true
+                            && facts["DurabilityChanges"] == 0
+                            && facts["GroundWireExact"] == true
+                            && facts["NoPickup"] == true
+                            && facts["NoSettlement"] == true
+                    );
+                    // This isolated source proves exact ordinary progress-only;
+                    // a different profile/challenge suffix must not silently
+                    // be implemented through a generic post-dispatch path.
+                    assert!(
+                        facts["AdventureProgressOnly"] == true,
+                        "source profile suffix outside scope"
+                    );
+                    let actor = u16::try_from(
+                        static_maps[1]["Room"]["Enemies"][index + 1]
+                            .as_u64()
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    let mut body = [0u8; 38];
+                    body[..4].copy_from_slice(&u32::from(actor).to_le_bytes());
+                    let hit = client.exchange(39, &body);
+                    require_order("whole-cell-event", &hit, &original["EventOps"]);
+                    let physical = snapshot(sql);
+                    let role = story_role(&physical);
+                    observed.next_accepted(&role);
+                    controlled_unchanged_other(&after, &physical);
+                    let total = current.effective_experience().unwrap()
+                        + original["ExpDelta"].as_u64().unwrap();
+                    let level =
+                        dof100_domain::native_level_progression::level_for_experience(total);
+                    let projected = dof100_native_host::premium_reconcile::grant_growth_experience(
+                        &current, total, level,
+                    )
+                    .unwrap();
+                    assert!(
+                        role == projected
+                            && controlled_revision(&physical)
+                                == controlled_revision(&after)
+                                    + original["RevisionDelta"].as_i64().unwrap()
+                            && role.effective_experience().unwrap() == total
+                            && role.level == level
+                            && controlled_fatigue(&role, clock)
+                                == controlled_fatigue(&current, clock)
+                            && story_assets(&role) == story_assets(&current)
+                    );
+                    let exp = controlled_view(&hit, 37);
+                    assert_eq!(exp[0], role.level);
+                    assert_eq!(u64::from_le_bytes(exp[1..9].try_into().unwrap()), total);
+                    if facts["AdventureWireSha256"].is_null() {
+                        assert!(!controlled_notice(&hit, 1337));
+                    } else {
+                        assert!(
+                            facts["AdventureWireSha256"]
+                                == format!("{:x}", Sha256::digest(controlled_view(&hit, 1337)))
+                        );
+                    }
+                    let drops = controlled_ground(&hit, actor);
+                    for (ordinal, (key, item, count)) in drops.iter().enumerate() {
+                        assert_eq!(
+                            *key,
+                            202000 + u32::try_from(ground_count + ordinal).unwrap()
+                        );
+                        if *item == 0 {
+                            let base = provider["Rules"]["Gold"][1].as_u64().unwrap();
+                            let range = provider["Rules"]["Gold"][2].as_u64().unwrap();
+                            assert!(
+                                (base * (100 - range) / 100).max(1) <= u64::from(*count)
+                                    && u64::from(*count) <= (base * (100 + range) / 100).max(1)
+                            );
+                        } else {
+                            assert!(
+                                *count == 1
+                                    && provider["Items"]
+                                        .as_array()
+                                        .unwrap()
+                                        .iter()
+                                        .any(|i| i["Item"] == *item)
+                            );
+                        }
+                    }
+                    ground_count += drops.len();
+                    assert!(
+                        !controlled_notice(&hit, 14)
+                            && !controlled_notice(&hit, 31)
+                            && !controlled_notice(&hit, 34)
+                            && !controlled_notice(&hit, 35)
+                    );
+                    // Original first event duplicate shape is the common
+                    // source confirmed-actor replay for this same room.
+                    let duplicate = client.exchange(39, &body);
+                    require_order("whole-cell-duplicate", &duplicate, &one["DuplicateOps"]);
+                    assert!(
+                        controlled_ground(&duplicate, actor).is_empty()
+                            && snapshot(sql) == physical
+                    );
+                    current = role;
+                    after = physical;
+                }
+                println!("NATIVE_CONTROLLED_3150_ENTRY_CASE third-cell");
+                let mut third_body = [0u8; 64];
+                third_body[0] = 1;
+                third_body[1] = 1;
+                let moved = client.exchange(45, &third_body);
+                controlled_reply(&moved, 45, true);
+                require_order("third-cell", &moved, &whole["MoveOps"]);
+                let map = controlled_view(&moved, 29);
+                assert!(
+                    whole["Body29Length"] == map.len()
+                        && map.len() == 155
+                        && u32::from_le_bytes(map[14..18].try_into().unwrap()) == 76173
+                        && whole["Body29Sha256"] == format!("{:x}", Sha256::digest(&map))
+                        && snapshot(sql) == after
+                );
+                require_move_rejection(&client.exchange(45, &third_body));
+                println!("NATIVE_CONTROLLED_3150_ENTRY_CASE third-load");
+                let loaded = client.exchange(37, &[]);
+                controlled_reply(&loaded, 37, true);
+                require_order("third-load", &loaded, &whole["LoadOps"]);
+                assert!(
+                    !controlled_notice(&loaded, 31)
+                        && !controlled_notice(&loaded, 34)
+                        && !controlled_notice(&loaded, 35)
+                        && snapshot(sql) == after
+                );
+                controlled_reply(&client.exchange(39, &other), 39, false);
+                controlled_reply(&client.exchange(39, &event), 39, false);
+                controlled_reply(&client.exchange(43, &[]), 43, false);
+                require_move_rejection(&client.exchange(45, &unsupported));
+                assert!(snapshot(sql) == after);
+            }
         }
     }
     println!("NATIVE_CONTROLLED_3150_ENTRY_CASE incomplete-return");
@@ -1344,6 +1526,11 @@ fn observe_next3150_entry(
                 && !controlled_notice(&stale, 38)
                 && snapshot(sql) == phase_snapshot
         );
+        if whole_cell {
+            println!(
+                "NATIVE_CONTROLLED_3150_WHOLE_CELL_PASS second-events=5 next-map=76173 physical-exact=1 move-zero=1 load-zero=1 no-settlement=1 incomplete-return=1 rest=600"
+            );
+        }
         println!(
             "NATIVE_CONTROLLED_3150_ONE_EVENT_PASS provider-equal=1 physical-exact=1 duplicate-zero=1 no-clear=1 no-pickup=1 no-settlement=1 incomplete-return=1 rest=600"
         );

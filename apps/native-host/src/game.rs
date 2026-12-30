@@ -5688,20 +5688,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 drop(command_guard.take());
                 continue;
             }
-            // Exactly one current second-room original event, followed
-            // only by its genuine duplicate observation or safe retreat.
+            // Only current second-room original events, exact duplicate
+            // observations, adjacent movement and safe retreat.
             // Do not run generic daily/activity or post-dispatch writes.
             if crate::story3150_entry::first_slice_active(&session.room_runtime)
                 && packet.key.opcode == 39
             {
-                let closed_modifiers = session.room_runtime.story3150_event.is_some()
-                    || (services.activity_file.as_ref().is_none_or(|path| {
-                        crate::activity_control::ActivityControl::new(path)
-                            .read()
-                            .is_ok_and(|activity| !activity.master_enabled)
-                    }) && !services.journey_schedule.current().enabled);
-                let authorized = if closed_modifiers
-                    && story3147_current_town_owner(&session, services)?
+                let closed_modifiers = services.activity_file.as_ref().is_none_or(|path| {
+                    crate::activity_control::ActivityControl::new(path)
+                        .read()
+                        .is_ok_and(|activity| !activity.master_enabled)
+                }) && !services.journey_schedule.current().enabled;
+                let authorized = if story3147_current_town_owner(&session, services)?
                     && session.scene_guild == 0
                     && session.scene_circle == 0
                     && let Some(row) = session.selected.as_ref()
@@ -5710,7 +5708,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .store
                         .account_snapshot(&row.account_id)
                         .map_err(db)?;
-                    let isolated_owner = session.room_runtime.story3150_event.is_some() || {
+                    let duplicate = crate::story3150_entry::observed_duplicate(
+                        &physical,
+                        row,
+                        &session.room_runtime,
+                        &packet.body,
+                        (now / 1000) as i64,
+                        true,
+                    )
+                    .map_err(db)?;
+                    let isolated_owner = duplicate || {
                         let online = services
                             .online
                             .lock()
@@ -5721,6 +5728,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .any(|other| other.id != row.id && online.contains_key(&other.id))
                     };
                     isolated_owner
+                        && (duplicate || closed_modifiers)
                         && crate::story3150_entry::event_request_scope(
                             &physical,
                             row,
@@ -9893,7 +9901,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 true,
                             )
                         } else if packet.key.opcode == 37 {
-                            crate::story3150_entry::first_room_scope(
+                            crate::story3150_entry::loading_scope(
                                 &physical,
                                 row,
                                 &session.room_runtime,

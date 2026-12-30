@@ -1860,7 +1860,7 @@ impl NativeMysqlStore {
             let story3149 = runtime.siroco_chain_quest == 3149;
             let story3150 = crate::story3150_entry::first_slice_active(runtime);
             if (story3150
-                && !crate::story3150_entry::first_room_scope(
+                && !crate::story3150_entry::loading_scope(
                     snapshot, row, runtime, true, now, false,
                 )?)
                 || (story3147
@@ -1901,7 +1901,7 @@ impl NativeMysqlStore {
                 if story3150 {
                     // Both original cells are non-target. Loading cannot
                     // create generic tutorial/clear side effects.
-                    if !crate::story3150_entry::first_room_scope(
+                    if !crate::story3150_entry::loading_scope(
                         snapshot,
                         row,
                         &plan.runtime,
