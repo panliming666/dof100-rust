@@ -4,6 +4,7 @@
 //! publication, and clear on selection/exit/changed profile or due visitor.
 #[path = "game_pixel_free_shop.rs"]
 pub(super) mod free_shop;
+pub(crate) use free_shop::{ProductCommitProposal, ProductFingerprint, ProductSqlPrior};
 
 use super::*;
 use std::sync::Arc;

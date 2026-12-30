@@ -8,6 +8,7 @@ pub(crate) mod decoration_delivery;
 mod default_refusal_delivery;
 #[path = "game_pixel_dispatch.rs"]
 pub(crate) mod dispatch_delivery;
+pub(crate) use dispatch_delivery::{ProductCommitProposal, ProductFingerprint, ProductSqlPrior};
 #[path = "pixel_market_observed.rs"]
 mod first_market;
 
@@ -136,6 +137,9 @@ pub(super) struct State {
     fresh_shown: Option<dispatch_delivery::FreshShown>,
     // Only actual known free placement plus published source N1940/ACK.
     placed_live: Option<dispatch_delivery::free_shop::PlacedLive>,
+    product_account:
+        Option<dispatch_delivery::free_shop::product_commit::ProductAccountObservation>,
+    produced_live: Option<dispatch_delivery::free_shop::product_commit::ProducedLive>,
     // A092/A093 read-only fresh proof is separate from dispatch authority.
     default_refusal: default_refusal_delivery::RefusalState,
     default_refusal_selection: Option<default_refusal_delivery::PendingFresh>,
@@ -186,6 +190,20 @@ impl State {
             .is_some_and(|prior| !prior.matches_observed(profile))
         {
             self.placed_live = None;
+        }
+        if self
+            .product_account
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.product_account = None;
+        }
+        if self
+            .produced_live
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.produced_live = None;
         }
         if profile.is_none() {
             self.default_refusal_selection = None;
@@ -293,6 +311,7 @@ pub(super) fn try_free_shop(
     state: &mut State,
     body: &[u8],
 ) -> io::Result<bool> {
+    let had_placed = state.placed_live.is_some();
     let mut placed = state.placed_live.take();
     let result = dispatch_delivery::free_shop::apply_free_shop(
         writer,
@@ -303,7 +322,42 @@ pub(super) fn try_free_shop(
         body,
     );
     state.placed_live = placed;
+    // Only a new actual known source placement plus both emitted packets.
+    // Duplicate denial or later archive/selection cannot recapture proof.
+    if !had_placed && state.placed_live.is_some() && result.as_ref().is_ok_and(|handled| *handled) {
+        state.product_account =
+            dispatch_delivery::free_shop::product_commit::remember_after_actual_placement(
+                session, services, state,
+            )
+            .ok()
+            .flatten();
+    } else if state.placed_live.is_none() {
+        state.product_account = None;
+    }
     result
+}
+
+pub(super) fn try_held_product(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    if crate::pixel_free_shop_model::insufficient_product_request(body) {
+        return dispatch_delivery::free_shop::product_commit::refuse_insufficient(
+            writer, session, services, state, body,
+        );
+    }
+    if !crate::pixel_free_shop_model::product_body_matches(body) {
+        return Ok(false);
+    }
+    let Some(account) = state.product_account.take() else {
+        return Ok(false);
+    };
+    dispatch_delivery::free_shop::product_commit::apply_held_product(
+        writer, session, services, state, account, body,
+    )
 }
 
 pub(super) fn try_default_refusal(
@@ -548,6 +602,7 @@ pub(crate) fn exact_current_archive(
                     || pixel_entry::dispatch::exact_relogin_archive(raw, day, row.id)
                     || pixel_entry::decoration::exact_reselect_image(raw, day)
                     || pixel_entry::free_shop::exact_placed_archive(raw, day)
+                    || crate::pixel_free_shop_model::exact_product_archive(raw, day)
             })
 }
 fn cache_equal(saved: &JourneyDocument, shared: &Option<JourneyDocument>) -> bool {
@@ -701,6 +756,24 @@ pub(super) fn publish_selection(
     }
     if initial.kind == Kind::Closed {
         state.closed_selection = Some((identity, initial));
+        return Ok(());
+    }
+    // A093 fresh exact produced-only V3 is a read-only source display.
+    if let Some(fresh) = fresh_auth.as_ref()
+        && dispatch_delivery::free_shop::product_commit::publish_fresh_product_view(
+            writer,
+            session,
+            services,
+            fresh,
+            dispatch_delivery::free_shop::product_commit::FreshProductSelection {
+                captured: &initial,
+                identity: &identity,
+                row: &row,
+                snapshot: &snapshot,
+            },
+        )?
+    {
+        state.active_selection = Some(identity);
         return Ok(());
     }
     // Source #664 exact placed-only Version2 is only a fresh own read.
