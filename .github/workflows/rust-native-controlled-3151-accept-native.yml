@@ -21,6 +21,7 @@ on:
       - 'apps/native-host/src/ordinary3_card_dispatch.rs'
       - 'apps/native-host/src/selection_session.rs'
       - 'apps/native-host/src/quest_complete.rs'
+      - 'apps/native-host/src/quest_accept.rs'
       - 'apps/native-host/resources/native-entry/story3150-terminal-providers.json'
       - 'apps/native-host/src/ordinary3_combat.rs'
       - 'apps/native-host/src/ordinary3_session.rs'
@@ -112,7 +113,7 @@ jobs:
             exit 1
           fi
           phase=fmt
-          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/story3150_archive.rs apps/native-host/src/town_entry.rs apps/native-host/tests/controlled_3149_story.rs >"$build_log" 2>&1; then
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/quest_accept.rs apps/native-host/src/story3150_archive.rs apps/native-host/src/town_entry.rs apps/native-host/tests/controlled_3149_story.rs >"$build_log" 2>&1; then
             echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
             exit 1
           fi
@@ -142,6 +143,7 @@ jobs:
               "town_entry.rs",
               "selection_session.rs",
               "quest_complete.rs",
+              "quest_accept.rs",
               "room_loading.rs",
               "ordinary3_entry.rs",
               "ordinary3_combat.rs",
@@ -202,6 +204,21 @@ jobs:
           grep -qxF 'test story3150_archive::tests::next_3151_reselect_only_normal_closed_six_receipts ... ok' "$unit_log"
           grep -qxE 'test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$unit_log"
           echo 'NATIVE_CONTROLLED_3151_C4_GUARD_UNIT_PASS passed=1'
+      - name: Verify only the exact committed 3151 response guard
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          unit_log=$(mktemp "$RUNNER_TEMP/native3151-refresh.XXXXXXXX")
+          trap 'rm -f -- "$unit_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib quest_accept::tests::source3151_committed_refresh_requires_exact_same_owner_accept -- --exact --test-threads=1 >"$unit_log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|quest_accept\.rs:[0-9]{1,5}' "$unit_log" | sort -u | head -8 || true
+            echo 'NATIVE_CONTROLLED_3151_REFRESH_GUARD_UNIT_FAIL'
+            exit 1
+          fi
+          grep -qxF 'test quest_accept::tests::source3151_committed_refresh_requires_exact_same_owner_accept ... ok' "$unit_log"
+          grep -qxE 'test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$unit_log"
+          echo 'NATIVE_CONTROLLED_3151_REFRESH_GUARD_UNIT_PASS passed=1'
       - name: Actual isolated original and native 3151 acceptance after real 3150
         run: |
           set -euo pipefail
