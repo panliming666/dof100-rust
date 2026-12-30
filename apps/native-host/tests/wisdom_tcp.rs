@@ -344,6 +344,36 @@ fn actual_fd72_wisdom_paid_host_tcp() {
                 after.revision
             );
             assert_eq!(self::current(&store, owner, id), *current);
+            let clear = command(&mut socket, &mut sequence, 46, &[]);
+            assert_eq!(clear.iter().filter(|p| opcode(p) == 1140).count(), 1);
+            for op in [34, 37, 35, 561, 36] {
+                assert!(clear.iter().any(|p| opcode(p) == op));
+            }
+            let cleared = store.account_snapshot(owner).unwrap();
+            assert_eq!(
+                cleared.globals["AccountFixedMaterials"][owner],
+                after.globals["AccountFixedMaterials"][owner]
+            );
+            let repeat_clear = command(&mut socket, &mut sequence, 46, &[]);
+            assert!(
+                !repeat_clear
+                    .iter()
+                    .any(|p| matches!(opcode(p), 1140 | 34 | 35))
+            );
+            assert_eq!(
+                store.account_snapshot(owner).unwrap().revision,
+                cleared.revision
+            );
+            let exit = command(&mut socket, &mut sequence, 42, &[]);
+            assert!(!exit.iter().any(|p| opcode(p) == 1140));
+            assert!(
+                exit.iter()
+                    .any(|p| p[0] == 1 && opcode(p) == 42 && p[16] == 1)
+            );
+            assert_eq!(
+                store.account_snapshot(owner).unwrap().revision,
+                cleared.revision
+            );
             drop(socket);
             server.stop();
             continue;
@@ -609,6 +639,7 @@ fn actual_fd72_wisdom_paid_host_tcp() {
         println!(
             "NATIVE_FD72_WISDOM_INVENTORY_TCP_PASS families=2 positive-pool=true full-materials=true actual-c4-entry=true duplicate-zero-write=true"
         );
+        return;
     }
     if source["PickupFlow"] == true {
         println!(

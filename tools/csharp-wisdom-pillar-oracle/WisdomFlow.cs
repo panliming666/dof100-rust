@@ -169,6 +169,8 @@ internal static class WisdomFlow
                 if(actor.GroundDrops[drop.Key].Picked!=accepted||long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"))!=revision+(accepted?1:0)||!response.Any(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f[16]==(accepted?1:0)))throw new InvalidDataException("Original positive-pool full-bag pickup boundary");
                 await Step("pickup-inventory-repeat",43,BitConverter.GetBytes(drop.Key));
                 if(long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"))!=revision+(accepted?1:0))throw new InvalidDataException("Original inventory boundary repeat no write");
+                await Step("settle-pieces",46,[]);await Step("settle-repeat",46,[]);await Step("exit",42,[]);
+                if(actor.Phase!="Town"||CharStore.GetInventory(store.FindCharacter(created.Id)!).Single(i=>i.Slot==363).Count!=23)throw new InvalidDataException("Original positive pool survives clear and return");
                 families.Add(new{Difficulty=difficulty,InventoryFull=scenario.Stop==1,Owner=owner,Created=created,Seed=staged,Commands=steps});continue;
             }
             if(pickupFaults||pickupPublication){

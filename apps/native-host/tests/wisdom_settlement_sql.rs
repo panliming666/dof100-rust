@@ -381,7 +381,9 @@ fn actual_fd72_wisdom_settlement_sql_and_original_failures() {
             cases += 1;
         }
     }
-    let expected = if source["GuildFaults"] == true {
+    let expected = if source["InventoryBoundary"] == true {
+        6
+    } else if source["GuildFaults"] == true {
         5
     } else if source["GuildFlow"] == true {
         9
