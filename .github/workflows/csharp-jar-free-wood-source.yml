@@ -1,7 +1,7 @@
 name: Original A072 own first free wood draw
 on:
   push:
-    branches: ['hold/prd-a072-jar-free-wood-source-20261230']
+    branches: ['draft/prd-a072-jar-free-wood-source-20261230']
     paths:
       - 'tools/csharp-jar-free-wood-oracle/**'
       - '.github/workflows/csharp-jar-free-wood-source.yml'
