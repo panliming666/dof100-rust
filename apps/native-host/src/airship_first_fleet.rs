@@ -3,6 +3,9 @@
 //! default Fleet.At and Ship.Add(login). No collect/trade/sail/reward,
 //! general activity admission or later-day reset.
 //! RNG independently sampled from fixed fd72 source membership pools.
+#[path = "airship_first_formation.rs"]
+pub(crate) mod formation;
+
 use crate::{
     festival::NativeFestivalCatalog,
     journey::{NativeJourneyCatalog, service_day},
