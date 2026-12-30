@@ -237,6 +237,15 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
         return Err(invalid());
     }
     for key in state.as_object().ok_or_else(invalid)?.keys() {
+        if key == "potion_cooldowns" {
+            // Only the exact retained ordinary kept-potion ledger proven by
+            // the fixed source lifecycle. This read-only admission neither
+            // writes a timer nor authorizes a use.
+            if !crate::ordinary_kept_potion::retained_archive(&state) {
+                return Err(invalid());
+            }
+            continue;
+        }
         if key == "gm_room_fatigue" {
             // ApplyRoomAndDiamond already implements this ledger and the
             // independent Perks save can write it before C4 ACK. Admit only
