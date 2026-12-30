@@ -78,7 +78,7 @@ try
         Need(online.TryGetValue(id,out var actor)&&actor.Account==owner&&actor.Selected?.Id==id&&actor.Selected.AccountId==owner&&actor.Phase=="Town"&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&!actor.ChannelEntryAreaPending&&actor.SpecialRunKind==0&&actor.SpecialRunPartyId==0&&actor.DungeonId==0&&actor.ActiveDungeonRoute==null&&!actor.PlayerDead,"actual current ordinary owner Town no run");
         return actor!;
     }
-    async Task<(TcpClient Client,byte[][] Frames)> Join(ushort slot,int id)
+    async Task<(TcpClient Client,byte[][] Selection,byte[][] Readiness)> Join(ushort slot,int id)
     {
         seq=0;byte[] loginBody=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac});
         using(var http=new TcpClient()){await http.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var wire=http.GetStream();await wire.WriteAsync(Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {loginBody.Length}\r\nConnection: close\r\n\r\n"));await wire.WriteAsync(loginBody);using var response=new MemoryStream();await wire.CopyToAsync(response);Need(Encoding.ASCII.GetString(response.ToArray()).StartsWith("HTTP/1.1 200"),"actual source password auth");}
@@ -89,7 +89,7 @@ try
         var login=new List<byte>();var name=Encoding.ASCII.GetBytes(owner);Wire.PutU32(login,(uint)name.Length);login.AddRange(name);login.Add(0);Wire.PutU32(login,0);login.Add(0);Wire.PutU32(login,0);Wire.PutU32(login,512);login.AddRange(new byte[512+12+2]);
         await stream.WriteAsync(Packet(1,login.ToArray()));var accepted=await Frame(stream);Need(Key(accepted,1,1)&&accepted[16]==1,"source C1");
         var selection=await Barrier(stream,4,BitConverter.GetBytes(slot),2);Need(selection.Any(f=>Key(f,1,4)&&f[16]==1),"actual source C4");
-        var readiness=await Barrier(stream,1715,new byte[16]);Current(id);return (client,selection.Concat(readiness).ToArray());
+        var readiness=await Barrier(stream,1715,new byte[16]);Current(id);return (client,selection,readiness);
     }
     async Task Exit(TcpClient client,int id)
     {
@@ -109,7 +109,15 @@ try
         stage=label;Need(game.Activities.VisibleEventIds().Contains(Event)==visible,"source activity visibility before select");
         var before=Snapshot();var entered=await Join(slot,id);
         using var client=entered.Client;
-        var actual=entered.Frames.Where(f=>Key(f,0,2055)).ToArray();
+        // Both barriers are actual source command boundaries. Retain only
+        // fixed opcode order metadata, never any unrelated packet bodies.
+        var selectionProfiles=entered.Selection.Select((frame,index)=>(frame,index)).Where(x=>Key(x.frame,0,2055)).ToArray();
+        var readyProfiles=entered.Readiness.Where(f=>Key(f,0,2055)).ToArray();
+        var ackIndex=Array.FindIndex(entered.Selection,f=>Key(f,1,4)&&f[16]==1);
+        Need(ackIndex>=0,"actual source C4 ACK order");
+        Need(selectionProfiles.Length==(packet?1:0)&&readyProfiles.Length==0,"original default N2055 occurs exactly once in C4, never readiness");
+        if(packet)Need(selectionProfiles[0].index>ackIndex,"original N2055 follows successful C4 ACK");
+        var actual=entered.Selection.Concat(entered.Readiness).Where(f=>Key(f,0,2055)).ToArray();
         Need(packet?actual.Length>0:actual.Length==0,"actual source owner profile gated");
         byte[]? profile=null;
         if(packet)
@@ -128,7 +136,12 @@ try
         var after=Snapshot();
         if(assets!=null)Need(JsonNode.DeepEquals(assets,Assets()),"all own assets unchanged across controlled visibility");
         Need(JsonNode.DeepEquals(book,OwnDestiny()),"no persisted Destiny book change");
-        observations.Add(new{Label=label,Role=id,Level=Row(id).Level,Visible=visible,ProfileCount=actual.Length,Profile=profile,Before=before,After=after});
+        observations.Add(new{Label=label,Role=id,Level=Row(id).Level,Visible=visible,ProfileCount=actual.Length,Profile=profile,
+            SelectionProfileCount=selectionProfiles.Length,ReadinessProfileCount=readyProfiles.Length,SelectionAckIndex=ackIndex,
+            SelectionProfileIndices=selectionProfiles.Select(x=>x.index).ToArray(),
+            SelectionOrder=entered.Selection.Select(f=>new{Class=f[0],Opcode=BitConverter.ToUInt16(f,1)}).ToArray(),
+            ReadinessOrder=entered.Readiness.Select(f=>new{Class=f[0],Opcode=BitConverter.ToUInt16(f,1)}).ToArray(),
+            Before=before,After=after});
     }
     var original=game.Activities.Read();
     try
@@ -153,6 +166,7 @@ try
         using var file=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         JsonSerializer.Serialize(file,new{SourceCommit=Pin,RustCommit=rust,Owner=owner,Scope="original-private-destiny-default-profile-read",ControlledLevelOnly=true,ExplicitDisposableVisibility=true,NoGrant=true,NoRun=true,Initial=initialPhysical,Observations=observations,Final=Snapshot(),Complete=true});
         Console.WriteLine("CSHARP_FD72_DESTINY_DEFAULT_PASS source_tcp=1 default178=2 closed=3 low=1 reselect=1 no_book_write=1 no_grant=1 no_run=1");
+        Console.WriteLine("CSHARP_FD72_DESTINY_STAGE_PASS c4_after_ack=2 readiness=0 default178=2");
     }
     finally
     {
