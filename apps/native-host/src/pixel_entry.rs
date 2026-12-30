@@ -8,6 +8,8 @@ pub(crate) mod decoration;
 pub(crate) mod dispatch;
 #[path = "pixel_entry_free_shop.rs"]
 pub(crate) mod free_shop;
+#[path = "pixel_manual_recall_model.rs"]
+pub(crate) mod manual_recall;
 
 use crate::{
     festival::NativeFestivalCatalog,
