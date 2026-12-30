@@ -1,7 +1,7 @@
 name: Original own Airship ordinary duplicate sale refusal
 on:
   push:
-    branches: ['draft/prd-a113-airship-queued-sale-source']
+    branches: ['hold/prd-a113-airship-queued-sale-source']
     paths:
       - 'tools/csharp-airship-first-cargo-source-oracle/**'
       - '.github/workflows/csharp-airship-queued-sale-source.yml'
