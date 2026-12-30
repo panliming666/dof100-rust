@@ -1,7 +1,7 @@
 name: Original ordinary authenticated single-instance channel reconnect
 on:
   push:
-    branches: ['feat/prd-f005-ordinary-handoff-source-20261230']
+    branches: ['hold/prd-f005-ordinary-handoff-source-20261230']
     paths:
       - 'tools/csharp-ordinary-channel-reconnect-oracle/**'
       - '.github/workflows/csharp-ordinary-channel-reconnect-source.yml'
