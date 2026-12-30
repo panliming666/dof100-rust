@@ -117,7 +117,7 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt > "$raw/rustup.log" 2>&1
           rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/lib.rs apps/native-host/src/ordinary_grade_one_avatar_disjoint.rs apps/native-host/src/game.rs apps/native-host/tests/ordinary_grade_one_avatar_disjoint_tcp.rs > "$raw/rustfmt.log" 2>&1
           if ! cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_grade_one_avatar_disjoint_tcp --no-run > "$raw/rust-build.log" 2>&1; then
-            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(src/ordinary_grade_one_avatar_disjoint|src/game|tests/ordinary_grade_one_avatar_disjoint_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/rust-build.log" | tail -n 8 || true
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(src/ordinary_grade_one_avatar_disjoint|src/game|tests/ordinary_grade_one_avatar_disjoint_tcp|tests/ordinary_grade_one_avatar_paid_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/rust-build.log" | tail -n 8 || true
             exit 1
           fi
           if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --lib ordinary_grade_one_avatar_disjoint::tests::source_grade_one_disjoint_guards --no-run > "$raw/guard-build.log" 2>&1; then
@@ -184,7 +184,7 @@ jobs:
           phase=native-route
           if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_grade_one_avatar_disjoint_tcp source_ordinary_grade_one_avatar_disjoint_native -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
             grep -E '^AVATAR_DISJOINT_STAGE:(selection|paid-avatar|wrong-target|rollback|disjoint|repeat-reconnect)$' "$raw/native.log" | tail -n 3 || true
-            grep -Eo '(apps/native-host/)?(src/ordinary_grade_one_avatar_disjoint|src/game|tests/ordinary_grade_one_avatar_disjoint_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 4 || true
+            grep -Eo '(apps/native-host/)?(src/ordinary_grade_one_avatar_disjoint|src/game|tests/ordinary_grade_one_avatar_disjoint_tcp|tests/ordinary_grade_one_avatar_paid_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 4 || true
             exit 1
           fi
           grep -q '^test result: ok. 1 passed; 0 failed;' "$raw/native.log"

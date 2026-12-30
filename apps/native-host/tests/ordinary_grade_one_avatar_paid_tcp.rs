@@ -1,4 +1,4 @@
-//! Actual fixed fd72 paid SKU120038 only. No preheld avatar, no C202 mutation.
+// Actual fixed fd72 paid SKU120038 only. No preheld avatar, no C202 mutation.
 include!("arad_box_shop_tcp.rs");
 
 fn paid_connection(auth_address: SocketAddr, game_address: SocketAddr) -> Client {
