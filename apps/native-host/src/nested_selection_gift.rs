@@ -5,6 +5,10 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{collections::BTreeSet, sync::OnceLock};
+mod service;
+pub use crate::dark_remodel::{Outcome, publish};
+pub use crate::selection_gift::Context;
+pub use service::{execute, recognizes};
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct OptionRule {
