@@ -1,5 +1,16 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新批次：#446 / #447 / #448 / #449
+
+业务dev38c3256d69eb8a4ea6a6a1b147d100dbb133290f，C#目标fd72保持。
+
+- [446](https://github.com/panliming666/dof100-rust/pull/446)：两种85级嵌套子盒/5装备，主控76规划65成功、SQL34/65帧、TCP31及冷重登190帧；独立父盒→子盒→gear同连接SQL2/5、TCP2及冷读133帧，strict/两套资源清理均通过。两套补充Actions52652498920/52652498943通过；其它三选/非规范暖缓存继续开放。
+- [447](https://github.com/panliming666/dof100-rust/pull/447)：智慧C40/C41死亡复活与第二次付费入场，主控新Source3/SQL27且2次扣币保存、TCP3/6次入场/27命令、真实SQL/rawCAS15、发送IO19，四模式/strict/清理全过；Actions52652844659通过。旧68输入efc2a0…的教程life三回归另通过（death72、18路线198派发、revival108），不冒充新fd72业务证明。
+- [448](https://github.com/panliming666/dof100-rust/pull/448)：不同Source schema曾共用目录的activities.json，pass-host污染edges，准确复现前8项过而C4Fail20；每family独立父目录后本地阴阳证据/原全部断言保留，最终9a2e9b60的[九gate52653507874](https://github.com/panliming666/dof100-rust/actions/runs/52653507874)/job162944260789全过，标记已核。零生产改动，一般C4保留BattlePass准入仍另树实现。
+- [449](https://github.com/panliming666/dof100-rust/pull/449)：仅Source/test/CI，生产与原dev逐字相同。正3033池23+规范/旧格复活币、死亡期间C37/N32及C45同/异格、C7/重选全N13。主控SQL18通过/清理；本地TCP因连接重置中断，恢复重试未获live suite锁，均不记作通过。[最终Actions52654122649](https://github.com/panliming666/dof100-rust/actions/runs/52654122649)/job162946289989原Source2/SQL18/TCP2/4次付费18life/strict均过且标记核实，联合验收。中断两库一用户按owned记录与同UUID精确清理。
+
+四项不新增独立叶；613唯一分类16/192/46/356/3，208为实际范围证据而非全功能完成率。以下失败/待核叙述为各旧批次当时状态，完成券当前已由448解决。
+
 ## 最新批次：#432 / #442 / #443 / #444
 
 最新业务dev c80850e3bcc3f520313b9453d3947e84123dd8f2，目标C# dev重新核实仍fd72。按用户最新授权，本地完整相关验证作为合入依据，Actions补充跟踪到终态；开发不等验证。各远端短期分支清理状态单独核实。
