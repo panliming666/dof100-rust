@@ -420,7 +420,9 @@ fn cell_scope(
 // A report, static room metadata or a serialized kill flag cannot create it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedStory3150Event {
-    row: CharacterRecord,
+    // Exact serialized physical row, compared privately. CharacterRecord
+    // deliberately does not derive Eq at the whole-store boundary.
+    row: Value,
     revision: i64,
     entered: i64,
     ground: BTreeMap<u32, RoomGroundDrop>,
@@ -473,7 +475,7 @@ fn committed_event_scope(
         return Ok(false);
     };
     Ok(one_event_shape(runtime)
-        && proof.row == *row
+        && proof.row == serde_json::to_value(row).map_err(|_| invalid())?
         && proof.entered == runtime.dungeon_entered_at_ticks
         && same_event_revision(snapshot.revision, proof.revision)
         && proof.ground == runtime.ground_drops
@@ -561,7 +563,10 @@ pub(super) fn record_event_after_commit(
         || runtime.story3150_event.is_some()
         || !one_event_shape(runtime)
         || !cell_scope(after, row, runtime, true, now, true)?
-        || before.account != after.account
+        || before.account.id != after.account.id
+        || before.account.created != after.account.created
+        || before.account.password_hash != after.account.password_hash
+        || before.account.other != after.account.other
         || before.globals != after.globals
         || !before
             .characters
@@ -601,7 +606,7 @@ pub(super) fn record_event_after_commit(
         return Err(invalid());
     }
     runtime.story3150_event = Some(VerifiedStory3150Event {
-        row: row.clone(),
+        row: serde_json::to_value(row).map_err(|_| invalid())?,
         revision: after.revision,
         entered: runtime.dungeon_entered_at_ticks,
         ground: runtime.ground_drops.clone(),

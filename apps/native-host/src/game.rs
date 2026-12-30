@@ -3792,7 +3792,7 @@ fn run_ordinary_three(
         state,
         &context,
         || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
-        |publication| {
+        |publication: crate::ordinary3_session::OrdinaryPublication| {
             adopt_ordinary(session, &publication.state)?;
             if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) = publication.stage
             {
