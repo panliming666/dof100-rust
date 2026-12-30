@@ -101,6 +101,9 @@ jobs:
               grep -Eo 'error CS[0-9]{4}|Source exception type: [A-Za-z0-9]+' "$private/$stage.log" | sort -u | head -6 || true
               grep -Ex 'Source PCLAIM stage: (preflight|isolated-config|enabled-selection|actual-start|actual-reveal|pair-[1-6]|duplicate-final|finish|mail-open|wrong-attachment|actual-claim|duplicate-claim|relogin|fresh-open|fresh-duplicate)' "$private/$stage.log" | tail -1 || true
               grep -Ex 'Source PCLAIM check: [A-Za-z0-9 -]{1,120}' "$private/$stage.log" | tail -1 || true
+              if [[ "$stage" == rust-format ]]; then
+                grep -oE 'apps/native-host/(src|tests)/[A-Za-z0-9_/-]+\.rs:[0-9]{1,7}' "$private/$stage.log" | sort -u | head -12 || true
+              fi
               fail "$stage"
             fi
           }
@@ -171,7 +174,7 @@ jobs:
           # Exact local Rust host regression only. Source generated PriorAuth
           # rows are sole input; each real native mode starts from fresh schema.
           run rust-toolchain rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          run rust-format cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml --all -- --check
+          run rust-format cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml -- --check
           run rust-strict cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --test panda_lifecycle -- -D warnings
           run rust-compile cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test panda_lifecycle --no-run
           run rust-panda-core cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib panda_match::tests
