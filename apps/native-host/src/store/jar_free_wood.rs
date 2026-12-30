@@ -23,7 +23,7 @@ const DOCUMENT_SHAPE: &str = r#"
         '$.BotDailyDate','$.BotListedCount','$.BotBoughtCount')=1
     AND JSON_TYPE(JSON_EXTRACT(payload,'$.NextId'))='INTEGER'
     AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.NextId')) IN ('1','2')
-    AND JSON_TYPE(JSON_EXTRACT(payload,'$.BotGoldPool'))='INTEGER'
+    AND JSON_TYPE(JSON_EXTRACT(payload,'$.BotGoldPool')) IN ('INTEGER','UNSIGNED INTEGER')
     AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.BotGoldPool'))='5000000000'
     AND JSON_TYPE(JSON_EXTRACT(payload,'$.BotDailySpent'))='INTEGER'
     AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.BotDailySpent'))='0'
