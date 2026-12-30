@@ -3,6 +3,8 @@
 //! caller must supply the exact typed isolated 4182 profile fields, issue
 //! selection markers only after real successful C4, and provide the
 //! dedicated indexed owner snapshot store method; no other activity gate.
+#[path = "game_world_tree_closed_refusal.rs"]
+mod closed_refusal;
 use super::{Services, Session, db};
 use crate::{
     activity_control::ActivitySnapshot,
@@ -102,6 +104,7 @@ pub(super) struct State {
     closed_ready: Option<OwnerDay>,
     active_verified: Option<OwnerDay>,
     active_seen: bool,
+    refusal: closed_refusal::State,
 }
 
 impl State {
@@ -119,6 +122,9 @@ impl State {
     /// Observe every actual profile change/rejection. No packets, no new
     /// fact. Same-active revision is never an original Added transition.
     pub(super) fn observe_profile(&mut self, profile: Option<&Profile>) {
+        if profile.map(|p| p.kind) != Some(Kind::Closed) {
+            self.refusal.retire();
+        }
         // An observed changed/rejected profile invalidates a still-pending
         // successful C4 marker and an unconfirmed closed selection even
         // if the same raw configuration later returns.
@@ -471,6 +477,55 @@ pub(super) fn publish_ready(
         return Ok(());
     }
     send_panel(writer, &body)
+}
+
+/// A126 consumes no new authority: actual exact closed C1715 only after
+/// the existing parent has published/observed its actual ready.
+pub(super) fn observe_closed_refusal_ready(
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    class_one: bool,
+    request: &[u8],
+    written_ack: &[u8],
+) {
+    let mut refusal = std::mem::take(&mut state.refusal);
+    if class_one {
+        refusal.observe_actual_closed_ready(state, session, services, request, written_ack);
+    } else {
+        refusal.retire();
+    }
+    state.refusal = refusal;
+}
+
+pub(super) fn observe_closed_refusal_owner(
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+) {
+    let mut refusal = std::mem::take(&mut state.refusal);
+    refusal.observe_current(state, session, services);
+    state.refusal = refusal;
+}
+
+pub(super) fn try_closed_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    let mut refusal = std::mem::take(&mut state.refusal);
+    let result = closed_refusal::publish_current_closed(
+        writer,
+        state,
+        session,
+        services,
+        &mut refusal,
+        request,
+    );
+    state.refusal = refusal;
+    result
 }
 
 /// Future mailbox selection support-clone gate only. Compare the actual raw

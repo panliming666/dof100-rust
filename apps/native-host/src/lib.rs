@@ -335,12 +335,14 @@ mod pixel_daily_side_claim;
 mod pixel_default_refusal;
 mod pixel_entry;
 mod pixel_free_shop_model;
+mod pixel_jar_down_refusal;
 pub(crate) mod sale;
 pub(crate) mod temporary_relic_sale;
 pub mod weekly_attendance;
 mod weekly_mission_default;
 mod weekly_mission_default_lifecycle;
 mod weekly_mission_login;
+mod world_tree_closed_refusal;
 mod world_tree_login;
 
 pub(crate) mod terranium_sale;

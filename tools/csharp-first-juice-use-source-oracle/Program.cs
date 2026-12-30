@@ -344,7 +344,7 @@ void BagChange(CharRow before,CharRow after,long removed,long added,long addedCo
     Need(!old.Any(x=>x.ItemId==added)&&next.Count(x=>x.ItemId==added&&x.Count==addedCount)==1,"exact one actual source result stack");
     Need(old.Where(x=>x.ItemId!=removed).SequenceEqual(next.Where(x=>x.ItemId!=added)),"all other actual bag entries unchanged");
 }
-async Task<JsonNode> ClaimAndMakeFirstJuice(Peer peer,JsonNode natural,int day,long revision,GameServer.FestivalSample sample){
+async Task<(JsonNode Physical,long BoxReady)> ClaimAndMakeFirstJuice(Peer peer,JsonNode natural,int day,long revision,GameServer.FestivalSample sample){
     const long box=490008930,fruit=490008888,drink=490008891;
     BeforeNextMinute(sample,day,revision);NoFruit(Current());
     var original=Current().Selected!;var earned=MailMarket(natural);
@@ -392,11 +392,16 @@ async Task<JsonNode> ClaimAndMakeFirstJuice(Peer peer,JsonNode natural,int day,l
     ushort slot=checked((ushort)boxRow.Slot);
     BeforeNextMinute(sample,day,revision);
     Console.WriteLine("CSHARP_A044_JUICE_STAGE:actual-owned-deterministic-fruit-box");
+    var giftActor=Current();Need(giftActor.PotionReadyAt.Count==0,"actual prior gift timers empty");
+    long giftBefore=Environment.TickCount64;
     var gift=await peer.Exchange(160,OpenBox(slot));var giftAck=AckBody(gift,160);
+    long giftAfter=Environment.TickCount64;
     Need(giftAck.Length==28&&giftAck[0]==1&&giftAck[1]==0&&BitConverter.ToUInt32(giftAck,2)==box&&
          BitConverter.ToUInt16(giftAck,6)==slot&&BitConverter.ToUInt32(giftAck,8)==1&&BitConverter.ToUInt32(giftAck,12)==0&&
          BitConverter.ToUInt16(giftAck,16)==1&&BitConverter.ToUInt32(giftAck,18)==fruit&&
          BitConverter.ToUInt32(giftAck,22)==10&&giftAck[26]==0&&giftAck[27]==1,"actual original fixed fruit gift result");
+    bool hasBoxTimer=giftActor.PotionReadyAt.TryGetValue(checked(-(int)box),out long boxReady);
+    Need(ReferenceEquals(Current(),giftActor)&&giftActor.PotionReadyAt.Count==1&&hasBoxTimer&&boxReady>=giftBefore+1000&&boxReady<=giftAfter+1000,"actual original gift box one-second private cooldown");
     var fruitRole=Current().Selected!;var fruitImage=Capture();RoleOnly(held,fruitImage);
     Same(held["Documents"]!,fruitImage["Documents"]!);BagChange(heldRole,fruitRole,box,fruit,10);HeldFruit(Current(),10);
     // Passive original state serializer from the independently observed
@@ -448,7 +453,7 @@ async Task<JsonNode> ClaimAndMakeFirstJuice(Peer peer,JsonNode natural,int day,l
     Same(freshMail,juice);
     expectedMarket["NextId"]=3;expectedMarket["Mails"]!.AsArray().Add(freshMail.DeepClone());
     Same(expectedMarket,actualMarket);BeforeNextMinute(sample,day,revision);
-    return after;
+    return (after,boxReady);
 }
 
 // A045 follows the original fully verified first recipe with only its
@@ -487,7 +492,7 @@ void ExactUseDenial(byte[][] frames,byte[] request){
     Need(!frames.Any(f=>f[0]==0&&Op(f) is 13 or 14 or 53 or 99 or 488 or 561),
         "source denied use emits no inventory or reward mutation");
 }
-async Task<JsonNode> ClaimAndUseFirstJuice(Peer peer,JsonNode made,int day,long revision,GameServer.FestivalSample sample){
+async Task<JsonNode> ClaimAndUseFirstJuice(Peer peer,JsonNode made,long boxReady,int day,long revision,GameServer.FestivalSample sample){
     const long fruit=490008888,drink=490008891;
     BeforeNextMinute(sample,day,revision);HeldFruit(Current(),7);
     var market=MailMarket(made);var mail=market["Mails"]![1]!;
@@ -540,7 +545,7 @@ async Task<JsonNode> ClaimAndUseFirstJuice(Peer peer,JsonNode made,int day,long 
          SummerFruit.Allows(actor,drink)&&FestivalSupplies.EventOf(drink)==ControlEvent&&
          RegularPotions.Items.TryGetValue(drink,out var rule)&&rule.Level==1&&rule.Key==2&&rule.Delay==10_000&&!rule.Keep&&rule.Title==0&&rule.Second==0&&
          RegularPotions.Items.TryGetValue(fruit,out var shared)&&shared.Key==2&&shared.Delay==10_000&&!shared.Keep&&
-         actor.PotionReadyAt.Count==0,"actual current legal living source actor and exact first shared potion group");
+         actor.PotionReadyAt.Count==1&&actor.PotionReadyAt.TryGetValue(-490008930,out long priorBoxReady)&&priorBoxReady==boxReady&&!actor.PotionReadyAt.ContainsKey(2),"actual current legal living source actor and exact first shared potion group");
     // No slot metadata belongs to this exact fresh plain source juice.
     // ClearBagPosition on consumption cannot change unrelated role data.
     string slotKey=heldDrink.Slot.ToString();
@@ -562,7 +567,7 @@ async Task<JsonNode> ClaimAndUseFirstJuice(Peer peer,JsonNode made,int day,long 
          Array.FindIndex(used,f=>Key(f,1,44))<Array.IndexOf(used,deltas[0])&&
          !used.Any(f=>f[0]==0&&Op(f) is 13 or 53 or 99 or 488 or 561),"actual source exact empty item delta after ACK only");
     bool hasCooldown=actor.PotionReadyAt.TryGetValue(2,out long readyAt);
-    Need(actor.PotionReadyAt.Count==1&&hasCooldown&&
+    Need(actor.PotionReadyAt.Count==2&&actor.PotionReadyAt.GetValueOrDefault(-490008930)==boxReady&&hasCooldown&&
          readyAt>=tickBefore+10_000&&readyAt<=tickAfter+10_000,"actual source first use real ten-second shared cooldown");
     var final=Capture();RoleOnly(held,final);HeldFruit(actor,7);
     var afterRole=actor.Selected!;
@@ -573,13 +578,14 @@ async Task<JsonNode> ClaimAndUseFirstJuice(Peer peer,JsonNode made,int day,long 
     Same(held["Documents"]!,final["Documents"]!);BeforeNextMinute(sample,day,revision);
     Console.WriteLine("CSHARP_A045_JUICE_USE_STAGE:actual-stale-and-shared-cooldown-refusals");
     var duplicate=await peer.Exchange(44,req);ExactUseDenial(duplicate,req);Same(final,Capture());
+    Need(actor.PotionReadyAt.Count==2&&actor.PotionReadyAt.GetValueOrDefault(-490008930)==boxReady&&actor.PotionReadyAt.GetValueOrDefault(2)==readyAt,"actual stale denial preserves both exact cooldown entries");
     var sourceFruit=CharStore.GetInventory(afterRole).Single(i=>i.ItemId==fruit&&i.Count==7);
     Need(CharStore.AllowedBagPosition(afterRole,fruit,sourceFruit.Slot)&&!CharStore.LockedInBag(afterRole,sourceFruit.Slot)&&
         Environment.TickCount64<readyAt-2_000&&actor.PotionReadyAt.GetValueOrDefault(2)==readyAt,
         "actual legally held original same-group fruit and real cooldown still active");
     byte[] sharedReq=UseRequest(checked((ushort)sourceFruit.Slot),(uint)fruit);
     var denied=await peer.Exchange(44,sharedReq);ExactUseDenial(denied,sharedReq);Same(final,Capture());
-    Need(Environment.TickCount64<readyAt&&actor.PotionReadyAt.Count==1&&actor.PotionReadyAt.GetValueOrDefault(2)==readyAt,
+    Need(Environment.TickCount64<readyAt&&actor.PotionReadyAt.Count==2&&actor.PotionReadyAt.GetValueOrDefault(-490008930)==boxReady&&actor.PotionReadyAt.GetValueOrDefault(2)==readyAt,
         "genuine source cooldown remains unmodified by rejected requests");
     BeforeNextMinute(sample,day,revision);HeldFruit(actor,7);
     return final;
@@ -657,8 +663,8 @@ try{
         // Close immediately, before another normal write boundary. The
         // actual source closed pulse is read-only and C3 retires the sample.
         var retired=Current();var last=OwnSample(day,revision);
-        final=await ClaimAndMakeFirstJuice(peer,final,day,revision,last);
-        final=await ClaimAndUseFirstJuice(peer,final,day,revision,last);
+        var madeJuice=await ClaimAndMakeFirstJuice(peer,final,day,revision,last);
+        final=await ClaimAndUseFirstJuice(peer,madeJuice.Physical,madeJuice.BoxReady,day,revision,last);
         Configure(false,day);await Pulse(peer,"reclosed-pulse",true,day,true,7);
         Need(Environment.TickCount64-last.Tick<60_000&&ReferenceEquals(retired.FestivalSample,last),
             "actual post-delivery source closes before another minute");

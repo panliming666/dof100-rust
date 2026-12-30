@@ -6,6 +6,8 @@
 pub(super) mod boss_refusal;
 #[path = "game_pixel_free_shop.rs"]
 pub(super) mod free_shop;
+#[path = "game_pixel_jar_down_refusal.rs"]
+pub(super) mod jar_down_refusal;
 pub(crate) use free_shop::{ProductCommitProposal, ProductFingerprint, ProductSqlPrior};
 #[path = "game_pixel_manual_recall.rs"]
 pub(super) mod manual_recall_delivery;

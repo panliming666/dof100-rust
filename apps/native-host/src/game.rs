@@ -5908,6 +5908,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 let mut wood = std::mem::take(&mut session.jar_free_wood);
                 jar_free_wood_delivery::observe_current_owner(&session, services, &mut wood);
                 session.jar_free_wood = wood;
+                let mut tree = std::mem::take(&mut session.world_tree);
+                world_tree_delivery::observe_closed_refusal_owner(&session, services, &mut tree);
+                session.world_tree = tree;
                 sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
             }
@@ -5933,6 +5936,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 let mut wood = std::mem::take(&mut session.jar_free_wood);
                 jar_free_wood_delivery::observe_current_owner(&session, services, &mut wood);
                 session.jar_free_wood = wood;
+                let mut tree = std::mem::take(&mut session.world_tree);
+                world_tree_delivery::observe_closed_refusal_owner(&session, services, &mut tree);
+                session.world_tree = tree;
                 sync_town_presence(&session, services, 0, &[], now, false)?;
             }
             let wait = crate::town_movement::held_wait_millis(
@@ -8117,6 +8123,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                // A126 two exact original closed own Tree rejection replies; no active claim.
+                681 if packet.key.class == 1
+                    && crate::world_tree_closed_refusal::exact_request(&packet.body)
+                    && {
+                        let mut tree = std::mem::take(&mut session.world_tree);
+                        let result = world_tree_delivery::try_closed_refusal(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut tree,
+                            &packet.body,
+                        );
+                        session.world_tree = tree;
+                        result?
+                    } => {}
                 // A109/A110 only exact first current source item1 buy and one fresh slot0 sale.
                 681 if packet.key.class == 1
                     && airship_first_fleet_delivery::trade_exact_request(&packet.body)
@@ -8196,6 +8217,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.pixel_entry = pixel;
                         result?
                     } => {}
+                // A099/A101 only the two exact source current own refusal requests.
+                681 if packet.key.class == 1
+                    && crate::pixel_jar_down_refusal::exact_request(&packet.body).is_some()
+                    && pixel_entry_delivery::try_jar_down_refusal(
+                        &mut writer,
+                        &session,
+                        services,
+                        &session.pixel_entry,
+                        &packet.body,
+                    )? => {}
                 // A092/A093 exact original current owner no-write refusals only.
                 681 if packet.key.class == 1
                     && crate::pixel_default_refusal::exact_request(&packet.body)
@@ -13454,6 +13485,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &mut tree,
                     );
+                    if result.is_ok() {
+                        world_tree_delivery::observe_closed_refusal_ready(
+                            &session,
+                            services,
+                            &mut tree,
+                            packet.key.class == 1,
+                            &packet.body,
+                            &heartbeat_ack,
+                        );
+                    }
                     session.world_tree = tree;
                     result?;
                     // A085 current closed-ready default panel only. No generic
