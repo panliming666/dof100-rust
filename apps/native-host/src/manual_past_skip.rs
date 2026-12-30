@@ -328,7 +328,7 @@ fn positive_first_scope(state: &Value, dynamic_plan: &[u32]) -> bool {
             .any(|id| (3870..=3874).contains(id) || matches!(id, 12121 | 12122))
 }
 
-fn same_physical_authority(
+pub(crate) fn same_physical_authority(
     expected: &NativeAccountSnapshot,
     live: &NativeAccountSnapshot,
     cached: &CharacterRecord,

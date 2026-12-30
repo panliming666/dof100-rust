@@ -154,8 +154,37 @@ try
             throw new InvalidDataException("Already completed task replanned");
         observations.Add(new{Label=label,Added=added.Order().ToArray(),Carry=actualCarry.Select(c=>new{c.Item,c.Count}).ToArray(),Placement=placement,RepeatIds=repeat,ExactRole=true,ExactBag=true});
     }
+    phase="faction-reward";
+    var meet=root.GetProperty("Cases").EnumerateArray().Single(c=>c.GetProperty("Label").GetString()=="faction-meet");
+    var hand=root.GetProperty("Cases").EnumerateArray().Single(c=>c.GetProperty("Label").GetString()=="faction-hand-in");
+    var meetBefore=Row(meet.GetProperty("Before"));var meetAfter=Row(meet.GetProperty("After"));
+    var handBefore=Row(hand.GetProperty("Before"));var handAfter=Row(hand.GetProperty("After"));
+    if(meetBefore.Id!=meetAfter.Id||meetAfter.Id!=handBefore.Id||handBefore.Id!=handAfter.Id||
+       !NpcQuests.Eligible(meetBefore,3870)||NpcQuests.Destination(3870)!=346||
+       NpcQuests.Remaining(meetBefore,3870)!=1||NpcQuests.Remaining(meetAfter,3870)!=0||
+       !JsonNode.DeepEquals(JsonNode.Parse(meetAfter.StateJson),JsonNode.Parse(handBefore.StateJson)))
+        throw new InvalidDataException("Actual original faction readiness");
+    var expectedMeet=JsonNode.Parse(meetBefore.StateJson)!.AsObject();
+    if(expectedMeet["npc_quest_ready"] is not JsonObject)expectedMeet["npc_quest_ready"]=new JsonObject();
+    expectedMeet["npc_quest_ready"]!["3870"]=true;
+    if(!JsonNode.DeepEquals(expectedMeet,JsonNode.Parse(meetAfter.StateJson)))
+        throw new InvalidDataException("Actual original only NPC readiness");
+    var resolved=QuestRewards.Resolve(handBefore,3870,ushort.MaxValue);
+    if(resolved is not {} reward || reward.Exp!=2841668 || reward.Gold!=7344 || reward.Items.Count!=0 ||
+       NpcQuests.Items(3870).Length!=0 ||
+       !FactionQuests.CanProgress(handBefore,3870) ||
+       CharStore.GetCompletedQuests(handBefore).Any(FactionQuests.Handles) ||
+       !CharStore.GetCompletedQuests(handAfter).Contains(3870u) ||
+       CharStore.GetCompletedQuests(handAfter).Count(FactionQuests.Handles)!=1 ||
+       CharStore.GetAcceptedQuests(handAfter).Contains(3870u) ||
+       CharStore.GetGold(handAfter)-CharStore.GetGold(handBefore)!=reward.Gold ||
+       CharStore.GetExp(handAfter)-CharStore.GetExp(handBefore)!=reward.Exp ||
+       !CharStore.GetInventory(handBefore).SequenceEqual(CharStore.GetInventory(handAfter)))
+        throw new InvalidDataException("Original actual exact ordinary faction reward");
+    var factionReward=new{Quest=3870,Exp=reward.Exp,Gold=reward.Gold,Items=reward.Items.Count,ActualRole=true,ActualMeet=true};
     phase="evidence";
-    File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owner=owner,TransferRows=table.Select(t=>new{t.Quest,t.Item,t.Amount}),Metadata=metadata,Observations=observations,Complete=true}));
+    File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owner=owner,TransferRows=table.Select(t=>new{t.Quest,t.Item,t.Amount}),Metadata=metadata,Observations=observations,FactionReward=factionReward,Complete=true}));
+    Console.WriteLine("CSHARP_MIA_FACTION_REWARD_PASS quest=3870 exp=2841668 gold=7344 items=0 actual-meet=1 actual-hand-in=1");
     Console.WriteLine("CSHARP_MANUAL_PAST_CARRY_PASS items=26 transfers=61 groups=25 exact-role=2 exact-bag=2 custom-cap=0 timed=0 separate=0");
 }
 catch(Exception ex)

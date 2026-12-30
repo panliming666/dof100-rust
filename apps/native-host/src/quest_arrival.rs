@@ -135,6 +135,7 @@ fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
         // Existing CharacterEligible owns class and branch compatibility.
         4849 => Some(&[(31, 1), (60, 1), (63, 0)]),
         12746 | 12791 => Some(&[(22, 3), (30, 1)]),
+        3870 => Some(&[(22, 1)]), // Original destination NPC346, first faction only.
         3159 | 3181 | 3221 | 3222 | 3330 => Some(&[(39, 4), (45, 2)]),
         3161 | 3165 | 3167 | 3173 | 3176 => Some(&[(40, 0), (40, 3)]),
         3166 | 3184 | 3186 | 3289 | 3329 => Some(&[(39, 0)]),
@@ -280,6 +281,9 @@ fn plan_npc_current(
     {
         return Ok(None);
     }
+    if id == crate::mia_faction_prereq::QUEST && !crate::mia_faction_prereq::exact_meet(body) {
+        return Ok(None);
+    }
     let catalog = NativeQuestCatalog::pinned()?;
     let progress = NativeQuestProgressCatalog::pinned()?;
     let mut state = row.state()?;
@@ -391,6 +395,84 @@ fn execute_npc(
     }
 }
 
+/// Actual first ordinary faction meeting uses an independent fresh owner
+/// physical/fixed-material check. Generic callers cannot bypass it.
+pub(crate) fn execute_mia(
+    store: &NativeMysqlStore,
+    scope: Scope<'_>,
+    expected: Option<&NativeAccountSnapshot>,
+    entry_pending: bool,
+) -> Result<Option<PreparedSessionCommand>, StoreError> {
+    use crate::mia_faction_prereq::{eligible, exact_meet, warm_location};
+    let (Some(row), Some(account), Some(expected), Some(authority)) =
+        (scope.row, scope.account, expected, scope.authority)
+    else {
+        return Ok(None);
+    };
+    if !scope.current
+        || row.account_id != account
+        || expected.account.id != account
+        || !exact_meet(scope.body)
+        || !warm_location(scope.runtime, entry_pending)
+    {
+        return Ok(None);
+    }
+    let attempt = (|| {
+        let live = store.account_snapshot(account)?;
+        let before = expected
+            .characters
+            .iter()
+            .find(|r| r.id == row.id && r.account_id == account)
+            .ok_or(StoreError::RevisionConflict)?;
+        if !crate::manual_past_skip::same_physical_authority(expected, &live, before)
+            || crate::selection_session::fixed_view_revision(&live, account)?
+                != authority.fixed_revision
+            || crate::selection_switch::source_selected_physical(&live, &authority.row)? != *before
+            || (row != before
+                && crate::selection_switch::source_selected_physical(&live, row)? != *before)
+            || !eligible(before, scope.now, false)?
+        {
+            return Ok(None);
+        }
+        let pos = crate::town_movement::resume::Position {
+            town: scope.runtime.town,
+            area: scope.runtime.area,
+            x: scope.runtime.x,
+            y: scope.runtime.y,
+            dir: scope.runtime.dir,
+        };
+        if !crate::town_movement::resume::TownResumeCatalog::pinned()?.allowed(before, pos)? {
+            return Ok(None);
+        }
+        let logical = crate::selection_switch::source_selected_runtime(&live, before)?;
+        match plan_npc_current(&logical, scope.runtime, scope.body, Some(&live))? {
+            None => Ok(None),
+            Some(None) => Ok(Some(PreparedSessionCommand {
+                snapshot: live.clone(),
+                character: before.clone(),
+                packets: Vec::new(),
+            })),
+            Some(Some(next)) => {
+                let Some(candidate) = crate::ordinary_kept_potion::unchanged_commit_projection(
+                    &live, before, &next, scope.now,
+                )?
+                else {
+                    return Ok(None);
+                };
+                store
+                    .save_native_character_no_cera_delta_stage(&live, &candidate)
+                    .map(Some)
+            }
+        }
+    })();
+    match attempt {
+        Err(StoreError::RevisionConflict | StoreError::Unavailable | StoreError::InvalidRecord) => {
+            Ok(None)
+        }
+        other => other,
+    }
+}
+
 pub(crate) struct Scope<'a> {
     pub row: Option<&'a CharacterRecord>,
     pub account: Option<&'a str>,
@@ -407,7 +489,10 @@ pub(crate) fn execute(
     store: &NativeMysqlStore,
     scope: Scope<'_>,
 ) -> Result<Option<PreparedSessionCommand>, StoreError> {
-    if npc_target(scope.body).is_some() {
+    if let Some(id) = npc_target(scope.body) {
+        if id == crate::mia_faction_prereq::QUEST {
+            return Ok(None);
+        }
         return execute_npc(store, &scope);
     }
     let (Some(row), Some(account), Some(authority)) = (scope.row, scope.account, scope.authority)
