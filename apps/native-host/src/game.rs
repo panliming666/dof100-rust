@@ -34,6 +34,7 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
+pub(crate) use airship_first_fleet_delivery::FormationWrite;
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -7795,6 +7796,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                // A144 only fixed current-own first daily source claim/refusal.
+                680 if packet.key.class == 1
+                    && crate::pixel_daily_side_claim::exact_request(&packet.body)
+                    && {
+                        let mut pixel = std::mem::take(&mut session.pixel_entry);
+                        let result = pixel_entry_delivery::try_daily_claim(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut pixel,
+                            &packet.body,
+                        );
+                        session.pixel_entry = pixel;
+                        result?
+                    } => {}
                 // A074 exact current-owner nonfree zero-coin refusal only.
                 // No generic C680 route or positive jar purchase is added.
                 680 if crate::jar_shop_quote_refusal::requested(&packet.body)
@@ -7975,6 +7991,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                // A104 only the four proven first formation choices on
+                // an actual current A103 published-and-ready own fleet.
+                681 if packet.key.class == 1
+                    && crate::airship_first_fleet::formation::exact_request(&packet.body)
+                    && {
+                        let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                        let result = airship_first_fleet_delivery::try_formation(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut fleet,
+                            &packet.body,
+                        );
+                        session.airship_first_fleet = fleet;
+                        result?
+                    } => {}
                 // A092 exact original current owner first free placement only.
                 681 if packet.key.class == 1
                     && crate::pixel_entry::free_shop::exact_free_shop_request(&packet.body)

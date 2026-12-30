@@ -1,5 +1,8 @@
 //! Narrow source first same-day own Fleet and Ship login document transaction.
 //! Private opaque transaction only; no general document-write or dispatch API.
+#[path = "airship_formation_evidence.rs"]
+pub(super) mod formation_evidence;
+
 use super::{CharacterRecord, JourneyDocument, NativeMysqlStore, StoreError};
 use crate::airship_first_fleet::{FirstFleetWrite, FleetLoginFact, FleetPhysical};
 use mysql::{AccessMode, IsolationLevel, TxOpts, params, prelude::Queryable};

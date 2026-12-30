@@ -323,6 +323,8 @@ fn prepare_mail_inner(
             {
                 if !crate::airship_first_fleet::exact_first_fleet_archive(
                     row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::formation::exact_formed_archive(
+                    row, raw_owner, &festival, now,
                 ) {
                     return Err(invalid());
                 }
@@ -357,9 +359,15 @@ fn prepare_mail_inner(
                     .get("Pixel")
                     .is_some_and(|v| v != &defaults["Pixel"])
             {
-                if !crate::game::pixel_entry_delivery::exact_current_archive(
+                // A144 only the exact whole raw same-day unclaimed daily archive.
+                // This affects the selection support clone, never C95 or durable state.
+                let supported = crate::game::pixel_entry_delivery::exact_current_archive(
                     row, raw_owner, &festival, now,
-                ) {
+                ) || (raw_owner == &festival
+                    && document.is_some_and(|raw| {
+                        crate::pixel_daily_side_claim::exact_claimed_archive(raw, row, now)
+                    }));
+                if !supported {
                     return Err(invalid());
                 }
                 support["Town601"] = defaults["Town601"].clone();
