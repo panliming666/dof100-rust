@@ -57,9 +57,16 @@ jobs:
           private="$(mktemp -d "$RUNNER_TEMP/f104-duel-source-XXXXXX")"
           cid=''
           cleanup() {
-            local target="${cid:-$label}"
-            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then docker rm -fv "$target" >/dev/null 2>&1 || true; fi
-            rm -rf -- "$private"
+            local status=$? target="${cid:-$label}" observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || status=1
+            elif [[ -n "$observed" || -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            trap - EXIT
+            exit "$status"
           }
           trap cleanup EXIT
           fail() { printf 'F104_FREE_DUEL_SOURCE_FAIL stage=%s\n' "$1"; exit 1; }
@@ -133,4 +140,9 @@ jobs:
         run: |
           set -euo pipefail
           label="f104-duel-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then docker rm -fv "$label" >/dev/null 2>&1; fi
+          observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)"
+          if [[ "$observed" == "/$label $label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          elif [[ -n "$observed" ]]; then
+            exit 1
+          fi
