@@ -1,7 +1,7 @@
 name: Original fixed public static item options
 on:
   push:
-    branches: ['feat/prd-g041-item-options-source-20261230']
+    branches: ['hold/prd-g041-item-options-source-20261230']
     paths:
       - 'tools/csharp-item-options-source-oracle/**'
       - '.github/workflows/rust-source-g041-item-options.yml'
