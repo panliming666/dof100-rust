@@ -309,6 +309,27 @@ fn prepare_mail_inner(
         // Only the support-check view is adjusted: the actual festival and
         // its original Journey field remain untouched for any Grave save.
         let mut support = festival.clone();
+        // Exact source first own Fleet and Ship login are normal selection
+        // archives. Validate the complete raw current owner before any
+        // other support adjustment. No day rollover, eligibility or save.
+        if let Some(raw_owner) = saved_festival {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_owner
+                .get("Air2557")
+                .is_some_and(|v| v != &defaults["Air2557"])
+                || raw_owner
+                    .get("Ship")
+                    .is_some_and(|v| v != &defaults["Ship"])
+            {
+                if !crate::airship_first_fleet::exact_first_fleet_archive(
+                    row, raw_owner, &festival, now,
+                ) {
+                    return Err(invalid());
+                }
+                support["Air2557"] = defaults["Air2557"].clone();
+                support["Ship"] = defaults["Ship"].clone();
+            }
+        }
         // Exact source first own Tree fact is a normal selection archive.
         // Compare raw whole owner state before any other support adjustment,
         // retaining its actual durable value and all unrelated gates.
