@@ -385,6 +385,16 @@ pub(super) fn try_held_product(
     )
 }
 
+pub(super) fn try_boss_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    dispatch_delivery::boss_refusal::try_boss_refusal(writer, session, services, state, body)
+}
+
 pub(super) fn try_default_refusal(
     writer: &mut SharedWriter,
     session: &Session,
