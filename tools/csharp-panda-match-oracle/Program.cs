@@ -159,6 +159,7 @@ try
                 int at=BitConverter.ToInt32(body,12),other=BitConverter.ToInt32(body,20);
                 var wanted=old.DeepClone();wanted["Score"]=1;
                 wanted["Round"]!["Matched"]=(1<<at)|(1<<other);
+                wanted["Round"]!["Pairs"]=1; // source computed PopCount(Matched)/2
                 wanted["Round"]!["Bonus"]=old["Round"]!["Abilities"]![other]!.GetValue<int>()==3?5000:0;
                 Need(JsonNode.DeepEquals(wanted,panda)&&panda["Round"]!["CompletedPaid"]!.GetValue<bool>()==false,"exact source one pair only");
             }
