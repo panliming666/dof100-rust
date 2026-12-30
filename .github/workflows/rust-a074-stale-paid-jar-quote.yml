@@ -1,7 +1,7 @@
 name: Original and native isolated current owner paid jar quote refusal
 on:
   push:
-    branches: ['hold/prd-a074-stale-paid-jar-quote']
+    branches: ['draft/prd-a074-stale-paid-jar-quote']
     paths:
       - 'tools/csharp-jar-shop-panel-source-oracle/**'
       - 'apps/native-host/src/game.rs'
