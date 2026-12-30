@@ -7,7 +7,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
-const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+const string HistoricalPin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+bool disassemblyOnly=args.Length==2&&args[1]=="--ordinary-starter-disassembly";
+string Pin=disassemblyOnly?"fd72e69992bcdf9cf46257469944832420df8a28":HistoricalPin;
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
 bool assaultClosed=args.Length==2&&args[1]=="--assault-gift-closed";
 bool mailOnly=args.Length==2&&args[1]=="--ordinary-mail-summary-boundary";
@@ -31,7 +33,7 @@ bool legacyCargoCapacityOnly=args.Length==2&&args[1]=="--ordinary-legacy-cargo-c
 bool avatarCraftOnly=args.Length==2&&args[1]=="--ordinary-avatar-c99";
 bool dreamEightOnly=args.Length==2&&args[1]=="--ordinary-dream-eight";
 bool weaponOnly=args.Length==2&&args[1]=="--ordinary-weapon-hero-power";
-bool gearOnly=weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
+bool gearOnly=disassemblyOnly||weaponOnly||args.Length==2&&args[1]=="--ordinary-gear-hero-power";
 bool closedOnly=assaultClosed||args.Length==2&&args[1]=="--acceleration-closed";
 if((args.Length!=1&&!closedOnly&&!gearOnly&&!mailOnly&&!heldOnly&&!cargoToolsOnly&&!titleOnly&&!titleMainSortOnly&&!avatarCraftOnly&&!holdingOnly&&!titleSortOnly&&!charmOnly&&!legacyCargoCapacityOnly&&!dreamEightOnly&&!cargoToolSortOnly&&!cargoMixedSortOnly&&!cargoAllKnownMixedSortOnly&&!cargoMaterialToolSortOnly&&!cargoKnownMaterialToolSortOnly&&!cargoKnownMaterialTitleSortOnly&&!durableCharmSortOnly&&!knownMixedCharmSortOnly&&!durableCharmMaterialSortOnly)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
@@ -635,6 +637,161 @@ try{
         await OrdinaryMailSummaryBoundary.ObserveAsync(store,game,mailFixture!,output,Pin,rust,
             ()=>Open(0,"mail"),Capture);
         return;
+    }
+    if(disassemblyOnly){
+        // One actual original job2/branch1 newborn's ordinary white shoulder.
+        // No inventory/balance/quest/position seeding. Socket handlers own
+        // every entry, move, unequip, disassembly and reconnect transition.
+        string phase="initial";
+        void Need(bool condition){if(!condition)throw new InvalidDataException("Original ordinary starter disassembly observation");}
+        JsonNode Snap(object value)=>JsonSerializer.SerializeToNode(value)!;
+        long Revision(object snapshot)=>Snap(snapshot)["Revision"]!.GetValue<long>();
+        JsonNode Pool(object snapshot)=>Globals(snapshot)["AccountFixedMaterials"]![viewer]!;
+        long[] Counts(object snapshot)=>Pool(snapshot)["Counts"]!.AsArray().Select(x=>x!.GetValue<long>()).ToArray();
+        var online=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer)
+            .GetField("_online",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(game)!;
+        const uint gear=14400;
+        const int part=12;
+        const uint cube=3037,soul=10100115;
+        try{
+            var initialDisassembly=Capture();
+            var born=Role(initialDisassembly);
+            Need(born.Id==first.Id&&born.AccountId==viewer&&born.Job==2&&born.Level==1&&
+                CharStore.GetGrowType(born)==1&&CharStore.GetEquipment(born).Count(x=>x.EquipSlot==part&&x.ItemId==gear)==1&&
+                !CharStore.GetInventory(born).Any(x=>x.ItemId==gear)&&
+                EquipmentMetadata.Rarity(gear)==0&&EquipmentMetadata.Level(gear)==1&&
+                RepairCatalog.MaxDurability((int)gear)==25&&CharStore.WornSlotForEquipment(gear)==part&&
+                CharStore.IsKnownEquipment(gear)&&CharStore.SeparateCopies(gear)&&CharStore.VoucherDays(gear)==0&&
+                !PcRoomRental.IsRental(gear)&&!PrivilegeRentals.Contains(gear)&&!GiftCatalog.IsNativeCharm(gear)&&
+                EpicPieceCN.Material(gear)==0&&DisassemblyMaterials.SoulOf(gear,0)==soul);
+            phase="ordinary-select";
+            using var current=await Open(0,"starter-disassembly");
+            await Setup(current,"starter-disassembly",4,[0,0]);
+            await Setup(current,"starter-disassembly",1715,new byte[16]);
+            Need(online.TryGetValue(born.Id,out var actor)&&actor.Selected?.Id==born.Id&&
+                actor.Account==viewer&&actor.Phase=="Town");
+            var beforeMove=Capture();
+            var wearer=store.FindCharacter(born.Id)!;
+            Need(wearer.Level==1&&CharStore.GetEquipment(wearer).Count(x=>x.EquipSlot==part&&x.ItemId==gear)==1);
+            int destination=CharStore.FreeEquipmentSlot(wearer);
+            Need(destination is >=9 and <=40&&!CharStore.GetInventory(wearer).Any(x=>x.Slot==destination));
+            var move=OrdinaryWearFixture.Wear(3,checked((ushort)CharStore.ActorSlotForEquipSlot(part)),gear,0,ushort.MaxValue,0);
+            phase="ordinary-unequip";
+            var movedFrames=await current.Exchange(19,move);
+            Need(movedFrames.Count(f=>Key(f,1,19)&&f[16]==1)==1);
+            var moved=Capture();
+            var holder=store.FindCharacter(born.Id)!;
+            Need(CharStore.GetInventory(holder).Count(x=>x.Slot==destination&&x.ItemId==gear&&x.Count==1)==1&&
+                !CharStore.GetEquipment(holder).Any(x=>x.EquipSlot==part)&&
+                CharStore.GetEquipment(holder).OrderBy(x=>x.EquipSlot).SequenceEqual(
+                    CharStore.GetEquipment(wearer).Where(x=>x.EquipSlot!=part).OrderBy(x=>x.EquipSlot)));
+            steps.Add(new{Label="starter-disassembly",Name="ordinary-unequip",Opcode=19,Body=move,Before=beforeMove,After=moved,Frames=movedFrames,Now=Now()});
+            phase="ordinary-town";
+            // Same original ordinary Town40/1 area report as the existing
+            // starter NPC11 witness. Observe actual session response, never
+            // assign the town or mutate quest/level to make it succeed.
+            byte[] area=[40,0,0,0,1,194,1,234,0,5];
+            var beforeTown=Capture();
+            var townFrames=await current.Exchange(36,area);
+            Need(online.TryGetValue(born.Id,out actor)&&actor.Account==viewer&&actor.Selected?.Id==born.Id&&
+                actor.Phase=="Town"&&actor.Town==40&&actor.Area==1);
+            var town=Capture();
+            steps.Add(new{Label="starter-disassembly",Name="ordinary-town",Opcode=36,Body=area,Before=beforeTown,After=town,Frames=townFrames,Now=Now()});
+            phase="ordinary-preconditions";
+            var old=store.FindCharacter(born.Id)!;
+            var before=Capture();
+            var counts=Counts(before);
+            Need(counts.Length==12&&counts.All(x=>x==0)&&Pool(before)["Version"]!.GetValue<int>()==1&&
+                !defaults.MasterEnabled&&game.Activities.Read().Revision==defaults.Revision&&
+                CharStore.GetInventory(old).Count(x=>x.Slot==destination&&x.ItemId==gear&&x.Count==1)==1);
+            var rawBefore=Role(before);
+            var oldState=JsonNode.Parse(rawBefore.StateJson)!.AsObject();
+            Need(!CharStore.GetInventory(rawBefore).Any(x=>x.ItemId==cube||x.ItemId==soul));
+            foreach(string key in new[]{"equipment_lock","inventory_locks","sort_lock"})
+                Need(oldState[key]==null||oldState[key] is JsonObject locks&&!locks.ContainsKey(destination.ToString()));
+            Need(DisassemblyMaterials.Extra(0,1,false,Random.Shared)==0);
+            ushort slot=checked((ushort)destination);
+            byte[] request=[0,255,255,11,0,0,0,1,(byte)slot,(byte)(slot>>8)];
+            byte[] repeatedSelection=[0,255,255,11,0,0,0,2,(byte)slot,(byte)(slot>>8),(byte)slot,(byte)(slot>>8)];
+            phase="ordinary-invalid";
+            var invalidFrames=await current.Exchange(26,repeatedSelection);
+            Need(invalidFrames.Count(f=>Key(f,1,26)&&f.AsSpan(16).SequenceEqual(new byte[]{0,20,0}))==1&&
+                JsonNode.DeepEquals(Snap(before),Snap(Capture())));
+            phase="ordinary-disassembly";
+            var frames=await current.Exchange(26,request);
+            int ackIndex=Array.FindIndex(frames,f=>Key(f,1,26));
+            Need(ackIndex>=0&&frames.Count(f=>Key(f,1,26))==1&&
+                Array.FindIndex(frames,f=>Key(f,0,13))>ackIndex);
+            var ack=frames[ackIndex].AsSpan(16).ToArray();
+            Need(ack.Length==28&&ack[0]==1&&ack[1]==1&&BitConverter.ToUInt16(ack,2)==slot&&
+                ack[4]==0&&BitConverter.ToUInt16(ack,5)==ushort.MaxValue&&ack[7]==2&&
+                BitConverter.ToUInt16(ack,8)==367&&BitConverter.ToUInt32(ack,10)==cube&&
+                BitConverter.ToUInt16(ack,18)==369&&BitConverter.ToUInt32(ack,20)==soul&&
+                BitConverter.ToUInt32(ack,24)==1);
+            long quantity=BitConverter.ToUInt32(ack,14);
+            Need(quantity is >=5 and <=10);
+            var after=Capture();
+            var afterCounts=Counts(after);
+            counts[4]=quantity;counts[6]=1;
+            Need(afterCounts.SequenceEqual(counts)&&
+                Pool(after)["Revision"]!.GetValue<long>()==Pool(before)["Revision"]!.GetValue<long>()+1&&
+                Revision(after)==Revision(before)+1);
+            phase="ordinary-physical";
+            var rawAfter=Role(after);
+            var next=store.FindCharacter(born.Id)!;
+            var physical=JsonNode.Parse(rawAfter.StateJson)!.AsObject();
+            var remaining=CharStore.GetInventory(next);
+            Need(remaining.Count(x=>x.Slot==367&&x.ItemId==cube&&x.Count==quantity)==1&&
+                remaining.Count(x=>x.Slot==369&&x.ItemId==soul&&x.Count==1)==1&&
+                !remaining.Any(x=>x.Slot==destination||x.ItemId==gear)&&
+                remaining.Where(x=>x.ItemId!=cube&&x.ItemId!=soul).OrderBy(x=>x.Slot).SequenceEqual(
+                    CharStore.GetInventory(old).Where(x=>x.Slot!=destination).OrderBy(x=>x.Slot))&&
+                CharStore.GetEquipment(next).OrderBy(x=>x.EquipSlot).SequenceEqual(CharStore.GetEquipment(old).OrderBy(x=>x.EquipSlot))&&
+                CharStore.GetGold(next)==CharStore.GetGold(old)&&CharStore.GetCera(next)==CharStore.GetCera(old)&&
+                !CharStore.GetInventory(rawAfter).Any(x=>x.ItemId==cube||x.ItemId==soul));
+            // Physical state may only remove the actually consumed bag row
+            // and its four original instance metadata positions.
+            var oldInventory=oldState["inventory"]!.AsArray();
+            var selected=oldInventory.Single(x=>x![0]!.GetValue<int>()==destination);
+            Need(oldInventory.Remove(selected));
+            foreach(string key in new[]{"unsealed","durability","equipment_craft","change_ability"})
+                if(oldState[key] is JsonObject meta)meta.Remove(destination.ToString());
+            Need(JsonNode.DeepEquals(oldState,physical)&&
+                (rawBefore with{StateJson=rawAfter.StateJson,FixedMaterialRevision=rawAfter.FixedMaterialRevision})==rawAfter&&
+                JsonNode.DeepEquals(Snap(before)["Accounts"],Snap(after)["Accounts"])&&
+                JsonNode.DeepEquals(Snap(before)["Documents"],Snap(after)["Documents"]));
+            var expectedGlobals=Globals(before);
+            expectedGlobals["AccountFixedMaterials"]![viewer]=Pool(after).DeepClone();
+            Need(JsonNode.DeepEquals(expectedGlobals,Globals(after)));
+            steps.Add(new{Label="starter-disassembly",Name="ordinary-disassembly",Opcode=26,Body=request,Before=before,After=after,Frames=frames,Now=Now()});
+            phase="ordinary-repeat";
+            var repeat=await current.Exchange(26,request);
+            Need(repeat.Count(f=>Key(f,1,26)&&f.AsSpan(16).SequenceEqual(new byte[]{0,20,0}))==1&&
+                JsonNode.DeepEquals(Snap(after),Snap(Capture())));
+            phase="ordinary-reconnect";
+            await Exit(current);
+            using var back=await Open(0,"starter-disassembly-reconnect");
+            await Setup(back,"starter-disassembly-reconnect",4,[0,0]);
+            await Setup(back,"starter-disassembly-reconnect",1715,new byte[16]);
+            var resumed=Capture();
+            var reloaded=store.FindCharacter(born.Id)!;
+            Need(Counts(resumed).SequenceEqual(counts)&&Pool(resumed)["Revision"]!.GetValue<long>()==Pool(after)["Revision"]!.GetValue<long>()&&
+                !CharStore.GetInventory(reloaded).Any(x=>x.ItemId==gear||x.Slot==destination)&&
+                CharStore.GetInventory(reloaded).Count(x=>x.Slot==367&&x.ItemId==cube&&x.Count==quantity)==1&&
+                CharStore.GetInventory(reloaded).Count(x=>x.Slot==369&&x.ItemId==soul&&x.Count==1)==1);
+            await Exit(back);
+            phase="ordinary-summary";
+            var finalSettings=game.Activities.Read();
+            Need(!finalSettings.MasterEnabled&&finalSettings.Revision==defaults.Revision&&finalSettings.Events.SequenceEqual(defaults.Events));
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Pin,RustCommit=rust,
+                Initial=initialDisassembly,Settings=settings,Entries=entries,Steps=steps,OrdinaryStarterDisassembly=true,
+                Complete=true,Item=gear,Destination=destination,Quantity=quantity,Invalid=invalidFrames,Repeat=repeat,Resumed=resumed}));
+            Console.WriteLine("CSHARP_ORDINARY_STARTER_DISASSEMBLY_PASS source-created=true C19=true C36=true C26=true invalid-zero=true repeat-zero=true reload=true fixed-atomic=true");
+            return;
+        }catch{
+            Console.WriteLine("CSHARP_ORDINARY_STARTER_DISASSEMBLY_FAIL phase="+phase);
+            throw;
+        }
     }
     if(gearOnly){
         string phase="initial";
