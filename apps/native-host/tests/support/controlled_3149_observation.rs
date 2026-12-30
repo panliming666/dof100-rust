@@ -212,6 +212,27 @@ impl Controlled3149Observation {
         );
         self.handed_in = true;
     }
+    /// Observe only actual ordinary 3150 acceptance and subsequent reselect
+    /// after this same owner had physically claimed and handed in 3149.
+    /// This cannot produce a new entry or a current receipt.
+    pub fn next_accepted(&self, row: &CharacterRecord) {
+        assert!(self.claimed && self.handed_in && row.level >= 13);
+        let state = self.own(row);
+        assert!(state["accepted_quests"] == json!([3150]));
+        assert!(
+            state["completed_quests"]
+                == json!([3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875, 3149])
+        );
+        assert!(marker(&state) == self.current.unwrap() && receipts(&state) == self.observed);
+        for field in [
+            "wisdom_map_ready",
+            "npc_quest_ready",
+            "pending_story_cards",
+            "pending_story_card_mail",
+        ] {
+            assert!(no_pending(&state, field));
+        }
+    }
     pub fn reselected(&self, row: &CharacterRecord) {
         assert!(self.claimed);
         let state = self.own(row);

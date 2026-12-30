@@ -152,7 +152,17 @@ fn controlled_reselect(client: &mut Client, sql: &mut Conn, observer: &Controlle
 #[test]
 #[ignore = "actual source and native controlled ordinary fifth visit in an isolated database only"]
 fn actual_source_controlled_3149_story() {
-    let source: Value = serde_json::from_slice(
+    controlled_3149_story(false);
+}
+
+#[test]
+#[ignore = "actual fixed source and native 3150 acceptance/reselection after the same controlled fifth visit only"]
+fn actual_source_controlled_3150_accept_reselect() {
+    controlled_3149_story(true);
+}
+
+fn controlled_3149_story(accept_next: bool) {
+    let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
             std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
                 .expect("private aggregate source fixture"),
@@ -160,7 +170,28 @@ fn actual_source_controlled_3149_story() {
         .unwrap(),
     )
     .unwrap();
-    assert!(source["SourceCommit"] == "68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
+    let (source, pin) = if accept_next {
+        assert!(aggregate["Next3150"]["ArchivePreserved"] == true);
+        for (name, value) in [
+            ("Quest", 3150),
+            ("Prior3149HandIn", 1),
+            ("Accepted", 1),
+            ("DuplicateAcceptZero", 1),
+            ("Reselect", 1),
+        ] {
+            assert!(
+                aggregate["Next3150"][name] == value,
+                "fixed source continuation"
+            );
+        }
+        (
+            &aggregate["Prior3149"],
+            "fd72e69992bcdf9cf46257469944832420df8a28",
+        )
+    } else {
+        (&aggregate, "68d38fbd5e2a26e6cbef6a500325a27299ddac1f")
+    };
+    assert!(source["SourceCommit"] == pin);
     assert!(source["RustCommit"] == std::env::var("RUST_COMMIT").unwrap());
     assert!(source["ControlledPriorInitial"] == true && source["ArchivePreserved"] == true);
     for (name, value) in [
@@ -665,6 +696,68 @@ fn actual_source_controlled_3149_story() {
             .unwrap()
             .contains(&3150)
     );
+    if accept_next {
+        // Continue only after the existing genuine native 3149 hand-in
+        // and final reselect, never by reconstructing the current receipts.
+        let before = snapshot(&mut sql);
+        assert!(story_role(&before) == last);
+        let mut request = controlled_quest(31);
+        request[2..4].copy_from_slice(&3150u16.to_le_bytes());
+        println!("NATIVE_CONTROLLED_3150_CASE accept");
+        controlled_reply(&client.exchange(31, &request), 31, true);
+        let after = snapshot(&mut sql);
+        let accepted = story_role(&after);
+        assert!(controlled_revision(&after) == controlled_revision(&before) + 1);
+        controlled_unchanged_other(&before, &after);
+        observed.next_accepted(&accepted);
+        let mut expected = last.state().unwrap();
+        expected["accepted_quests"] = json!([3150]);
+        assert!(
+            accepted.state().unwrap() == expected,
+            "only original ordinary acceptance"
+        );
+        assert!(accepted.id == last.id && accepted.level == last.level && accepted.job == last.job);
+        println!("NATIVE_CONTROLLED_3150_CASE accepted");
+        println!("NATIVE_CONTROLLED_3150_CASE repeat-accept");
+        controlled_reply(&client.exchange(31, &request), 31, true);
+        assert!(
+            snapshot(&mut sql) == after,
+            "duplicate acceptance is non-writing"
+        );
+        println!("NATIVE_CONTROLLED_3150_CASE reselect-list");
+        assert!(
+            client
+                .exchange(7, &[])
+                .iter()
+                .any(|f| f[0] == 1 && op(f) == 7)
+        );
+        println!("NATIVE_CONTROLLED_3150_CASE reselect-role");
+        controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
+        let reselected_snapshot = snapshot(&mut sql);
+        let reselected = story_role(&reselected_snapshot);
+        observed.next_accepted(&reselected);
+        let accepted_globals: Value =
+            serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
+        let reselected_globals: Value =
+            serde_json::from_str(reselected_snapshot["Globals"].as_str().unwrap()).unwrap();
+        assert!(
+            accepted_globals["AccountCera"][&accepted.account_id]
+                == reselected_globals["AccountCera"][&accepted.account_id],
+            "current owner account wallet preserved"
+        );
+        assert!(
+            reselected.effective_experience().unwrap() == accepted.effective_experience().unwrap()
+                && controlled_fatigue(&reselected, clock.as_ref())
+                    == controlled_fatigue(&accepted, clock.as_ref())
+                && story_assets(&reselected) == story_assets(&accepted)
+                && controlled_wallet(&reselected, "gold") == controlled_wallet(&accepted, "gold")
+                && controlled_wallet(&reselected, "cera") == controlled_wallet(&accepted, "cera")
+        );
+        // No C16 or later stage is attempted.
+        println!(
+            "NATIVE_CONTROLLED_3150_ACCEPT_RESELECT_PASS prior3149=actual accepted=1 duplicate-zero=1 reselect=1 controlled-prior=true"
+        );
+    }
     drop(client);
     game.stop();
     println!(
