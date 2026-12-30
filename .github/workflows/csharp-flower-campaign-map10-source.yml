@@ -1,7 +1,7 @@
 name: Original Flower task qualifying map10 actual entry negative
 on:
   push:
-    branches: ['feat/prd-a056-flower-map10-entry-source']
+    branches: ['feat/prd-a056-flower-map10-entry-source-draft']
     paths:
       - 'tools/csharp-flower-campaign-map10-source-oracle/**'
       - '.github/workflows/csharp-flower-campaign-map10-source.yml'
