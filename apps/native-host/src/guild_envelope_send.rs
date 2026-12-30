@@ -8,7 +8,8 @@ use crate::{
     selection_session::fixed_view_revision,
     selection_switch::{commit_projection, source_selected_physical, source_selected_runtime},
     store::{
-        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError,
+        CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
+        StoreError,
     },
     town_entry::EntryPacket,
     tutorial_flags::{expansion, inventory, locked, write_received_untimed},
@@ -77,7 +78,8 @@ fn fresh_current(
     {
         return Ok(None);
     }
-    let (snapshot, roster) = match store.account_snapshot_with_all_characters(&scope.row.account_id) {
+    let (snapshot, roster) = match store.account_snapshot_with_all_characters(&scope.row.account_id)
+    {
         Ok(v) => v,
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
             return Ok(None);
@@ -229,8 +231,7 @@ fn unrelated(mut state: Value, paid: bool) -> Result<Value, StoreError> {
 fn wallet_exact(c: &Current, amount: i64) -> Result<bool, StoreError> {
     Ok(c.row.state()?["cera"].as_i64() == Some(amount)
         && c.snapshot.globals["AccountCera"][&c.row.account_id].as_i64() == Some(amount)
-        && source_selected_runtime(&c.snapshot, &c.row)?.state()?["cera"].as_i64()
-            == Some(amount))
+        && source_selected_runtime(&c.snapshot, &c.row)?.state()?["cera"].as_i64() == Some(amount))
 }
 pub(crate) fn buy(
     store: &NativeMysqlStore,
@@ -271,7 +272,8 @@ pub(crate) fn buy(
     state["cera"] = json!(0);
     let Some(planned) = write_received_untimed(&logical, state, &bag, scope.now, |id| {
         (id == ITEM).then_some(0)
-    })? else {
+    })?
+    else {
         return Ok(Err(reject_paid(20, PRICE)));
     };
     if unrelated(before, true)? != unrelated(planned.state()?, true)? {
@@ -453,7 +455,8 @@ pub(crate) fn give(
     ack.extend([0; 4]);
     ack.extend((ITEM as u32).to_le_bytes());
     ack.extend(1u32.to_le_bytes());
-    let update = crate::ordinary3_pickup::item_update(&after, proof.slot, i64::from(u32::MAX), 0, 0)?;
+    let update =
+        crate::ordinary3_pickup::item_update(&after, proof.slot, i64::from(u32::MAX), 0, 0)?;
     let packets = vec![packet(1, 1297, ack), packet(0, 14, update)];
     let saved = match store.save_native_world_stage(&c.snapshot, &next, &globals, true) {
         Ok(v) => v,
