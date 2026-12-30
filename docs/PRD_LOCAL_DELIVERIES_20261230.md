@@ -1,5 +1,19 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新批次：#451 / #452 / #453
+
+业务dev09599c212319c8724991f377a23ffd651c2a40d9。C#远端dev再次核实仍为fd72e69992bcdf9cf46257469944832420df8a28。
+
+| PR | 已实现效果 | 独立验收及边界 |
+| --- | --- | --- |
+| [451](https://github.com/panliming666/dof100-rust/pull/451) | 九种一觉/二觉完成券在原C507 action119/122完成成长；原技能/SP/任务/券消费及成长变化后的type13战令事实采用原保存与发布边界 | Root最终64dfb6a9：Source/SQL/TCP18例、254帧、54拒绝、18重复及18次选角；旧17槽券SQL/TCP34例340帧回归通过，资源清理及受影响strict通过。[Actions52655719101](https://github.com/panliming666/dof100-rust/actions/runs/52655719101)/job162953210846完整Source/Native标记已核。真实二觉先消费一觉券；当前实际宿主为job0/branch1/level100，其它职业及50/75阈值扩展仍开发。旧null craft导致原C4异常只保留Source失败证据，不记Native通过。 |
+| [452](https://github.com/panliming666/dof100-rust/pull/452) | 智慧副本实际连接断开、释放在线身份后重新认证与付费入场；重登保留原资产与扣币结果 | Root新Source和Native均实际HTTP认证、三连接、两次FIN、三次付费入场、一次复活币保存；summary20261230013747898-89e8b77b通过且清理完成。受影响strict通过；[Actions52656130944](https://github.com/panliming666/dof100-rust/actions/runs/52656130944)/job162952901250完整标记已核。未用C7替代断线，不声明进程崩溃恢复旧副本、多玩家或实际游戏客户端已测。 |
+| [453](https://github.com/panliming666/dof100-rust/pull/453) | 可信配置全部活动关闭后，合法旧BattlePass账号可主角/副角/主角进入城镇，账本不刷新不重写 | Root最终f4b555f7：完整SQL三组、真实TCP三会话371个C4帧、默认入口零发布零保存拒绝、另三owner系统及错owner拒绝均通过；summary20261230014530482-d68aeecc通过且清理完成，受影响strict及两段bash语法通过。[补充Actions52657366039](https://github.com/panliming666/dof100-rust/actions/runs/52657366039)运行中，未预记通过。Source实际管理开启、两次业务保存账本、管理关闭后重新HTTP登录；Native认证服务加实际TCP。活动开启、领取购买、合同恢复及故障范围不在本项。 |
+
+613唯一叶分类仍为16卡级/192实际窄范围/46组件/356未闭环/3历史失败，208项范围证据；本批扩展已有范围，不换算完整功能完成率。旧68/c1证据仍保留原pin。完整PRD最终全量回归尚未执行。
+
+三个开发Agent继续：活动2520开启时的C4保存、type30和三HUD顺序；九种觉醒券的真实职业及50/75阈值；智慧死亡时C39/C43/C46及复活后重试。最后一项早期Source模式映射曾误入life链，已撤销该批早期结论，修正后真实命令族与SQL已过，实际TCP仍开发，不预记合入。开发持续进行，Root独立复核冻结候选并合入。
+
 ## 最新批次：#446 / #447 / #448 / #449
 
 业务dev38c3256d69eb8a4ea6a6a1b147d100dbb133290f，C#目标fd72保持。
