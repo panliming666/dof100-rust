@@ -188,7 +188,10 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($LifeFlow -and $Tcp){
+        if($ReconnectFlow){
+            $reconnect=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_reconnect_tcp','--locked','--offline','actual_fd72_wisdom_abrupt_disconnect_relogin_and_reentry','--','--ignored','--exact','--nocapture') 'native-reconnect-tcp'
+            RequirePass $reconnect.Output '^NATIVE_FD72_WISDOM_RECONNECT_PASS connections=3 actual-http=true disconnects=2 paid-entries=3 coin-saves=1 original-life-frames=true\r?$'
+        }elseif($LifeFlow -and $Tcp){
             $life=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_life_tcp','--locked','--offline','actual_fd72_wisdom_life_paid_reentry_tcp','--','--ignored','--exact','--nocapture') 'native-life-tcp'
             RequirePass $life.Output $(if($LifePositive){'^NATIVE_FD72_WISDOM_LIFE_POSITIVE_TCP_PASS families=2 paid-entries=4 life-commands=18 c7-reselect=true original13=true pool23=true\r?$'}else{'^NATIVE_FD72_WISDOM_LIFE_TCP_PASS families=3 commands=27 paid-entries=6 full-life-frames=true coin-delta=true repeat-zero-write=true\r?$'})
         }elseif($LifeFlow){

@@ -164,6 +164,7 @@ struct NativeActivityInput {
 }
 
 pub struct NativeGameServer {
+    live_services: std::sync::Weak<Services>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     peer_counter: Arc<AtomicU32>,
@@ -249,6 +250,17 @@ impl NativeGameServer {
 
     pub fn peer_delivery_failures(&self) -> u32 {
         self.peer_delivery_failures.load(Ordering::Acquire)
+    }
+    /// Observe original online ownership without changing login or selection.
+    pub fn is_online(&self, character: u16) -> Result<bool, StoreError> {
+        let Some(services) = self.live_services.upgrade() else {
+            return Ok(false);
+        };
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| StoreError::Unavailable)?;
+        Ok(online.contains_key(&character))
     }
     pub fn start(
         listener: TcpListener,
@@ -470,6 +482,7 @@ impl NativeGameServer {
         });
         #[cfg(test)]
         let test_services = Arc::clone(&services);
+        let live_services = Arc::downgrade(&services);
         let peers = Arc::clone(&peer_counter);
         let handle = thread::spawn(move || {
             let mut clients = Vec::new();
@@ -498,6 +511,7 @@ impl NativeGameServer {
             }
         });
         Ok(Self {
+            live_services,
             stop,
             thread: Some(handle),
             peer_counter,
