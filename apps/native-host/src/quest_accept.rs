@@ -423,6 +423,36 @@ fn snapshot_packets_logical(
     ])
 }
 
+// Fixed fd72 source C31 ordinary 3151 acceptance (#617 actual) refreshes
+// ACK, N561, N342, N21, not historical N345. This recognizes only an
+// already committed same-owner physical transition, never admission.
+fn source3151_committed_refresh(
+    ack: &[u8],
+    refresh: bool,
+    previous: &CharacterRecord,
+    committed: &CharacterRecord,
+) -> bool {
+    if !refresh || ack != success(3151).as_slice() {
+        return false;
+    }
+    let (Ok(mut before), Ok(after)) = (previous.state(), committed.state()) else {
+        return false;
+    };
+    if before["accepted_quests"] != json!([])
+        || !crate::story3150_archive::next_3151_reselect_archive_observed(
+            &after,
+            committed.job,
+            committed.level,
+        )
+    {
+        return false;
+    }
+    before["accepted_quests"] = json!([3151]);
+    let mut expected = previous.clone();
+    expected.state_json = committed.state_json.clone();
+    expected == *committed && before == after
+}
+
 pub struct AcceptPublication<'a> {
     pub selected: &'a mut Option<CharacterRecord>,
     pub owner_snapshot: &'a mut Option<NativeAccountSnapshot>,
@@ -443,6 +473,37 @@ impl AcceptResult {
         mut send: impl FnMut(EntryPacket) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         let io = std::io::Error::other;
+        // Bind the source-specific display to the actual saved owner row and
+        // prior physical world snapshot from this successful C31. This does
+        // not affect selection, persistence, ACK or other quest snapshots.
+        let source3151 = if let (Some(saved), Some(selected), Some(prior)) = (
+            self.saved.as_ref(),
+            publication.selected.as_ref(),
+            publication.owner_snapshot.as_ref(),
+        ) {
+            prior.account.id == selected.account_id
+                && saved.snapshot.account.id == selected.account_id
+                && saved.character.id == selected.id
+                && saved.character.account_id == selected.account_id
+                && prior.revision.checked_add(1) == Some(saved.snapshot.revision)
+                && saved
+                    .snapshot
+                    .characters
+                    .iter()
+                    .any(|row| row == &saved.character)
+                && prior.characters.iter().any(|row| {
+                    row.id == selected.id
+                        && row.account_id == selected.account_id
+                        && source3151_committed_refresh(
+                            &self.ack,
+                            self.refresh,
+                            row,
+                            &saved.character,
+                        )
+                })
+        } else {
+            false
+        };
         if let Some(accepted) = self.reset_accepted {
             *publication.accepted = accepted;
         }
@@ -472,9 +533,94 @@ impl AcceptResult {
                 snapshot_packets_logical(logical, publication.now, publication.environment)
                     .map_err(io)?
             {
+                if source3151 && packet.opcode == 345 {
+                    continue;
+                }
                 send(packet)?;
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source3151_committed_refresh_requires_exact_same_owner_accept() {
+        let state = json!({
+            "tutorial_finished":true,"accepted_quests":[],
+            "completed_quests":[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150],
+            "wisdom_map_ready":{},"npc_quest_ready":{},
+            "story_clear_entry":60,
+            "dungeon_reward_receipts":{"card:10":true,"card:20":true,"pickup:20:1":true,
+                "card:30":true,"pickup:30:2":true,"card:40":true,"pickup:40:3":true,
+                "card:50":true,"pickup:50:1":true,"card:60":true}
+        });
+        let prior = CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level: 15,
+            job: 9,
+            state_json: state.to_string(),
+            other: Default::default(),
+        };
+        let mut accepted = prior.clone();
+        let mut next = state.clone();
+        next["accepted_quests"] = json!([3151]);
+        accepted.state_json = next.to_string();
+        assert!(source3151_committed_refresh(
+            &success(3151),
+            true,
+            &prior,
+            &accepted,
+        ));
+        for (ack, refresh) in [
+            (success(3152), true),
+            (fail(20).ack, true),
+            (success(3151), false),
+        ] {
+            assert!(!source3151_committed_refresh(
+                &ack, refresh, &prior, &accepted
+            ));
+        }
+        assert!(!source3151_committed_refresh(
+            &success(3151),
+            true,
+            &accepted,
+            &accepted,
+        ));
+        let mut other = accepted.clone();
+        other.account_id = "other".into();
+        assert!(!source3151_committed_refresh(
+            &success(3151),
+            true,
+            &prior,
+            &other,
+        ));
+        for (field, value) in [
+            ("accepted_quests", json!([3151, 3152])),
+            ("wisdom_map_ready", json!({"3151":true})),
+            (
+                "pending_story_cards",
+                json!({"card:60":{"item":20008,"gold":2800}}),
+            ),
+            ("story_clear_entry", json!(50)),
+        ] {
+            let mut invalid = next.clone();
+            invalid[field] = value;
+            other = accepted.clone();
+            other.state_json = invalid.to_string();
+            assert!(!source3151_committed_refresh(
+                &success(3151),
+                true,
+                &prior,
+                &other,
+            ));
+        }
     }
 }

@@ -269,9 +269,97 @@ pub(super) fn reselect_archive_observed(state: &Value, job: u8, level: u8) -> bo
         || pending_recovery_observed(state, job, level).is_some()
 }
 
+/// Source #613/#617: the normal completed 3150 visit already owns its
+/// sixth closed card receipt, and the actual next C31 accepted only 3151.
+/// Recognize that exact current role for C4 selection or the already
+/// committed C31 display only. The clone compares the previous closed shape,
+/// not a new receipt, mutation, admission or recovery witness. The other
+/// 3150 callers remain unchanged.
+pub(super) fn next_3151_reselect_archive_observed(state: &Value, job: u8, level: u8) -> bool {
+    if state["accepted_quests"] != json!([3151]) {
+        return false;
+    }
+    let mut historical = state.clone();
+    historical["accepted_quests"] = json!([]);
+    closed_card_reselect(&historical, job, level)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn next_3151_reselect_only_normal_closed_six_receipts() {
+        let state = json!({
+            "tutorial_finished":true,"accepted_quests":[3151],
+            "completed_quests":[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150],
+            "wisdom_map_ready":{},"npc_quest_ready":{},
+            "story_clear_entry":60,
+            "dungeon_reward_receipts":{"card:10":true,"card:20":true,"pickup:20:1":true,
+                "card:30":true,"pickup:30:2":true,"card:40":true,"pickup:40:3":true,
+                "card:50":true,"pickup:50:1":true,"card:60":true}
+        });
+        assert!(next_3151_reselect_archive_observed(&state, 9, 15));
+        assert!(!reselect_archive_observed(&state, 9, 15));
+        assert!(!handin_ready_observed(&state, 9, 15));
+        assert!(pending_recovery_observed(&state, 9, 15).is_none());
+        let mut row = crate::store::CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level: 15,
+            job: 9,
+            state_json: state.to_string(),
+            other: Default::default(),
+        };
+        let before = row.clone();
+        crate::town_entry::validate_ordinary_entry_character(&row).unwrap();
+        assert!(row == before);
+        for (job, level) in [(9, 14), (9, 70), (2, 15)] {
+            assert!(!next_3151_reselect_archive_observed(&state, job, level));
+        }
+        for (field, value) in [
+            ("accepted_quests", json!([])),
+            ("accepted_quests", json!([3151, 3152])),
+            ("accepted_quests", json!([3152])),
+            ("wisdom_map_ready", json!({"3151":true})),
+            ("npc_quest_ready", json!({"3151":true})),
+            (
+                "pending_story_cards",
+                json!({"card:60":{"item":20008,"gold":2800}}),
+            ),
+            ("pending_story_card_mail", json!({"card:60":true})),
+            ("story_clear_entry", json!(50)),
+            ("story3147_abandoned_visits", json!([])),
+        ] {
+            let mut malformed = state.clone();
+            malformed[field] = value;
+            assert!(!next_3151_reselect_archive_observed(&malformed, 9, 15));
+            if field != "accepted_quests" {
+                row.state_json = malformed.to_string();
+                assert!(crate::town_entry::validate_ordinary_entry_character(&row).is_err());
+            }
+        }
+        let mut forfeited = state.clone();
+        forfeited["story_clear_entry"] = json!(50);
+        forfeited["dungeon_reward_receipts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("card:60");
+        assert!(!next_3151_reselect_archive_observed(&forfeited, 9, 15));
+        for (receipt, value) in [
+            ("card:60", json!(false)),
+            ("card:50", json!(false)),
+            ("pickup:60:1", json!(true)),
+            ("card:70", json!(true)),
+        ] {
+            let mut malformed = state.clone();
+            malformed["dungeon_reward_receipts"][receipt] = value;
+            assert!(!next_3151_reselect_archive_observed(&malformed, 9, 15));
+        }
+    }
+
     #[test]
     fn current_card_is_distinct_from_five_retained_visits() {
         let ready = json!({
