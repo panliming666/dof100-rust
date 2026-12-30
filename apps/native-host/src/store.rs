@@ -16,6 +16,7 @@ mod backup;
 mod entry;
 pub(crate) mod epic_choice_refusal;
 pub(crate) mod forest_display_evidence;
+mod fruit_welfare_first;
 mod growth_gate_denial;
 mod growth_roster_designation;
 pub(crate) use growth_roster_designation::{
@@ -23,6 +24,7 @@ pub(crate) use growth_roster_designation::{
 };
 mod honey_first;
 mod jar_free_wood;
+pub(crate) use fruit_welfare_first::{FruitWelfareRead, KnownFruitMinute};
 pub(crate) use jar_free_wood::WoodOwnerView;
 mod jar_quote;
 pub(crate) use jar_quote::JarQuoteOwnerView;
