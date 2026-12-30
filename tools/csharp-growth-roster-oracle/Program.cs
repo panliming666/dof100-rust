@@ -141,6 +141,16 @@ void VerifyRegistration(JsonNode baseline,JsonNode after,JsonNode expectedState,
     Need(!state["FirstRewardSent"]!.GetValue<bool>()&&state["AdditionalCharacters"]==null&&!state["AccelerationConfirmed"]!.GetValue<bool>()&&
         Number(state,"ClaimedLevelReward")==0&&Number(state,"TrainLevel")==0&&Number(state,"TrainExp")==0&&state["GrowthEntries"]!.AsObject().Count==0,"no actual reward/choice/progress or other member");
     beforeGlobals["BladeSong"]![owner]=expectedState;
+    // Fixed public FileDb field names only. Never output actual values,
+    // account/character identities, raw state, or an unknown field name.
+    if(!JsonNode.DeepEquals(beforeGlobals,afterGlobals)){
+        string[] fields=["NextCharId","LatestAuctionChange","JourneyKills","SharedCollectBoxes","BattlePass","BladeSong","DevilServices","RoomControl","PcRoomClaims","RubyChests","PremiumExpirations","AccountCargoItems","AccountCera","AccountFixedMaterials","AccountFixedMaterialBlocks","OperatingLimits","AccountCargoCapacity","AdventureGroups","AdventureAccounts","Guilds","SocialAccounts","NativeOptions","AccountTutorialFlags"];
+        var a=beforeGlobals.AsObject();var b=afterGlobals.AsObject();
+        bool Changed(string key)=>a.ContainsKey(key)!=b.ContainsKey(key)||!JsonNode.DeepEquals(a[key],b[key]);
+        foreach(string field in fields)if(Changed(field))Console.WriteLine("CSHARP_GROWTH_ROSTER_GLOBAL_DIFF:"+field);
+        if(a.Select(pair=>pair.Key).Concat(b.Select(pair=>pair.Key)).Distinct().Any(key=>!fields.Contains(key)&&Changed(key)))
+            Console.WriteLine("CSHARP_GROWTH_ROSTER_GLOBAL_DIFF:Other");
+    }
     Same(beforeGlobals,afterGlobals);
 }
 int ServiceDay()=>DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;

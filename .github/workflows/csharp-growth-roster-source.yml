@@ -1,7 +1,7 @@
 name: Original A032 own roster designation only
 on:
   push:
-    branches: ['draft/prd-a032-growth-roster-source-20261230']
+    branches: ['hold/prd-a032-growth-roster-source-20261230']
     paths:
       - 'tools/csharp-growth-roster-oracle/**'
       - '.github/workflows/csharp-growth-roster-source.yml'
@@ -123,6 +123,7 @@ jobs:
           unset MYSQL_ROOT_PASSWORD
           if ! dotnet run --project tools/csharp-growth-roster-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" > "$private_dir/source.log" 2>&1; then
             grep -Ex 'CSHARP_GROWTH_ROSTER_STAGE:(operator-close|closed-auth|operator-enable|actual-designation|fresh-closed-auth)' "$private_dir/source.log" | tail -8 || true
+            grep -Ex 'CSHARP_GROWTH_ROSTER_GLOBAL_DIFF:(NextCharId|LatestAuctionChange|JourneyKills|SharedCollectBoxes|BattlePass|BladeSong|DevilServices|RoomControl|PcRoomClaims|RubyChests|PremiumExpirations|AccountCargoItems|AccountCera|AccountFixedMaterials|AccountFixedMaterialBlocks|OperatingLimits|AccountCargoCapacity|AdventureGroups|AdventureAccounts|Guilds|SocialAccounts|NativeOptions|AccountTutorialFlags|Other)' "$private_dir/source.log" | sort -u | tail -24 || true
             grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -8 || true
             echo 'phase=source-growth-roster pass=0 fail=1'; exit 1
           fi
