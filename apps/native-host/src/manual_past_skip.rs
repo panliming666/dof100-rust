@@ -327,6 +327,42 @@ fn positive_first_scope(state: &Value, dynamic_plan: &[u32]) -> bool {
             .any(|id| (3870..=3874).contains(id) || matches!(id, 12121 | 12122))
 }
 
+// #548/#559 source and native actual tutorial return for ordinary job0
+// levels 35/34. This is a third, independent narrow prerequisite, not a
+// generic level admission or a new town entitlement. The original dynamic
+// plan must itself contain 3156. The current persisted tutorial flag is
+// checked, never created by the skip.
+fn aisha_actor_shape(row: &CharacterRecord, state: &Value, now: i64) -> bool {
+    matches!(row.level, 34 | 35)
+        && row.job == 0
+        && state.get("tutorial_finished").and_then(Value::as_bool) == Some(true)
+        && state.get("grow_type").map_or(Some(0), Value::as_u64) == Some(0)
+        && state.get("blade_song").is_none_or(Value::is_null)
+        && state
+            .get("faction_choice")
+            .is_none_or(|v| v.is_null() || v.as_u64() == Some(0))
+        && state
+            .get("faction_question_answers")
+            .is_none_or(|v| v.is_null() || v.as_object().is_some_and(|m| m.is_empty()))
+        && state.get("quest_airship_used").is_none_or(Value::is_null)
+        && state.get("airship_used_at_ms").is_none_or(Value::is_null)
+        && canonical_quests(state)
+        && canonical_bag(state, now).is_some_and(|b| !b.iter().any(|r| r.1 == COMMUNICATOR))
+        && accepted_ids(state).is_ok_and(|a| {
+            !a.iter()
+                .any(|id| (3868..=3874).contains(id) || matches!(id, 12121 | 12122))
+        })
+}
+fn positive_aisha_scope(state: &Value, current_plan: &[u32]) -> bool {
+    current_plan.contains(&3156) && positive_first_scope(state, current_plan)
+}
+// The original completed repeat only republishes the current snapshot.
+// The caller separately requires the original computed plan to be empty.
+fn completed_aisha_scope(state: &Value) -> bool {
+    ids(state, "completed_quests").is_ok_and(|completed| completed.contains(&3156))
+        && accepted_ids(state).is_ok_and(|active| !active.contains(&3156))
+}
+
 // The second positive scope uses the same ordinary actor and genuine saved
 // 3870 completion from the source-proven C31/C33/C34 path. A missing/other
 // faction, legacy answer, active branch, or held communicator is not
@@ -472,12 +508,14 @@ pub(crate) fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Outc
     let state = logical.state()?;
     let first = initial_actor_shape(&logical, &state, scope.now);
     let faction = completed_faction_actor(&logical, &state, scope.now);
-    if !first && faction.is_none() {
+    let aisha = aisha_actor_shape(&logical, &state, scope.now);
+    if !first && faction.is_none() && !aisha {
         return Ok(silent());
     }
     let dynamic_plan = manual_past_preview::plan(&logical)?;
     if dynamic_plan.is_empty() {
         if first
+            || aisha && completed_aisha_scope(&state)
             || faction
                 .as_ref()
                 .is_some_and(|bag| completed_second_scope(&state, bag))
@@ -489,7 +527,8 @@ pub(crate) fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Outc
     let second = faction
         .as_ref()
         .is_some_and(|bag| positive_second_scope(&state, bag, &dynamic_plan));
-    if !(first && positive_first_scope(&state, &dynamic_plan) || second) {
+    let aisha_positive = aisha && positive_aisha_scope(&state, &dynamic_plan);
+    if !(first && positive_first_scope(&state, &dynamic_plan) || second || aisha_positive) {
         return Ok(silent());
     }
     let planned = match plan(&logical, scope.now) {
@@ -499,6 +538,15 @@ pub(crate) fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Outc
         }
         Err(e) => return Err(e),
     };
+    if aisha_positive {
+        let after = planned.state()?;
+        if !aisha_actor_shape(&planned, &after, scope.now)
+            || !completed_aisha_scope(&after)
+            || !manual_past_preview::plan(&planned)?.is_empty()
+        {
+            return Ok(silent());
+        }
+    }
     if second {
         let after = planned.state()?;
         let Some(bag) = completed_faction_actor(&planned, &after, scope.now) else {
@@ -749,5 +797,77 @@ mod tests {
             );
         }
         println!("MANUAL_PAST_SKIP_VECTOR_PASS exact-role=2 repeat=2 writes=0");
+    }
+    #[test]
+    #[ignore = "actual private fixed original Aisha past quest vectors, no writes"]
+    fn source_aisha_actual_past_vectors() {
+        let source: Value = serde_json::from_slice(
+            &std::fs::read(std::env::var("CSHARP_ORDINARY_AISHA_JSON").unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+        assert_eq!(source["Complete"], true);
+        assert_eq!(source["ActualTutorialIncompleteReturn"], true);
+        assert_eq!(source["ActualPast3156"], true);
+        assert_eq!(source["ActualPastRollbackRepeat"], true);
+        for (label, level) in [("ADULT", 35), ("LOW", 34)] {
+            let owner = std::env::var(format!("CN100_AISHA_{label}_OWNER")).unwrap();
+            assert_eq!(source["Owners"][label], owner);
+            let case = source["Cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["Label"] == format!("{label}-past"))
+                .unwrap();
+            let selected = |which: &str| {
+                case[which]["Characters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| serde_json::from_str::<CharacterRecord>(v.as_str().unwrap()).unwrap())
+                    .find(|row| row.account_id == owner)
+                    .unwrap()
+            };
+            let before = selected("Before");
+            let after = selected("After");
+            let state = before.state().unwrap();
+            assert_eq!((before.job, before.level), (0, level));
+            assert_eq!(state["tutorial_finished"], true);
+            let now = state["created"].as_i64().unwrap();
+            let original_plan: Vec<u32> = serde_json::from_value(case["Plan"].clone()).unwrap();
+            let repeat_plan: Vec<u32> = serde_json::from_value(case["RepeatPlan"].clone()).unwrap();
+            assert!(aisha_actor_shape(&before, &state, now));
+            assert_eq!(manual_past_preview::plan(&before).unwrap(), original_plan);
+            assert!(positive_aisha_scope(&state, &original_plan));
+            let planned = plan(&before, now).unwrap().unwrap();
+            assert_eq!(planned.state().unwrap(), after.state().unwrap());
+            assert!(completed_aisha_scope(&planned.state().unwrap()));
+            assert_eq!(manual_past_preview::plan(&planned).unwrap(), repeat_plan);
+            assert!(repeat_plan.is_empty());
+            assert!(!positive_aisha_scope(
+                &planned.state().unwrap(),
+                &original_plan
+            ));
+            assert!(!positive_aisha_scope(&state, &[3155]));
+            let mut malformed = state.clone();
+            malformed["tutorial_finished"] = json!(false);
+            assert!(!aisha_actor_shape(&before, &malformed, now));
+            let mut wrong = before.clone();
+            wrong.level = 36;
+            assert!(!aisha_actor_shape(&wrong, &state, now));
+            wrong = before.clone();
+            wrong.job = 2;
+            assert!(!aisha_actor_shape(&wrong, &state, now));
+            malformed = state.clone();
+            malformed["completed_quests"] = json!([3156]);
+            assert!(!positive_aisha_scope(&malformed, &original_plan));
+        }
+        println!(
+            "AISHA_PAST_SOURCE_VECTORS_PASS actual-roles=2 plan-exact=2 whole-state=2 repeat-empty=2 guarded-negatives=10 writes=0"
+        );
     }
 }

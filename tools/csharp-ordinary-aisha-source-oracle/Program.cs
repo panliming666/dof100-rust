@@ -117,8 +117,19 @@ async Task<LessonClient> Join(string label){
         var plan=PastQuests.Plan(row);
         // Fail closed if original Plan does not establish the prerequisite.
         Need(plan.Contains(3156u));
-        var preview=await peer!.Exchange(1422,new byte[4]);Need(preview.Any(f=>Key(f,1,1422)&&f[16]==1)&&Physical()==old);
-        var clear=await peer.Exchange(1449,[]);
+        phase="past-preview";var preview=await peer!.Exchange(1422,new byte[4]);Need(preview.Any(f=>Key(f,1,1422)&&f[16]==1)&&Physical()==old);
+        phase="past-invalid";var invalidPreview=await peer.Exchange(1422,[1,0,0,0]);
+        var invalidSkip=await peer.Exchange(1449,[1]);Need(invalidPreview.Any(f=>Key(f,1,1422)&&f.AsSpan(16).SequenceEqual(Packets.Fail(7)))&&invalidSkip.All(f=>!Key(f,0,14)&&!Key(f,0,561)&&!Key(f,0,342)&&!Key(f,0,21))&&Physical()==old);
+        phase="past-rollback";
+        void Sql(string command){using var q=new MySqlCommand(command,sql);q.ExecuteNonQuery();}
+        byte[][] rollback;
+        Sql("CREATE TRIGGER aisha_past_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic Aisha past save failure'");
+        try{
+            rollback=await peer.Exchange(1449,[]);
+            Need(Physical()==old&&rollback.All(f=>!Key(f,0,14))&&rollback.Any(f=>Key(f,0,561))&&rollback.Any(f=>Key(f,0,342))&&rollback.Any(f=>Key(f,0,21)));
+        }
+        finally{Sql("DROP TRIGGER aisha_past_fault");}
+        phase="past-success";var clear=await peer.Exchange(1449,[]);
         var saved=Row(label);Need(Revision()==rev+1&&CharStore.GetCompletedQuests(saved).Contains(3156u)&&TownResume.RegionAccessAllowed(saved,39,0)&&saved.Id==row.Id&&saved.AccountId==row.AccountId&&saved.Level==row.Level);
         Need(clear.Any(f=>Key(f,0,561))&&clear.Any(f=>Key(f,0,342))&&clear.Any(f=>Key(f,0,21)));
         var physicalAfter=JsonSerializer.SerializeToElement(Capture());
@@ -130,7 +141,10 @@ async Task<LessonClient> Join(string label){
         for(int i=0;i<oldRows.Length;i++)
             if(JsonSerializer.Deserialize<CharRow>(oldRows[i])!.Id!=row.Id)Need(oldRows[i]==newRows[i]);
         Need(plan.All(id=>CharStore.GetCompletedQuests(saved).Contains(id)));
-        cases.Add(new{Label=label+"-past",Plan3156=true,Before=physicalBefore,Preview=preview,Clear=clear,After=Capture()});
+        phase="past-repeat";var repeatPlan=PastQuests.Plan(saved);Need(repeatPlan.Length==0);
+        string completedPhysical=Physical();var repeat=await peer.Exchange(1449,[]);
+        Need(Physical()==completedPhysical&&repeat.All(f=>!Key(f,0,14))&&repeat.Any(f=>Key(f,0,561))&&repeat.Any(f=>Key(f,0,342))&&repeat.Any(f=>Key(f,0,21)));
+        cases.Add(new{Label=label+"-past",Plan3156=true,Plan=plan,RepeatPlan=repeatPlan,Before=physicalBefore,Preview=preview,InvalidPreview=invalidPreview,InvalidSkip=invalidSkip,Rollback=rollback,Clear=clear,Repeat=repeat,After=Capture()});
     }
     async Task Area(string label,uint town,byte area,ushort x,ushort y){
         phase="travel-source-gate";var source=Current(label);var origin=(source.Town,source.Area);var row=Row(label);
@@ -202,10 +216,11 @@ async Task<LessonClient> Join(string label){
         phase="selection-low";peer=await Join("LOW");Need(Current("LOW").Selected!.Level==34);
         await TutorialReturn("LOW");phase="past-low";await Past("LOW");
         phase="low-level";await Plaza("LOW");phase="low-level";await Near("LOW");await Observe("LOW","low-level",phrase,false);await Leave();
-        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owners=owners,Initial=initial,ControlledLevelsOnly=true,ActualTutorialIncompleteReturn=true,ActualPast3156=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
+        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owners=owners,Initial=initial,ControlledLevelsOnly=true,ActualTutorialIncompleteReturn=true,ActualPast3156=true,ActualPastRollbackRepeat=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
     }
     finally{peer?.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
     Console.WriteLine("CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-tutorial-return=2 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1");
+    Console.WriteLine("CSHARP_ORDINARY_AISHA_PAST_PASS actual-roles=2 dynamic-plan-3156=2 invalid=2 rollback=2 repeat-empty=2 full-state=2 no-seed=1");
 }catch(Exception ex){var kind=ex.GetType().Name.ToLowerInvariant();if(kind is not ("invaliddataexception" or "argumentexception" or "targetinvocationexception" or "nullreferenceexception" or "invalidoperationexception" or "ioexception" or "mysqlexception" or "socketexception" or "operationcanceledexception" or "jsonexception" or "typeinitializationexception"))kind="other";Console.WriteLine($"CSHARP_ORDINARY_AISHA_FAIL phase={phase} kind={kind}");Environment.ExitCode=1;}
 sealed class LessonClient:IDisposable{
     public TcpClient Client{get;}=new();ushort sequence;

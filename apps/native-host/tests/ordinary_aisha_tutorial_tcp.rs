@@ -158,6 +158,14 @@ fn stage_state(
 #[test]
 #[ignore = "actual fixed original tutorial incomplete return prerequisite only"]
 fn source_ordinary_aisha_tutorial_native() {
+    run_aisha_prerequisite(false);
+}
+#[test]
+#[ignore = "actual source tutorial then exact dynamic manual past prerequisite only"]
+fn source_ordinary_aisha_past_native() {
+    run_aisha_prerequisite(true);
+}
+fn run_aisha_prerequisite(past: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_ORDINARY_AISHA_JSON").unwrap()).unwrap(),
     )
@@ -317,21 +325,129 @@ fn source_ordinary_aisha_tutorial_native() {
                 .as_array()
                 .is_some_and(|v| v.contains(&json!(3156)))
         );
+        let expected_completed = if past {
+            assert_eq!(source["ActualPastRollbackRepeat"], true);
+            let source_past = cases
+                .iter()
+                .find(|v| v["Label"] == format!("{label}-past"))
+                .unwrap();
+            assert_eq!(source_past["Plan3156"], true);
+            assert!(
+                source_past["Plan"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(3156))
+            );
+            assert_eq!(source_past["RepeatPlan"], json!([]));
+            let before = snapshot(&mut sql);
+            stage_state(
+                &before,
+                &before,
+                &source_past["Before"],
+                &source_past["Before"],
+                &who,
+            );
+            eprintln!("AISHA_PAST_STAGE:preview");
+            let preview = c.exchange(1422, &[0; 4]);
+            exact_stage(&preview, &source_past["Preview"], &[(1, 1422)]);
+            assert_eq!(snapshot(&mut sql), before);
+            eprintln!("AISHA_PAST_STAGE:invalid");
+            let invalid = c.exchange(1422, &[1, 0, 0, 0]);
+            exact_stage(&invalid, &source_past["InvalidPreview"], &[(1, 1422)]);
+            let refused = c.exchange(1449, &[1]);
+            assert!(
+                !refused
+                    .iter()
+                    .any(|f| f[0] == 0 && matches!(op(f), 14 | 561 | 342 | 21))
+            );
+            assert_eq!(snapshot(&mut sql), before);
+            eprintln!("AISHA_PAST_STAGE:rollback");
+            sql.query_drop("CREATE TRIGGER aisha_past_native_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic Aisha past save failure'").unwrap();
+            let rollback = c.exchange(1449, &[]);
+            sql.query_drop("DROP TRIGGER aisha_past_native_fault")
+                .unwrap();
+            exact_stage(
+                &rollback,
+                &source_past["Rollback"],
+                &[(0, 14), (0, 561), (0, 342), (0, 21)],
+            );
+            assert_eq!(snapshot(&mut sql), before);
+            eprintln!("AISHA_PAST_STAGE:success");
+            let clear = c.exchange(1449, &[]);
+            exact_stage(
+                &clear,
+                &source_past["Clear"],
+                &[(0, 14), (0, 561), (0, 342), (0, 21)],
+            );
+            let after_past = snapshot(&mut sql);
+            stage_state(
+                &before,
+                &after_past,
+                &source_past["Before"],
+                &source_past["After"],
+                &who,
+            );
+            assert_eq!(
+                after_past["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
+                1
+            );
+            let persisted = aisha_role(&after_past, &who).state().unwrap();
+            assert!(
+                persisted["completed_quests"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(3156))
+            );
+            assert_eq!(persisted["tutorial_finished"], true);
+            eprintln!("AISHA_PAST_STAGE:repeat");
+            let repeat = c.exchange(1449, &[]);
+            exact_stage(
+                &repeat,
+                &source_past["Repeat"],
+                &[(0, 14), (0, 561), (0, 342), (0, 21)],
+            );
+            assert_eq!(snapshot(&mut sql), after_past);
+            Some(persisted)
+        } else {
+            None
+        };
         eprintln!("AISHA_TUTORIAL_STAGE:relogin");
         leave_aisha(c);
         let refreshed = connect_aisha(auth_address, address, label);
         let again = aisha_role(&snapshot(&mut sql), &who).state().unwrap();
         assert_eq!(again["tutorial_finished"], true);
-        assert!(
-            !again["completed_quests"]
-                .as_array()
-                .is_some_and(|v| v.contains(&json!(3156)))
-        );
+        if let Some(expected) = expected_completed {
+            // Original source already proved the complete persisted role;
+            // the native re-login must retain exactly those quest/bag fields.
+            for key in [
+                "completed_quests",
+                "accepted_quests",
+                "inventory",
+                "gold",
+                "cera",
+                "level",
+                "exp",
+            ] {
+                assert_eq!(again.get(key), expected.get(key));
+            }
+        } else {
+            assert!(
+                !again["completed_quests"]
+                    .as_array()
+                    .is_some_and(|v| v.contains(&json!(3156)))
+            );
+        }
         leave_aisha(refreshed);
     }
     drop(game);
     drop(auth);
-    println!(
-        "NATIVE_ORDINARY_AISHA_TUTORIAL_PASS controlled-levels=35/34 real-C120-C37-C42=2 incomplete-return=2 no-clear-reward=1 source-physical=1 relogin=2 no-3156-seed=1"
-    );
+    if past {
+        println!(
+            "NATIVE_ORDINARY_AISHA_PAST_PASS actual-roles=2 genuine-tutorial=2 C1422=2 C1449-3156=2 invalid=2 rollback=2 repeat-zero=2 whole-state=2 relogin=2 no-seed=1"
+        );
+    } else {
+        println!(
+            "NATIVE_ORDINARY_AISHA_TUTORIAL_PASS controlled-levels=35/34 real-C120-C37-C42=2 incomplete-return=2 no-clear-reward=1 source-physical=1 relogin=2 no-3156-seed=1"
+        );
+    }
 }
