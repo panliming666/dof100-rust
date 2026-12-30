@@ -7,6 +7,9 @@ pub(super) mod boss_refusal;
 #[path = "game_pixel_free_shop.rs"]
 pub(super) mod free_shop;
 pub(crate) use free_shop::{ProductCommitProposal, ProductFingerprint, ProductSqlPrior};
+#[path = "game_pixel_manual_recall.rs"]
+pub(super) mod manual_recall_delivery;
+pub(crate) use manual_recall_delivery::TripWrite;
 
 use super::*;
 use std::sync::Arc;
@@ -535,6 +538,7 @@ pub(super) fn apply_dispatch(
     services: &Services,
     state: &mut State,
     request: &[u8],
+    manual_exact_dispatch: bool,
 ) -> io::Result<()> {
     // Exact original projected-return refusal only; no explicit manual
     // return or route switch included in this narrow lifecycle.
@@ -586,7 +590,25 @@ pub(super) fn apply_dispatch(
             // Source actual dispatch does not rearm/change market timer.
             // Existing A091 due block and canonical visitor guard remain;
             // the active trip is not a canonical visitor-eligible book.
-            let _ = publish_committed(writer, session, services, &witness, &saved, &plan.packets)?;
+            let sent =
+                publish_committed(writer, session, services, &witness, &saved, &plan.packets)?;
+            if sent
+                && manual_exact_dispatch
+                && let Some(tick) = state.manual_entry_tick.take()
+            {
+                state.manual_live = manual_recall_delivery::observe_actual_first_dispatch(
+                    session,
+                    services,
+                    state,
+                    manual_recall_delivery::PublishedDispatch {
+                        witness: &witness,
+                        saved: &saved,
+                        actual_request: request,
+                        actually_sent: &plan.packets,
+                        actual_entry_tick: tick,
+                    },
+                );
+            }
             Ok(())
         }
     }

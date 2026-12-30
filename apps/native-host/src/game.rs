@@ -99,6 +99,7 @@ mod ordinary_quality_window;
 mod panda_delivery;
 #[path = "game_pixel_entry.rs"]
 pub(crate) mod pixel_entry_delivery;
+pub(crate) use pixel_entry_delivery::TripWrite;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 #[path = "game_random_gift.rs"]
@@ -6025,6 +6026,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 drop(command_guard.take());
                 continue;
             }
+            // Exact A096 source current-own same-live repeat/recall or
+            // actual fresh projected V3 next entry only, before old routes.
+            if packet.key.class == 1
+                && packet.key.opcode == 681
+                && pixel_entry_delivery::manual_recall_exact_request(&packet.body)
+            {
+                let mut pixel = std::mem::take(&mut session.pixel_entry);
+                let result = pixel_entry_delivery::try_manual_recall(
+                    &mut writer,
+                    &session,
+                    services,
+                    &mut pixel,
+                    &packet.body,
+                );
+                session.pixel_entry = pixel;
+                if result? {
+                    drop(command_guard.take());
+                    continue;
+                }
+            }
             // Exact source paid decoration placement/removal for the current owner only.
             // Before generic mutation/post hooks; otherwise the old unsupported path remains.
             if packet.key.class == 1
@@ -8179,6 +8200,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &mut pixel,
                         &packet.body,
+                        packet.key.class == 1,
                     );
                     session.pixel_entry = pixel;
                     result?;
@@ -8191,7 +8213,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &mut pixel,
                         &packet.body,
-                    );
+                            packet.key.class == 1,
+                        );
                     session.pixel_entry = pixel;
                     result?;
                 }
@@ -10098,7 +10121,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.growth_roster_designation = growth;
                     }
                     let mut pixel = std::mem::take(&mut session.pixel_entry);
-                    pixel_entry_delivery::observe_authenticated(&session, &mut pixel);
+                    pixel_entry_delivery::observe_authenticated(
+                        &session,
+                        &mut pixel,
+                        packet.key.class == 1,
+                    );
                     session.pixel_entry = pixel;
                     let mut forest = std::mem::take(&mut session.forest_first_display);
                     forest.observe_authenticated(&session);
@@ -10241,6 +10268,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     publish_roster(&mut writer, &mut session, services, now)?;
                 }
                 4 => {
+                    pixel_entry_delivery::observe_manual_selection_attempt(
+                        &mut session.pixel_entry,
+                        packet.key.class == 1 && packet.body == [0, 0],
+                    );
                     session.destiny_default_selection = None;
                     session.weekly_mission_selection = None;
                     let Some(account) = session.account.as_deref() else {
@@ -13274,6 +13305,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &mut session,
                             services,
                             &mut pixel,
+                            packet.key.class == 1 && packet.body == [0; 16],
                         );
                         session.pixel_entry = pixel;
                         result?

@@ -42,6 +42,8 @@ pub(crate) use pixel_daily_claim::{DailyClaimRead, KnownDailyClaim};
 mod pixel_boss_refusal;
 mod pixel_entry;
 mod pixel_held_product;
+mod pixel_manual_recall_evidence;
+pub(crate) use pixel_manual_recall_evidence::{KnownTrip, TripEvidence};
 mod pixel_product_preview;
 mod role_order;
 mod roles;
