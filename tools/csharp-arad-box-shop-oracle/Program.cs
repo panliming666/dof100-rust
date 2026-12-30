@@ -781,7 +781,7 @@ try{
             var priorBag=expectedState["inventory"]!.AsArray();
             Need(priorBag.Remove(priorBag.Single(v=>v![0]!.GetValue<int>()==materialSlot)));
             expectedState["equipment_craft"]??=new JsonObject();
-            expectedState["equipment_craft"]![targetSlot.ToString()]=JsonSerializer.SerializeToNode(new CraftState(QualityGear) with{Quality=quality});
+            expectedState["equipment_craft"]![targetSlot.ToString()]=JsonSerializer.SerializeToNode(new CharStore.CraftState(QualityGear) with{Quality=quality});
             Need(JsonNode.DeepEquals(expectedState,newState)&&
                 (rawBefore with{StateJson=rawAfter.StateJson,FixedMaterialRevision=rawAfter.FixedMaterialRevision})==rawAfter&&
                 JsonNode.DeepEquals(Globals(paid),Globals(after))&&
