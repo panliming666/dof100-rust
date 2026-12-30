@@ -1,7 +1,7 @@
 name: Native fd72 ordinary gift retained session authority
 on:
   push:
-    branches: ['feat/prd-selection-gift-authority-candidate-20261230']
+    branches: ['feat/prd-selection-gift-authority-candidate-20261230', 'feat/prd-selection-gift-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-selection-gift-oracle/**'
@@ -82,7 +82,7 @@ jobs:
             local target="$1" exact="$2" marker="$3"
             local selection=(--test "$target")
             if [[ "$target" == @lib ]]; then selection=(--lib); fi
-            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${selection[@]}" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/$target.log" 2>&1 || { echo "ORDINARY_SELECTION_CI_FAIL category=native-$target"; grep -E '^ORDINARY_SELECTION_(SQL|TCP)_CASE index=[0-9]+ "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline "${selection[@]}" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/$target.log" 2>&1 || { echo "ORDINARY_SELECTION_CI_FAIL category=native-$target"; grep -E '^ORDINARY_SELECTION_(SQL|TCP)_CASE index=[0-9]+' "$fixture_dir/$target.log" | tail -1 || true; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/$target.log" 1; exit 1; }
             grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/$target.log"
             grep -Eo "$marker$" "$fixture_dir/$target.log"
           }
