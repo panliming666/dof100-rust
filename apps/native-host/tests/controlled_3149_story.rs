@@ -2965,6 +2965,26 @@ fn observe3151_first_room(
                 && snapshot(sql) == after
         );
         require_order("3151-wrong-door", &denied, &adjacent["RejectOps"]);
+        // Native-only supported-slice boundaries, not claims about later
+        // original route behavior. No malformed request can establish a
+        // new room stage or change the physical current owner.
+        let require_unsupported = |frames: &[Vec<u8>]| {
+            assert!(
+                frames.len() == 1
+                    && frames[0][0] == 1
+                    && op(&frames[0]) == 45
+                    && frames[0][15] == 0
+                    && frames[0][16..] == [0, 20, 0]
+            );
+        };
+        for malformed in [vec![0; 63], vec![0; 100], {
+            let mut invalid_mode = vec![0; 64];
+            invalid_mode[10] = 1;
+            invalid_mode
+        }] {
+            require_unsupported(&client.exchange(45, &malformed));
+            assert!(snapshot(sql) == after);
+        }
         println!("NATIVE_CONTROLLED_3151_ADJACENT_CASE north");
         let moved = client.exchange(45, &[0u8; 64]);
         controlled_reply(&moved, 45, true);
@@ -2978,6 +2998,8 @@ fn observe3151_first_room(
                 && snapshot(sql) == after
         );
         require_order("3151-north", &moved, &adjacent["MoveOps"]);
+        require_unsupported(&client.exchange(45, &[0u8; 64]));
+        assert!(snapshot(sql) == after);
         println!("NATIVE_CONTROLLED_3151_ADJACENT_CASE second-load");
         let second_load = client.exchange(37, &[]);
         controlled_reply(&second_load, 37, true);
@@ -2988,6 +3010,14 @@ fn observe3151_first_room(
                 && snapshot(sql) == after
         );
         require_order("3151-second-load", &second_load, &adjacent["SecondLoadOps"]);
+        // No second movement (including reverse or next cell) is supported
+        // by this verified native slice, even after actual second C37.
+        for target in [[0, 0], [0, 1], [1, 0]] {
+            let mut unsupported = [0u8; 64];
+            unsupported[..2].copy_from_slice(&target);
+            require_unsupported(&client.exchange(45, &unsupported));
+            assert!(snapshot(sql) == after);
+        }
     }
     println!("NATIVE_CONTROLLED_3151_ENTRY_CASE incomplete-return");
     let returned = client.exchange(42, &[]);

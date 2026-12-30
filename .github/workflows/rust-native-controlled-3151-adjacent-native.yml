@@ -2,10 +2,12 @@ name: Native controlled 3151 original adjacent room and safe return
 
 on:
   push:
-    branches: ['draft/prd-controlled-3151-adjacent-native']
+    branches: ['held/prd-controlled-3151-adjacent-native']
     paths:
       - 'tools/csharp-natural-3145-preflight/Controlled3149Story.cs'
       - 'tools/csharp-natural-3145-preflight/Program.cs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/story3151_entry.rs'
       - 'apps/native-host/tests/controlled_3149_story.rs'
       - '.github/workflows/rust-native-controlled-3151-adjacent-native.yml'
 
@@ -89,7 +91,7 @@ jobs:
             exit 1
           fi
           phase=fmt
-          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/controlled_3149_story.rs >"$build_log" 2>&1; then
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/story3151_entry.rs apps/native-host/tests/controlled_3149_story.rs >"$build_log" 2>&1; then
             echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
             exit 1
           fi
@@ -99,7 +101,7 @@ jobs:
             exit 1
           fi
           phase=clippy
-          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test controlled_3149_story --locked --offline --message-format=json -- -D warnings >"$build_log" 2>&1; then
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test controlled_3149_story --locked --offline --message-format=json -- -D warnings >"$build_log" 2>&1; then
             echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
             # Report structured compiler/lint identifiers and known basenames
             # only. Do not disclose rendered messages, snippets or paths.
@@ -167,6 +169,23 @@ jobs:
             exit 1
           fi
           echo 'NATIVE_CONTROLLED_3150_BUILD_PASS'
+      - name: Verify only the exact 3151 northern prefix and actual entry proof boundaries
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          unit_log=$(mktemp "$RUNNER_TEMP/native3151-adjacent.XXXXXXXX")
+          trap 'rm -f -- "$unit_log"' EXIT
+          for case in fixed_north_room_and_exact_prefix_stage retained_route_without_actual_entry_proof_cannot_load_or_retreat; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib "story3151_entry::tests::$case" -- --exact --test-threads=1 >"$unit_log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|story3151_entry\.rs:[0-9]{1,5}' "$unit_log" | sort -u | head -8 || true
+              echo 'NATIVE_CONTROLLED_3151_ADJACENT_GUARD_UNIT_FAIL'
+              exit 1
+            fi
+            grep -qxF "test story3151_entry::tests::$case ... ok" "$unit_log"
+            grep -qxE 'test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$unit_log"
+          done
+          echo 'NATIVE_CONTROLLED_3151_ADJACENT_GUARD_UNIT_PASS passed=2'
       - name: Actual isolated original and native 3151 first north adjacent room after real acceptance
         run: |
           set -euo pipefail

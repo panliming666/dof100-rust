@@ -1,10 +1,12 @@
-//! Source-proven 3151 first cell only. The original layered directory is
-//! fixed presentation metadata; later cells, combat, clear and rewards
-//! remain unsupported. The only live proof is an actual paid current entry.
+//! Source-proven 3151 first cell and one north adjacent cell only.
+//! The layered directory is fixed presentation metadata; later cells,
+//! combat, clear and rewards remain unsupported. The live proof begins
+//! only with an actual paid current entry.
 use crate::{
     ordinary3_entry::{Ordinary3Cell, Ordinary3Layout},
     room_loading::RoomRuntime,
     store::{CharacterRecord, NativeAccountSnapshot, PreparedSessionCommand, StoreError},
+    town_entry::EntryPacket,
 };
 use serde_json::{Value, json};
 use std::sync::OnceLock;
@@ -64,6 +66,33 @@ pub(super) fn first_room_body() -> Result<Vec<u8>, StoreError> {
     }
     body.extend([0, 0, 0, 255]);
     if body.len() != 221 {
+        return Err(invalid());
+    }
+    Ok(body)
+}
+
+// Actual fixed fd72 original north N29 in #636 run52727974831.
+// Presentation only: actor type/passive/team are the original base room
+// values; no actor is registered for combat or a reward path.
+fn north_room_body() -> Result<Vec<u8>, StoreError> {
+    let mut body = vec![0, 0, 0];
+    body.extend(523124044u32.to_le_bytes());
+    body.extend([2, 0]);
+    body.extend(1u32.to_le_bytes());
+    body.push(1);
+    body.extend(76182u32.to_le_bytes());
+    body.push(7);
+    for index in 0..7u32 {
+        body.extend(0u16.to_le_bytes());
+        body.extend(index.to_le_bytes());
+        body.extend((411 + index as u16).to_le_bytes());
+        body.extend((if index < 3 { 5002u32 } else { 210u32 }).to_le_bytes());
+        body.extend([16, 0, 0, 0, 255]);
+        body.extend(0u32.to_le_bytes());
+        body.push(0);
+    }
+    body.extend([0, 0, 0, 255]);
+    if body.len() != 177 {
         return Err(invalid());
     }
     Ok(body)
@@ -254,6 +283,7 @@ pub struct VerifiedStory3151Entry {
     revision: i64,
     entered_ticks: i64,
     physical: Value,
+    north_visited: bool,
 }
 
 impl std::fmt::Debug for VerifiedStory3151Entry {
@@ -290,6 +320,7 @@ pub(super) fn after_saved(
         revision: prepared.snapshot.revision,
         entered_ticks,
         physical: serde_json::to_value(candidate).map_err(|_| invalid())?,
+        north_visited: false,
     })
 }
 
@@ -330,7 +361,6 @@ pub(super) fn loading_scope(
         || !first_slice_active(runtime)
         || runtime.dungeon_difficulty != 0
         || runtime.accepted_quests.as_slice() != [3151]
-        || (runtime.map_id, runtime.room) != (76181, 0)
         || runtime.active_dungeon_route.as_ref()
             != Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
         || !runtime.material_run_paid
@@ -384,15 +414,83 @@ pub(super) fn loading_scope(
     {
         return Ok(false);
     }
+    Ok(room_stage(runtime, proof.north_visited, require_loaded))
+}
+
+// This exact route stage remains private to the actual paid entry witness.
+// The north marker is set only by the accepted read-only C45 plan below.
+fn room_stage(runtime: &RoomRuntime, north_visited: bool, require_loaded: bool) -> bool {
+    let (cell, prior): ([u32; 3], &[[u32; 3]]) = match (runtime.map_id, runtime.room, north_visited)
+    {
+        (76181, 0, false) => ([0, 1, 76181], &[]),
+        (76182, 1, true) => ([0, 0, 76182], &[[0, 1, 76181]]),
+        _ => return false,
+    };
     let pending = runtime.phase == "DungeonSelect"
         && runtime.room_load
-        && runtime.pending_room == Some([0, 1, 76181])
-        && runtime.loaded_rooms.is_empty();
+        && runtime.pending_room == Some(cell)
+        && runtime.loaded_rooms.as_slice() == prior;
     let ready = runtime.phase == "Dungeon"
         && !runtime.room_load
         && runtime.pending_room.is_none()
-        && runtime.loaded_rooms.as_slice() == [[0, 1, 76181]];
-    Ok(ready || (!require_loaded && pending))
+        && runtime.loaded_rooms.len() == prior.len() + 1
+        && runtime.loaded_rooms.starts_with(prior)
+        && runtime.loaded_rooms.last() == Some(&cell);
+    ready || (!require_loaded && pending)
+}
+
+/// Original reciprocal door first (0,1) -> north (0,0) only.
+/// The source does not require combat before this edge; no other cell,
+/// return movement, actor mutation, physical save or authority is allowed.
+pub(super) fn plan_move(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    runtime: &RoomRuntime,
+    now: i64,
+    current_owner: bool,
+) -> Result<crate::ordinary3_room::Ordinary3RoomPlan, StoreError> {
+    let mut out = crate::ordinary3_room::Ordinary3RoomPlan {
+        character: row.clone(),
+        runtime: runtime.clone(),
+        packets: vec![],
+    };
+    let reply = |accepted| EntryPacket {
+        class: 1,
+        opcode: 45,
+        body: if accepted { vec![1] } else { vec![0, 20, 0] },
+        compressed: false,
+    };
+    if !loading_scope(snapshot, row, runtime, current_owner, now, true)?
+        || (runtime.map_id, runtime.room) != (76181, 0)
+        || body.len() != 64
+        || body[..2] != [0, 0]
+        || body[10] != 0
+    {
+        out.packets.push(reply(false));
+        return Ok(out);
+    }
+    let next = &mut out.runtime;
+    next.map_id = 76182;
+    next.room = 1;
+    next.phase = "DungeonSelect".into();
+    next.room_load = true;
+    next.story3151_entry
+        .as_mut()
+        .ok_or_else(invalid)?
+        .north_visited = true;
+    let map = crate::ordinary3_room::visit(next, north_room_body()?);
+    if !loading_scope(snapshot, row, next, current_owner, now, false)? {
+        return Err(invalid());
+    }
+    out.packets.push(reply(true));
+    out.packets.push(EntryPacket {
+        class: 0,
+        opcode: 29,
+        body: map,
+        compressed: false,
+    });
+    Ok(out)
 }
 
 pub(super) fn downstream_blocked(opcode: u16) -> bool {
@@ -440,6 +538,56 @@ mod tests {
         }
         assert!(!downstream_blocked(37) && !downstream_blocked(42));
     }
+    #[test]
+    fn fixed_north_room_and_exact_prefix_stage() {
+        let body = north_room_body().unwrap();
+        assert_eq!(body.len(), 177);
+        assert_eq!(&body[..3], &[0, 0, 0]);
+        assert_eq!(u32::from_le_bytes(body[14..18].try_into().unwrap()), 76182);
+        assert_eq!(body[18], 7);
+        for (index, actor) in body[19..173].chunks_exact(22).enumerate() {
+            assert_eq!(
+                u16::from_le_bytes(actor[6..8].try_into().unwrap()),
+                411 + index as u16
+            );
+            assert_eq!(
+                u32::from_le_bytes(actor[8..12].try_into().unwrap()),
+                if index < 3 { 5002 } else { 210 }
+            );
+            assert_eq!(&actor[12..17], &[16, 0, 0, 0, 255]);
+            assert_eq!(&actor[17..22], &[0; 5]);
+        }
+        let mut runtime = RoomRuntime {
+            phase: "Dungeon".into(),
+            map_id: 76181,
+            room: 0,
+            loaded_rooms: vec![[0, 1, 76181]],
+            ..Default::default()
+        };
+        assert!(room_stage(&runtime, false, true));
+        assert!(!room_stage(&runtime, true, true));
+        runtime.map_id = 76182;
+        runtime.room = 1;
+        runtime.phase = "DungeonSelect".into();
+        runtime.room_load = true;
+        runtime.pending_room = Some([0, 0, 76182]);
+        assert!(!room_stage(&runtime, false, false));
+        assert!(room_stage(&runtime, true, false));
+        assert!(!room_stage(&runtime, true, true));
+        runtime.phase = "Dungeon".into();
+        runtime.room_load = false;
+        runtime.pending_room = None;
+        runtime.loaded_rooms.push([0, 0, 76182]);
+        assert!(room_stage(&runtime, true, true));
+        assert!(!room_stage(&runtime, false, true));
+        runtime.loaded_rooms.reverse();
+        assert!(!room_stage(&runtime, true, true));
+        runtime.loaded_rooms.reverse();
+        runtime.map_id = 76183;
+        runtime.room = 2;
+        assert!(!room_stage(&runtime, true, true));
+    }
+
     #[test]
     fn retained_route_without_actual_entry_proof_cannot_load_or_retreat() {
         let row = CharacterRecord {
@@ -492,6 +640,15 @@ mod tests {
         runtime.pending_room = None;
         runtime.room_load = false;
         runtime.loaded_rooms = vec![[0, 1, 76181]];
+        assert!(!loading_scope(&snapshot, &row, &runtime, true, 0, true).unwrap());
+        let denied = plan_move(&snapshot, &row, &[0; 64], &runtime, 0, true).unwrap();
+        assert_eq!(denied.runtime, runtime);
+        assert_eq!(denied.character, row);
+        assert_eq!(denied.packets.len(), 1);
+        assert_eq!(denied.packets[0].body, [0, 20, 0]);
+        runtime.map_id = 76182;
+        runtime.room = 1;
+        runtime.loaded_rooms.push([0, 0, 76182]);
         assert!(!loading_scope(&snapshot, &row, &runtime, true, 0, true).unwrap());
     }
 }
