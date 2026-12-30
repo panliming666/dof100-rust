@@ -62,6 +62,20 @@ jobs:
           fi
           grep -q '^test result: ok. [1-9][0-9]* passed; 0 failed;' "$private_log"
           echo 'Ordinary Arad recruit module passed'
+      - name: Compile exact existing native intro target without database
+        shell: bash
+        run: |
+          set -euo pipefail
+          private_log="$(mktemp "$RUNNER_TEMP/arad-intro-compile-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test arad_intro_reward_tcp --no-run > "$private_log" 2>&1; then
+            # Reveal only bounded compiler codes / exact known test locations.
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?tests/arad_intro_reward_tcp\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_log" | head -n 16 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_log"; then echo 'ARAD_INTRO_COMPILE:sigkill'; fi
+            echo 'ARAD_INTRO_COMPILE:failed'
+            exit 1
+          fi
+          echo 'ARAD_INTRO_COMPILE:passed'
       - name: Produce source warm intro and verify one paid recruit service in disposable MySQL
         shell: bash
         run: |
@@ -129,6 +143,11 @@ jobs:
           export RUST_ARAD_INTRO_REWARD_DATABASE="$intro_db"
           export RUST_ARAD_INTRO_REWARD_EVIDENCE="$private_dir/native-intro.json"
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test arad_intro_reward_tcp source_arad_intro_reward -- --ignored --exact --nocapture > "$private_dir/native-intro.log" 2>&1; then
+            # Original test assertions unchanged; expose only fixed progress
+            # codes, known test-file line and compiler error code if any.
+            grep -Ex 'ARAD_INTRO_STAGE:(fixture-load|fixture-pin|schema-init|physical-seed|source-owner|entry-(fault|first|fresh)|owner-store-read|owner-listeners|actual-owner-login|actual-role-selection|actual-ready|actual-overview|case-(save-fault|bad-intro-length|bad-login-length|intro-first|intro-repeat|login-first|login-repeat|fresh-intro-repeat|fresh-login-repeat|unknown-label|before-world|command|frame-compare|after-world|unrelated-rows)|actual-owner-exit|evidence-count|evidence-write|complete)' "$private_dir/native-intro.log" | tail -n 12 || true
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?tests/arad_intro_reward_tcp\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/native-intro.log" | tail -n 4 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_dir/native-intro.log"; then echo 'ARAD_INTRO_RUNTIME:sigkill'; fi
             echo 'Existing exact native Arad intro regression failed (private log withheld)'
             exit 1
           fi
