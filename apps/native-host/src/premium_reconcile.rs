@@ -733,6 +733,81 @@ pub(crate) fn ordinary_select_branch(
     Ok(Some(next))
 }
 
+/// Original GrantGrowthSkills for an explicit first/second awakening. Unlike
+/// selection reconciliation this refunds only new free floor overlap, using
+/// the old career's definitions, and never trims expired contracted ranks.
+pub(crate) fn grant_awakening_stage(
+    row: &CharacterRecord,
+    next_grow: u8,
+) -> Result<CharacterRecord, StoreError> {
+    let before = crate::completion_projection::grow(row)?;
+    if !(1..=2).contains(&(next_grow >> 4))
+        || next_grow & 15 != before & 15
+        || next_grow >> 4 != (before >> 4) + 1
+    {
+        return Err(invalid());
+    }
+    let mut state = row.state()?;
+    let data = ReconcileCatalog::pinned()?;
+    if data.has_branch(row.job, next_grow & 15) {
+        let level = i32::from(row.level);
+        let mut skills = stored(&state);
+        let mut spent = state
+            .get("sp_spent")
+            .filter(|v| !v.is_null())
+            .map_or(Ok(0), |v| v.as_i64().ok_or_else(invalid))?;
+        if skills.is_empty() {
+            skills = data.initial(row.job, next_grow, level)?;
+        } else {
+            let previous = data.initial(row.job, before, level)?;
+            let floors = data.initial(row.job, next_grow, level)?;
+            let mut discount = false;
+            if let Some(quests) = state.get("completed_quests").and_then(Value::as_array) {
+                for value in quests {
+                    if value.is_null() {
+                        continue;
+                    }
+                    let id = value
+                        .as_u64()
+                        .and_then(|id| u32::try_from(id).ok())
+                        .ok_or_else(invalid)?;
+                    if data.discount_quests.contains(&id) {
+                        discount = true;
+                        break;
+                    }
+                }
+            }
+            for floor in &floors {
+                let Some(known) = skills.iter().find(|skill| skill.id == floor.id) else {
+                    continue;
+                };
+                let start = rank(&previous, floor.id);
+                let end = known.rank.min(floor.rank);
+                if start >= end {
+                    continue;
+                }
+                let Some(def) = data
+                    .definition(row.job, floor.id, before)
+                    .filter(|def| !def.uses_tp)
+                else {
+                    continue;
+                };
+                for learned in start + 1..=end {
+                    spent = spent.wrapping_sub(i64::from(
+                        data.discounted_cost(discount, row.job, floor.id, &def, learned),
+                    ));
+                }
+            }
+            data.grant(&mut skills, row.job, next_grow, level)?;
+        }
+        write_skills(&mut state, &skills, spent);
+    }
+    state["grow_type"] = json!(next_grow);
+    let mut result = row.clone();
+    result.state_json = state.to_string();
+    Ok(result)
+}
+
 /// Original WithExpAndLevel, after the caller has calculated the trusted EXP
 /// total and resulting level. This does not perform selection-time repricing.
 pub fn grant_growth_experience(

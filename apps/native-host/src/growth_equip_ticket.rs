@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
 mod service;
+pub(crate) use service::publish_projection;
 pub use service::{Context, Outcome, execute, publish};
 pub mod pass;
 pub mod post;
