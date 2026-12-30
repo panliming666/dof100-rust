@@ -1,7 +1,7 @@
 name: Original natural first owned fruit juice recipe
 on:
   push:
-    branches: ['draft/prd-a044-first-juice-source-20261230']
+    branches: ['hold/prd-a044-first-juice-source-20261230']
     paths:
       - 'tools/csharp-first-fruit-juice-source-oracle/**'
       - '.github/workflows/csharp-a044-first-juice-source.yml'
@@ -67,6 +67,9 @@ jobs:
           b7672e847a25fe0b8168af5c5ba0a0f1b3d9f11a GameServer.Gifts.cs
           5bb4cd3536685c1199ab21f086bc9810eae291b1 Activities03/GameServer.SummerJuice03.cs
           a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          b4ca7e527c8e0766fa1117c7499dab8945ea894f CharStore.Bag.cs
+          ff372ddf4cde3a9c748c4bdb9aa696ff047b1918 CharStore.BagReceipts.cs
+          f3eaa4758c84555ae100108afb8add6e27b6d4f6 CharStore.Disassembly.cs
           cfaf87bc90c904a722b1583b17e8a8d68cd4dbcf GameServer.FestivalRoutes.cs
           BLOBS
           git diff --check

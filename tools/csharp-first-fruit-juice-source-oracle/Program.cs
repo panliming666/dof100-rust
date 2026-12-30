@@ -361,7 +361,19 @@ async Task<JsonNode> ClaimAndMakeFirstJuice(Peer peer,JsonNode natural,int day,l
     var duplicate=await peer.Exchange(95,ClaimRequest(visible.Claim));
     Need(AckBody(duplicate,95).SequenceEqual(new byte[]{1,0,0,0,0}),"actual duplicate attachment no further grant");Same(held,Capture());
     var boxRow=CharStore.GetInventory(heldRole).Single(i=>i.ItemId==box&&i.Count==1);
-    Need(boxRow.Slot>=65&&boxRow.Slot<=120,"actual held original consumable box slot");
+    // Original ReceiveMail uses PlaceInBag(...quickFirst:true) for
+    // category65 supplies. Independently derive the first available
+    // quickbar cell from the real pre-claim row, including source locks.
+    var priorSlots=CharStore.GetInventory(original).Select(i=>i.Slot).ToHashSet();
+    var priorLocks=JsonNode.Parse(original.StateJson)!.AsObject();
+    foreach(int candidate in Enumerable.Range(3,6))
+        if(new[]{"equipment_lock","inventory_locks","sort_lock"}.Any(name=>
+            priorLocks[name]!=null&&(priorLocks[name] is not JsonObject map||map.ContainsKey(candidate.ToString()))))
+            priorSlots.Add(candidate);
+    int firstQuick=CharStore.FirstFreeSlot(priorSlots,3,8);
+    Need(CharStore.CategoryRange(box).Start==65&&firstQuick>=3&&firstQuick<=8&&
+        boxRow.Slot==firstQuick&&CharStore.AllowedBagPosition(heldRole,box,boxRow.Slot),
+        "actual held original first free unlocked consumable quickbar slot");
     ushort slot=checked((ushort)boxRow.Slot);
     BeforeNextMinute(sample,day,revision);
     Console.WriteLine("CSHARP_A044_JUICE_STAGE:actual-owned-deterministic-fruit-box");
