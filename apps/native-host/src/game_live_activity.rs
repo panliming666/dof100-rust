@@ -55,6 +55,16 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .jar_quote
         .observe_profile(jar_quote_profile.as_ref());
+    let miang_profile = if view.schedule.miang_refusal_profile
+        != crate::miang_no_input_refusal::MiangRefusalProfile::Unsupported
+    {
+        super::miang_refusal_delivery::capture_profile(services).filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session
+        .miang_refusal
+        .observe_profile(miang_profile.as_ref());
     if session.live_activity.observe(&view) {
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.
