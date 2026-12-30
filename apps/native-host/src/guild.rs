@@ -729,3 +729,6 @@ pub(crate) mod clear;
 
 #[path = "guild_facility.rs"]
 pub mod facility;
+
+#[path = "guild_week_claim.rs"]
+pub mod week_claim;
