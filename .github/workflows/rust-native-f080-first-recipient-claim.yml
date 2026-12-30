@@ -1,7 +1,7 @@
 name: Original and native actual first distinct ordinary guild envelope recipient
 on:
   push:
-    branches: ['feat/prd-f080-native-first-recipient-claim-20261230']
+    branches: ['hold/prd-f080-native-first-recipient-claim-20261230']
     paths:
       - 'tools/csharp-guild-envelope-claim-oracle/**'
       - '.github/workflows/rust-native-f080-first-recipient-claim.yml'
