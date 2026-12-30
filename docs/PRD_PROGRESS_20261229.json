@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "38c3256d69eb8a4ea6a6a1b147d100dbb133290f",
+  "rust_dev": "09599c212319c8724991f377a23ffd651c2a40d9",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
   "counts_scope": "613 unique existing leaves; F-020 F-113 F-117 F-118 F-120 F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
@@ -66,7 +66,10 @@
     446,
     447,
     448,
-    449
+    449,
+    451,
+    452,
+    453
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
@@ -2728,6 +2731,15 @@
       "run": 52638280640,
       "job": 162893356126,
       "scope": "Trusted no-operator-file closed profile, retained actual Source681 enrollment: Root3C6/21frames and2conservativeguards; enrollment/open-event notNativeclaims"
+    },
+    {
+      "requirement": "F-120",
+      "pr": 451,
+      "run": 52655719101,
+      "job": 162953210846,
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "head": "64dfb6a9edb7578bade403b3f1e189185e44014e",
+      "scope": "Nine awakening tickets C507 actions119/122; Root SQL/TCP18 cases254frames54negative18repeat18selection; old17 regression34/340; normaljob0branch1level100 only, othercareers/50/75 pending; legacy-null Source failure not Native evidence"
     }
   ]
 }
