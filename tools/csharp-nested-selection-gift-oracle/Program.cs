@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+if(args.Length==2&&args[0]=="--cases"){try{NestedCases.Run(args[1]);}catch(Exception error){Console.Error.WriteLine("NESTED_SELECTION_PLAN_FAILURE type="+error.GetBaseException().GetType().Name);Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 try{
  const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
  if(args.Length!=2||args[0]!="--metadata"||Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Original nested selection metadata required");
