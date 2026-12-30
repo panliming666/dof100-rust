@@ -40,7 +40,21 @@ fn select_frame(frames: &[Vec<u8>], class: u8, opcode: u16) -> &Vec<u8> {
     frames
         .iter()
         .rfind(|frame| frame[0] == class && op(frame) == opcode)
-        .expect("expected fixture frame")
+        .unwrap_or_else(|| {
+            // Only known fixture opcodes are diagnostic metadata; never
+            // expose any packet body, identifier or owner-specific value.
+            if matches!(
+                (class, opcode),
+                (1, 1298 | 1294 | 1296 | 352)
+                    | (
+                        0,
+                        14 | 53 | 70 | 127 | 283 | 488 | 1819 | 1821 | 1912 | 1914
+                    )
+            ) {
+                println!("NATIVE_F080_MISSING_FRAME:{class}:{opcode}");
+            }
+            panic!("expected fixture frame")
+        })
 }
 
 fn source_frame(case: &Value, class: u8, opcode: u16) -> Vec<u8> {
@@ -1029,6 +1043,7 @@ fn first_recipient_claim(
         ClaimObserved { amount, start, end },
         case,
     );
+    println!("NATIVE_F080_CLAIM_STAGE:durable");
     let mut actual_ack = payload(select_frame(&frames, 1, 1298));
     let original_ack = payload(&source_frame(case, 1, 1298));
     let src_amt =
@@ -1041,6 +1056,7 @@ fn first_recipient_claim(
     assert!(u32::from_le_bytes(original_ack[9..13].try_into().unwrap()) == src_amt as u32);
     actual_ack[9..13].copy_from_slice(&(src_amt as u32).to_le_bytes());
     assert!(actual_ack == original_ack);
+    println!("NATIVE_F080_CLAIM_STAGE:ack");
     for (class, op) in [
         (0, 127),
         (0, 70),
@@ -1049,7 +1065,6 @@ fn first_recipient_claim(
         (0, 1821),
         (0, 1912),
         (0, 1914),
-        (1, 352),
     ] {
         assert!(birth.same_packet(
             op,
@@ -1057,6 +1072,19 @@ fn first_recipient_claim(
             &source_frame(case, class, op)
         ));
     }
+    // The actual original recipient is default grade4, which has no
+    // Approve bit. The founder has it. Do not expose the application-list
+    // packet to this recipient; assert original and native both omit it.
+    assert!(!frames.iter().any(|f| f[0] == 1 && op(f) == 352));
+    assert!(
+        !case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(raw_source_frame)
+            .any(|f| f[0] == 1 && op(&f) == 352)
+    );
+    println!("NATIVE_F080_CLAIM_STAGE:recipient-packets");
     // Source C1298 has no inventory/gold/wallet delta notification.
     assert!(
         frames
@@ -1064,6 +1092,10 @@ fn first_recipient_claim(
             .all(|f| !(f[0] == 0 && matches!(op(f), 14 | 53)))
     );
     let peer = pending_peer(sender);
+    assert!(
+        peer.iter().filter(|f| f[0] == 1 && op(f) == 352).count() == 1,
+        "actual current founder still gets own approval-list view"
+    );
     assert!(
         peer.iter()
             .all(|f| !(f[0] == 0 && matches!(op(f), 14 | 53) || f[0] == 1 && op(f) == 1298))
