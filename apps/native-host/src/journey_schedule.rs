@@ -39,6 +39,10 @@ pub struct JourneySchedule {
     /// Explicit isolated original 601 current-owner default entry only.
     pub(crate) pixel_isolated_active: bool,
     pub(crate) pixel_isolated_closed: bool,
+    /// Explicit isolated original 10003 public portal row at actual ready only.
+    /// Never used by generic visibility, admission, or any activity action.
+    pub(crate) portal_isolated_active: bool,
+    pub(crate) portal_isolated_closed: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -172,6 +176,23 @@ impl JourneySchedule {
                     })
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled),
+                portal_isolated_active: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| {
+                        e.id == 10003 && e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
+                    })
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 10003),
+                // Source #586 closes the master while retaining Enabled on
+                // portal 10003. Both exact closed raw flag shapes are valid;
+                // only the factory-disabled one may establish the initial
+                // dedicated closed C4 baseline in the private owner bridge.
+                portal_isolated_closed: !snapshot.master_enabled
+                    && snapshot
+                        .events
+                        .iter()
+                        .any(|e| e.id == 10003 && e.start_utc.is_none() && e.end_utc.is_none())
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 10003),
                 world_tree_isolated_closed: !snapshot.master_enabled
                     && snapshot.events.iter().any(|e| {
                         e.id == 4182 && !e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
@@ -250,6 +271,8 @@ impl JourneySchedule {
             world_tree_isolated_closed: false,
             pixel_isolated_active: false,
             pixel_isolated_closed: false,
+            portal_isolated_active: false,
+            portal_isolated_closed: false,
         })
     }
     pub(crate) fn weekly_mission_profile(

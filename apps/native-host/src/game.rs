@@ -90,6 +90,8 @@ mod unique_avatar_delivery;
 mod wisdom_delivery;
 #[path = "game_world_tree.rs"]
 pub(crate) mod world_tree_delivery;
+#[path = "game_world_tree_portal.rs"]
+mod world_tree_portal_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -583,6 +585,7 @@ struct Session {
     weekly_mission_selection: Option<(u16, crate::journey_schedule::JourneySchedule)>,
     world_tree: world_tree_delivery::State,
     pixel_entry: pixel_entry_delivery::State,
+    world_tree_portal: world_tree_portal_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -2932,9 +2935,10 @@ fn try_staged_selection(
     activity_profiles: (
         &Option<world_tree_delivery::Profile>,
         &Option<pixel_entry_delivery::ExactProfile>,
+        &Option<world_tree_portal_delivery::Profile>,
     ),
 ) -> io::Result<bool> {
-    let (world_tree_profile, pixel_profile) = activity_profiles;
+    let (world_tree_profile, pixel_profile, portal_profile) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
     };
@@ -3333,6 +3337,9 @@ fn try_staged_selection(
             session
                 .pixel_entry
                 .completed_selection(row.id, pixel_profile.as_ref().cloned());
+            session
+                .world_tree_portal
+                .completed_selection(row.id, portal_profile.as_ref().cloned());
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -5589,6 +5596,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         weekly_mission_selection: None,
         world_tree: Default::default(),
         pixel_entry: Default::default(),
+        world_tree_portal: Default::default(),
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5680,6 +5688,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 growth_equip_ticket_delivery::post(&mut writer, &mut session, services)?;
                 sync_peer_binding(&mut session, services)?;
                 if post.opcode == 4 {
+                    let mut portal = std::mem::take(&mut session.world_tree_portal);
+                    world_tree_portal_delivery::publish_selection(&session, services, &mut portal);
+                    session.world_tree_portal = portal;
                     live_activity_delivery::publish_weekly_mission_selection(
                         &mut writer,
                         &mut session,
@@ -7686,6 +7697,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.weekly_mission_selection = None;
                         session.world_tree.retire();
                         session.pixel_entry.retire();
+                        session.world_tree_portal.retire();
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -9645,6 +9657,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let jar_progress_selection_schedule = services.journey_schedule.current();
                     let world_tree_profile = world_tree_delivery::capture_profile(services);
                     let pixel_profile = pixel_entry_delivery::profile(services)?;
+                    let portal_profile = world_tree_portal_delivery::capture_profile(services);
                     if try_staged_selection(
                         &mut writer,
                         &mut session,
@@ -9652,7 +9665,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         selected.id,
                         now,
                         &jar_progress_selection_schedule,
-                        (&world_tree_profile, &pixel_profile),
+                        (&world_tree_profile, &pixel_profile, &portal_profile),
                     )? {
                         continue;
                     }
@@ -9749,6 +9762,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .pixel_entry
                             .completed_selection(row.id, pixel_profile.as_ref().cloned());
+                        session
+                            .world_tree_portal
+                            .completed_selection(row.id, portal_profile);
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -12589,7 +12605,25 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
-                    if activity_current && !panda_delivery::shown(&session) && !pixel_handled {
+                    let portal_handled =
+                        if activity_current && !panda_delivery::shown(&session) && !pixel_handled {
+                            let mut portal = std::mem::take(&mut session.world_tree_portal);
+                            let result = world_tree_portal_delivery::publish_ready(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &mut portal,
+                            );
+                            session.world_tree_portal = portal;
+                            result?
+                        } else {
+                            false
+                        };
+                    if activity_current
+                        && !panda_delivery::shown(&session)
+                        && !pixel_handled
+                        && !portal_handled
+                    {
                         live_activity_delivery::publish_changed(
                             &mut writer,
                             &mut session,
@@ -12664,6 +12698,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.weekly_mission_selection = None;
                     session.world_tree.retire();
                     session.pixel_entry.retire();
+                    session.world_tree_portal.retire();
                     panda_delivery::clear_selection(&mut session);
                     session.selected = None;
                     session.selected_resume_view = None;
