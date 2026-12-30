@@ -104,20 +104,36 @@ async Task<LessonClient> Join(string label){
         cases.Add(new{Label=label+"-past",Plan3156=true,Preview=preview,Clear=clear,After=Capture()});
     }
     async Task Area(string label,uint town,byte area,ushort x,ushort y){
-        var source=Current(label);var origin=(source.Town,source.Area);var row=Row(label);
+        phase="travel-source-gate";var source=Current(label);var origin=(source.Town,source.Area);var row=Row(label);
         var destination=new TownResume(town,area,x,y,5);
         Need(TownResume.RegionAccessAllowed(row,town,area)&&destination.Allowed(row));
         byte[] pre=new byte[17];BitConverter.GetBytes(town).CopyTo(pre,0);pre[4]=area;pre[16]=3;
-        var check=await peer!.Exchange(745,pre);Need(check.Any(f=>Key(f,1,745)&&f[16]==1));
+        phase="travel-precheck";var check=await peer!.Exchange(745,pre);Need(check.Any(f=>Key(f,1,745)&&f[16]==1));
         byte[] move=new byte[20];BitConverter.GetBytes(town).CopyTo(move,0);move[4]=area;BitConverter.GetBytes(x).CopyTo(move,5);BitConverter.GetBytes(y).CopyTo(move,7);move[9]=5;
         BitConverter.GetBytes(origin.Town).CopyTo(move,10);move[14]=(byte)origin.Area;
-        var response=await peer.Exchange(36,move);
+        phase="travel-area";var response=await peer.Exchange(36,move);
         var current=Current(label);Need(current.Phase=="Town"&&current.Town==town&&current.Area==area&&current.X==x&&current.Y==y);
         Need(response.Any(f=>Key(f,0,23)));
     }
     async Task Plaza(string label){
-        if(Current(label).Town==38&&Current(label).Area==1)await Area(label,38,0,622,196);
-        await Area(label,39,0,582,188);
+        var current=Current(label);
+        // The default Seria street38/0 is not a remembered-public-town
+        // entry. Walk through the exact source room mat, never synthesize
+        // a public street entitlement or write the selected position.
+        if(current.Town==38&&current.Area==1){
+            phase="seria-exit";Need(current.Phase=="Town"&&current.BackpackInitSent&&CharStore.IsTutorialFinished(Row(label)));
+            byte[] door=new byte[7];BitConverter.GetBytes((ushort)450).CopyTo(door,0);BitConverter.GetBytes((ushort)340).CopyTo(door,2);door[4]=5;
+            var departed=await peer!.Exchange(35,door);current=Current(label);
+            Need(departed.Any(f=>Key(f,0,23))&&current.Phase=="Town"&&current.Area==0
+                && (current.Town==38&&current.X==622&&current.Y==196||current.Town==39&&new TownResume(39,0,current.X,current.Y,current.Dir).Allowed(Row(label))));
+        }
+        if(current.Town==38&&current.Area==0)await Area(label,39,0,582,188);
+        else{
+            phase="travel-remembered";Need(current.Town==39&&current.Area==0&&new TownResume(39,0,582,188,5).Allowed(Row(label)));
+            byte[] far=new byte[7];BitConverter.GetBytes((ushort)582).CopyTo(far,0);BitConverter.GetBytes((ushort)188).CopyTo(far,2);far[4]=5;
+            await peer!.Exchange(35,far);current=Current(label);
+            Need(current.Town==39&&current.Area==0&&current.X==582&&current.Y==188);
+        }
     }
     async Task Near(string label){
         const ushort x=1934,y=190;
@@ -152,11 +168,11 @@ async Task<LessonClient> Join(string label){
         phase="guide";await Observe("ADULT","guide",phrase,true);await Observe("ADULT","repeat-guide",phrase,true);
         phase="unmatched";await Observe("ADULT","unmatched","普通聊天",false);
         phase="reselect";Need((await peer.Exchange(7,[])).Any(f=>Key(f,1,7)&&f[16]==1));Need((await peer.Exchange(4,[0,0])).Any(f=>Key(f,1,4)&&f[16]==1));await peer.Exchange(1715,new byte[16]);
-        Need(CharStore.GetCompletedQuests(Row("ADULT")).Contains(3156u));await Plaza("ADULT");await Near("ADULT");await Observe("ADULT","reselect-guide",phrase,true);
-        phase="relogin";await Leave();peer=await Join("ADULT");await Plaza("ADULT");await Near("ADULT");await Observe("ADULT","relogin-guide",phrase,true);await Leave();
+        Need(CharStore.GetCompletedQuests(Row("ADULT")).Contains(3156u));await Plaza("ADULT");phase="reselect";await Near("ADULT");await Observe("ADULT","reselect-guide",phrase,true);
+        phase="relogin";await Leave();peer=await Join("ADULT");await Plaza("ADULT");phase="relogin";await Near("ADULT");await Observe("ADULT","relogin-guide",phrase,true);await Leave();
         phase="selection-low";peer=await Join("LOW");Need(Current("LOW").Selected!.Level==34);
         phase="past-low";await Past("LOW");
-        phase="low-level";await Plaza("LOW");await Near("LOW");await Observe("LOW","low-level",phrase,false);await Leave();
+        phase="low-level";await Plaza("LOW");phase="low-level";await Near("LOW");await Observe("LOW","low-level",phrase,false);await Leave();
         phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,ControlledLevelsOnly=true,ActualPast3156=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
     }
     finally{peer?.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
