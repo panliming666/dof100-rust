@@ -1,9 +1,9 @@
-name: A072 isolated SQL document-shape diagnostic only
+name: A072 isolated SQL numeric type classification only
 on:
   push:
-    branches: ['draft/prd-a072-sql-shape-only-20261230']
+    branches: ['hold/prd-a072-sql-shape-only-20261230']
     paths:
-      - 'apps/native-host/tests/a072_sql_shape_only.rs'
+      - 'apps/native-host/tests/a072_bot_pool_type_only.rs'
       - '.github/workflows/rust-a072-sql-shape-only.yml'
 permissions:
   contents: read
@@ -45,12 +45,12 @@ jobs:
           if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/compile.log" 2>&1 ||
              ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >> "$private/compile.log" 2>&1 ||
              ! cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml -- --check >> "$private/compile.log" 2>&1 ||
-             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test a072_sql_shape_only --locked --offline -- -D warnings >> "$private/compile.log" 2>&1; then
-            grep -oE 'error\[E[0-9]{4}\]|a072_sql_shape_only\.rs:[0-9]{1,5}' "$private/compile.log" | sort -u | head -12 || true
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test a072_bot_pool_type_only --locked --offline -- -D warnings >> "$private/compile.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|a072_bot_pool_type_only\.rs:[0-9]{1,5}' "$private/compile.log" | sort -u | head -12 || true
             echo 'phase=sql-shape-preflight pass=0 fail=1'; exit 1
           fi
           echo 'A072_SQL_SHAPE_PREFLIGHT_PASS target=1 unchanged_store=true no_game=true'
-      - name: Evaluate exact SQL shape against disposable expression values only
+      - name: Classify fixed source numeric scalar with SELECT only
         shell: bash
         run: |
           set -euo pipefail
@@ -113,15 +113,16 @@ jobs:
           export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
           unset MYSQL_ROOT_PASSWORD root_password
           status=0
-          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test a072_sql_shape_only --locked --offline actual_a072_source_shape_predicate_only -- --exact --ignored --nocapture --test-threads=1 > "$private/native.log" 2>&1 || status=$?
-          grep -oE 'A072_SQL_SHAPE:case=(empty|used) group=(full|root|festival|mail) index=[0-9]{1,2} ok=(true|false) error=(true|false)' "$private/native.log" | head -128 || true
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test a072_bot_pool_type_only --locked --offline actual_a072_bot_pool_json_type_only -- --exact --ignored --nocapture --test-threads=1 > "$private/native.log" 2>&1 || status=$?
+          grep -oE 'A072_BOT_POOL_TYPE:integer=(true|false) unsigned=(true|false) double=(true|false) decimal=(true|false) other=(true|false) exact_value=(true|false)' "$private/native.log" | head -1 || true
           if (( status != 0 )); then
-            grep -oE 'error\[E[0-9]{4}\]|a072_sql_shape_only\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | tail -8 || true
-            echo 'A072_SQL_SHAPE_RESULT pass=0 fail=1 no_game=true no_persisted_rows=true'
+            grep -oE 'error\[E[0-9]{4}\]|a072_bot_pool_type_only\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | tail -8 || true
+            echo 'A072_SQL_SCALAR_RESULT pass=0 fail=1 no_game=true no_persisted_rows=true'
             exit 1
           fi
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/native.log"
-          echo 'A072_SQL_SHAPE_RESULT pass=1 fail=0 no_game=true no_persisted_rows=true'
+          grep -Eq 'A072_BOT_POOL_TYPE:integer=(true|false) unsigned=(true|false) double=(true|false) decimal=(true|false) other=(true|false) exact_value=true' "$private/native.log"
+          echo 'A072_SQL_SCALAR_RESULT pass=1 fail=0 no_game=true no_persisted_rows=true'
           unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD password
       - name: Remove only this run's isolated container and attached anonymous volume
         if: always()
