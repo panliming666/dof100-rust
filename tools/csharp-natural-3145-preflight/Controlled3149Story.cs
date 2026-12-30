@@ -168,7 +168,7 @@ internal static class Controlled3149Story
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
         bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
-        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false)
+        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -453,16 +453,16 @@ internal static class Controlled3149Story
         // 3150 quest, current admission, card or pickup receipt in a fixture.
         return new {
             Prior3149=originalSummary,
-            Next3150=await ObserveNext3150Async(game, final, capture, role, current, step,
-                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent)
+            Next3150=await ObserveNext3150Async(store, game, final, capture, role, current, step,
+                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects)
         };
     }
 
     static async Task<object> ObserveNext3150Async(
-        GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
+        CharStore store, GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move, Action<string> phase,
-        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent)
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -569,6 +569,7 @@ internal static class Controlled3149Story
         object? firstReturn=null;
         object? adjacent=null;
         object? oneEvent=null;
+        object? effects=null;
         if(observeFirstReturn)
         {
             // Actual source first-room loading is not the target ready/clear.
@@ -649,6 +650,20 @@ internal static class Controlled3149Story
                     Require(currentSecond.Account==final.AccountId&&currentSecond.Selected?.Id==final.Id
                         && !currentSecond.PlayerDead&&actor.Item1==404);
                     var beforeEvent=capture();
+                    EventProvider? provider=null;
+                    if(observeEffects)
+                    {
+                        phase("controlled-3150-provider");
+                        provider=ObserveEventProvider(game,currentSecond,secondRow,actor.Item1,actor.Item2,actor.Item3,actor.Item4);
+                    }
+                    ulong? expectedXp=null;
+                    if(observeEffects)
+                    {
+                        Require(currentSecond.ElfRing==null&&!StoryEntry.NoCombatExp(NextDungeon)
+                            && secondRow.Level<17);
+                        var basis=checked(Packets.MonsterKillExp(actor.Item3,secondRow.Level,1.0,currentSecond.DungeonDifficulty)*2);
+                        expectedXp=store.GrowthContractExp(secondRow,basis,quest:false);
+                    }
                     byte[] report=new byte[38];BitConverter.GetBytes((uint)actor.Item1).CopyTo(report,0);
                     phase("controlled-3150-one-event");
                     var hit=await step("controlled-3150-one-event",39,report,false);
@@ -666,7 +681,15 @@ internal static class Controlled3149Story
                     observedEventRow=afterEvent;
                     SameClosedHistory(afterEvent);
                     var groundKeys=liveEvent.GroundDrops.Keys.ToHashSet();
-                    var eventRevisionDelta=capture().Revision-beforeEvent.Revision;
+                    var eventPhysical=capture();
+                    var eventRevisionDelta=eventPhysical.Revision-beforeEvent.Revision;
+                    if(observeEffects)
+                    {
+                        phase("controlled-3150-event-effects");
+                        Require(provider!=null&&expectedXp.HasValue);
+                        effects=ObserveEventEffects(provider!,beforeEvent,eventPhysical,secondRow,afterEvent,
+                            expectedXp!.Value,liveEvent);
+                    }
                     Require(eventRevisionDelta>=0);
                     phase("controlled-3150-one-event-duplicate");
                     var duplicate=await step("controlled-3150-one-event-duplicate",39,report,true);
@@ -723,6 +746,11 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
             Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         Require(CharStore.RestSeconds(restored)==600);
+        if(observeEffects)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
+            FirstReturn=firstReturn,Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
+            Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         if(observeOneEvent)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
             Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
@@ -738,6 +766,137 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
             FirstReturn=firstReturn,
             Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
+    }
+
+    // Read-only provider metadata: exact current source rule subset,
+    // no random draws, new drops, gameplay effects, or base route fallback.
+    sealed record EventProvider(HashSet<long> Items,int GoldBase,int GoldRange,object Facts);
+    static EventProvider ObserveEventProvider(GameServer game,GameSession live,CharRow row,
+        ushort actor,uint code,byte level,byte wireType)
+    {
+        const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
+        const BindingFlags InstancePrivate=BindingFlags.Instance|BindingFlags.NonPublic;
+        Require(live.DungeonId==8&&live.MapId==76172&&live.SirocoChainQuest==3150
+            && live.Phase=="Dungeon"&&live.PartyId==0&&live.DungeonDifficulty==0&&row.Level<17
+            && actor==404&&code==4&&level==15&&wireType==0&&!Packets.IsExtendedFriend(live.MapId,actor)
+            && !Packets.IsRoomBossActor(live.MapId,actor)&&GmPanelRates.World==100&&GmPanelRates.Equipment==100);
+        Require((bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[live])!
+            && (int)typeof(GameServer).GetMethod("StoryDropGrade",StaticPrivate)!.Invoke(null,[live.MapId,actor,code,wireType])! == 0
+            && !(bool)typeof(GameServer).GetMethod("EligibleJewelPouch",InstancePrivate)!.Invoke(game,[live])!);
+        var type=typeof(DungeonRewards);
+        var independent=(System.Collections.IDictionary)type.GetField("IndependentByMonster",StaticPrivate)!.GetValue(null)!;
+        var books=(System.Collections.IDictionary)type.GetField("StoryBookSources",StaticPrivate)!.GetValue(null)!;
+        var fragment=type.GetMethod("StoryFragmentAt",StaticPrivate)!.Invoke(null,[code,live.MapId])!;
+        Require(!independent.Contains(code)&&!books.Contains((false,code))
+            && (long)fragment.GetType().GetProperty("Id")!.GetValue(fragment)! == 0
+            && !(bool)type.GetMethod("StoryInvitationSource",StaticPrivate)!.Invoke(null,[live.DungeonId,3150u,live.MapId,code])!);
+        // Source AppendIndependentMaterials only allows its exact separate
+        // code list; confirmed code 4 is not an eligible source. Nonboss
+        // original placement also excludes growth material/seed paths.
+        Require(code==4&&QuestCollectionDrops.Get(3150)==null&&EpicQuests.GetHunt(3150)==null);
+
+        using var raw=type.Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;
+        using var gzip=new System.IO.Compression.GZipStream(raw,System.IO.Compression.CompressionMode.Decompress);
+        using var doc=JsonDocument.Parse(gzip);
+        var source=doc.RootElement;
+        int[][] Matrix(string key)=>source.GetProperty(key).Deserialize<int[][]>()!;
+        var range=Matrix("Ranges")[level-1];
+        var gold=Matrix("Gold")[level-1];
+        var min=Math.Max(1,level-range[1]);var end=level+range[2];
+        var gear=Matrix("Gear").Where(r=>r[1]>=min&&r[1]<end).ToArray();
+        var stacks=Matrix("Stacks").Where(r=>r[1]>=min&&r[1]<end).ToArray();
+        var materialRows=((int Item,int Min,int Max,int Rate)[])type.GetField("StoryMaterials",StaticPrivate)!.GetValue(null)!;
+        var materials=materialRows.Where(r=>r.Min<=level&&r.Max>=level)
+            .Select(r=>new {r.Item,r.Min,r.Max,r.Rate}).ToArray();
+        var rules=new {Rates=Matrix("Rates").Single(r=>r[0]<=level&&r[1]>=level),
+            Rarity=source.GetProperty("Rarity").Deserialize<int[]>(),Type=source.GetProperty("Type").Deserialize<double[]>(),
+            Difficulty=source.GetProperty("Difficulty").Deserialize<double[]>(),Party=source.GetProperty("Party").Deserialize<double[]>(),
+            Gold=gold,Range=range,Gear=gear,Stacks=stacks};
+        var weight=type.GetMethod("CommonStackWeight",StaticPrivate)!;
+        var weights=stacks.Select(r=>new {Item=r[0],Weight=(int)weight.Invoke(null,[r[0]])!}).ToArray();
+        var ids=gear.Select(r=>(long)r[0]).Concat(stacks.Select(r=>(long)r[0]))
+            .Concat(materials.Select(r=>(long)r.Item)).ToHashSet();
+        var frozen=JsonNode.Parse(File.ReadAllText("apps/native-host/resources/native-entry/ordinary8-source-catalog.json"))!.AsObject();
+        // Pure table equality only; the base catalog's maps, actor registry,
+        // story eligibility and independent tables must never grant entry.
+        Require(JsonNode.DeepEquals(frozen["Rules"],JsonSerializer.SerializeToNode(rules))
+            && JsonNode.DeepEquals(frozen["StackWeights"],JsonSerializer.SerializeToNode(weights))
+            && JsonNode.DeepEquals(frozen["WorldMaterials"],JsonSerializer.SerializeToNode(materials)));
+        var frozenItems=frozen["Items"]!.AsArray().ToDictionary(n=>n!["Item"]!.GetValue<long>());
+        Require(ids.All(id=>frozenItems.TryGetValue(id,out var node)
+            && node!["Durability"]!.GetValue<int>()==RepairCatalog.MaxDurability(checked((int)id))));
+        var rulesHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(rules))).ToLowerInvariant();
+        return new(ids,gold[1],gold[2],new {Map=76172,Level=15,Grade=0,Solo=true,
+            PureRuleTableEqual=true,StaticMaterialTableEqual=true,StaticItemMetadataEqual=true,RulesSha256=rulesHash,
+            GearRows=gear.Length,StackRows=stacks.Length,MaterialRows=materials.Length,ItemCount=ids.Count,
+            ExtraProviderZero=true,QuestCollectionZero=true,EpicHuntZero=true,AdventureMonsterZero=true});
+    }
+
+    static object ObserveEventEffects(EventProvider provider,Physical before,Physical after,
+        CharRow oldRow,CharRow newRow,ulong expectedXp,GameSession live)
+    {
+        const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
+        JsonObject State(CharRow row)=>JsonNode.Parse(row.StateJson)!.AsObject();
+        string[] Changed(JsonObject a,JsonObject b)=>a.Select(p=>p.Key).Concat(b.Select(p=>p.Key)).Distinct()
+            .Where(k=>a.ContainsKey(k)!=b.ContainsKey(k)||!JsonNode.DeepEquals(a[k],b[k])).Order().ToArray();
+        var expected=(ValueTuple<int,ulong>)typeof(CharStore).GetMethod("AddExpToState",StaticPrivate)!.Invoke(null,[oldRow.StateJson,expectedXp])!;
+        var expectedJson=(string)typeof(CharStore).GetMethod("WithExpAndLevel",StaticPrivate)!.Invoke(null,[oldRow.StateJson,expected.Item2,expected.Item1])!;
+        var projected=JsonNode.Parse(expectedJson)!.AsObject();
+        var oldState=State(oldRow);var newState=State(newRow);
+        Require(before.Accounts.SequenceEqual(after.Accounts)&&before.Globals==after.Globals
+            && before.Documents.SequenceEqual(after.Documents)&&before.Characters.Length==1&&after.Characters.Length==1
+            && JsonSerializer.Deserialize<CharRow>(before.Characters[0])==oldRow
+            && JsonSerializer.Deserialize<CharRow>(after.Characters[0])==newRow
+            && (oldRow with {Level=expected.Item1,StateJson=newRow.StateJson})==newRow
+            && CharStore.GetExp(newRow)==expected.Item2);
+        string[] growth=Changed(oldState,projected);
+        Require(growth.All(k=>k is "exp" or "level" or "skills" or "sp_spent" or "expert_job"));
+        string[] rest=Changed(projected,newState);
+        Require(rest.All(k=>k=="durability"));
+        int wearCount=0,armorCount=0;
+        if(rest.Length!=0)
+        {
+            var prior=projected["durability"] as JsonObject??new JsonObject();
+            var actual=newState["durability"]!.AsObject();
+            var wanted=prior.DeepClone().AsObject();
+            var oldValues=CharStore.GetDurability(oldRow);
+            foreach(var key in Changed(prior,actual))
+            {
+                Require(int.TryParse(key,out int number)&&number.ToString()==key
+                    && (number-65536 is 11 or CharStore.OffHandSlot or >=12 and <=16));
+                int part=number-65536;
+                var item=CharStore.GetEquipment(oldRow).Single(e=>e.EquipSlot==part);
+                int max=RepairCatalog.MaxDurability(checked((int)item.ItemId));
+                int current=oldValues.TryGetValue(number,out int saved)?Math.Min(max,saved):max;
+                // Exclude break/auto-repair branch from this source-only slice.
+                Require(max>0&&current>1&&actual[key]!.GetValue<int>()==current-1);
+                wanted[key]=current-1;wearCount++;
+                if(part is >=12 and <=16)armorCount++;
+            }
+            Require(wearCount is >=1 and <=3&&armorCount<=1&&JsonNode.DeepEquals(wanted,actual));
+            projected["durability"]=actual.DeepClone();
+        }
+        Require(JsonNode.DeepEquals(projected,newState));
+        long revisionDelta=after.Revision-before.Revision;
+        Require(revisionDelta==(growth.Length>0?1:0)+(wearCount>0?1:0));
+        foreach(var (drop,index) in live.GroundDrops.Values.Select((drop,index)=>(drop,index)))
+        {
+            Require(drop.Map==76172&&drop.Scene==2000+index&&drop.Key==200000u+drop.Scene
+                && !drop.Picked&&drop.Slot==-1&&drop.Raw==null);
+            if(drop.Item==0)
+            {
+                int low=Math.Max(1,provider.GoldBase*(100-provider.GoldRange)/100);
+                int high=Math.Max(1,provider.GoldBase*(100+provider.GoldRange)/100);
+                Require(drop.Count>=low&&drop.Count<=high);
+            }
+            else Require(provider.Items.Contains(drop.Item)&&drop.Count==1);
+        }
+        return new {Provider=provider.Facts,AccountsUnchanged=true,OtherRowsUnchanged=true,GlobalsUnchanged=true,
+            DocumentsUnchanged=true,ExactCharacterProjection=true,ExperienceBasis=expectedXp,
+            LevelChanged=oldRow.Level!=newRow.Level,SkillChanged=growth.Contains("skills"),
+            SpChanged=growth.Contains("sp_spent"),ExpertChanged=growth.Contains("expert_job"),
+            GrowthFields=growth.Length,DurabilityChanges=wearCount,RevisionDelta=revisionDelta,
+            GroundChecked=live.GroundDrops.Count,NoPickup=true,NoSettlement=true};
     }
 
     // Observe original serializer output only. No route, room, actor or
