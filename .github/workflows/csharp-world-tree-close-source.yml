@@ -1,7 +1,7 @@
 name: Original A126 retained Tree closed refusals
 on:
   push:
-    branches: ['hold/prd-a126-world-tree-close-source-20261230']
+    branches: ['draft/prd-a126-world-tree-close-source-20261230']
     paths:
       - 'tools/csharp-world-tree-close-oracle/**'
       - '.github/workflows/csharp-world-tree-close-source.yml'
