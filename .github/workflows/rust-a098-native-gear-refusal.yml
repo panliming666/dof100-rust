@@ -1,7 +1,7 @@
 name: Native isolated current owner Pixel missing gear and unearned point refusals
 on:
   push:
-    branches: ['draft/prd-a098-native-gear-refusal']
+    branches: ['hold/prd-a098-native-gear-refusal']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/lib.rs'
