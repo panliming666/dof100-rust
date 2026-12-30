@@ -1,7 +1,7 @@
 name: Original and native isolated own weekly default read only
 on:
   push:
-    branches: ['feat/prd-a139-native-weekly-combined']
+    branches: ['hold/prd-a139-native-combined']
     paths:
       - 'tools/csharp-weekly-mission-default-source-oracle/**'
       - 'apps/native-host/**'

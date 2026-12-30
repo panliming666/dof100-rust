@@ -133,6 +133,7 @@ jobs:
           echo "CSHARP_WEEKLY_LOGIN_RECOVERY_PASS rollback=1 close_before_ready_earned=1 reopened_count1=1 repeat_zero=1"
           test -s "$private_dir/weekly-login-receipt.json"
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test weekly_mission_login_tcp --locked --offline actual_native_own_weekly_login_task8_transaction -- --exact --ignored --nocapture > "$private_dir/native.log" 2>&1; then
+            grep -Ex 'NATIVE_WEEKLY_LOGIN_STAGE:(receipt|closed-auth|closed-select|closed-ready|closed-exit|baseline|rollback-auth|rollback-select|rollback-ready|rollback-exit|first-auth|first-select|first-physical|close-before-ready|reopen-earned|invalid-select|same-day-roster|same-day-select|same-day-exit|fresh-auth|fresh-select|fresh-ready|fresh-exit)|NATIVE_WEEKLY_LOGIN_IO:(header|body):(UnexpectedEof|WouldBlock|TimedOut|ConnectionReset|ConnectionAborted|BrokenPipe|Interrupted|NotConnected|Other)' "$private_dir/native.log" | tail -n 12 || true
             grep -oE 'error\[E[0-9]{4}\]|weekly_mission_login_tcp.rs:[0-9]{1,5}' "$private_dir/native.log" | sort -u | tail -n 8 || true
             echo 'A139 actual native login test failed (private log withheld)'
             exit 1

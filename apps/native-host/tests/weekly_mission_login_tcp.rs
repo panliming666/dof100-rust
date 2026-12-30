@@ -35,12 +35,18 @@ impl Client {
     }
     fn frame(&mut self) -> Vec<u8> {
         let mut head = [0; 16];
-        self.stream.read_exact(&mut head).unwrap();
+        self.stream.read_exact(&mut head).unwrap_or_else(|e| {
+            println!("NATIVE_WEEKLY_LOGIN_IO:header:{:?}", e.kind());
+            panic!("native isolated header read failed")
+        });
         let len = u32::from_le_bytes(head[3..7].try_into().unwrap()) as usize;
         assert!((16..=1_048_576).contains(&len));
         let mut f = vec![0; len];
         f[..16].copy_from_slice(&head);
-        self.stream.read_exact(&mut f[16..]).unwrap();
+        self.stream.read_exact(&mut f[16..]).unwrap_or_else(|e| {
+            println!("NATIVE_WEEKLY_LOGIN_IO:body:{:?}", e.kind());
+            panic!("native isolated body read failed")
+        });
         if f[15] == 0 {
             assert_eq!(dof100_wire::checksum(&f[11..]).to_le_bytes(), f[7..11]);
         }
@@ -258,6 +264,7 @@ fn actual_native_own_weekly_login_task8_transaction() {
         (SystemHostClock.unix_millis().unwrap() / 1000) as i64,
     )
     .unwrap();
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:receipt");
     let source = receipt::original_login_panel(&private, &head, day);
     let mut zero = source.clone();
     zero[97] = 0;
@@ -322,30 +329,42 @@ fn actual_native_own_weekly_login_task8_transaction() {
     )
     .unwrap();
 
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:closed-auth");
     let mut first = login_client(&auth, address, &owner, &password, &mac);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:closed-select");
     panel(&first.select(), false, &zero);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:closed-ready");
     panel(&first.ready(), false, &zero);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:closed-exit");
     logout(first);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:baseline");
     let before = capture(&mut sql);
     configure(&control, true);
     // Disposable test schema only: actual first source-equivalent document
     // write failure, no changed state or invented success panel.
     sql.query_drop("CREATE TRIGGER weekly_login_insert_fault BEFORE INSERT ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='weekly fixture'; END IF; END").unwrap();
     sql.query_drop("CREATE TRIGGER weekly_login_update_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='weekly fixture'; END IF; END").unwrap();
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:rollback-auth");
     let mut fault = login_client(&auth, address, &owner, &password, &mac);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:rollback-select");
     panel(&fault.select(), true, &zero);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:rollback-ready");
     panel(&fault.ready(), false, &zero);
     assert!(
         capture(&mut sql) == before,
         "weekly rollback changed durable state"
     );
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:rollback-exit");
     logout(fault);
     sql.query_drop("DROP TRIGGER weekly_login_insert_fault")
         .unwrap();
     sql.query_drop("DROP TRIGGER weekly_login_update_fault")
         .unwrap();
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:first-auth");
     let mut current = login_client(&auth, address, &owner, &password, &mac);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:first-select");
     panel(&current.select(), true, &source);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:first-physical");
     let after = capture(&mut sql);
     assert!(
         after.world == before.world
@@ -399,12 +418,15 @@ fn actual_native_own_weekly_login_task8_transaction() {
     }
     // Active C4 really earned task8 before ready. A revision change can't
     // erase the durable fact or synthesize another.
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:close-before-ready");
     configure(&control, false);
     panel(&current.ready(), false, &source);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:reopen-earned");
     configure(&control, true);
     panel(&current.ready(), true, &source);
     panel(&current.ready(), false, &source);
     assert!(capture(&mut sql) == after);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:invalid-select");
     let denied = current.exchange(4, &[255, 255]);
     assert!(
         denied
@@ -414,20 +436,27 @@ fn actual_native_own_weekly_login_task8_transaction() {
     panel(&denied, false, &source);
     panel(&current.ready(), false, &source);
     assert!(capture(&mut sql) == after);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:same-day-roster");
     let deselected = current.exchange(7, &[]);
     assert!(
         deselected
             .iter()
             .any(|f| f[0] == 1 && op(f) == 7 && f[16] == 1)
     );
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:same-day-select");
     panel(&current.select(), true, &source);
     panel(&current.ready(), false, &source);
     assert!(capture(&mut sql) == after);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:same-day-exit");
     logout(current);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:fresh-auth");
     let mut fresh = login_client(&auth, address, &owner, &password, &mac);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:fresh-select");
     panel(&fresh.select(), true, &source);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:fresh-ready");
     panel(&fresh.ready(), false, &source);
     assert!(capture(&mut sql) == after);
+    println!("NATIVE_WEEKLY_LOGIN_STAGE:fresh-exit");
     logout(fresh);
     game.stop();
     assert_eq!(
