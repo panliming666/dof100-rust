@@ -1,7 +1,7 @@
 name: Original current own Pixel daily side reward earned claim
 on:
   push:
-    branches: ['hold/prd-a144-pixel-side-claim-source']
+    branches: ['draft/prd-a144-pixel-side-claim-source']
     paths:
       - 'tools/csharp-pixel-town-entry-source-oracle/**'
       - '.github/workflows/csharp-a144-pixel-side-claim-source.yml'
