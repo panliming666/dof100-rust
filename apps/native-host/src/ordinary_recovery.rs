@@ -94,6 +94,59 @@ fn rule(item: u32) -> Option<(u8, i64)> {
         _ => None,
     }
 }
+// Exact ordinary Seria gold-shop consumables with no RegularPotions or
+// ExpertSupplies declaration. C# UseBagConsumable calls RemoveBagItems
+// with potion=null for these four rows. Never treat arbitrary missing
+// declarations as generic-use authority.
+pub(crate) fn seria_plain(item: u32) -> bool {
+    matches!(item, 1106 | 1112 | 1108 | 1114)
+        && dof100_domain::native_regular_potion_metadata::potion_source_declaration(item).is_none()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UseRule {
+    Timed { minimum_level: u8, group: i64 },
+    SeriaPlain,
+}
+fn use_rule(item: u32) -> Option<UseRule> {
+    if let Some((minimum_level, group)) = rule(item) {
+        return Some(UseRule::Timed {
+            minimum_level,
+            group,
+        });
+    }
+    seria_plain(item).then_some(UseRule::SeriaPlain)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UseDeadline {
+    Untimed,
+    Timed { group: i64, until: i64 },
+}
+fn use_deadline(rule: UseRule, ready: &BTreeMap<i64, i64>, tick: i64) -> Option<UseDeadline> {
+    match rule {
+        UseRule::SeriaPlain => Some(UseDeadline::Untimed),
+        UseRule::Timed { group, .. } => Some(UseDeadline::Timed {
+            group,
+            until: next_ordinary_deadline(ready, group, tick)?,
+        }),
+    }
+}
+impl UseDeadline {
+    fn commit<T>(
+        self,
+        ready: &mut BTreeMap<i64, i64>,
+        save: impl FnOnce() -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        match self {
+            Self::Untimed => save(),
+            Self::Timed { group, until } => {
+                commit_with_ordinary_deadline(ready, group, until, save)
+            }
+        }
+    }
+}
+
 fn parse_existing_main_use(body: &[u8]) -> Option<Request> {
     let (slot_at, instance_at, item_at) = match body.len() {
         10 => (0, 2, 6),
@@ -109,7 +162,7 @@ fn parse_existing_main_use(body: &[u8]) -> Option<Request> {
 }
 pub(crate) fn parse(body: &[u8]) -> Option<Request> {
     let request = parse_existing_main_use(body)?;
-    rule(request.item)?;
+    use_rule(request.item)?;
     Some(request)
 }
 pub(crate) fn parse_perfume(body: &[u8]) -> Option<Request> {
@@ -129,10 +182,10 @@ fn plan(
     r: Request,
     now: i64,
 ) -> Result<Option<(CharacterRecord, i64)>, StoreError> {
-    let Some((level, _)) = rule(r.item) else {
+    let Some(use_rule) = use_rule(r.item) else {
         return Ok(None);
     };
-    if row.level < level {
+    if matches!(use_rule, UseRule::Timed { minimum_level, .. } if row.level < minimum_level) {
         return Ok(None);
     }
     let before = row.state()?;
@@ -397,13 +450,13 @@ pub(crate) fn execute(
     ready: &mut BTreeMap<i64, i64>,
 ) -> Result<Outcome, StoreError> {
     let deny = || denied(r);
-    let Some((_, group)) = rule(r.item) else {
+    let Some(use_rule) = use_rule(r.item) else {
         return Ok(deny());
     };
     let Some(row) = selected.filter(|_| c.current && c.legal) else {
         return Ok(deny());
     };
-    let Some(next_tick) = next_ordinary_deadline(ready, group, c.tick) else {
+    let Some(deadline) = use_deadline(use_rule, ready, c.tick) else {
         return Ok(deny());
     };
     let snapshot = store.account_snapshot(&row.account_id)?;
@@ -451,7 +504,7 @@ pub(crate) fn execute(
             u32::try_from(item).map_err(|_| StoreError::InvalidRecord)?,
         )?,
     )?;
-    let saved = match commit_with_ordinary_deadline(ready, group, next_tick, || {
+    let saved = match deadline.commit(ready, || {
         store.save_native_character_no_cera_delta_stage(&snapshot, &next)
     }) {
         Ok(v) => v,
@@ -1048,6 +1101,143 @@ mod tests {
         assert_eq!(next_ordinary_deadline(&ready, group, deadline - 1), None);
         assert_eq!(next_ordinary_deadline(&ready, group, deadline), Some(21234));
         assert_eq!(next_ordinary_deadline(&ready, group, i64::MAX), None);
+    }
+
+    #[test]
+    fn seria_plain_held_pair_groups_have_no_potion_timer_or_title() {
+        let now = 1800000000;
+        let existing_timers = BTreeMap::from([(0, i64::MAX), (1, i64::MAX), (2, i64::MAX)]);
+        for item in [1106, 1112, 1108, 1114] {
+            assert!(rule(item).is_none());
+            assert_eq!(use_rule(item), Some(UseRule::SeriaPlain));
+            let req = Request {
+                slot: 65,
+                instance: 1,
+                item,
+            };
+            let mut body = req.slot.to_le_bytes().to_vec();
+            body.extend(req.instance.to_le_bytes());
+            body.extend(req.item.to_le_bytes());
+            assert!(parse(&body).is_some());
+            let mut full = req.slot.to_le_bytes().to_vec();
+            full.push(0);
+            full.extend(req.instance.to_le_bytes());
+            full.extend(req.item.to_le_bytes());
+            full.extend([0; 4]);
+            assert!(parse(&full).is_some());
+            full[2] = 1;
+            assert!(parse(&full).is_none());
+            let state = json!({
+                "inventory":[[65,item,2],[66,8474,1]],
+                "gold":500,"cera":7,"title_actions":{"6579":8}
+            });
+            // Unit-only owner-row projection. Existing Seria source-shop
+            // proof establishes the legitimate purchase path separately.
+            let existing = row(1, state.clone());
+            let (one, remaining) = plan(&existing, req, now).unwrap().unwrap();
+            let mut expected = state.clone();
+            expected["inventory"][0][2] = json!(1);
+            assert_eq!(remaining, 1);
+            assert_eq!(one.state().unwrap(), expected);
+            assert_eq!(existing.state().unwrap(), state);
+            let (none, remaining) = plan(&one, req, now).unwrap().unwrap();
+            expected["inventory"] = json!([[66, 8474, 1]]);
+            assert_eq!(remaining, 0);
+            assert_eq!(none.state().unwrap(), expected);
+            assert!(plan(&none, req, now).unwrap().is_none());
+
+            // No clock arithmetic and no shared or invented group even if
+            // other actual potion groups are currently on cooldown.
+            let deadline = use_deadline(UseRule::SeriaPlain, &existing_timers, i64::MAX).unwrap();
+            assert_eq!(deadline, UseDeadline::Untimed);
+            let mut ready = existing_timers.clone();
+            let failed = deadline.commit(&mut ready, || Err::<(), _>(StoreError::Unavailable));
+            assert!(matches!(failed, Err(StoreError::Unavailable)));
+            deadline.commit(&mut ready, || Ok(())).unwrap();
+            deadline.commit(&mut ready, || Ok(())).unwrap();
+            assert_eq!(ready, existing_timers);
+        }
+        for item in [0, 68, 1109, 1115, 6002, 2600020, 490008902] {
+            assert!(use_rule(item).is_none());
+        }
+        assert_eq!(
+            use_rule(1107),
+            Some(UseRule::Timed {
+                minimum_level: 6,
+                group: 0
+            })
+        );
+        assert_eq!(
+            use_rule(1113),
+            Some(UseRule::Timed {
+                minimum_level: 6,
+                group: 1
+            })
+        );
+        let timed = use_rule(1107).unwrap();
+        assert!(use_deadline(timed, &existing_timers, 100).is_none());
+        assert!(use_deadline(timed, &BTreeMap::new(), i64::MAX).is_none());
+        let mut ready = BTreeMap::new();
+        use_deadline(timed, &ready, 100)
+            .unwrap()
+            .commit(&mut ready, || Ok(()))
+            .unwrap();
+        assert_eq!(ready, BTreeMap::from([(0, 10100)]));
+    }
+
+    #[test]
+    fn seria_plain_held_scope_rejects_invalid_or_locked_rows() {
+        let now = 1800000000;
+        for item in [1106, 1112, 1108, 1114] {
+            let req = Request {
+                slot: 65,
+                instance: 1,
+                item,
+            };
+            for rows in [
+                json!([[65, item, 0]]),
+                json!([[65, item, i64::from(i32::MAX) + 1]]),
+                json!([[65, item, 1], [65, item, 2]]),
+                json!([[65, item, 1, 1]]),
+                json!([[65, 8474, 1]]),
+                json!([]),
+            ] {
+                assert!(
+                    plan(&row(1, json!({"inventory":rows})), req, now)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            for lock in ["equipment_lock", "inventory_locks", "sort_lock"] {
+                let mut state = json!({"inventory":[[65,item,1]]});
+                state[lock] = json!({"65":false});
+                assert!(plan(&row(1, state), req, now).unwrap().is_none());
+            }
+            for slot in [2, 9, 97, 121, 177, 233, 363] {
+                let state = json!({"inventory":[[slot,item,1]]});
+                let invalid = Request { slot, ..req };
+                assert!(plan(&row(1, state), invalid, now).unwrap().is_none());
+            }
+            let expanded = row(
+                1,
+                json!({"inventory_expansion_stage":1,"inventory":[[97,item,2]]}),
+            );
+            assert_eq!(
+                plan(&expanded, Request { slot: 97, ..req }, now)
+                    .unwrap()
+                    .unwrap()
+                    .1,
+                1
+            );
+            let max = row(1, json!({"inventory":[[3,item,i32::MAX]]}));
+            assert_eq!(
+                plan(&max, Request { slot: 3, ..req }, now)
+                    .unwrap()
+                    .unwrap()
+                    .1,
+                i64::from(i32::MAX) - 1
+            );
+        }
     }
 
     #[test]

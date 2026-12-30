@@ -1,0 +1,135 @@
+name: Native ordinary Seria four held consumables SQL regression
+
+on:
+  push:
+    branches: ['feat/prd-seria-plain-use-*']
+    paths:
+      - 'apps/native-host/src/ordinary_recovery.rs'
+      - 'apps/native-host/src/main_bag_moves.rs'
+      - 'apps/native-host/src/game_seria_gold_proof.rs'
+      - 'tools/csharp-seria-gold-oracle/**'
+      - '.github/workflows/rust-native-seria-plain-use.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-seria-plain-use-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  isolated-seria-plain-use:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify exact affected files and pinned source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/ordinary_recovery.rs apps/native-host/src/main_bag_moves.rs apps/native-host/src/game_seria_gold_proof.rs
+          git diff --check
+      - name: Original Seria shop fixture and held-only local purchase-use rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="native-seria-plain-use-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dir="$(mktemp -d "$RUNNER_TEMP/seria-plain-use-XXXXXX")"
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || true
+            fi
+            if [[ "$private_dir" == "$RUNNER_TEMP"/seria-plain-use-* && -d "$private_dir" ]]; then
+              rm -rf -- "$private_dir"
+            fi
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          # Existing validated source and Rust fixture reject other SQL users.
+          db_user=cn100_audit
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          preview_db="dnf100_game_preview_$suffix"
+          rust_db="dnf100_seria_plain_use_rust_$suffix"
+          for secret in "$root_password" "$password" "$db_user" "$source_db" "$preview_db" "$rust_db"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            for database in "$source_db" "$preview_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql > "$private_dir/setup.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CSHARP_GAME_PREVIEW_DATABASE="$preview_db"
+          export SERIA_GOLD_SOURCE_JSON="$private_dir/source.json"
+          export RUST_SERIA_PLAIN_USE_DATABASE="$rust_db"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          if ! dotnet run --project tools/csharp-seria-gold-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$SERIA_GOLD_SOURCE_JSON" > "$private_dir/source.log" 2>&1; then
+            echo 'SERIA_PLAIN_USE_CI_FAIL stage=source-shop'
+            grep -oE 'error CS[0-9]{4}' "$private_dir/source.log" | sort -u | head -20 || true
+            exit 1
+          fi
+          grep -Fq 'CSHARP_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5 outer=1 retiredTcp=2' "$private_dir/source.log"
+          test -s "$SERIA_GOLD_SOURCE_JSON"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib game::game_seria_gold_proof::actual_source_seria_plain_shop_use_rollback -- --ignored --exact --nocapture --test-threads=1 > "$private_dir/native.log" 2>&1; then
+            echo 'SERIA_PLAIN_USE_CI_FAIL stage=native-use'
+            grep -oE 'error\[E[0-9]{4}\]' "$private_dir/native.log" | sort -u | head -20 || true
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed; 0 ignored;' "$private_dir/native.log"
+          # libtest may prefix captured output with the exact test name.
+          grep -Eq '^(test game::game_seria_gold_proof::actual_source_seria_plain_shop_use_rollback \.\.\. )?NATIVE_SERIA_PLAIN_SHOP_USE_PASS source_skus=4 paid=8 consumed=8 rollbacks=4 denied=8 untimed=true$' "$private_dir/native.log"
+          echo 'Native ordinary four held consumables SQL purchase-use rollback passed'
+      - name: Recover only this run's disposable MySQL container
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="native-seria-plain-use-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          fi
