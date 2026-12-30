@@ -1,7 +1,7 @@
 name: Native isolated own first earned Pixel daily claim
 on:
   push:
-    branches: ['hold/prd-a144-pixel-daily-claim-native-20261230']
+    branches: ['draft/prd-a144-pixel-daily-claim-native-20261230']
     paths:
       - 'apps/native-host/src/pixel_daily_side_claim.rs'
       - 'apps/native-host/src/game_pixel_daily_claim.rs'
