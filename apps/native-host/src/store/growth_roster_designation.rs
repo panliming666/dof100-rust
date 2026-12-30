@@ -274,7 +274,7 @@ impl KnownRosterDesignation {
 /// definite server-signaled rollback with exact unchanged current prior.
 /// A future caller publishes the original refusal only for the latter.
 pub(crate) enum RosterWriteOutcome {
-    Committed(KnownRosterDesignation),
+    Committed(Box<KnownRosterDesignation>),
     DefiniteRollback,
 }
 
@@ -403,6 +403,6 @@ impl NativeMysqlStore {
             current: false,
         };
         known.current = opaque.finish_known(&known);
-        Ok(RosterWriteOutcome::Committed(known))
+        Ok(RosterWriteOutcome::Committed(Box::new(known)))
     }
 }

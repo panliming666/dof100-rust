@@ -4,6 +4,10 @@
 //! then actual successful C1715. No account credential hash, packet send,
 //! broad formation authority or independent active route; private exact
 //! first formation seal only.
+#[path = "game_airship_first_navigation.rs"]
+pub(super) mod navigation_preview;
+pub(crate) use navigation_preview::NavigationWrite;
+
 use super::*;
 use crate::airship_first_fleet::formation::{self, ExpectedFormation};
 // Future store module re-exports only this private evidence type.

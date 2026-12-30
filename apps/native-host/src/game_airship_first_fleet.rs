@@ -3,7 +3,8 @@
 //! C1715 ready markers. No collect/sail/trade/claim/reward/other admission.
 #[path = "game_airship_formation.rs"]
 mod formation_proposal;
-pub(crate) use formation_proposal::FormationWrite;
+use formation_proposal::navigation_preview as navigation_delivery;
+pub(crate) use formation_proposal::{FormationWrite, NavigationWrite};
 
 use super::{Services, Session, db};
 use crate::{
@@ -110,6 +111,7 @@ pub(super) struct State {
     active_seen: bool,
     formation_published: Option<formation_proposal::FormationPublished>,
     formation_ready: Option<formation_proposal::FormationReady>,
+    navigation_published: Option<navigation_delivery::NavigationPublished>,
 }
 
 impl State {
@@ -150,6 +152,13 @@ impl State {
             .is_some_and(|proof| !proof.matches_observed(profile))
         {
             self.formation_ready = None;
+        }
+        if self
+            .navigation_published
+            .as_ref()
+            .is_some_and(|proof| !proof.matches_observed_profile(profile))
+        {
+            self.navigation_published = None;
         }
         if profile.is_none() {
             self.retire();
@@ -433,6 +442,10 @@ pub(super) fn publish_selection(
                 // authority (the separate initial publication proof is absent).
                 state.active_verified = Some(identity);
             }
+        } else if navigation_delivery::publish_docked_readonly(
+            writer, session, services, &identity, &initial, true,
+        )? {
+            state.active_verified = Some(identity);
         }
         return Ok(());
     };
@@ -580,6 +593,10 @@ pub(super) fn publish_ready(
                     .map_err(|_| db(StoreError::InvalidRecord))?;
                 send_panel(writer, body)?;
             }
+        } else {
+            navigation_delivery::publish_docked_readonly(
+                writer, session, services, &identity, &initial, false,
+            )?;
         }
         return Ok(());
     };
@@ -669,7 +686,54 @@ pub(super) fn try_formation(
                     &ack,
                     false,
                 )?;
+                state.navigation_published =
+                    navigation_delivery::observe_actual_formation_publication(
+                        session, services, state, &context, &known, &dock, &ack,
+                    );
             }
+            Ok(true)
+        }
+        Err(StoreError::CommitOutcomeUnknown) => Err(db(StoreError::CommitOutcomeUnknown)),
+        Err(_) => Ok(true),
+    }
+}
+
+pub(super) fn navigation_exact_request(request: &[u8]) -> bool {
+    navigation_delivery::exact_request(request)
+}
+
+/// Three exact source first navigation choices, only from the private
+/// successful current-session prior publication. Unknown/replays do not
+/// create a new route, write, or blanket refusal.
+pub(super) fn try_navigation(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    if !navigation_exact_request(request)
+        || !state
+            .navigation_published
+            .as_ref()
+            .is_some_and(|p| p.accepts(request))
+    {
+        return Ok(false);
+    }
+    let Some(published) = state.navigation_published.take() else {
+        return Ok(false);
+    };
+    let context = published.context();
+    let Some(opaque) =
+        navigation_delivery::seal_navigation(session, services, state, published, request)
+    else {
+        return Ok(true);
+    };
+    match services.store.commit_navigation_current(opaque) {
+        Ok(known) => {
+            state.navigation_published = navigation_delivery::publish_known_navigation(
+                writer, session, services, state, &context, &known,
+            )?;
             Ok(true)
         }
         Err(StoreError::CommitOutcomeUnknown) => Err(db(StoreError::CommitOutcomeUnknown)),
