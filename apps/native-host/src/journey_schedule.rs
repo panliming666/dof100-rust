@@ -20,6 +20,9 @@ pub struct JourneySchedule {
     pub(crate) golden_dust_read_only: bool,
     /// Explicit isolated default Destiny N2055 after actual C4 only.
     pub(crate) destiny_default_read_only: bool,
+    /// Exact isolated 615 status-only profile and explicit valid closed baseline.
+    pub(crate) jar_shop_default_read_only: bool,
+    pub(crate) jar_shop_default_closed: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -90,6 +93,13 @@ impl JourneySchedule {
                     && snapshot.events.iter().any(|e| e.id == 4171 && e.enabled)
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled || e.id == 4171),
+                jar_shop_default_read_only: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| e.id == 615 && e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 615),
+                jar_shop_default_closed: snapshot.events.iter().any(|e| e.id == 615 && !e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled),
             })
         }
     }
@@ -149,6 +159,8 @@ impl JourneySchedule {
             assault_gift_read_only: false,
             golden_dust_read_only: false,
             destiny_default_read_only: false,
+            jar_shop_default_read_only: false,
+            jar_shop_default_closed: false,
         })
     }
     pub fn visibility(&self) -> std::io::Result<Vec<u8>> {
