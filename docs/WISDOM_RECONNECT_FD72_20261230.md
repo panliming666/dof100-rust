@@ -39,3 +39,5 @@ Native exact：`cargo test --manifest-path apps/native-host/Cargo.toml --test wi
 `D:/dnf/rust-parity-audit/local-env/private-wisdom-runs/20261230012859070-a9a7a39f/source.json`
 
 SHA256 `93fb98974951c6f09da052a829386365d3180d47a20beb69b263dcdbba7b7753`。summary passed、ResourcesCleaned=true。首次runner末尾沿用旧入口总标记属展示标签，已修为专属 WISDOM_RECONNECT_LOCAL_PASS；实际Source/Native静态marker均为本断线模式，原测试断言不变。
+
+随后合并官方449/dev `38c3256d69eb8a4ea6a6a1b147d100dbb133290f` 成业务 head `3241e7d490b59a650f6b04cf09d32dcb92f0db69`，重新实际执行 Source原HTTP/三连接及Native同链，均通过；新固定证据 `20261230013351537-93ce81d1/source.json`，SHA256 `f66ddb93432b6cdd432442729c5c9120628944847dc0bf1cb4da7000ac9ec116`，passed/ResourcesCleaned=true。受影响 strictClippy 和全tests编译均另检查；日志保持私有。精确workflow通过的声明仍由主控实际Actions结果补齐。
