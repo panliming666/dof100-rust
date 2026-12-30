@@ -1,7 +1,7 @@
 name: Original and native isolated default Jar progress ready pulse
 on:
   push:
-    branches: ['hold/prd-a068-native-jar-ready-pulse']
+    branches: ['feat/prd-a068-native-jar-ready-pulse-draft']
     paths:
       - 'apps/native-host/src/lib.rs'
       - 'apps/native-host/src/jar_progress_panel.rs'
