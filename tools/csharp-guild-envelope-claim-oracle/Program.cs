@@ -140,7 +140,7 @@ try
         Owner(other);var after=Snapshot();
         Need(Revision(after)-Revision(before)==writes,label+" exact write count");
         if(writes==0)Need(JsonNode.DeepEquals(before,after),label+" no write");
-        cases.Add(new{Label=label,Opcode=op,Actor=other?recipientId:id,At=at.ToUnixTimeSeconds(),Fault=fault,Before=before,After=after,Frames=frames});
+        cases.Add(new{Label=label,Opcode=op,Actor=other?recipientId:id,Body=body,At=at.ToUnixTimeSeconds(),Fault=fault,Before=before,After=after,Frames=frames});
         return frames;
     }
     void WalletOnly(JsonNode before,JsonNode after,string actor,int previous,int next)
