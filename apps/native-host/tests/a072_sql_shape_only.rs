@@ -234,8 +234,31 @@ fn actual_a072_source_shape_predicate_only() {
             }
         }
     }
-    let tables: Vec<String> = sql.query("SHOW TABLES").expect("isolated schema metadata");
+    // Negative expression inputs only: not persisted or used as gameplay
+    // state. The exact source value must not become a numeric string,
+    // a different integer, or a fractional number.
+    let (_, canonical_used) = expression_inputs();
+    for (case, value) in [
+        ("string", json!("5000000000")),
+        ("other-integer", json!(5000000001i64)),
+        ("fraction", json!(5000000000.5f64)),
+    ] {
+        let mut negative = canonical_used.clone();
+        negative["BotGoldPool"] = value;
+        let result = evaluate(&mut sql, &source_ascii(&negative), exact);
+        let accepted = result == Some(true);
+        let error = result.is_none();
+        println!("A072_SQL_SHAPE_NEGATIVE:case={case} accepted={accepted} error={error}");
+        verdict &= result == Some(false);
+    }
+    let tables: Vec<String> = sql
+        .query("SHOW TABLES")
+        .unwrap_or_else(|_| panic!("isolated schema metadata"));
     assert!(tables.is_empty());
-    // Do not turn a failed source canonical SQL guard into a pass.
-    assert!(verdict, "exact source canonical SQL predicate rejected");
+    // Do not turn a failed source canonical SQL guard or accepted
+    // non-source expression into a pass.
+    assert!(
+        verdict,
+        "exact source canonical SQL predicate validation failed"
+    );
 }
