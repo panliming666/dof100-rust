@@ -1,5 +1,18 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新批次：#432 / #442 / #443 / #444
+
+最新业务dev c80850e3bcc3f520313b9453d3947e84123dd8f2，目标C# dev重新核实仍fd72。按用户最新授权，本地完整相关验证作为合入依据，Actions补充跟踪到终态；开发不等验证。各远端短期分支清理状态单独核实。
+
+| PR | 已实现效果与主控复核 | 补充Actions及边界 |
+| --- | --- | --- |
+| [432](https://github.com/panliming666/dof100-rust/pull/432) | 智慧普通门/付费16/房间战斗/真实实例43/显式46/直接42，保留片段、账号、角色任务+宠物、独立公会保存边界。默认、携宠、公会阶段分别独立本地复核；最终bb5758ee重生Source773/246完整N14、SQL2/TCP2、SQL/CAS6、IO4及旧默认writer703全部通过，五套clean=true | 最终[宿主52645165378](https://github.com/panliming666/dof100-rust/actions/runs/52645165378)、[宠物52645165372](https://github.com/panliming666/dof100-rust/actions/runs/52645165372)、[公会52645165374](https://github.com/panliming666/dof100-rust/actions/runs/52645165374)、[拾取52645165519](https://github.com/panliming666/dof100-rust/actions/runs/52645165519)均通过并核实际标记；不宣称死亡复活、全部活动或随机序列相同 |
+| [442](https://github.com/panliming666/dof100-rust/pull/442) | 17种Stage0槽券双入口、旧44/fresh507差异、type13同事务与507独立HUD。最终8b3fc436四组SQL/TCP：34/340、2/25、35边界/10IO和4authority请求22帧、pass34/真实回滚1均通过；严格lib/bin/9targets、完整原文文档通过。三处mailbox编码另有Golden9/533与保留68源pin的Journey92/Projection70回归 | [首轮52646384413](https://github.com/panliming666/dof100-rust/actions/runs/52646384413)前8项通过，最后authority TCP在C637选角状态断言失败；Windows固定输入复验仍通过，Linux差异单独跟进，未改原断言或报作全绿。后续诊断分支有静态checkpoint/安全报告，尚不计额外功能 |
+| [443](https://github.com/panliming666/dof100-rust/pull/443) | 普通8111单池两项原权重，临时批量规划/一次保存、容量/锁/实例/发布。最终56ebb3b4主控计划8、SQL29/49、TCP26/46；独立原采样3命令证明首份可入、后续不同奖无位时整单回滚，SQL3/TCP3均7帧。新完成券组合constructor显式gift=None并回归活动SQL2/TCP2/25帧；全部clean/严格检查通过 | [主流程52647838064](https://github.com/panliming666/dof100-rust/actions/runs/52647838064)、[后续容量52647838142](https://github.com/panliming666/dof100-rust/actions/runs/52647838142)均通过；CI主流程本次随机帧数48/45，与其本次Source全帧一致，不外推其它随机家族或声称捕获原随机数 |
+| [444](https://github.com/panliming666/dof100-rust/pull/444) | 432后新正池样本暴露逻辑Selected被重复物理投影；仅修智慧43/16/46三处读取，普通3/rawCAS不动。最终ecdc8c09主控新Source2/C43SQL4、结算SQL6、真实TCP2（正池/满32材料栏、重复/46/42）及原无正池SQL2回归通过，四套clean/严格检查通过 | [52649480244](https://github.com/panliming666/dof100-rust/actions/runs/52649480244)通过且标记已核。固定池23保持、满材料栏Fail22零额外保存，不用拒绝正池角色回避缺口；见[正池修复](WISDOM_POSITIVE_POOL_FD72_20261230.md) |
+
+F-120、F-118各从component_or_static推进narrow_evidence一次，613唯一叶分类16卡级/192窄范围/46组件/356未闭环/3历史失败，208项实际范围证据；不是完整功能完成率。智慧与正池属既有范围扩展，不重复增加叶。新嵌套选择、觉醒119/122、智慧死亡复活及完成券Linux差异继续并行，未合入证据不预记完成。三份礼盒/券及四份智慧细节文档保留各自适用范围与历史pin。
+
 ## 最新增量：#440 / 三种普通父级选择礼包
 
 业务dev为5b9fbdad72ea85ddaf53a0bea46466118407c0d2。[#440](https://github.com/panliming666/dof100-rust/pull/440)最终a4cbd3e3d2e613d2956a499d83118d4baad9acf5，固定C# fd72；父盒10304847/10304848/10155152共六个原选项。保留原批量规划、满包整单、堆叠/锁/实例属性规则与一次保存；采用当前角色和当前ID名册后再ACK/N14，旁角色缓存保留旧值。详见[业务范围](ORDINARY_SELECTION_GIFT_20261230.md)及[独立旧凭据见证](ORDINARY_SELECTION_GIFT_AUTHORITY_20261230.md)。

@@ -1,7 +1,7 @@
 name: Native fd72 equipment-slot completion tickets C44 and C507
 on:
   push:
-    branches: ['integration/prd-growth-equip-ticket-fd72-20261230']
+    branches: ['integration/prd-growth-equip-ticket-fd72-20261230', 'fix/prd-growth-ticket-ci-authority-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-growth-equip-ticket-oracle/**', '.github/workflows/rust-native-growth-equip-ticket-fd72.yml']
   workflow_dispatch:
 permissions:
@@ -96,19 +96,22 @@ jobs:
           assert read(sys.argv[2])['Production']==read(root+'growth-equip-pass-catalog.json')['Production']
           print('GROWTH_EQUIP_METADATA_RESOURCE_PASS rules=17 pass-catalog=true')
           PY
-          export CSHARP_GROWTH_EQUIP_STORE_JSON="$fixture_dir/store.json"
+          # CharStore derives its activity-control file from the output parent directory.
+          # Separate schemas alone do not isolate managed activity state.
+          mkdir -p "$fixture_dir"/{store,pass-store,host,pass-host,edges}
+          export CSHARP_GROWTH_EQUIP_STORE_JSON="$fixture_dir/store/source.json"
           source_database 0
           original store 'CSHARP_FD72_GROWTH_EQUIP_TICKET_STORE_PASS rules=17 cases=34 saves=34 host=false' --store "$CSHARP_GROWTH_EQUIP_STORE_JSON"
-          export CSHARP_GROWTH_EQUIP_PASS_STORE_JSON="$fixture_dir/pass-store.json"
+          export CSHARP_GROWTH_EQUIP_PASS_STORE_JSON="$fixture_dir/pass-store/source.json"
           source_database 1
           original pass-store 'CSHARP_FD72_GROWTH_EQUIP_PASS_STORE_PASS rules=17 cases=34 saves=34 rollback=1 atomic=true host=false' --pass-store "$CSHARP_GROWTH_EQUIP_PASS_STORE_JSON"
-          export CSHARP_GROWTH_EQUIP_HOST_JSON="$fixture_dir/host.json"
+          export CSHARP_GROWTH_EQUIP_HOST_JSON="$fixture_dir/host/source.json"
           source_database 2
           original host 'CSHARP_FD72_GROWTH_EQUIP_TICKET_HOST_PASS rules=17 cases=34 saves=34 repeats=34 opcodes=44,507 original-entry=true' --host "$CSHARP_GROWTH_EQUIP_HOST_JSON"
-          export CSHARP_GROWTH_EQUIP_PASS_HOST_JSON="$fixture_dir/pass-host.json"
+          export CSHARP_GROWTH_EQUIP_PASS_HOST_JSON="$fixture_dir/pass-host/source.json"
           source_database 3
           original pass-host 'CSHARP_FD72_GROWTH_EQUIP_PASS_HOST_PASS cases=2 saves=2 repeats=2 opcodes=44,507 managed-after-entry=true' --pass-host "$CSHARP_GROWTH_EQUIP_PASS_HOST_JSON"
-          export CSHARP_GROWTH_EQUIP_EDGES_JSON="$fixture_dir/edges.json"
+          export CSHARP_GROWTH_EQUIP_EDGES_JSON="$fixture_dir/edges/source.json"
           source_database 4
           original edges 'CSHARP_FD72_GROWTH_EQUIP_EDGES_PASS positive=1 boundary=35 io=10 fresh507=2 original-entry=true' --edges "$CSHARP_GROWTH_EQUIP_EDGES_JSON"
           for family in STORE PASS PASS_STORE HOST PASS_HOST EDGES; do
@@ -119,7 +122,7 @@ jobs:
           done
           native() {
             local target="$1" exact="$2" marker="$3"
-            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-$exact.log" 2>&1 || { echo "GROWTH_EQUIP_CI_FAIL stage=native-$target exact=$exact"; grep -E "^(GROWTH_EQUIP_[A-Z_]+ (index=[0-9]+|hidden=(true|false)|roster|selection)|thread 'actual_fd72_[a-z_]+' panicked at [A-Za-z0-9_./\\\\:-]+)$" "$fixture_dir/native-$exact.log" | tail -2 || true; grep -oE 'error\[E[0-9]{4}\]' "$fixture_dir/native-$exact.log" | sort -u || true; exit 1; }
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-$exact.log" 2>&1 || { echo "GROWTH_EQUIP_CI_FAIL stage=native-$target exact=$exact"; python3 tools/ci/report-synthetic-fixture.py "$fixture_dir/native-$exact.log" 1; exit 1; }
             grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/native-$exact.log"
             grep -Fx "$marker" "$fixture_dir/native-$exact.log" | tee -a artifacts/growth-equip-ticket/summary.txt
           }

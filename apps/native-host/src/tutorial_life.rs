@@ -12,6 +12,9 @@ pub struct TutorialLifePlan {
     pub packets: Vec<EntryPacket>,
 }
 fn known(runtime: &RoomRuntime) -> Result<(), StoreError> {
+    if runtime.dungeon_id == crate::wisdom_pillar::DUNGEON && runtime.wisdom.is_some() {
+        return Ok(());
+    }
     if crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
         && runtime.active_dungeon_route.is_none()
         && runtime.siroco_chain_quest == 0
@@ -123,7 +126,11 @@ pub fn plan41(
     let next = crate::period_inventory::write_revival_inventory(&state, now)?;
     let next = crate::skill_switch_projection::prune_missing_on_commit(row, &next, now)?;
     if next != state {
-        plan.character.state_json = next.to_string();
+        plan.character.state_json = if runtime.dungeon_id == crate::wisdom_pillar::DUNGEON {
+            crate::source_state_json::state(&next)?
+        } else {
+            next.to_string()
+        };
     }
     let remaining = crate::period_inventory::effective_inventory(&next, now)
         .iter()

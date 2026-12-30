@@ -10,6 +10,7 @@ pub mod combat;
 pub mod dispatch;
 pub mod entry;
 pub mod exit;
+pub mod life;
 pub mod loading;
 pub mod movement;
 pub mod pet_progress;

@@ -54,6 +54,8 @@ mod guild_creation_delivery;
 mod jar_contract_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
+#[path = "game_nested_selection_gift.rs"]
+mod nested_selection_gift_delivery;
 #[path = "ordinary_quality_window.rs"]
 mod ordinary_quality_window;
 #[path = "game_private_chat.rs"]
@@ -5503,6 +5505,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             )? {
                 continue;
             }
+            if nested_selection_gift_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
             match packet.key.opcode {
                 // The native activity profile does not offer level acceleration.
                 // Existing ordinary owners receive only the original unavailable
@@ -8524,6 +8535,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 40 | 41 => {
+                    if wisdom_delivery::life_command(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if run_ordinary_life(
                         &mut writer,
                         &mut session,

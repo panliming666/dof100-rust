@@ -67,6 +67,67 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
         let owner = &selected.account_id;
         seed(&mut sql, &stale["BeforeExternal"]);
         let now = stale["NowMillis"].as_u64().unwrap();
+        let input = store.account_snapshot(owner).unwrap();
+        let target = input
+            .characters
+            .iter()
+            .find(|row| row.id == selected.id)
+            .unwrap();
+        let row_ok =
+            dof100_native_host::town_entry::validate_ordinary_entry_character_with_switch(target)
+                .is_ok();
+        let deferred = ["DevilServices", "BattlePass", "BladeSong", "RubyChests"]
+            .iter()
+            .enumerate()
+            .fold(0u8, |bits, (index, key)| {
+                bits | if input
+                    .globals
+                    .get(*key)
+                    .and_then(|value| value.get(owner))
+                    .is_some_and(|value| !value.is_null())
+                {
+                    1 << index
+                } else {
+                    0
+                }
+            });
+        let all = input.characters.clone();
+        let guild = dof100_native_host::guild::GuildRuntime::default();
+        let context = dof100_native_host::selection_session::SelectionContext {
+            target: selected.id,
+            legacy_room: true,
+            black_diamond: false,
+            account_options_due: true,
+            channel_reconnect: false,
+            room_type: 128,
+            all_characters: &all,
+            guild_runtime: &guild,
+        };
+        let state = dof100_native_host::selection_session::SelectionSessionState {
+            snapshot: input,
+            selected: None,
+            runtime: Default::default(),
+            adventure: None,
+            auction: None,
+            guild_circles: serde_json::json!({}),
+            scene_guild: 0,
+            scene_circle: 0,
+            arad_refresh_at: 0,
+            entry_quest_sync_pending: false,
+        };
+        let admission = dof100_native_host::selection_session::validate_admission(
+            &state,
+            all.iter().find(|row| row.id == selected.id).unwrap(),
+            &context,
+            (now / 1000) as i64,
+        )
+        .is_ok();
+        eprintln!(
+            "FIXTURE_SELECTION_PRECONDITION row={} deferred={} admission={}",
+            usize::from(row_ok),
+            deferred,
+            usize::from(admission)
+        );
         let clock = Arc::new(Clock(AtomicU64::new(now)));
         let pending = Arc::new(PendingLogins::default());
         let auth = AuthService::new(store.clone(), pending.clone());
@@ -108,9 +169,28 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
             &[vec![0; 8], mac.as_bytes().to_vec()].concat(),
         );
         client(&mut stream, 8, &[]);
+        eprintln!(
+            "FIXTURE_CHECKPOINT ticket_auth_roster index={}",
+            usize::from(hidden)
+        );
         barrier(&mut stream, false, true);
-        client(&mut stream, 4, &selected.slot.to_le_bytes());
-        barrier(&mut stream, true, true);
+        assert_eq!(row(&stale["CacheBefore"][0]["Row"]).id, selected.id);
+        // Original Host.Prepare selects roster index zero, not CharRow.Slot.
+        client(&mut stream, 4, &[0, 0]);
+        eprintln!(
+            "FIXTURE_CHECKPOINT ticket_auth_selection index={}",
+            usize::from(hidden)
+        );
+        barrier_observed(&mut stream, true, true, |packet| {
+            if packet[0] == 1 && u16::from_le_bytes([packet[1], packet[2]]) == 4 {
+                if let Some(byte) = packet.get(16) {
+                    eprintln!("FIXTURE_CHECKPOINT ticket_select_byte index={byte}");
+                }
+                if let Some(code) = packet.get(17) {
+                    eprintln!("FIXTURE_CHECKPOINT ticket_select_code index={code}");
+                }
+            }
+        });
         check_physical(&mut sql, &stale["BeforeExternal"]);
         for (index, step) in stale["ExternalSteps"]
             .as_array()
@@ -136,6 +216,7 @@ fn actual_fd72_slot_ticket_authority_native_tcp() {
         }
         check_physical(&mut sql, &stale["Before"]);
         for case in [stale, fresh] {
+            eprintln!("FIXTURE_CHECKPOINT ticket_auth_command index={total}");
             clock
                 .0
                 .store(case["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
