@@ -120,7 +120,7 @@ jobs:
           echo "::add-mask::$CN100_MYSQL_CONNECTION"
           if ! dotnet run --project tools/csharp-airship-formation-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" > "$private_dir/source.log" 2>&1; then
             grep -Ex 'CSHARP_AIRSHIP_FORMATION_STAGE:(closed-auth|closed-entry|operator-enable|first-fleet-auth|first-fleet-entry|unowned-slot-denied|duplicate-slot-denied|empty-formation-denied|actual-owned-formation|same-day-repeat|same-day-reselect|operator-close|reclosed-pulse|reopened-pulse|second-repeat-pulse|same-day-fresh-auth|same-day-fresh-entry|final-close-pulse)' "$private_dir/source.log" | tail -8 || true
-            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
             echo 'Original own Airship actual owned formation failed (private log withheld)'
             exit 1
           fi
