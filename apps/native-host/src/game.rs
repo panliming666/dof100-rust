@@ -5629,8 +5629,52 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
-            // A live 3150 first-cell slice has no supported downstream
-            // cube payment, event skill, combat, movement, card or settlement.
+            // The proven C45 one-edge move has no durable writes. Handle
+            // it before generic refresh/journey/post hooks, including day
+            // rollover; only current physical state and runtime are read.
+            if crate::story3150_entry::first_slice_active(&session.room_runtime)
+                && packet.key.opcode == 45
+            {
+                if story3147_current_town_owner(&session, services)?
+                    && session.scene_guild == 0
+                    && session.scene_circle == 0
+                    && let Some(row) = session.selected.as_ref()
+                {
+                    let physical = services
+                        .store
+                        .account_snapshot(&row.account_id)
+                        .map_err(db)?;
+                    let plan = crate::story3150_entry::plan_move(
+                        &physical,
+                        row,
+                        &packet.body,
+                        &session.room_runtime,
+                        (now / 1000) as i64,
+                        true,
+                    )
+                    .map_err(db)?;
+                    if plan.character != *row {
+                        return Err(db(StoreError::InvalidRecord));
+                    }
+                    session.room_runtime = plan.runtime;
+                    for output in plan.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: output.class,
+                                opcode: output.opcode,
+                            },
+                            &output.body,
+                            output.compressed,
+                        )?;
+                    }
+                } else {
+                    send(&mut writer, 1, 45, &[0, 20, 0])?;
+                }
+                drop(command_guard.take());
+                continue;
+            }
+            // A live 3150 slice has no supported downstream cube payment,
+            // event skill, combat, card or settlement.
             // Preserve connection-local receipt rollover above, then fence
             // before generic handlers and business/post-command effects.
             if crate::story3150_entry::first_slice_active(&session.room_runtime)
@@ -9660,8 +9704,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 37 | 42 | 45 => {
                     let story3150 =
                         crate::story3150_entry::first_slice_active(&session.room_runtime);
-                    // Exact source current-owner first load and incomplete
-                    // return only, independently checked against physical state.
+                    // Exact source current-owner first/second cell and
+                    // incomplete return only, checked against physical state.
                     let first3150_snapshot = if story3150 {
                         let Some(row) = session.selected.as_ref() else {
                             send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;

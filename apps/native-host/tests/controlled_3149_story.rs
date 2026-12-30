@@ -152,22 +152,28 @@ fn controlled_reselect(client: &mut Client, sql: &mut Conn, observer: &Controlle
 #[test]
 #[ignore = "actual source and native controlled ordinary fifth visit in an isolated database only"]
 fn actual_source_controlled_3149_story() {
-    controlled_3149_story(false, false);
+    controlled_3149_story(false, false, false);
 }
 
 #[test]
 #[ignore = "actual fixed source and native 3150 acceptance/reselection after the same controlled fifth visit only"]
 fn actual_source_controlled_3150_accept_reselect() {
-    controlled_3149_story(true, false);
+    controlled_3149_story(true, false, false);
 }
 
 #[test]
 #[ignore = "actual fd72 first-room directory and same-owner 3150 ordinary entry; no post-entry combat"]
 fn actual_source_controlled_3150_entry() {
-    controlled_3149_story(true, true);
+    controlled_3149_story(true, true, false);
 }
 
-fn controlled_3149_story(accept_next: bool, enter_next: bool) {
+#[test]
+#[ignore = "actual fd72 adjacent second cell and ordinary retreat, no combat"]
+fn actual_source_controlled_3150_adjacent() {
+    controlled_3149_story(true, true, true);
+}
+
+fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
             std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
@@ -772,6 +778,7 @@ fn controlled_3149_story(accept_next: bool, enter_next: bool) {
                 &mut sql,
                 clock.as_ref(),
                 &observed,
+                adjacent,
             );
         }
     }
@@ -788,6 +795,7 @@ fn observe_next3150_entry(
     sql: &mut Conn,
     clock: &SystemHostClock,
     observed: &Controlled3149Observation,
+    adjacent: bool,
 ) {
     use sha2::{Digest, Sha256};
     let directory = &source["Directory"];
@@ -930,8 +938,15 @@ fn observe_next3150_entry(
     // Do not create a target kill, pickup, movement or settlement authority.
     println!("NATIVE_CONTROLLED_3150_ENTRY_CASE unrelated-reject");
     let mut move_body = vec![0; 64];
+    // The formerly unsupported first-to-second edge is now separately
+    // proven. Preserve a genuine unsupported nonadjacent room rejection.
+    move_body[0] = 1;
     move_body[1] = 1;
-    controlled_reply(&client.exchange(45, &move_body), 45, false);
+    let rejected = client.exchange(45, &move_body);
+    controlled_reply(&rejected, 45, false);
+    if adjacent {
+        require_order("nonadjacent", &rejected, &source["Adjacent"]["RejectOps"]);
+    }
     controlled_reply(&client.exchange(39, &[]), 39, false);
     controlled_reply(&client.exchange(43, &[]), 43, false);
     assert!(snapshot(sql) == after);
@@ -1000,6 +1015,81 @@ fn observe_next3150_entry(
             && !controlled_notice(&denied, 14)
             && snapshot(sql) == after
     );
+    if adjacent {
+        // Client.exchange removes the C637 barrier; exactly one uncompressed
+        // failed C45 reply and no unrelated notices may remain.
+        fn require_move_rejection(frames: &[Vec<u8>]) {
+            assert!(
+                frames.len() == 1
+                    && frames[0][0] == 1
+                    && op(&frames[0]) == 45
+                    && frames[0][15] == 0
+                    && frames[0][16..] == [0, 20, 0],
+                "exact unsupported movement rejection"
+            );
+        }
+        let next = &source["Adjacent"];
+        assert!(
+            next["NonadjacentZero"] == 1
+                && next["NextCell"] == 76172
+                && next["NextEnemies"] == 5
+                && next["MoveZero"] == 1
+                && next["SecondLoadZero"] == 1
+        );
+        println!("NATIVE_CONTROLLED_3150_ENTRY_CASE adjacent");
+        move_body[0] = 0;
+        for malformed in [
+            move_body[..63].to_vec(),
+            {
+                let mut wrong_mode = move_body.clone();
+                wrong_mode[10] = 1;
+                wrong_mode
+            },
+            {
+                let mut unsupported_length = move_body.clone();
+                unsupported_length.resize(100, 0);
+                unsupported_length
+            },
+        ] {
+            require_move_rejection(&client.exchange(45, &malformed));
+            assert!(snapshot(sql) == after);
+        }
+        let moved = client.exchange(45, &move_body);
+        controlled_reply(&moved, 45, true);
+        require_order("adjacent", &moved, &next["MoveOps"]);
+        let body = controlled_view(&moved, 29);
+        assert!(
+            next["Body29Length"] == body.len()
+                && body.len() == 133
+                && u32::from_le_bytes(body[14..18].try_into().unwrap()) == 76172
+                && next["Body29Sha256"] == format!("{:x}", Sha256::digest(&body))
+        );
+        assert!(snapshot(sql) == after);
+        // Repeating C45 before actual second C37 cannot create a new
+        // transition or change physical state.
+        require_move_rejection(&client.exchange(45, &move_body));
+        assert!(snapshot(sql) == after);
+        println!("NATIVE_CONTROLLED_3150_ENTRY_CASE second-load");
+        let second = client.exchange(37, &[]);
+        controlled_reply(&second, 37, true);
+        require_order("second-load", &second, &next["SecondLoadOps"]);
+        assert!(
+            !controlled_notice(&second, 31)
+                && !controlled_notice(&second, 34)
+                && !controlled_notice(&second, 35)
+                && snapshot(sql) == after
+        );
+        println!("NATIVE_CONTROLLED_3150_ENTRY_CASE second-unrelated-reject");
+        require_move_rejection(&client.exchange(45, &move_body));
+        let mut unsupported = vec![0; 64];
+        require_move_rejection(&client.exchange(45, &unsupported));
+        unsupported[0] = 1;
+        unsupported[1] = 1;
+        require_move_rejection(&client.exchange(45, &unsupported));
+        controlled_reply(&client.exchange(39, &[]), 39, false);
+        controlled_reply(&client.exchange(43, &[]), 43, false);
+        assert!(snapshot(sql) == after);
+    }
     println!("NATIVE_CONTROLLED_3150_ENTRY_CASE incomplete-return");
     let returned = client.exchange(42, &[]);
     controlled_reply(&returned, 42, true);
@@ -1049,7 +1139,13 @@ fn observe_next3150_entry(
             && controlled_wallet(&restored, "gold") == controlled_wallet(&current, "gold")
             && controlled_wallet(&restored, "cera") == controlled_wallet(&current, "cera")
     );
-    println!(
-        "NATIVE_CONTROLLED_3150_ENTRY_PASS prior3149=actual accepted=1 wrong-gate-zero=1 fresh-entry=1 first-map=76171 first-actors=2 first-enemies=0 first-load-zero=1 incomplete-return=1 rest=600 roster-return=1 reselect=1 no-reward=1"
-    );
+    if adjacent {
+        println!(
+            "NATIVE_CONTROLLED_3150_ADJACENT_PASS first-load-zero=1 nonadjacent-zero=1 next-cell=76172 next-enemies=5 move-zero=1 second-load-zero=1 incomplete-return=1 rest=600 no-reward=1"
+        );
+    } else {
+        println!(
+            "NATIVE_CONTROLLED_3150_ENTRY_PASS prior3149=actual accepted=1 wrong-gate-zero=1 fresh-entry=1 first-map=76171 first-actors=2 first-enemies=0 first-load-zero=1 incomplete-return=1 rest=600 roster-return=1 reselect=1 no-reward=1"
+        );
+    }
 }

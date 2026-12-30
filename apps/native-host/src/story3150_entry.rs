@@ -1,12 +1,13 @@
-//! Source-proven first room of the ordinary 3150 story only.
+//! Source-proven first two cells of the ordinary 3150 story only.
 //! Historical receipts are observed for unchanged state; no live receipt,
 //! combat, reward, or settlement authority is constructed by this module.
 //! The source-proven first load and ordinary incomplete return are separate
-//! from entry; every other downstream story operation remains unsupported.
+//! from entry; only the original adjacent first-to-second move is supported.
 use crate::{
     ordinary3_entry::Ordinary3Layout,
     room_loading::RoomRuntime,
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+    town_entry::EntryPacket,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -88,7 +89,28 @@ pub(super) fn layout() -> Result<&'static Ordinary3Layout, StoreError> {
 /// Exact fixed source Packets.StartMap for the two actual first-room friends.
 /// This function accepts no map/actor input and cannot serialize later rooms.
 pub(super) fn first_room_body() -> Result<Vec<u8>, StoreError> {
-    let first = &directory()?.first_room;
+    serialize_room(&directory()?.first_room)
+}
+
+// Fixed fd72 second cell, independently proven by original actual C45
+// in source-only run 52673798312 (no combat or later cells).
+fn second_room_body() -> Result<Vec<u8>, StoreError> {
+    serialize_room(&FirstRoom {
+        id: 76172,
+        x: 0,
+        y: 1,
+        monsters: vec![
+            (404, 4, 15, 0, 0, 255),
+            (405, 4, 15, 0, 0, 255),
+            (406, 4, 15, 0, 0, 255),
+            (407, 7, 15, 0, 0, 255),
+            (408, 7, 15, 0, 0, 255),
+        ],
+        enemies: vec![404, 405, 406, 407, 408],
+    })
+}
+
+fn serialize_room(first: &FirstRoom) -> Result<Vec<u8>, StoreError> {
     let mut body = vec![first.x, first.y, 0];
     body.extend(523124044u32.to_le_bytes());
     body.extend([2, 0]);
@@ -106,7 +128,7 @@ pub(super) fn first_room_body() -> Result<Vec<u8>, StoreError> {
         body.extend(code.to_le_bytes());
         body.extend([level, wire_type, 0, passive, passive_index]);
         body.extend(0u32.to_le_bytes());
-        // IsExtendedFriend: both original placements are absent from Enemies.
+        // IsExtendedFriend: source friend placements are absent from Enemies.
         body.push(u8::from(!first.enemies.contains(&actor)));
     }
     body.extend([0, 0, 0, 255]);
@@ -312,8 +334,7 @@ pub(super) fn first_room_scope(
         || !first_slice_active(runtime)
         || runtime.dungeon_difficulty != 0
         || runtime.accepted_quests.as_slice() != [3150]
-        || runtime.map_id != 76171
-        || runtime.room != 0
+        || !matches!((runtime.map_id, runtime.room), (76171, 0) | (76172, 1))
         || runtime.active_dungeon_route.as_ref()
             != Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
         || !runtime.material_run_paid
@@ -362,15 +383,72 @@ pub(super) fn first_room_scope(
     {
         return Ok(false);
     }
+    const FIRST: [u32; 3] = [0, 0, 76171];
+    const SECOND: [u32; 3] = [0, 1, 76172];
+    let (cell, prior, loaded): (_, &[[u32; 3]], &[[u32; 3]]) = match runtime.map_id {
+        76171 => (FIRST, &[], &[FIRST]),
+        76172 => (SECOND, &[FIRST], &[FIRST, SECOND]),
+        _ => return Ok(false),
+    };
     let pending = runtime.phase == "DungeonSelect"
         && runtime.room_load
-        && runtime.pending_room == Some([0, 0, 76171])
-        && runtime.loaded_rooms.is_empty();
-    let loaded = runtime.phase == "Dungeon"
+        && runtime.pending_room == Some(cell)
+        && runtime.loaded_rooms.as_slice() == prior;
+    let ready = runtime.phase == "Dungeon"
         && !runtime.room_load
         && runtime.pending_room.is_none()
-        && runtime.loaded_rooms.as_slice() == [[0, 0, 76171]];
-    Ok(loaded || !require_loaded && pending)
+        && runtime.loaded_rooms.as_slice() == loaded;
+    Ok(ready || !require_loaded && pending)
+}
+
+// The only newly proven source movement: loaded first cell to the original
+// adjacent second cell. No reverse/new room, combat, or durable mutation.
+pub(super) fn plan_move(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    runtime: &RoomRuntime,
+    now: i64,
+    current_owner: bool,
+) -> Result<crate::ordinary3_room::Ordinary3RoomPlan, StoreError> {
+    let mut out = crate::ordinary3_room::Ordinary3RoomPlan {
+        character: row.clone(),
+        runtime: runtime.clone(),
+        packets: vec![],
+    };
+    let reply = |accepted| EntryPacket {
+        class: 1,
+        opcode: 45,
+        body: if accepted { vec![1] } else { vec![0, 20, 0] },
+        compressed: false,
+    };
+    if !first_room_scope(snapshot, row, runtime, current_owner, now, true)?
+        || runtime.map_id != 76171
+        || body.len() != 64
+        || body[10] != 0
+        || body[..2] != [0, 1]
+    {
+        out.packets.push(reply(false));
+        return Ok(out);
+    }
+    let next = &mut out.runtime;
+    next.map_id = 76172;
+    next.room = 1;
+    next.room_kills.clear();
+    next.phase = "DungeonSelect".into();
+    next.room_load = true;
+    let map = crate::ordinary3_room::visit(next, second_room_body()?);
+    if !first_room_scope(snapshot, row, next, current_owner, now, false)? {
+        return Err(invalid());
+    }
+    out.packets.push(reply(true));
+    out.packets.push(EntryPacket {
+        class: 0,
+        opcode: 29,
+        body: map,
+        compressed: false,
+    });
+    Ok(out)
 }
 
 /// The ordinary source exit planner must propose only the proven rest save
@@ -405,8 +483,8 @@ pub(super) fn retreat_plan_matches(
         && !plan.runtime.settlement_published)
 }
 
-/// Only the source-proven C16/C37/C42 first cell is active; C7/C4 or
-/// disconnect remains independent. No movement, combat or rewards.
+/// Only source-proven first and second cells are active; C7/C4 or
+/// disconnect remains independent. No combat or rewards.
 pub(super) fn first_slice_active(runtime: &RoomRuntime) -> bool {
     runtime.dungeon_id == 8
         && runtime.siroco_chain_quest == 3150
@@ -416,7 +494,7 @@ pub(super) fn first_slice_active(runtime: &RoomRuntime) -> bool {
 pub(super) fn downstream_blocked(opcode: u16) -> bool {
     matches!(
         opcode,
-        18 | 38 | 39 | 43 | 40 | 41 | 46 | 117 | 45 | 69 | 70 | 71 | 72
+        18 | 38 | 39 | 43 | 40 | 41 | 46 | 117 | 69 | 70 | 71 | 72
     )
 }
 
@@ -426,10 +504,10 @@ mod tests {
 
     #[test]
     fn downstream_scope_excludes_every_unrelated_quest_operation() {
-        for op in [18, 38, 39, 43, 40, 41, 46, 117, 45, 69, 70, 71, 72] {
+        for op in [18, 38, 39, 43, 40, 41, 46, 117, 69, 70, 71, 72] {
             assert!(downstream_blocked(op));
         }
-        for op in [16, 37, 42, 4, 7] {
+        for op in [16, 37, 42, 45, 4, 7] {
             assert!(!downstream_blocked(op));
         }
     }

@@ -1899,8 +1899,8 @@ impl NativeMysqlStore {
             let mut character = row.clone();
             if plan.accepted {
                 if story3150 {
-                    // The original first room has two friends, zero enemies,
-                    // and is not the target. No generic tutorial/clear side effect.
+                    // Both original cells are non-target. Loading cannot
+                    // create generic tutorial/clear side effects.
                     if !crate::story3150_entry::first_room_scope(
                         snapshot,
                         row,
@@ -1958,6 +1958,20 @@ impl NativeMysqlStore {
     ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
         let mut next = runtime.clone();
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
+            if crate::story3150_entry::first_slice_active(runtime) {
+                // The exact source 3150 movement is handled through the
+                // read-only current-owner path before generic command hooks.
+                return Ok((
+                    snapshot.globals.clone(),
+                    row.clone(),
+                    vec![EntryPacket {
+                        class: 1,
+                        opcode: 45,
+                        body: vec![0, 20, 0],
+                        compressed: false,
+                    }],
+                ));
+            }
             if runtime.siroco_chain_quest == 3147 {
                 let plan =
                     crate::story3147_movement::plan_move(snapshot, row, body, runtime, true)?;
