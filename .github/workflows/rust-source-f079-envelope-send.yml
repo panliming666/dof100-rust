@@ -56,6 +56,8 @@ jobs:
           b12f0115849d6d2a4d2c1ff722bb1efee962fd8b GuildExtension.cs
           48ba412f9f4fdfa41324a342763b70640ecd60f1 GameServer.GuildExtension.cs
           70505dbb03456ea64f9b00e20ed3d8231b7d4426 Packets.GuildExtension.cs
+          d0fc67319d0f489bcc7179b99991a00f07a9d307 CharStore.MySql.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
           BLOBS
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           label="f079-envelope-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

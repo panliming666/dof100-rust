@@ -109,7 +109,18 @@ try
         if(writes==0)Need(JsonNode.DeepEquals(before,after),label+" no state mutation");
         else
         {
-            var b=before["Globals"]!.DeepClone().AsObject();var a=after["Globals"]!.DeepClone().AsObject();b.Remove("Guilds");a.Remove("Guilds");Need(JsonNode.DeepEquals(b,a),label+" unrelated globals");
+            var b=before["Globals"]!.DeepClone().AsObject();var a=after["Globals"]!.DeepClone().AsObject();b.Remove("Guilds");a.Remove("Guilds");
+            if(label=="buy")
+            {
+                // Original CommitMySqlWorld/StageAccountCera atomically
+                // projects the same real paid debit to the account wallet.
+                var expectedWallet=b["AccountCera"]!.DeepClone().AsObject();
+                Need(expectedWallet[owner]!.GetValue<int>()==Price&&a["AccountCera"]![owner]!.GetValue<int>()==0,"exact own account Cera debit");
+                expectedWallet[owner]=0;
+                Need(JsonNode.DeepEquals(expectedWallet,a["AccountCera"]),"other account wallets unchanged");
+                b.Remove("AccountCera");a.Remove("AccountCera");
+            }
+            Need(JsonNode.DeepEquals(b,a),label+" unrelated globals");
             var br=before["Characters"]!.AsArray().Single()!.DeepClone().AsObject();var ar=after["Characters"]!.AsArray().Single()!.DeepClone().AsObject();
             var bs=JsonNode.Parse(br["StateJson"]!.GetValue<string>())!.AsObject();var az=JsonNode.Parse(ar["StateJson"]!.GetValue<string>())!.AsObject();
             br.Remove("StateJson");ar.Remove("StateJson");Need(JsonNode.DeepEquals(br,ar),label+" unchanged actor identity");
@@ -119,7 +130,7 @@ try
                 var newBag=az["inventory"]!.AsArray().Where(i=>i![1]!.GetValue<long>()!=Item).Select(i=>i!.DeepClone()).ToArray();
                 Need(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(oldBag),JsonSerializer.SerializeToNode(newBag)),label+" unrelated held items");
                 bs.Remove("inventory");az.Remove("inventory");
-                if(label=="buy"){Need(JsonNode.DeepEquals(before["Globals"],after["Globals"]),"actual legacy plain C64 no envelope-spend ledger mutation");bs.Remove("cera");az.Remove("cera");}
+                if(label=="buy"){Need(JsonNode.DeepEquals(before["Globals"]!["Guilds"],after["Globals"]!["Guilds"]),"actual legacy plain C64 no envelope-spend ledger mutation");bs.Remove("cera");az.Remove("cera");}
                 else
                 {
                     var oldBook=before["Globals"]!["Guilds"]!.DeepClone();var newBook=after["Globals"]!["Guilds"]!.DeepClone();
