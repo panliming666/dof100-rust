@@ -1,7 +1,7 @@
 name: Native ordinary paid horn local owner focused
 on:
   push:
-    branches: ['feat/prd-ordinary-horn-native']
+    branches: ['draft/prd-ordinary-horn-native']
     paths:
       - 'tools/csharp-ordinary-horn-source-oracle/Program.cs'
       - 'apps/native-host/src/lib.rs'
@@ -25,7 +25,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   focused:
-    if: github.ref == 'refs/heads/feat/prd-ordinary-horn-native'
+    if: github.ref == 'refs/heads/draft/prd-ordinary-horn-native'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
