@@ -40,6 +40,8 @@ mod awakening_ticket_delivery;
 mod classic_jar_delivery;
 #[path = "game_dark_remodel.rs"]
 mod dark_remodel_delivery;
+#[path = "game_elf_song_default.rs"]
+mod elf_song_default_delivery;
 #[path = "game_expert_shop.rs"]
 mod expert_shop_delivery;
 #[path = "game_forest_title.rs"]
@@ -596,6 +598,7 @@ struct Session {
     pixel_entry: pixel_entry_delivery::State,
     miang_refusal: miang_refusal_delivery::State,
     knight_history: knight_history_delivery::State,
+    elf_song_default: elf_song_default_delivery::State,
     jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
     jar_quote: jar_quote_delivery::State,
@@ -2936,7 +2939,7 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same six optional source observation profiles.
+// Private tuple alias for the same seven optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
@@ -2944,6 +2947,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<jewel_refusal_delivery::Profile>,
     &'a Option<miang_refusal_delivery::Profile>,
     &'a Option<knight_history_delivery::Profile>,
+    &'a Option<elf_song_default_delivery::Profile>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -2964,6 +2968,7 @@ fn try_staged_selection(
         jewel_profile,
         miang_profile,
         knight_profile,
+        elf_song_profile,
     ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3370,6 +3375,9 @@ fn try_staged_selection(
             session
                 .knight_history
                 .completed_selection(row.id, knight_profile.as_ref().cloned());
+            session
+                .elf_song_default
+                .completed_selection(row.id, elf_song_profile.as_ref().cloned());
             session
                 .jewel_refusal
                 .completed_selection(row.id, jewel_profile.as_ref().cloned());
@@ -5636,6 +5644,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         pixel_entry: Default::default(),
         miang_refusal: Default::default(),
         knight_history: Default::default(),
+        elf_song_default: Default::default(),
         jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
         jar_quote: Default::default(),
@@ -5744,6 +5753,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut knight = std::mem::take(&mut session.knight_history);
                     knight_history_delivery::publish_selection(&session, services, &mut knight);
                     session.knight_history = knight;
+                    let mut song = std::mem::take(&mut session.elf_song_default);
+                    elf_song_default_delivery::publish_selection(&session, services, &mut song);
+                    session.elf_song_default = song;
                     live_activity_delivery::publish_weekly_mission_selection(
                         &mut writer,
                         &mut session,
@@ -7872,6 +7884,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.pixel_entry.retire();
                         session.miang_refusal.retire();
                         session.knight_history.retire();
+                        session.elf_song_default.retire();
                         session.world_tree_portal.retire();
                         session.jar_quote.retire();
                         session.jewel_refusal.retire();
@@ -9851,6 +9864,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let pixel_profile = pixel_entry_delivery::profile(services)?;
                     let miang_profile = miang_refusal_delivery::capture_profile(services);
                     let knight_profile = knight_history_delivery::capture_profile(services);
+                    let elf_song_profile = elf_song_default_delivery::capture_profile(services);
                     let jewel_profile = jewel_refusal_delivery::capture_profile(services);
                     let portal_profile = world_tree_portal_delivery::capture_profile(services);
                     if try_staged_selection(
@@ -9867,6 +9881,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &jewel_profile,
                             &miang_profile,
                             &knight_profile,
+                            &elf_song_profile,
                         ),
                     )? {
                         continue;
@@ -9971,6 +9986,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .knight_history
                             .completed_selection(row.id, knight_profile);
+                        session
+                            .elf_song_default
+                            .completed_selection(row.id, elf_song_profile);
                         session
                             .jewel_refusal
                             .completed_selection(row.id, jewel_profile);
@@ -12910,6 +12928,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut knight = std::mem::take(&mut session.knight_history);
                     knight_history_delivery::observe_ready(&session, services, &mut knight);
                     session.knight_history = knight;
+                    // A115 current closed-ready default panel only, no generic visibility or mutation.
+                    let mut song = std::mem::take(&mut session.elf_song_default);
+                    let result = elf_song_default_delivery::publish_ready(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut song,
+                    );
+                    session.elf_song_default = song;
+                    result?;
                 }
                 7 if session.account.is_some() => {
                     session.assault_attachment.clear();
@@ -12933,6 +12961,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.pixel_entry.retire();
                     session.miang_refusal.retire();
                     session.knight_history.retire();
+                    session.elf_song_default.retire();
                     session.world_tree_portal.retire();
                     session.jar_quote.retire();
                     session.jewel_refusal.retire();

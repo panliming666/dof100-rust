@@ -16,7 +16,9 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_ELF_SONG_PREVIEW_CHECK:"+stage);throw new InvalidOperationException("Original ElfSong preview invariant: "+stage);}}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool receiptOnly=args.Length==2&&args[1]=="--native-receipt";
+Need((args.Length==1||receiptOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+var actualDigests=new List<string>();
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -26,6 +28,13 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("elf-song-preview-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(receiptOnly){
+    string root=Env("RUNNER_TEMP");
+    Need(OperatingSystem.IsLinux()&&Path.IsPathFullyQualified(root)&&Path.GetFullPath(root)==root&&Path.IsPathFullyQualified(args[0])&&args[0]==dir&&Path.GetDirectoryName(dir)==root&&Regex.IsMatch(Path.GetFileName(dir),"^elf-song-preview-[A-Za-z0-9]{6}$"),"exact private source receipt directory");
+    Need(Directory.Exists(root)&&new DirectoryInfo(root).LinkTarget is null&&new DirectoryInfo(dir).LinkTarget is null,"private regular directories");
+    if(!OperatingSystem.IsLinux())throw new InvalidOperationException("Optional receipt requires Linux mode");
+    Need(File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),"private source receipt mode");
+}
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -167,6 +176,9 @@ async Task Pulse(Peer peer,string stage,bool visible,bool changed,int day){
     Need(ReferenceEquals(Current(),actor)&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&ServiceDay()==day,"same actual ready owner and real day");
     var panels=frames.Where(f=>Key(f,0,2149)).ToArray();
     Need(panels.Length==(visible?1:0)&&panels.All(f=>f.AsSpan(16).SequenceEqual(DefaultPreview())),"exact original N2149 empty default lobby or absence");
+    // Cross-language receipt: fixed default synthetic payload digest only.
+    Need(panels.All(f=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f.AsSpan(16))).Equals("27f6d81374ed8bc41fd805a34da1d0e8100a39e52f47492668e942f3fce03015",StringComparison.OrdinalIgnoreCase)),"source exact default N2149 fixed digest");
+    if(receiptOnly)actualDigests.AddRange(panels.Select(f=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f.AsSpan(16))).ToLowerInvariant()));
     Need(frames.Any(f=>Key(f,0,108))==changed,"actual original visibility pulse");
     Need(!frames.Any(f=>f[0]==1&&Op(f) is 1953 or 1954 or 1955),"no gameplay command ACK");
     Same(before,Capture());await RequireDefaultOwnSong();Same(before,Capture());
@@ -189,6 +201,12 @@ try{
     await Pulse(peer,"final-close",false,true,day);
     var before=Capture();await Exit(peer);Same(before,Capture());
     Need(online.Count==0,"all generated owner sockets retired");
+    if(receiptOnly){
+        Need(actualDigests.Count==2&&ServiceDay()==day,"all current-day actual source panel receipts");
+        if(!OperatingSystem.IsLinux())throw new InvalidOperationException("Optional receipt requires Linux mode");
+        using var output=new FileStream(Path.Combine(dir,"elf-song-preview-receipt.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+        JsonSerializer.Serialize(output,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Day=day,Opcode=2149,Bytes=981,ActualDigests=actualDigests,Absent=5,NoPlayerWrite=true,NoActiveLoginOrGameplayOrClaim=true});output.Flush(true);
+    }
     Console.WriteLine("CSHARP_ELF_SONG_PREVIEW_PASS real_auth=1 operator_updates=4 ready_pulses=7 n2149_exact981=2 n2149_absent=5 default_no_run=true no_player_doc_write=true no_entry_wave_research_reward=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
