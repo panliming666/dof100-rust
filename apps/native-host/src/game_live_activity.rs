@@ -309,6 +309,77 @@ pub(super) fn publish_golden_dust(
     Ok(())
 }
 
+/// A071 only: an actual already-ready current Town owner must first observe
+/// the explicit valid closed profile; no initial active C4, JarsShown,
+/// purchase admission, general activity visibility or owner-book write.
+pub(super) fn publish_jar_shop_default(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if session.entry_quest_pending
+        || !session.room_runtime.backpack_init_sent
+        || session.room_runtime.phase != "Town"
+        || !super::current_town_owner(session, services)?
+    {
+        return Ok(());
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let id = row.id;
+    let owner = row.account_id.clone();
+    let schedule = services.journey_schedule.current();
+    if schedule.jar_shop_default_closed {
+        session.live_activity.jar_shop_observe_closed(id);
+        return Ok(());
+    }
+    if !schedule.jar_shop_default_read_only {
+        return Ok(());
+    }
+    let Ok(day) = crate::journey::service_day((now / 1000) as i64) else {
+        return Ok(());
+    };
+    if !session
+        .live_activity
+        .jar_shop_pending(id, day, schedule.revision)
+    {
+        return Ok(());
+    }
+    let Ok(saved) = services.store.load_journey_document() else {
+        return Ok(());
+    };
+    let Some(body) = crate::jar_shop_display::default_body(saved.document.as_ref(), &owner, day)
+    else {
+        return Ok(());
+    };
+    if session.entry_quest_pending
+        || !session.room_runtime.backpack_init_sent
+        || session.room_runtime.phase != "Town"
+        || services.journey_schedule.current() != schedule
+        || !super::current_town_owner(session, services)?
+        || !session
+            .selected
+            .as_ref()
+            .is_some_and(|row| row.id == id && row.account_id == owner)
+    {
+        return Ok(());
+    }
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 2134,
+        },
+        &body,
+        false,
+    )?;
+    session
+        .live_activity
+        .jar_shop_published(id, day, schedule.revision);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{assault_gift_body, golden_dust_body};
@@ -488,5 +559,70 @@ mod tests {
         actor.golden_dust_published(7, 740000);
         actor.clear_golden_dust();
         assert!(actor.golden_dust_pending(7, 740000));
+    }
+    #[test]
+    fn jar_shop_isolated_ready_closed_revision_and_day_only() {
+        let make = |revision, master, jar, dust, assault| {
+            JourneySchedule::from_shared_json(
+                &json!({"Revision":revision,"MasterEnabled":master,"Events":[
+                    {"Id":615,"Name":"Jar","Enabled":jar},
+                    {"Id":2403,"Name":"Dust","Enabled":dust},
+                    {"Id":320,"Name":"Assault","Enabled":assault}
+                ]})
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let closed = make(1, false, false, false, false);
+        let enabled = make(2, true, true, false, false);
+        assert!(closed.jar_shop_default_closed);
+        assert!(!closed.jar_shop_default_read_only);
+        assert!(enabled.jar_shop_default_read_only);
+        assert!(!enabled.jar_shop_default_closed);
+        assert!(
+            !enabled.assault_gift_read_only
+                && !enabled.golden_dust_read_only
+                && !enabled.destiny_default_read_only
+        );
+        assert_eq!(
+            visibility_body(&closed).unwrap(),
+            visibility_body(&enabled).unwrap()
+        );
+        for mixed in [
+            make(2, true, true, true, false),
+            make(2, true, true, false, true),
+            make(2, false, true, false, false),
+        ] {
+            assert!(!mixed.jar_shop_default_read_only && !mixed.jar_shop_default_closed);
+        }
+        let mut actor = ActivitySession::default();
+        actor.observe(&LiveActivityView {
+            schedule: closed.clone(),
+            generation: 1,
+            rejected: false,
+        });
+        assert!(!actor.jar_shop_pending(7, 740000, 2));
+        actor.jar_shop_observe_closed(7);
+        actor.observe(&LiveActivityView {
+            schedule: enabled.clone(),
+            generation: 2,
+            rejected: false,
+        });
+        assert!(actor.jar_shop_pending(7, 740000, 2));
+        actor.jar_shop_published(7, 740000, 2);
+        assert!(!actor.jar_shop_pending(7, 740000, 2));
+        assert!(!actor.jar_shop_pending(7, 739999, 3));
+        assert!(!actor.jar_shop_pending(8, 740000, 3));
+        assert!(actor.jar_shop_pending(7, 740000, 3));
+        assert!(actor.jar_shop_pending(7, 740001, 2));
+        actor.observe(&LiveActivityView {
+            schedule: closed,
+            generation: 3,
+            rejected: true,
+        });
+        assert!(!actor.jar_shop_pending(7, 740000, 3));
+        actor.jar_shop_observe_closed(7);
+        actor.clear_jar_shop();
+        assert!(!actor.jar_shop_pending(7, 740000, 3));
     }
 }

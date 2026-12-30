@@ -175,6 +175,8 @@ pub struct ActivitySession {
     // This transient marker never affects eligibility or receipts.
     assault_gift_shown: Option<(u16, i32)>,
     golden_dust_shown: Option<(u16, i32)>,
+    jar_shop_ready_closed_role: Option<u16>,
+    jar_shop_shown: Option<(u16, i32, i64)>,
     last_display: Option<Vec<u8>>,
 }
 impl ActivitySession {
@@ -196,6 +198,13 @@ impl ActivitySession {
         }
         if !view.schedule.golden_dust_read_only {
             self.clear_golden_dust();
+        }
+        if view.rejected
+            || (!view.schedule.jar_shop_default_closed && !view.schedule.jar_shop_default_read_only)
+        {
+            self.clear_jar_shop();
+        } else if view.schedule.jar_shop_default_closed {
+            self.jar_shop_shown = None;
         }
         changed
     }
@@ -223,6 +232,28 @@ impl ActivitySession {
     }
     pub(crate) fn clear_golden_dust(&mut self) {
         self.golden_dust_shown = None;
+    }
+    pub(crate) fn jar_shop_observe_closed(&mut self, role: u16) {
+        self.jar_shop_ready_closed_role = Some(role);
+        self.jar_shop_shown = None;
+    }
+    pub(crate) fn jar_shop_pending(&self, role: u16, day: i32, revision: i64) -> bool {
+        self.jar_shop_ready_closed_role == Some(role)
+            && self
+                .jar_shop_shown
+                .is_none_or(|(shown_role, shown_day, shown_revision)| {
+                    shown_role == role
+                        && day >= shown_day
+                        && revision >= shown_revision
+                        && (day > shown_day || revision > shown_revision)
+                })
+    }
+    pub(crate) fn jar_shop_published(&mut self, role: u16, day: i32, revision: i64) {
+        self.jar_shop_shown = Some((role, day, revision));
+    }
+    pub(crate) fn clear_jar_shop(&mut self) {
+        self.jar_shop_ready_closed_role = None;
+        self.jar_shop_shown = None;
     }
     pub fn display_changed(&self, body: &[u8]) -> bool {
         self.last_display.as_deref() != Some(body)
