@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_PIXEL_FREE_PRODUCT_CHECK:"+stage);throw new InvalidOperationException("Original Pixel free product invariant: "+stage);}}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool defaultRefusals=args.Length==2&&args[1]=="--default-refusals";
+Need((args.Length==1||defaultRefusals)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -290,7 +291,85 @@ async Task Produce(Peer peer,int day,byte[] actualVisible){
     await ActualAction(peer,day,"actual-held-material-production",Action(11,Product,1),expected,3);
     await Deny(peer,"insufficient-material-denied",Action(11,Product,10));
 }
+// A092/A093 source-only independent no-write boundaries from the genuine
+// A091 first entered owner. The positive build/production mode above stays
+// unchanged. Neither refusal inserts a house, consumes stock or grants facts.
+async Task DefaultRefusals(Peer peer,int day)
+{
+    var actor=Current();
+    Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&actor.Town==38&&actor.Area==1&&ActualDay()==day,"actual ready own ordinary source actor and day");
+    var before=Capture();
+    var old=await ReadExactSource("ReadSide03Async",actor,PixelEvent);
+    var town=old["Town601"]!;
+    var bag=town["Bag"]!.AsObject();
+    Need(town["Version"]!.GetValue<long>()==1&&town["Homes"]!.AsArray().Count==7&&
+         town["Roster"]!.AsObject().Count==0&&town["NextTrip"]!.GetValue<long>()==0&&
+         bag.Count==1&&bag["10"]!.GetValue<int>()==10&&old["Pixel"]!["PixelCoins"]!.GetValue<int>()==500,
+         "actual canonical own entered state no shop or stock fabrication");
+    int script=(int)typeof(GameServer).GetMethod("PixelBuildingScript03",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[Shop])!;
+    var spec=FestivalRules.Houses.Single(h=>h.Id==script);
+    var cost=FestivalRules.BuildingCost.Single(p=>p.House==script&&p.Level==0);
+    Need(script==20013&&spec.W==3&&spec.H==3&&cost.Price==0&&cost.Count==0&&cost.Base==1,
+         "source fixed free building metadata only");
+    var occupied=town["Homes"]!.AsArray().Single(h=>h!["Id"]!.GetValue<int>()==29001)!;
+    int x=occupied["X"]!.GetValue<int>(),y=occupied["Y"]!.GetValue<int>();
+    Need(x==16&&y==9&&occupied["Level"]!.GetValue<int>()==1,"actual prior visible canonical church occupancy");
+    var sourceTask=(Task)typeof(GameServer).GetMethod("ReadSide03Async",Private)!.Invoke(game,[actor,PixelEvent])!;
+    await sourceTask;
+    var sourceBook=sourceTask.GetType().GetProperty("Result")!.GetValue(sourceTask)!;
+    var sourceTown=sourceBook.GetType().GetProperty("Town601")!.GetValue(sourceBook)!;
+    var homes=sourceTown.GetType().GetProperty("Homes")!.GetValue(sourceTown)!;
+    Need((bool)typeof(GameServer).GetMethod("PixelGround03",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[x,y,spec.W,spec.H])!&&
+         !(bool)typeof(GameServer).GetMethod("PixelLand03",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[homes,x,y,spec.W,spec.H])!,
+         "actual source legal ground but occupied; no placement performed");
+    var recipe=FestivalRules.Products.Single(r=>r.Item==Product);
+    Need(recipe.House==script&&recipe.Level==1&&recipe.Limit==9999&&recipe.Costs.SequenceEqual(new[]{Material,1}),
+         "source recipe metadata only");
+    var buildingScript=typeof(GameServer).GetMethod("PixelBuildingScript03",BindingFlags.Static|BindingFlags.NonPublic)!;
+    Need(!town["Homes"]!.AsArray().Any(h=>(int)buildingScript.Invoke(null,[h!["Id"]!.GetValue<int>()])! == recipe.House&&h!["Level"]!.GetValue<int>()>=recipe.Level),
+         "actual required source shop absent despite genuinely held material");
+    Same(before,Capture());
+    foreach(var (label,body) in new[]{
+        ("occupied-ground-denied",Action(1,Shop,x,y)),
+        ("missing-required-shop-denied",Action(11,Product,1))})
+    {
+        Console.WriteLine("CSHARP_PIXEL_FREE_PRODUCT_STAGE:"+label);
+        var frames=await peer.Exchange(681,body);
+        RequireAck(frames,body,false);
+        Need(!frames.Any(f=>f[0]==0&&Op(f) is 1940 or 1941 or 13 or 14 or 53 or 99 or 488)&&
+             ReferenceEquals(Current(),actor)&&ActualDay()==day,"exact refusal without extra town/visitor/asset/feedback");
+        Same(before,Capture());
+        Need(JsonNode.DeepEquals(old,await ReadExactSource("ReadSide03Async",actor,PixelEvent)),
+             "actual source prior book retained");
+        Same(before,Capture());
+    }
+}
+async Task DefaultRefusalMode()
+{
+    int day=ActualDay();JsonNode? retained=null;
+    using(var peer=await Authenticate("closed-auth")){
+        await SelectAndReady(peer,"closed-entry");await Pulse(peer,"closed-pulse",false,false);
+        Configure(true);await Pulse(peer,"enabled-prior-view",true,true);
+        long start=Environment.TickCount64;var wall=DateTimeOffset.UtcNow;
+        byte[] entered=await Enter(peer,day);
+        Need(entered.SequenceEqual(PixelView(1)),"actual source entered view");
+        await DefaultRefusals(peer,day);
+        Need(Environment.TickCount64-start<8000&&(DateTimeOffset.UtcNow-wall).TotalMilliseconds is >=0 and <8000,
+             "actual source before first visitor deadline");
+        retained=Capture();await Exit(peer);Same(retained,Capture());
+    }
+    using(var fresh=await Authenticate("fresh-enabled-auth")){
+        await SelectAndReady(fresh,"fresh-enabled-entry",enabled:true,pixelStage:1);
+        Same(retained!,Capture());
+        await DefaultRefusals(fresh,day);Same(retained!,Capture());
+        Configure(false);await Pulse(fresh,"closed-again-pulse",false,true);
+        var end=Capture();await Exit(fresh);Same(end,Capture());
+    }
+    Need(online.Count==0&&ActualDay()==day,"actual normal retirement same service day");
+    Console.WriteLine("CSHARP_PIXEL_DEFAULT_REFUSALS_PASS real_auth=2 original_entry=1 occupied_build_denied=2 missing_shop_denied=2 exact_own_doc_commits=1 all_refusal_no_write=4 no_build_product_visitor_asset_reward=1");
+}
 try{
+    if(defaultRefusals){await DefaultRefusalMode();return;}
     int day=ActualDay();JsonNode? retained=null;
     using(var peer=await Authenticate("closed-auth")){
         await SelectAndReady(peer,"closed-entry");await Pulse(peer,"closed-pulse",false,false);
