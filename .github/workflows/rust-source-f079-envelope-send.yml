@@ -73,6 +73,7 @@ jobs:
             if ! "$@" >"$private/$stage.log" 2>&1; then
               grep -Eo 'error CS[0-9]{4}|Source exception type: [A-Za-z0-9]+' "$private/$stage.log" | sort -u | head -6 || true
               grep -Ex 'Source F079 stage: (preflight|actual-owner|create-quote|create|unheld-send|buy-rollback|buy|buy-depleted|invalid-shares|send-rollback|send|send-repeat|fresh-list|fresh-history|fresh-repeat)' "$private/$stage.log" | tail -1 || true
+              grep -Ex 'Source F079 check: [A-Za-z0-9 -]{1,120}' "$private/$stage.log" | tail -1 || true
               fail "$stage"
             fi
           }

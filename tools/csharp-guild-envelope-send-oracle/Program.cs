@@ -18,7 +18,7 @@ const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 const int Product=103941,Item=490003266,Price=5000,Shares=5,Total=4000;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 string stage="preflight";
-void Need(bool ok,string label){if(!ok)throw new InvalidDataException("Original first envelope: "+label);}
+void Need(bool ok,string label){if(!ok){Console.Error.WriteLine("Source F079 check: "+label);throw new InvalidDataException("Original first envelope: "+label);}}
 try
 {
     Need(args.Length==1&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"fixed original source");
