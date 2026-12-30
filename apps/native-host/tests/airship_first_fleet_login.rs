@@ -345,7 +345,7 @@ fn actual_native_own_first_fleet_login() {
         client.send(3, &[0]);
         let ack = client.frame();
         assert_eq!((ack[0], op(&ack)), (1, 3));
-        assert_eq!(ack[16..], [1, 0, 0, 0]);
+        assert_eq!(ack[16..], [1, 0, 0, 0, 0]);
         assert_eq!(client.stream.read(&mut [0; 1]).unwrap(), 0);
     }
     let mut closed = join();
