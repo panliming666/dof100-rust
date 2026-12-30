@@ -582,7 +582,11 @@ fn guild_packets(
 ) -> Result<Vec<EntryPacket>, StoreError> {
     let (legacy_room, account_options_due) = flags;
     validate_ordinary_entry_character(row)?;
-    pristine_account(snapshot)?;
+    if source_getters {
+        retained_closed_pass_account(snapshot)?;
+    } else {
+        pristine_account(snapshot)?;
+    }
     if row.account_id != snapshot.account.id || !snapshot.characters.iter().any(|r| r == row) {
         return Err(invalid());
     }
