@@ -16,6 +16,8 @@ pub struct JourneySchedule {
     pub privilege_read_only: bool,
     /// Existing isolated operator switch for N1340 only; never visible in N108.
     pub(crate) assault_gift_read_only: bool,
+    /// Explicit isolated default GoldenDust N1565; no general visibility or gameplay.
+    pub(crate) golden_dust_read_only: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -74,6 +76,12 @@ impl JourneySchedule {
                     && snapshot.events.iter().any(|e| e.id == 320 && e.enabled)
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled || e.id == 320),
+                // Default GoldenDust is enabled in the source catalogue, but
+                // the native status-only path requires an explicit isolated
+                // operator profile. Absent or mixed entries stay closed.
+                golden_dust_read_only: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| e.id == 2403 && e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 2403),
             })
         }
     }
@@ -131,6 +139,7 @@ impl JourneySchedule {
             classic_enabled: false,
             privilege_read_only: false,
             assault_gift_read_only: false,
+            golden_dust_read_only: false,
         })
     }
     pub fn visibility(&self) -> std::io::Result<Vec<u8>> {
