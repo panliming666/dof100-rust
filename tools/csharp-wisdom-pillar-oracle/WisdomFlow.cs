@@ -186,6 +186,13 @@ internal static class WisdomFlow
                 await Step("life-alive-revive",41,BitConverter.GetBytes((ushort)created.Id));
                 await Step("life-short-death",40,new byte[5]);if(actor.PlayerDead)throw new InvalidDataException("Original short death ignored");
                 await Step("life-death",40,new byte[6]);if(!actor.PlayerDead||actor.PotionReadyAt.Count!=0)throw new InvalidDataException("Original death state and cooldown clear");
+                if(lifePositive){
+                    await Step("life-dead-load",37,[]);if(!actor.PlayerDead)throw new InvalidDataException("Original repeated loading preserves death");
+                    uint map=actor.MapId;
+                    var sameRoom=await Step("life-dead-same-room",45,[0,0]);
+                    var nextRoom=await Step("life-dead-other-room",45,[1,0]);
+                    if(sameRoom.Length!=1||sameRoom[0][16]!=1||nextRoom.Length!=1||nextRoom[0][16]!=0||actor.MapId!=map||!actor.PlayerDead)throw new InvalidDataException("Original dead same-cell replay and blocked transition");
+                }
                 await Step("life-death-repeat",40,new byte[6]);
                 long coins=Coins();await Step("life-other-target",41,BitConverter.GetBytes((ushort)(created.Id+1)));
                 await Step("life-self-revive",41,BitConverter.GetBytes((ushort)created.Id));

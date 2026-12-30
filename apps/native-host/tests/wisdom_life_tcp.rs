@@ -214,6 +214,38 @@ fn actual_fd72_wisdom_life_paid_reentry_tcp() {
             }
             if opcode == 37 {
                 assert!(frames.iter().any(|p| p[0] == 1 && op(p) == 37));
+                if positive {
+                    let actual = frames
+                        .iter()
+                        .filter(|p| op(p) == 32)
+                        .map(|p| p[16..].to_vec())
+                        .collect::<Vec<_>>();
+                    let expected = case["Frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(decode)
+                        .filter(|p| op(p) == 32)
+                        .map(|p| p[16..].to_vec())
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        actual, expected,
+                        "original repeated loading preserves the death notification"
+                    );
+                }
+            }
+            if positive && opcode == 45 {
+                let expected = case["Frames"].as_array().unwrap();
+                assert_eq!(frames.len(), expected.len());
+                for (actual, expected) in frames.iter().zip(expected) {
+                    let expected = decode(expected);
+                    assert_eq!(
+                        (&actual[..3], &actual[16..]),
+                        (&expected[..3], &expected[16..]),
+                        "original dead same/other cell transition"
+                    );
+                }
+                assert_eq!(before.revision, after.revision);
             }
             if opcode == 42 {
                 assert!(
