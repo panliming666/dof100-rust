@@ -574,6 +574,7 @@ struct Session {
     guild_circles: Value,
     guild_creation: crate::guild::create::Intent,
     guild_grade_receipts: guild_application_delivery::GradeReceipts,
+    guild_paid_envelope: Option<crate::guild::envelope_send::PaidEnvelope>,
     guild_hall_trip: Option<guild_hall_delivery::Trip>,
     room_runtime: crate::room_loading::RoomRuntime,
     scene_guild: u32,
@@ -5483,6 +5484,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         guild_circles: Value::Null,
         guild_creation: crate::guild::create::Intent::default(),
         guild_grade_receipts: guild_application_delivery::GradeReceipts::new()?,
+        guild_paid_envelope: None,
         guild_hall_trip: None,
         room_runtime: crate::room_loading::RoomRuntime {
             phase: "Connected".to_owned(),
@@ -5778,6 +5780,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
                 session.guild_creation.clear();
+                session.guild_paid_envelope = None;
                 // A rejected roster/selection operation while inside must
                 // not strand the real owner. Binding generation still fences
                 // a successful role switch; normal C4 returns to Seria.
@@ -7768,6 +7771,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    if guild_application_delivery::first_envelope_purchase(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     // Exact #511 paid ordinary grade-one avatar; the existing
                     // generic family deliberately continues to reject SKU120038.
                     if let Some(request) =
@@ -11828,6 +11840,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 1774 => {
                     guild_application_delivery::circle(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
+                1297 => {
+                    guild_application_delivery::first_envelope_send(
                         &mut writer,
                         &mut session,
                         services,
