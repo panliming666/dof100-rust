@@ -1,7 +1,7 @@
 name: Original and native isolated current-own Arad conquest no-team/no-run refusal
 on:
   push:
-    branches: ['hold/prd-f189-arad-conquest-no-run']
+    branches: ['draft/prd-f189-arad-conquest-no-run']
     paths:
       - 'tools/csharp-arad-region-oracle/**'
       - 'apps/native-host/src/arad_conquest_no_run_refusal.rs'
