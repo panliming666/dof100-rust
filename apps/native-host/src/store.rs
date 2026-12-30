@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
 
 mod adventure_name;
+mod airship_first_fleet;
 mod arad;
 pub(crate) mod arad_conquest_no_run_refusal;
 mod assault_gift;

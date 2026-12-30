@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original Airship default first login invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool receiptOnly=args.Length==2&&args[1]=="--native-receipt";
+Need((args.Length==1||receiptOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -26,6 +27,15 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("airship-default-login-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(receiptOnly){
+    var temporary=Path.GetFullPath(Env("RUNNER_TEMP"));
+    Need(OperatingSystem.IsLinux()&&Path.IsPathFullyQualified(args[0])&&args[0]==dir&&
+         Path.GetDirectoryName(dir)==temporary&&Regex.IsMatch(Path.GetFileName(dir),"^airship-default-login-[A-Za-z0-9]{6}$")&&
+         (File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0&&
+         (File.GetAttributes(temporary)&FileAttributes.ReparsePoint)==0&&
+         File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),
+         "private generated source receipt directory");
+}
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -230,6 +240,27 @@ try{
         await Exit(fresh);Same(first,Capture());
     }
     Need(Day()==day&&online.Count==0&&actualPanels.Count==4,"same actual service day, identical fleet views and owner retired");
+    if(receiptOnly){
+        // Each original packet independently matched the actual persisted
+        // source serializer, membership pools and exact four identical views.
+        // Keep no coordinates, identities, raw packets, or owner state.
+        int market=Value(actualPanels[0],0);
+        int anchor=DateOnly.FromDateTime((initial.Events.Single(e=>e.Id==Event).StartUtc??DateTimeOffset.UnixEpoch).ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+        Need(market==((day-anchor)%49+49)%49,"same actual source market anchor/day");
+        string InvariantDigest(byte[] packet){
+            byte[] normalized=packet.ToArray();
+            Array.Clear(normalized,0,4);
+            for(int n=0;n<10;n++)Array.Clear(normalized,0x2050+17*n,16);
+            for(int n=0;n<3;n++)Array.Clear(normalized,0x20fa+21*n,16);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(normalized)).ToLowerInvariant();
+        }
+        string[] digests=actualPanels.Select(InvariantDigest).ToArray();
+        Need(digests.All(d=>d==digests[0]),"same source first fleet invariant digest");
+        if(!OperatingSystem.IsLinux())throw new InvalidOperationException("Private Linux source receipt required");
+        using var output=new FileStream(Path.Combine(dir,"airship-default-login-receipt.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+        JsonSerializer.Serialize(output,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Day=day,AnchorDay=anchor,Market=market,Opcode=2072,Bytes=0x2139,ActualInvariantDigests=digests,BoxSiteMembership=10,TreasureSiteMembership=3,FullSameDayEqual=true,OneDocumentDelta=1,PhysicalOtherEqual=true,NoCollectSailTradeClaimReward=true});
+        output.Flush(true);
+    }
     Console.WriteLine("CSHARP_AIRSHIP_DEFAULT_LOGIN_PASS real_auth=3 first_active_c4=1 source_fleet_version=1 gift_sites=10 treasure_sites=3 side_rows=45 spare_rows=19 login_daily=1 n2072_exact=4 one_document_delta=1 physical_other_equal=true repeat_reselect_relogin_zero=true close_reopen_read_only=true real_day_guard=true no_collect_sail_trade_claim_reward=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable

@@ -12,6 +12,7 @@ pub mod adventure_account;
 pub mod adventure_day;
 mod adventure_name;
 pub mod adventure_session;
+mod airship_first_fleet;
 pub mod amplify;
 pub mod arad_catalog;
 mod arad_conquest_no_run_refusal;
