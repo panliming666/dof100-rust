@@ -40,6 +40,35 @@ pub struct CostSettings {
     /// Actual enabled event IDs after the master switch, supplied by the server.
     pub active_events: BTreeSet<u16>,
 }
+/// Dispatch's actual-fatigue bookkeeping is after successful Core, never a
+/// C16 publisher-failure cleanup. A pet is credited only while still equipped.
+pub fn after_dispatch_fatigue(
+    runtime: &mut RoomRuntime,
+    before: &CharacterRecord,
+    after: &CharacterRecord,
+    now: i64,
+) -> Result<(), StoreError> {
+    if before.id != after.id || !matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon") {
+        return Ok(());
+    }
+    let used = |row: &CharacterRecord| -> Result<u16, StoreError> {
+        let body =
+            crate::entry_selection::source_getter_selection_bodies(row, now, true)?.fatigue36;
+        Ok(u16::from_le_bytes([body[0], body[1]]))
+    };
+    let paid = i32::from(used(after)?)
+        .saturating_sub(i32::from(used(before)?))
+        .max(0);
+    if paid > 0 {
+        runtime.material_run_paid = true;
+        if runtime.entry_pet_serial != 0
+            && crate::ordinary3_entry::pet_serial(after)? == runtime.entry_pet_serial
+        {
+            runtime.pet_fatigue_paid = runtime.pet_fatigue_paid.wrapping_add(paid);
+        }
+    }
+    Ok(())
+}
 fn allowed(state: &Value, slot: i32) -> bool {
     (121..=152 + crate::tutorial_flags::expansion(state)).contains(&slot)
 }
@@ -310,6 +339,9 @@ pub fn after_commit(
     runtime.settlement_started = false;
     runtime.settlement_published = false;
     runtime.cards = Default::default();
+    runtime.entry_pet_serial = crate::ordinary3_entry::pet_serial(character)?;
+    runtime.pet_fatigue_paid = 0;
+    runtime.material_run_paid = false;
     runtime.op31_sent = false;
     runtime.special_peer_ready_map = 0;
     runtime.special_peer_published_map = 0;
@@ -345,12 +377,11 @@ pub fn after_commit(
     ack.extend(character.id.to_le_bytes());
     packets.push(packet(1, 16, ack));
     if changed {
-        let source = crate::inventory::runtime_row(snapshot, character, context.now)?;
         packets.push(packet(
             0,
             561,
             crate::quest_progress::NativeQuestProgressView::new(
-                &source,
+                character,
                 crate::quests::NativeQuestCatalog::pinned()?,
                 crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
                 context.now,
@@ -358,9 +389,12 @@ pub fn after_commit(
             .active561()?,
         ));
     }
+    // This helper owns the single physical->GetInventory projection. Source
+    // Selected already has that view; invert only this read-only argument.
+    let physical = crate::selection_switch::source_selected_physical(snapshot, character)?;
     packets.extend(crate::dungeon_entry::profile(
         snapshot,
-        character,
+        &physical,
         context.actor,
         context.now,
         DUNGEON,

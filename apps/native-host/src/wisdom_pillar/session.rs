@@ -21,6 +21,7 @@ pub struct State {
     pub runtime: RoomRuntime,
 }
 pub struct Context<'a, 'b> {
+    pub members: usize,
     pub current_owner: bool,
     pub body: &'a [u8],
     pub now: i64,
@@ -38,13 +39,38 @@ pub enum Stage {
     Publish,
 }
 pub struct Publication {
+    pub saved: bool,
     pub state: State,
     pub packet: Option<EntryPacket>,
 }
 pub struct ResultState {
+    pub saved: bool,
     pub state: State,
     pub admitted: bool,
     pub fault: Option<(Stage, StoreError)>,
+}
+pub struct Admission {
+    difficulty: u8,
+    reward: super::RewardPlan,
+}
+pub enum Decision {
+    Rejected(Vec<EntryPacket>),
+    Allowed(Admission),
+}
+/// Source freezes rewards after its entry checks and before RememberPublicTown.
+/// The token is server-created and consumed once by the later payment stage.
+pub fn prepare(
+    state: &State,
+    context: &Context<'_, '_>,
+    random: &mut impl LootRandom,
+) -> Result<Decision, StoreError> {
+    if let Some(packets) = rejection(state, context)? {
+        return Ok(Decision::Rejected(packets));
+    }
+    Ok(Decision::Allowed(Admission {
+        difficulty: context.body[4],
+        reward: rewards::prepare(context.body[4], context.rewards, random)?,
+    }))
 }
 fn packet(body: Vec<u8>) -> EntryPacket {
     EntryPacket {
@@ -82,6 +108,8 @@ fn rejection(
         Some("请从任务指引所示的区域入口重新选择地下城。".to_owned())
     } else if row.level < 96 {
         Some(format!("需要 96 级，当前 {} 级。", row.level))
+    } else if context.members > 1 {
+        Some("本图最多 1 人，可以单人进入。".to_owned())
     } else if context.fatigue_multiplier != 0 && fatigue < 1 {
         Some(format!("需要 1 点疲劳，当前 {fatigue} 点。"))
     } else if context.body[4] > 1 {
@@ -125,12 +153,41 @@ where
     P: FnMut(Publication) -> Result<(), StoreError>,
 {
     let mut result = ResultState {
+        saved: false,
         state,
         admitted: false,
         fault: None,
     };
-    if let Err((stage, error)) = inner(store, &mut result, context, random, &mut publisher) {
+    if let Err((stage, error)) = inner(store, &mut result, context, random, None, &mut publisher) {
         result.fault = Some((stage, error));
+    }
+    result
+}
+pub fn execute_prepared<P>(
+    store: &NativeMysqlStore,
+    state: State,
+    context: &Context<'_, '_>,
+    admission: Admission,
+    mut publisher: P,
+) -> ResultState
+where
+    P: FnMut(Publication) -> Result<(), StoreError>,
+{
+    let mut result = ResultState {
+        saved: false,
+        state,
+        admitted: false,
+        fault: None,
+    };
+    if let Err(fault) = inner(
+        store,
+        &mut result,
+        context,
+        &mut TrustedLootRandom,
+        Some(admission),
+        &mut publisher,
+    ) {
+        result.fault = Some(fault);
     }
     result
 }
@@ -140,6 +197,7 @@ fn emit(
     publisher: &mut impl FnMut(Publication) -> Result<(), StoreError>,
 ) -> Result<(), (Stage, StoreError)> {
     publisher(Publication {
+        saved: result.saved,
         state: result.state.clone(),
         packet,
     })
@@ -150,6 +208,7 @@ fn inner(
     result: &mut ResultState,
     context: &Context<'_, '_>,
     random: &mut impl LootRandom,
+    admission: Option<Admission>,
     publisher: &mut impl FnMut(Publication) -> Result<(), StoreError>,
 ) -> Result<(), (Stage, StoreError)> {
     let check = |e| (Stage::Check, e);
@@ -161,13 +220,24 @@ fn inner(
     {
         return Err(check(invalid()));
     }
-    if let Some(packets) = rejection(&result.state, context).map_err(check)? {
-        for packet in packets {
-            emit(result, Some(packet), publisher)?;
+    let decision = match admission {
+        Some(token) => Decision::Allowed(token),
+        None => prepare(&result.state, context, random).map_err(check)?,
+    };
+    let reward = match decision {
+        Decision::Rejected(packets) => {
+            for packet in packets {
+                emit(result, Some(packet), publisher)?;
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
-    let reward = rewards::prepare(context.body[4], context.rewards, random).map_err(check)?;
+        Decision::Allowed(token) => {
+            if context.body.get(4) != Some(&token.difficulty) {
+                return Err(check(invalid()));
+            }
+            token.reward
+        }
+    };
     let before = result.state.selected.clone();
     // The source assigns these before PrepareQuestDungeon and retains them on
     // a failed payment/CAS, while Map/Phase and Selected still stay unchanged.
@@ -214,6 +284,7 @@ fn inner(
             crate::source_state_json::state(&candidate.state().map_err(check)?).map_err(check)?;
         match store.save_native_character_no_cera_delta_stage(&result.state.snapshot, &candidate) {
             Ok(saved) => {
+                result.saved = true;
                 result.state.selected = crate::selection_switch::source_selected_runtime(
                     &saved.snapshot,
                     &saved.character,

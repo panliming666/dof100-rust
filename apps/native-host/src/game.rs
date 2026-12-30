@@ -58,14 +58,20 @@ mod live_activity_delivery;
 mod ordinary_quality_window;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
+#[path = "game_random_gift.rs"]
+mod random_gift_delivery;
 #[path = "game_rest_registration.rs"]
 mod rest_registration;
 #[path = "game_role_friends.rs"]
 mod role_friend_delivery;
+#[path = "game_selection_gift.rs"]
+mod selection_gift_delivery;
 #[path = "game_title_bead.rs"]
 mod title_bead_delivery;
 #[path = "game_unique_avatar.rs"]
 mod unique_avatar_delivery;
+#[path = "game_wisdom.rs"]
+mod wisdom_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -141,10 +147,22 @@ pub trait NativeAradCampaignEntropy: Send + Sync {
     ) -> Result<Option<crate::arad_progress::ObservedAradCampaignEntropy>, StoreError>;
 }
 
+/// Trusted host entropy for the original finite ordinary gift pool.
+/// Client packets never contain these primitive tickets.
+pub trait NativeRandomGiftEntropy: Send + Sync {
+    fn observe(
+        &self,
+        selected: &CharacterRecord,
+        body: &[u8],
+        opcode: u16,
+    ) -> Result<Option<Vec<i64>>, StoreError>;
+}
+
 struct NativeActivityInput {
     file: Option<PathBuf>,
     journey: Option<crate::journey_schedule::JourneySchedule>,
     arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
+    gift_entropy: Option<Arc<dyn NativeRandomGiftEntropy>>,
 }
 
 pub struct NativeGameServer {
@@ -154,6 +172,7 @@ pub struct NativeGameServer {
     activity_file: Option<PathBuf>,
     journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
     arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
+    gift_entropy: Option<Arc<dyn NativeRandomGiftEntropy>>,
     peer_delivery_failures: Arc<AtomicU32>,
     #[cfg(test)]
     test_services: Arc<Services>,
@@ -164,6 +183,7 @@ struct Services {
     handoff: ChannelHandoff,
     clock: Arc<dyn HostClock>,
     arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
+    gift_entropy: Option<Arc<dyn NativeRandomGiftEntropy>>,
     config: NativeGameConfig,
     activity_file: Option<PathBuf>,
     stop: Arc<AtomicBool>,
@@ -271,6 +291,34 @@ impl NativeGameServer {
                 file: None,
                 journey: None,
                 arad_entropy: Some(entropy),
+                gift_entropy: None,
+            },
+        )
+    }
+
+    /// Optional trusted gift ticket provider, alongside the existing campaign
+    /// source. Other constructors retain system random gifts.
+    pub fn start_with_clock_and_gift_entropy(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        arad: Option<Arc<dyn NativeAradCampaignEntropy>>,
+        gift: Arc<dyn NativeRandomGiftEntropy>,
+    ) -> io::Result<Self> {
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::new(AtomicU32::new(0)),
+            NativeActivityInput {
+                file: None,
+                journey: None,
+                arad_entropy: arad,
+                gift_entropy: Some(gift),
             },
         )
     }
@@ -296,6 +344,7 @@ impl NativeGameServer {
                 file: activity_file,
                 journey: None,
                 arad_entropy: Some(entropy),
+                gift_entropy: None,
             },
         )
     }
@@ -320,6 +369,7 @@ impl NativeGameServer {
                 file: activity_file,
                 journey: None,
                 arad_entropy: None,
+                gift_entropy: None,
             },
         )
     }
@@ -343,6 +393,7 @@ impl NativeGameServer {
                 file: None,
                 journey: Some(schedule),
                 arad_entropy: None,
+                gift_entropy: None,
             },
         )
     }
@@ -368,6 +419,7 @@ impl NativeGameServer {
                 file: self.activity_file.clone(),
                 journey: self.journey_schedule_override.clone(),
                 arad_entropy: self.arad_entropy.clone(),
+                gift_entropy: self.gift_entropy.clone(),
             },
         )
     }
@@ -385,6 +437,7 @@ impl NativeGameServer {
             file: activity_file,
             journey: journey_schedule_override,
             arad_entropy,
+            gift_entropy,
         } = activity;
         let journey_schedule =
             startup_activity_schedule(activity_file.clone(), journey_schedule_override.clone())?;
@@ -400,6 +453,7 @@ impl NativeGameServer {
             handoff: ChannelHandoff::default(),
             clock,
             arad_entropy: arad_entropy.clone(),
+            gift_entropy: gift_entropy.clone(),
             config,
             activity_file: activity_file.clone(),
             stop: Arc::clone(&stop),
@@ -452,6 +506,7 @@ impl NativeGameServer {
             activity_file,
             journey_schedule_override,
             arad_entropy,
+            gift_entropy,
             peer_delivery_failures,
             #[cfg(test)]
             test_services,
@@ -4820,6 +4875,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     post.now,
                 )?;
                 poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+                wisdom_delivery::after_entry_core(
+                    &mut session,
+                    services,
+                    post.fatigue_before.as_ref(),
+                )?;
                 if let Some(before) = post.fatigue_before.as_ref() {
                     journey_fatigue(
                         &mut session,
@@ -4975,7 +5035,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 packet.key.opcode,
                 (now / 1000) as i64,
             )?;
-            if services.journey_schedule.current().enabled
+            if (services.journey_schedule.current().enabled
+                || session.room_runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
+                || packet.key.opcode == 16
+                    && packet.body.get(..4).is_some_and(|bytes| {
+                        u32::from_le_bytes(bytes.try_into().expect("four dungeon bytes"))
+                            == crate::wisdom_pillar::DUNGEON
+                    }))
                 && matches!(packet.key.opcode, 16 | 45)
                 && let Some(post) = post_dispatch.as_mut()
             {
@@ -5411,6 +5477,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             if growth_equip_ticket_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if selection_gift_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if random_gift_delivery::apply(
                 &mut writer,
                 &mut session,
                 services,
@@ -7622,6 +7706,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     let dungeon =
                         u32::from_le_bytes(packet.body[..4].try_into().expect("checked C16"));
+                    if wisdom_delivery::enter(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
@@ -8203,6 +8296,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 39 | 43 => {
                     if packet.key.opcode == 43
+                        && wisdom_delivery::pickup(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
+                    if packet.key.opcode == 39
+                        && wisdom_delivery::combat(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
+                    if packet.key.opcode == 43
                         && session.selected.is_some()
                         && !current_town_owner(&session, services)?
                     {
@@ -8457,6 +8576,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 46 | 117 => {
+                    if packet.key.opcode == 46
+                        && wisdom_delivery::settle(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
                     let tutorial = crate::tutorial_flags::TUTORIAL_DUNGEONS
                         .contains(&session.room_runtime.dungeon_id);
                     if session.selected.is_none() || !tutorial {
@@ -8492,6 +8624,27 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    if packet.key.opcode == 42
+                        && wisdom_delivery::return_to_town(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        continue;
+                    }
+                    if wisdom_delivery::room_command(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     // An active third story must not fall through to the
                     // base exit with its unpaid/unknown reservation. The
                     // real settled C42 is handled by the dedicated dispatch

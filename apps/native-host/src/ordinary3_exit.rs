@@ -84,7 +84,7 @@ fn rest_seconds(row: &CharacterRecord, state: &Value) -> i32 {
         .unwrap_or(0)
         .clamp(0, 600)
 }
-fn title_return(row: &CharacterRecord) -> Result<Option<Value>, StoreError> {
+pub(crate) fn title_return(row: &CharacterRecord) -> Result<Option<Value>, StoreError> {
     if row.level < 70 {
         return Ok(None);
     }

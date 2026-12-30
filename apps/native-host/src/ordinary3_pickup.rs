@@ -74,6 +74,15 @@ fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+fn wisdom_pickup_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_value(crate::wisdom_pillar::pickup::metadata()?.clone())
+            .map_err(|_| invalid())
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
 /// Rules independently extracted from the fixed C# source for the exact
 /// ordinary 3146 provider catalog, not the base dungeon-three item pool.
 fn story3146_pickup_catalog() -> Result<&'static Catalog, StoreError> {
@@ -663,7 +672,7 @@ pub fn plan43(
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     plan43_inner(
-        snapshot, row, body, context, false, false, false, false, false,
+        snapshot, row, body, context, false, false, false, false, false, None,
     )
 }
 /// Role/world/drop grant stage with an explicit later Journey document intent.
@@ -676,7 +685,7 @@ pub fn plan43_grant(
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     plan43_inner(
-        snapshot, row, body, context, true, false, false, false, false,
+        snapshot, row, body, context, true, false, false, false, false, None,
     )
 }
 
@@ -688,7 +697,7 @@ pub(crate) fn plan43_story3146_grant(
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     plan43_inner(
-        snapshot, row, body, context, false, true, false, false, false,
+        snapshot, row, body, context, false, true, false, false, false, None,
     )
 }
 /// Current-owner ordinary 3147 only, with its own actual source item rules.
@@ -699,7 +708,7 @@ pub(crate) fn plan43_story3147_grant(
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     plan43_inner(
-        snapshot, row, body, context, false, false, true, false, false,
+        snapshot, row, body, context, false, false, true, false, false, None,
     )
 }
 /// Current-owner ordinary 3148 only, with its own actual source item rules.
@@ -710,7 +719,7 @@ pub(crate) fn plan43_story3148_grant(
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     plan43_inner(
-        snapshot, row, body, context, false, false, false, true, false,
+        snapshot, row, body, context, false, false, false, true, false, None,
     )
 }
 /// Current-owner ordinary 3149 only, with its own actual source item rules.
@@ -721,7 +730,29 @@ pub(crate) fn plan43_story3149_grant(
     context: &OrdinaryPickupContext<'_>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     plan43_inner(
-        snapshot, row, body, context, false, false, false, false, true,
+        snapshot, row, body, context, false, false, false, false, true, None,
+    )
+}
+/// The actual Wisdom run and its published ground pool remain authoritative.
+/// The callback supplies only original observed/system mythology entropy.
+pub(crate) fn plan43_wisdom_grant(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &OrdinaryPickupContext<'_>,
+    options: &mut dyn FnMut(i64) -> Result<String, StoreError>,
+) -> Result<OrdinaryPickupPlan, StoreError> {
+    plan43_inner(
+        snapshot,
+        row,
+        body,
+        context,
+        true,
+        false,
+        false,
+        false,
+        false,
+        Some(options),
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -735,6 +766,7 @@ fn plan43_inner(
     story3147: bool,
     story3148: bool,
     story3149: bool,
+    mut wisdom_options: Option<&mut dyn FnMut(i64) -> Result<String, StoreError>>,
 ) -> Result<OrdinaryPickupPlan, StoreError> {
     let mut out = OrdinaryPickupPlan {
         globals: snapshot.globals.clone(),
@@ -753,6 +785,11 @@ fn plan43_inner(
         return Err(invalid());
     }
     if body.len() < 4 {
+        if wisdom_options.is_some() {
+            // Wisdom falls through to the original fixed-tutorial reader,
+            // which rejects this body; it is not a silent story-room read.
+            out.packets.push(packet(1, 43, vec![0, 22, 0]));
+        }
         return Ok(out);
     }
     let key = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
@@ -761,9 +798,23 @@ fn plan43_inner(
         return Ok(out);
     };
     if context.runtime.phase != "Dungeon" || drop.map != context.runtime.map_id {
+        if wisdom_options.is_some() {
+            out.packets.push(packet(1, 43, vec![0, 22, 0]));
+        }
         return Ok(out);
     }
-    let supported = if story3146 {
+    let supported = if wisdom_options.is_some() {
+        context.runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
+            && context.runtime.wisdom.as_ref().is_some_and(|run| {
+                run.loot_granted
+                    && run.boss_map == drop.map
+                    && run
+                        .loot_plan
+                        .as_ref()
+                        .is_some_and(|rows| rows.contains(&(drop.item, drop.count)))
+            })
+            && context.pickup_rules.as_array().is_some_and(Vec::is_empty)
+    } else if story3146 {
         !context.journey_visible
             && context
                 .pickup_rules
@@ -852,7 +903,11 @@ fn plan43_inner(
         return Err(invalid());
     }
     let pickup_data = || {
-        if story3146 {
+        if context.runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
+            && context.runtime.wisdom.is_some()
+        {
+            wisdom_pickup_catalog()
+        } else if story3146 {
             story3146_pickup_catalog()
         } else if story3147 {
             story3147_pickup_catalog()
@@ -884,30 +939,48 @@ fn plan43_inner(
                 .ok_or_else(invalid)?;
             if rule.voucher_days != crate::period_inventory::voucher_days(rule.item)
                 || rule.shared_stone
-                || rule.rarity == 7
+                || rule.rarity == 7 && wisdom_options.is_none()
             {
                 return Err(invalid());
             }
-            let original = crate::inventory::runtime_row(snapshot, row, context.now)?;
+            // Wisdom receives the retained Source Selected view, including
+            // its twelve account-fixed cells. GetInventory reads that view
+            // directly; projecting it as physical SQL would add/audit twice.
+            // Keep the original byte-fence input and ordinary route unchanged.
+            let original = if wisdom_options.is_some() {
+                row.clone()
+            } else {
+                crate::inventory::runtime_row(snapshot, row, context.now)?
+            };
             let before = crate::tutorial_flags::inventory(&original.state()?, context.now);
             let mut items = before.clone();
             if !place(&state, &mut items, rule, drop.count) {
                 out.packets.push(packet(1, 43, vec![0, 22, 0]));
                 return Ok(out);
             }
-            let Some(written) = crate::tutorial_flags::write_received_items(
-                &original,
-                next,
-                &items,
-                context.now,
-                |id| {
-                    rules
-                        .iter()
-                        .find(|r| r.item == id && !r.shared_stone && r.rarity != 7)
-                        .map(|r| r.durability)
-                },
-            )?
-            else {
+            let written = if let Some(options) = wisdom_options.as_mut() {
+                crate::wisdom_pillar::pickup::write_received(
+                    &original,
+                    next,
+                    &items,
+                    context.now,
+                    options,
+                )?
+            } else {
+                crate::tutorial_flags::write_received_items(
+                    &original,
+                    next,
+                    &items,
+                    context.now,
+                    |id| {
+                        rules
+                            .iter()
+                            .find(|r| r.item == id && !r.shared_stone && r.rarity != 7)
+                            .map(|r| r.durability)
+                    },
+                )?
+            };
+            let Some(written) = written else {
                 out.packets.push(packet(1, 43, vec![0, 22, 0]));
                 return Ok(out);
             };
@@ -937,7 +1010,10 @@ fn plan43_inner(
             next["dungeon_reward_receipts"] = json!({});
         }
         next["dungeon_reward_receipts"][&receipt] = json!(true);
-        let candidate = commit_candidate(snapshot, row, next, context.now)?;
+        let mut candidate = commit_candidate(snapshot, row, next, context.now)?;
+        if wisdom_options.is_some() {
+            candidate.state_json = crate::source_state_json::state(&candidate.state()?)?;
+        }
         let globals = credit_gold(snapshot, row, gold, context.now)?;
         out.candidate = Some(candidate.clone());
         out.candidate_globals = Some(globals.clone());
