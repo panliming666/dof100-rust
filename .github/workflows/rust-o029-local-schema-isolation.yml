@@ -1,7 +1,7 @@
 name: O029 fixed source and native local schema-version refusal
 on:
   push:
-    branches: ['feat/prd-o029-local-schema-isolation-20261230']
+    branches: ['hold/prd-o029-local-schema-isolation-20261230']
     paths:
       - '.github/workflows/rust-o029-local-schema-isolation.yml'
 permissions:
