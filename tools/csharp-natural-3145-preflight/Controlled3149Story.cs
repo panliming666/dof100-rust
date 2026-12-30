@@ -1223,6 +1223,10 @@ internal static class Controlled3149Story
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         const BindingFlags InstancePrivate=BindingFlags.Instance|BindingFlags.NonPublic;
         bool terminalBoss=finalCells&&live.MapId==76176;
+        // Original Packets.LoadExtendedQuestRooms replaces the base epic
+        // map 76175. Only actual actor426/code12 has level14; all other
+        // proven final and middle original placements remain level15.
+        bool overlay14=finalCells&&live.MapId==76175&&actor==426&&code==12;
         void ProviderPhase(string step)=>providerPhase?.Invoke("controlled-3150-terminal-provider-"+(terminalBoss?"boss":code==12?"book":"pure")+"-"+step);
         ProviderPhase("identity");
         Require(live.DungeonId==8&&(finalCells?live.MapId is 76175 or 76176:middleCells?live.MapId is 76173 or 76174:live.MapId==76172)
@@ -1232,7 +1236,7 @@ internal static class Controlled3149Story
                 :middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))
                 && Packets.BaseRoomMonsters(live.MapId).Any(m=>m.Item1==actor&&m.Item2==code&&m.Item3==level&&m.Item4==wireType&&m.Item5!=1)
                 :actor==404&&code==4)
-            && level==15&&wireType==(terminalBoss?3:0)&&!Packets.IsExtendedFriend(live.MapId,actor)
+            && level==(overlay14?14:15)&&wireType==(terminalBoss?3:0)&&!Packets.IsExtendedFriend(live.MapId,actor)
             && Packets.IsRoomBossActor(live.MapId,actor)==terminalBoss&&GmPanelRates.World==100&&GmPanelRates.Equipment==100);
         // The original C39 also calls BrokenJarDrop03, RollDust and
         // EnemyGround's optional MOD coins. Prove these providers disabled
@@ -1329,17 +1333,35 @@ internal static class Controlled3149Story
         var frozen=JsonNode.Parse(File.ReadAllText("apps/native-host/resources/native-entry/ordinary8-source-catalog.json"))!.AsObject();
         // Pure table equality only; the base catalog's maps, actor registry,
         // story eligibility and independent tables must never grant entry.
-        Require(JsonNode.DeepEquals(frozen["Rules"],JsonSerializer.SerializeToNode(rules))
-            && JsonNode.DeepEquals(frozen["StackWeights"],JsonSerializer.SerializeToNode(weights))
-            && JsonNode.DeepEquals(frozen["WorldMaterials"],JsonSerializer.SerializeToNode(materials)));
-        ProviderPhase("item-metadata");
-        var frozenItems=frozen["Items"]!.AsArray().ToDictionary(n=>n!["Item"]!.GetValue<long>());
-        Require(ids.All(id=>frozenItems.TryGetValue(id,out var node)
-            && node!["Durability"]!.GetValue<int>()==RepairCatalog.MaxDurability(checked((int)id))));
-        var rulesHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(rules))).ToLowerInvariant();
+        string Fingerprint<T>(T value)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
+        if(overlay14)
+        {
+            // Independent fixed fd72 original level14 snapshot, exported
+            // directly from story-drops.json.gz, CommonStackWeight,
+            // WorldMaterials.Pvf.cs and equipment-repair.json. Do not borrow
+            // the level15 base descriptor for this overridden actor.
+            Require(gear.Length==357&&stacks.Length==6&&materials.Length==6&&ids.Count==369
+                && Fingerprint(rules)=="df12b7165dc1c0789672906b8062331a30b6e20d936d2ddd510525a80d99760b"
+                && Fingerprint(weights)=="191a54aab895d4ef532360049a190e9e30221a397b796342e214dd39e28dc777"
+                && Fingerprint(materials)=="92bde10968311ea62b5cf9bb50435ee207ce43e6cd3f1bf399a9c80182498568");
+            ProviderPhase("item-metadata");
+            var actualMetadata=ids.Order().Select(id=>new {Item=id,Durability=RepairCatalog.MaxDurability(checked((int)id))}).ToArray();
+            Require(Fingerprint(actualMetadata)=="b1236693cf4797c1bf16e162d0497d8fb2bffa656bc75e9005502f3bef0e1536");
+        }
+        else
+        {
+            Require(JsonNode.DeepEquals(frozen["Rules"],JsonSerializer.SerializeToNode(rules))
+                && JsonNode.DeepEquals(frozen["StackWeights"],JsonSerializer.SerializeToNode(weights))
+                && JsonNode.DeepEquals(frozen["WorldMaterials"],JsonSerializer.SerializeToNode(materials)));
+            ProviderPhase("item-metadata");
+            var frozenItems=frozen["Items"]!.AsArray().ToDictionary(n=>n!["Item"]!.GetValue<long>());
+            Require(ids.All(id=>frozenItems.TryGetValue(id,out var node)
+                && node!["Durability"]!.GetValue<int>()==RepairCatalog.MaxDurability(checked((int)id))));
+        }
+        var rulesHash=Fingerprint(rules);
         int pureItemCount=ids.Count;
         ids.UnionWith(extraItems);
-        return new(ids,gold[1],gold[2],new {Map=live.MapId,Level=15,Grade=terminalBoss?3:0,Solo=true,
+        return new(ids,gold[1],gold[2],new {Map=live.MapId,Level=level,Grade=terminalBoss?3:0,Solo=true,
             PureRuleTableEqual=true,StaticMaterialTableEqual=true,StaticItemMetadataEqual=true,RulesSha256=rulesHash,
             GearRows=gear.Length,StackRows=stacks.Length,MaterialRows=materials.Length,ItemCount=ids.Count,
             ExtraProviderZero=extraItems.Count==0,BookSources=bookSourceCount,IndependentSources=independentSourceCount,PureItemCount=pureItemCount,ExtraItemCount=extraItems.Count,
