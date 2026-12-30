@@ -303,6 +303,135 @@ fn story3150_event_catalog() -> Result<&'static Catalog, StoreError> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct Story3150TerminalProviders {
+    schema: u8,
+    source_commit: String,
+    dungeon: u32,
+    quest: u32,
+    levels: Vec<Catalog>,
+}
+
+// The two actual unique final providers from #543. They are separate from
+// the earlier level-15 grade-zero table and must never serve another route.
+fn story3150_terminal_catalog(
+    map: u32,
+    monster: u32,
+    level: u8,
+    kind: u8,
+) -> Result<&'static Catalog, StoreError> {
+    let index = match (map, monster, level, kind) {
+        (76175, 12, 14, 0) => 0,
+        (76176, 62523, 15, 3) => 1,
+        _ => return Err(invalid()),
+    };
+    static DATA: OnceLock<Result<Story3150TerminalProviders, StoreError>> = OnceLock::new();
+    let data = DATA
+        .get_or_init(|| {
+            const BYTES: &[u8] =
+                include_bytes!("../resources/native-entry/story3150-terminal-providers.json");
+            if format!("{:x}", Sha256::digest(BYTES))
+                != "30910620d3c06c64ee231bd90d3d383c3bd83d5c28c802340366db7fada6f65f"
+            {
+                return Err(invalid());
+            }
+            let data: Story3150TerminalProviders =
+                serde_json::from_slice(BYTES).map_err(|_| invalid())?;
+            if data.schema != 1
+                || data.source_commit != "fd72e69992bcdf9cf46257469944832420df8a28"
+                || data.dungeon != 8
+                || data.quest != 3150
+                || data.levels.len() != 2
+            {
+                return Err(invalid());
+            }
+            for (index, provider) in data.levels.iter().enumerate() {
+                let (lvl, code, gear, stacks, items) = if index == 0 {
+                    (14, 12, 357, 6, 377)
+                } else {
+                    (15, 62523, 422, 8, 445)
+                };
+                if provider.schema != 1
+                    || provider.source_commit != data.source_commit
+                    || provider.dungeon != 8
+                    || provider.level != lvl
+                    || provider.monsters != [code]
+                    || provider.story_drop_without_accepted
+                    || provider.rules.gear.len() != gear
+                    || provider.rules.stacks.len() != stacks
+                    || provider.stack_weights.len() != stacks
+                    || provider.world_materials.len() != 6
+                    || provider.items.len() != items
+                    || !provider.story_stones.is_empty()
+                    || provider.books.sources.len() != 1
+                    || provider.books.pools.len() != 1
+                {
+                    return Err(invalid());
+                }
+                let source = &provider.books.sources[0];
+                let pool = &provider.books.pools[0];
+                if source.monster != code
+                    || source.rows.len() != 1
+                    || source.rows[0].rate != 2300
+                    || source.rows[0].pool != 0
+                    || pool.id != 0
+                    || pool.total != 100000
+                    || !pool
+                        .choices
+                        .iter()
+                        .map(|choice| (choice.item, choice.weight))
+                        .eq((10149045..=10149052).map(|id| (id, 12500)))
+                {
+                    return Err(invalid());
+                }
+                if index == 0 {
+                    if !provider.independent.is_empty() {
+                        return Err(invalid());
+                    }
+                } else {
+                    if provider.independent.len() != 1
+                        || provider.independent[0].monster != code
+                        || provider.independent[0].rows.len() != 1
+                    {
+                        return Err(invalid());
+                    }
+                    let row = &provider.independent[0].rows[0];
+                    if row.id != 3604 || [row.r0, row.r1, row.r2, row.r3, row.r4] != [150; 5] {
+                        return Err(invalid());
+                    }
+                }
+            }
+            Ok(data)
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
+    data.levels.get(index).ok_or_else(invalid)
+}
+
+#[cfg(test)]
+#[test]
+fn story3150_terminal_providers_are_exact_and_not_generic() {
+    assert_eq!(
+        story3150_terminal_catalog(76175, 12, 14, 0).unwrap().level,
+        14
+    );
+    assert_eq!(
+        story3150_terminal_catalog(76176, 62523, 15, 3)
+            .unwrap()
+            .level,
+        15
+    );
+    for (map, code, level, kind) in [
+        (76174, 12, 14, 0),
+        (76175, 12, 15, 0),
+        (76175, 62523, 15, 3),
+        (76176, 62523, 15, 0),
+    ] {
+        assert!(story3150_terminal_catalog(map, code, level, kind).is_err());
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct StoryLootCatalog {
     schema: u8,
     source_commit: String,
@@ -1086,8 +1215,7 @@ fn story3150_event_maps() -> &'static CombatMaps {
                 })
                 .collect(),
         };
-        // #531 and #538 actual fixed fd72 original placements. The fifth
-        // room's extra book provider and real terminal remain outside.
+        // #531/#538/#543 actual fixed fd72 original placements.
         CombatMaps {
             maps: vec![
                 source_map(
@@ -1121,6 +1249,42 @@ fn story3150_event_maps() -> &'static CombatMaps {
                         (422, 13),
                     ],
                 ),
+                CombatMap {
+                    map: 76175,
+                    room_monster_count: 6,
+                    boss_room: false,
+                    actors: [
+                        (423, 7, 15),
+                        (424, 7, 15),
+                        (425, 4, 15),
+                        (426, 12, 14),
+                        (427, 4, 15),
+                        (428, 7, 15),
+                    ]
+                    .into_iter()
+                    .map(|(id, code, level)| Monster {
+                        id,
+                        code,
+                        level,
+                        kind: 0,
+                        special: 0,
+                        friend: false,
+                    })
+                    .collect(),
+                },
+                CombatMap {
+                    map: 76176,
+                    room_monster_count: 1,
+                    boss_room: true,
+                    actors: vec![Monster {
+                        id: 429,
+                        code: 62523,
+                        level: 15,
+                        kind: 3,
+                        special: 0,
+                        friend: false,
+                    }],
+                },
             ],
         }
     })
@@ -1515,7 +1679,7 @@ fn plan39_core(
                 CombatRoute::Story3147 => story3147_loot_catalog(monster.level)?,
                 CombatRoute::Story3148 => story3148_loot_catalog(monster.level)?,
                 CombatRoute::Story3149 => story3149_loot_catalog(monster.level)?,
-                CombatRoute::Story3150OneEvent => story3150_event_catalog()?,
+                CombatRoute::Story3150OneEvent => story3150_actor_catalog(runtime.map_id, monster)?,
                 CombatRoute::Base => loot_catalog(runtime.dungeon_id, i32::from(monster.level))?,
             },
             actor as u16,
@@ -1831,6 +1995,25 @@ pub(crate) fn plan39_story3149(
     )
 }
 
+fn story3150_actor_catalog(map: u32, monster: &Monster) -> Result<&'static Catalog, StoreError> {
+    match (map, monster.id, monster.code, monster.level, monster.kind) {
+        (76175, 426, 12, 14, 0) | (76176, 429, 62523, 15, 3) => {
+            story3150_terminal_catalog(map, monster.code, monster.level, monster.kind)
+        }
+        (76172, 404..=406, 4, 15, 0)
+        | (76172, 407..=408, 7, 15, 0)
+        | (76173, 409 | 413, 13, 15, 0)
+        | (76173, 410..=412 | 414, 11, 15, 0)
+        | (76174, 415 | 416 | 418, 5002, 15, 0)
+        | (76174, 417, 5003, 15, 0)
+        | (76174, 419..=421, 7, 15, 0)
+        | (76174, 422, 13, 15, 0)
+        | (76175, 423 | 424 | 428, 7, 15, 0)
+        | (76175, 425 | 427, 4, 15, 0) => story3150_event_catalog(),
+        _ => Err(invalid()),
+    }
+}
+
 pub(crate) fn plan39_story3150_one_event(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -1845,8 +2028,7 @@ pub(crate) fn plan39_story3150_one_event(
         context,
         CombatRoute::Story3150OneEvent,
         |monster| {
-            // #531/#538 prove the exact same lvl15 grade0 source table
-            // and absent extra providers for each original placement.
+            // #531/#538/#543 prove the exact source provider for each original placement.
             if !matches!(
                 (
                     context.runtime.map_id,
@@ -1863,18 +2045,22 @@ pub(crate) fn plan39_story3150_one_event(
                     | (76174, 417, 5003, 15, 0)
                     | (76174, 419..=421, 7, 15, 0)
                     | (76174, 422, 13, 15, 0)
+                    | (76175, 423 | 424 | 428, 7, 15, 0)
+                    | (76175, 425 | 427, 4, 15, 0)
+                    | (76175, 426, 12, 14, 0)
+                    | (76176, 429, 62523, 15, 3)
             ) {
                 return Err(invalid());
             }
             roll_loot_data(
-                story3150_event_catalog()?,
+                story3150_actor_catalog(context.runtime.map_id, monster)?,
                 &LootContext {
                     dungeon: 8,
                     map: context.runtime.map_id,
                     actor: monster.id,
                     monster: monster.code,
-                    level: 15,
-                    kind: 0,
+                    level: i32::from(monster.level),
+                    kind: i32::from(monster.kind),
                     difficulty: 0,
                     members: 1,
                     equipment_percent: 100,

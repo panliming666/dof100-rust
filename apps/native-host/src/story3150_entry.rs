@@ -1,8 +1,8 @@
-//! Source-proven first five cells and second through fourth events of 3150 only.
+//! Source-proven six ordinary 3150 cells and current owner events.
 //! Historical receipts are observed for unchanged state; no live receipt,
 //! reward or settlement authority is constructed by this module.
 //! The source-proven first load and ordinary incomplete return are separate
-//! from entry; only the original adjacent first→second→third→fourth→fifth edges are supported.
+//! from entry; the original adjacent route is fixed through the actual sixth cell.
 use crate::{
     ordinary3_entry::Ordinary3Layout,
     room_loading::{RoomGroundDrop, RoomRuntime},
@@ -167,6 +167,17 @@ fn fifth_room_body() -> Result<Vec<u8>, StoreError> {
             (428, 7, 15, 0, 0, 255),
         ],
         enemies: vec![423, 424, 425, 426, 427, 428],
+    })
+}
+
+// Original actual #543 boss presentation; never a generic dungeon-8 map.
+fn sixth_room_body() -> Result<Vec<u8>, StoreError> {
+    serialize_room(&FirstRoom {
+        id: 76176,
+        x: 3,
+        y: 2,
+        monsters: vec![(429, 62523, 15, 3, 0, 255)],
+        enemies: vec![429],
     })
 }
 
@@ -398,6 +409,26 @@ fn cell_scope(
     now: i64,
     require_loaded: bool,
 ) -> Result<bool, StoreError> {
+    exact_cell_scope(
+        snapshot,
+        row,
+        runtime,
+        current_owner,
+        now,
+        require_loaded,
+        false,
+    )
+}
+
+fn exact_cell_scope(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    now: i64,
+    require_loaded: bool,
+    terminal: bool,
+) -> Result<bool, StoreError> {
     if !current_owner
         || snapshot.account.id != row.account_id
         || snapshot
@@ -412,7 +443,7 @@ fn cell_scope(
         || runtime.accepted_quests.as_slice() != [3150]
         || !matches!(
             (runtime.map_id, runtime.room),
-            (76171, 0) | (76172, 1) | (76173, 2) | (76174, 3) | (76175, 4)
+            (76171, 0) | (76172, 1) | (76173, 2) | (76174, 3) | (76175, 4) | (76176, 5)
         )
         || runtime.active_dungeon_route.as_ref()
             != Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
@@ -425,8 +456,11 @@ fn cell_scope(
         || !runtime.picked_drops.is_empty()
         || !runtime.destroyed_quest_objects.is_empty()
         || runtime.pending_story_object.is_some()
-        || runtime.settlement_started
+        || runtime.settlement_started != terminal
         || runtime.settlement_published
+        || !terminal && runtime.story3150_terminal.is_some()
+        || runtime.story3150_settled.is_some()
+        || runtime.story3150_claimed.is_some()
         || runtime.story3146_terminal.is_some()
         || runtime.story3146_settled.is_some()
         || runtime.story3146_pickup_ledger.is_some()
@@ -449,9 +483,21 @@ fn cell_scope(
     }
     let state = row.state()?;
     if !unprotected_rest_zero(row, &state, now)?
-        || !crate::story3149_archive::next_3150_reselect_archive_observed(
-            &state, row.job, row.level,
-        )
+        || if terminal {
+            !state["story_clear_entry"].as_i64().is_some_and(|previous| {
+                crate::story3150_archive::terminal_ready_observed(
+                    &state,
+                    row.job,
+                    row.level,
+                    previous,
+                    runtime.dungeon_entered_at_ticks,
+                )
+            })
+        } else {
+            !crate::story3149_archive::next_3150_reselect_archive_observed(
+                &state, row.job, row.level,
+            )
+        }
         || !state["story_clear_entry"]
             .as_i64()
             .is_some_and(|old| old > 0 && runtime.dungeon_entered_at_ticks > old)
@@ -463,6 +509,7 @@ fn cell_scope(
     const THIRD: [u32; 3] = [1, 1, 76173];
     const FOURTH: [u32; 3] = [1, 2, 76174];
     const FIFTH: [u32; 3] = [2, 2, 76175];
+    const SIXTH: [u32; 3] = [3, 2, 76176];
     let (cell, prior, loaded): (_, &[[u32; 3]], &[[u32; 3]]) = match runtime.map_id {
         76171 => (FIRST, &[], &[FIRST]),
         76172 => (SECOND, &[FIRST], &[FIRST, SECOND]),
@@ -476,6 +523,11 @@ fn cell_scope(
             FIFTH,
             &[FIRST, SECOND, THIRD, FOURTH],
             &[FIRST, SECOND, THIRD, FOURTH, FIFTH],
+        ),
+        76176 => (
+            SIXTH,
+            &[FIRST, SECOND, THIRD, FOURTH, FIFTH],
+            &[FIRST, SECOND, THIRD, FOURTH, FIFTH, SIXTH],
         ),
         _ => return Ok(false),
     };
@@ -503,17 +555,199 @@ pub struct VerifiedStory3150Event {
     killed: BTreeMap<u32, BTreeSet<u32>>,
 }
 
-/// Only actors in the three source-proven ordinary combat cells. The
-/// fifth and terminal placements never enter this current combat scope.
+// The independently committed readiness follows a genuine current terminal
+// event. It is deliberately nonserialized, not an admission or asset token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedStory3150Terminal {
+    event: VerifiedStory3150Event,
+    ready_row: Value,
+    revision: i64,
+    owner: String,
+    role: u16,
+}
+
+fn target_event_observed(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    now: i64,
+    current_owner: bool,
+) -> Result<bool, StoreError> {
+    Ok(runtime.map_id == 76176
+        && runtime.room_kills == BTreeSet::from([429])
+        && runtime.killed_by_map.get(&76176) == Some(&runtime.room_kills)
+        && committed_event_scope(snapshot, row, runtime, now, current_owner, true)?)
+}
+
+/// The original independent readiness candidate is prepared only after
+/// actual XP/wear and actual source event proof. Store CAS is still required.
+pub(super) fn plan_terminal_ready(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    now: i64,
+    current_owner: bool,
+) -> Result<Option<(CharacterRecord, EntryPacket)>, StoreError> {
+    if !target_event_observed(snapshot, row, runtime, now, current_owner)? {
+        return Ok(None);
+    }
+    let quests = crate::quests::NativeQuestCatalog::pinned()?;
+    let done = quests.effective_completed(row)?.into_iter().collect();
+    if !quests.acceptance_character_eligible(row, 3150)?
+        || !quests.requirements_state(3150, &done)
+        || !quests.effective_accepted(row, false)?.contains(&3150)
+    {
+        return Err(invalid());
+    }
+    let progress = crate::quest_progress::NativeQuestProgressCatalog::pinned()?;
+    let logical = crate::inventory::runtime_row(snapshot, row, now)?;
+    if crate::quest_progress::NativeQuestProgressView::new(&logical, quests, progress, now)?
+        .remaining(3150)?
+        != 1
+    {
+        return Err(invalid());
+    }
+    let mut state = row.state()?;
+    state["wisdom_map_ready"] = json!({"3150":true});
+    let mut candidate = row.clone();
+    candidate.state_json = state.to_string();
+    let logical = crate::inventory::runtime_row(snapshot, &candidate, now)?;
+    let ready =
+        crate::quest_progress::NativeQuestProgressView::new(&logical, quests, progress, now)?;
+    if ready.remaining(3150)? != 0 {
+        return Err(invalid());
+    }
+    Ok(Some((
+        candidate,
+        EntryPacket {
+            class: 0,
+            opcode: 561,
+            body: ready.active561()?,
+            compressed: false,
+        },
+    )))
+}
+
+/// Verify exact successful ready CAS. The current live event is retained
+/// and the only saved change is the original readiness flag.
+pub(super) fn verify_terminal_saved(
+    before: &NativeAccountSnapshot,
+    old: &CharacterRecord,
+    runtime: &RoomRuntime,
+    after: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+    current_owner: bool,
+) -> Result<VerifiedStory3150Terminal, StoreError> {
+    let Some((candidate, _)) = plan_terminal_ready(before, old, runtime, now, current_owner)?
+    else {
+        return Err(invalid());
+    };
+    let event = runtime.story3150_event.as_ref().ok_or_else(invalid)?;
+    let mut expected = before.characters.clone();
+    let index = expected.iter().position(|p| p == old).ok_or_else(invalid)?;
+    expected[index] = candidate.clone();
+    if row != &candidate
+        || after.characters != expected
+        || after.revision != before.revision.checked_add(1).ok_or_else(invalid)?
+        || before.account.id != after.account.id
+        || before.account.created != after.account.created
+        || before.account.password_hash != after.account.password_hash
+        || before.account.other != after.account.other
+        || before.globals != after.globals
+    {
+        return Err(invalid());
+    }
+    Ok(VerifiedStory3150Terminal {
+        event: event.clone(),
+        ready_row: serde_json::to_value(row).map_err(|_| invalid())?,
+        revision: after.revision,
+        owner: row.account_id.clone(),
+        role: row.id,
+    })
+}
+
+impl VerifiedStory3150Terminal {
+    pub(super) fn retained_runtime(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        Ok(current_owner
+            && snapshot.account.id == self.owner
+            && row.account_id == self.owner
+            && row.id == self.role
+            && snapshot
+                .characters
+                .iter()
+                .filter(|r| r.id == row.id)
+                .count()
+                == 1
+            && snapshot.characters.iter().any(|r| r == row)
+            && runtime.story3150_terminal.as_ref() == Some(self)
+            && runtime.story3150_event.as_ref() == Some(&self.event)
+            && runtime.dungeon_entered_at_ticks == self.event.entered
+            && runtime.phase == "Dungeon"
+            && runtime.map_id == 76176
+            && runtime.room == 5
+            && runtime.dungeon_id == 8
+            && runtime.siroco_chain_quest == 3150
+            && runtime.dungeon_difficulty == 0
+            && runtime.active_dungeon_route.as_ref()
+                == Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
+            && runtime.accepted_quests.as_slice() == [3150]
+            && runtime.pending_room.is_none()
+            && !runtime.room_load
+            && runtime.settlement_started
+            && runtime.pre_dungeon_town == 38
+            && runtime.pre_dungeon_area == 2
+            && !runtime.player_dead
+            && runtime.op43_count == 0
+            && runtime.picked_drops.is_empty()
+            && event_scope_shape(runtime)
+            && runtime.room_kills == BTreeSet::from([429])
+            && runtime.ground_drops == self.event.ground
+            && runtime.killed_by_map == self.event.killed)
+    }
+
+    pub(super) fn matches_current(
+        &self,
+        snapshot: &NativeAccountSnapshot,
+        row: &CharacterRecord,
+        runtime: &RoomRuntime,
+        now: i64,
+        current_owner: bool,
+    ) -> Result<bool, StoreError> {
+        Ok(runtime.story3150_terminal.as_ref() == Some(self)
+            && runtime.story3150_event.as_ref() == Some(&self.event)
+            && runtime.dungeon_entered_at_ticks == self.event.entered
+            && event_scope_shape(runtime)
+            && runtime.map_id == 76176
+            && runtime.room_kills == BTreeSet::from([429])
+            && runtime.ground_drops == self.event.ground
+            && runtime.killed_by_map == self.event.killed
+            && snapshot.revision == self.revision
+            && serde_json::to_value(row).map_err(|_| invalid())? == self.ready_row
+            && exact_cell_scope(snapshot, row, runtime, current_owner, now, true, true)?)
+    }
+}
+
+/// Only actual current source actors in the five ordinary combat cells.
 pub(super) fn current_actor(map: u32, actor: u32) -> bool {
     matches!(
         (map, actor),
-        (76172, 404..=408) | (76173, 409..=414) | (76174, 415..=422)
+        (76172, 404..=408)
+            | (76173, 409..=414)
+            | (76174, 415..=422)
+            | (76175, 423..=428)
+            | (76176, 429)
     )
 }
 
 fn combat_cell(map: u32) -> bool {
-    matches!(map, 76172..=76174)
+    matches!(map, 76172..=76176)
 }
 
 // Actual per-map prior kill sets and retained ground. A new room starts
@@ -524,7 +758,7 @@ fn event_scope_shape(runtime: &RoomRuntime) -> bool {
         .values()
         .map(BTreeSet::len)
         .sum::<usize>();
-    matches!(runtime.map_id, 76172..=76175)
+    matches!(runtime.map_id, 76172..=76176)
         && !runtime.killed_by_map.is_empty()
         && runtime.killed_by_map.iter().all(|(&map, actors)| {
             map <= runtime.map_id
@@ -537,7 +771,20 @@ fn event_scope_shape(runtime: &RoomRuntime) -> bool {
             || runtime.room_kills.is_empty(),
             |actors| &runtime.room_kills == actors,
         )
-        && runtime.ground_drops.len() <= 9 * total
+        && runtime.ground_drops.len()
+            <= 9 * total
+                + usize::from(
+                    runtime
+                        .killed_by_map
+                        .get(&76175)
+                        .is_some_and(|actors| actors.contains(&426)),
+                )
+                + 2 * usize::from(
+                    runtime
+                        .killed_by_map
+                        .get(&76176)
+                        .is_some_and(|actors| actors.contains(&429)),
+                )
         && runtime
             .ground_drops
             .iter()
@@ -786,7 +1033,7 @@ pub(super) fn loading_scope(
 ) -> Result<bool, StoreError> {
     Ok(
         first_room_scope(snapshot, row, runtime, current_owner, now, require_loaded)?
-            || (matches!(runtime.map_id, 76173..=76175)
+            || (matches!(runtime.map_id, 76173..=76176)
                 && runtime.room_kills.is_empty()
                 && committed_event_scope(
                     snapshot,
@@ -827,6 +1074,7 @@ pub(super) fn plan_move(
         (76172, Some([1, 1])) => Some((76173, 2, third_room_body()?)),
         (76173, Some([1, 2])) => Some((76174, 3, fourth_room_body()?)),
         (76174, Some([2, 2])) => Some((76175, 4, fifth_room_body()?)),
+        (76175, Some([3, 2])) => Some((76176, 5, sixth_room_body()?)),
         _ => None,
     };
     // Original 3150 does not require full clear to move. The current proof
@@ -918,8 +1166,14 @@ mod tests {
     }
 
     #[test]
-    fn source_current_actor_set_excludes_other_cells_and_fifth() {
-        for (map, first, last) in [(76172, 404, 408), (76173, 409, 414), (76174, 415, 422)] {
+    fn source_current_actor_set_excludes_other_source_cells() {
+        for (map, first, last) in [
+            (76172, 404, 408),
+            (76173, 409, 414),
+            (76174, 415, 422),
+            (76175, 423, 428),
+            (76176, 429, 429),
+        ] {
             assert!((first..=last).all(|actor| current_actor(map, actor)));
             assert!(!current_actor(map, first - 1));
             assert!(!current_actor(map, last + 1));
@@ -927,8 +1181,8 @@ mod tests {
         let bad = RoomRuntime {
             map_id: 76175,
             kills: 1,
-            room_kills: BTreeSet::from([423]),
-            killed_by_map: BTreeMap::from([(76175, BTreeSet::from([423]))]),
+            room_kills: BTreeSet::from([429]),
+            killed_by_map: BTreeMap::from([(76175, BTreeSet::from([429]))]),
             ..Default::default()
         };
         assert!(!event_scope_shape(&bad));

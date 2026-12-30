@@ -275,10 +275,19 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
             }
             continue;
         }
+        if key == "pending_story_cards" {
+            // Exact original 3150 current pending owner reservation. This
+            // admission is read-only; TownBurst performs its own real CAS.
+            if !crate::story3150_settlement::valid_pending_card_archive(row)? {
+                return Err(invalid());
+            }
+            continue;
+        }
         if key == "story_clear_entry" {
             // Only the supported ordinary story consumed-card archives can
             // be displayed on a legitimate subsequent selection. Selection
-            // never recovers a pending card or grants settlement authority.
+            // grants no settlement authority; exact pending 3150 recovery is
+            // its own source TownBurst owner transaction.
             if crate::story3145_exit::validate_reselect_archive(row).is_err()
                 && !crate::story3146_archive::reselect_archive_observed(
                     &row.state()?,
@@ -314,6 +323,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
                 && !crate::story3149_archive::next_3150_reselect_archive_observed(
                     &state, row.job, row.level,
                 )
+                && !crate::story3150_archive::reselect_archive_observed(&state, row.job, row.level)
             {
                 return Err(invalid());
             }

@@ -4104,12 +4104,19 @@ fn run_ordinary_card_dispatch(
         && session.room_runtime.story3149_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
         && (opcode == 46 || opcode == 42 && session.room_runtime.story3149_settled.is_some());
+    let story3150 = session.selected.is_some()
+        && session.room_runtime.siroco_chain_quest == 3150
+        && session.room_runtime.dungeon_id == 8
+        && session.room_runtime.story3150_terminal.is_some()
+        && session.room_runtime.phase == "Dungeon"
+        && matches!(opcode, 46 | 42);
     if (!ordinary_card_scope(session)
         && !story3145
         && !story3146
         && !story3147
         && !story3148
-        && !story3149)
+        && !story3149
+        && !story3150)
         || !matches!(opcode, 39 | 42 | 43 | 46 | 69 | 70 | 71 | 72 | 1715)
         || matches!(opcode, 39 | 43) && session.room_runtime.phase != "Dungeon"
         || opcode == 1715 && !body.is_empty()
@@ -4121,7 +4128,7 @@ fn run_ordinary_card_dispatch(
     {
         return Ok(false);
     }
-    let owner = if story3147 || story3148 || story3149 {
+    let owner = if story3147 || story3148 || story3149 || story3150 {
         story3147_current_town_owner(session, services)?
     } else {
         ordinary_card_owner(session, services)?
@@ -4136,6 +4143,7 @@ fn run_ordinary_card_dispatch(
         .map_err(|_| io::Error::other("shared auction cache"))?;
     let state = ordinary_card_state(session, services, auction.clone())?;
     let settlement = (opcode == 46
+        || (story3150 && opcode == 42 && !session.room_runtime.settlement_published)
         || (story3147
             && opcode == 42
             && session.room_runtime.story3147_settled.is_none()
@@ -4220,7 +4228,15 @@ fn run_ordinary_card_dispatch(
         }
         Ok(())
     };
-    let result = if story3149 {
+    let result = if story3150 {
+        crate::ordinary3_card_dispatch::execute_story3150(
+            &services.store,
+            dispatch_state,
+            &context,
+            clock,
+            publish,
+        )
+    } else if story3149 {
         crate::ordinary3_card_dispatch::execute_story3149(
             &services.store,
             dispatch_state,
@@ -5762,6 +5778,27 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 } else {
                     send(&mut writer, 1, 39, &[0, 20, 0])?;
+                }
+                drop(command_guard.take());
+                continue;
+            }
+            // Current genuine terminal owns exactly ordinary clear and return;
+            // no other settlement/card op reaches generic or unrelated hooks.
+            if crate::story3150_entry::first_slice_active(&session.room_runtime)
+                && session.room_runtime.story3150_terminal.is_some()
+                && matches!(packet.key.opcode, 46 | 42)
+            {
+                if run_ordinary_card_dispatch(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                )? {
+                    observe_town_title(&mut writer, &mut session, services)?;
+                } else if packet.key.opcode == 42 {
+                    send(&mut writer, 1, 42, &[0, 20, 0])?;
                 }
                 drop(command_guard.take());
                 continue;

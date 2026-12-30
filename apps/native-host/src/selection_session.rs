@@ -105,6 +105,7 @@ pub enum SelectionServiceStage {
     Ozma,
     Fragments,
     StoryCardMail(crate::ordinary3_card_session::CardStage),
+    Story3150CardRecovery,
     Area,
     AdventureLogin,
     AdventurePublish,
@@ -881,6 +882,7 @@ where
         false,
         publisher,
     )?;
+    recover_story3150_pending(store, result, clock, publisher)?;
     resume_story_card_mail(store, result, clock, publisher)?;
     fragments(store, result, clock(), publisher)?;
     for stage in [
@@ -1017,6 +1019,76 @@ where
     }
     result
 }
+/// The actual source TownBurst pending 3150 reservation recovery takes
+/// place only for the currently registered selected owner. It never
+/// creates another card, draw, or completed quest on re-selection.
+fn recover_story3150_pending<P, C>(
+    store: &NativeMysqlStore,
+    result: &mut SelectionSessionResult,
+    clock: &mut C,
+    publisher: &mut P,
+) -> Result<(), SelectionFault>
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    let stage = SelectionServiceStage::Story3150CardRecovery;
+    if !selected(result)?.state_json.contains("pending_story_cards") {
+        return Ok(());
+    }
+    let row = physical_selected(result)?;
+    // Unsupported reservations remain outside the original narrow admission.
+    if result.state.runtime.phase != "Town"
+        || row != *cached(result)?
+        || row.account_id != result.state.snapshot.account.id
+        || !crate::story3150_settlement::valid_pending_card_archive(&row)
+            .map_err(|e| fault(stage, e))?
+    {
+        return Err(fault(stage, StoreError::InvalidRecord));
+    }
+    let now = clock();
+    let Some(plan) =
+        crate::story3150_settlement::plan_pending_recovery(&result.state.snapshot, &row, now)
+            .map_err(|e| fault(stage, e))?
+    else {
+        // No proven mail fallback: retain the exact pending card and allow
+        // town selection so the current owner can free bag space and retry.
+        return Ok(());
+    };
+    let saved = match store.save_native_world_no_cera_delta_stage(
+        &result.state.snapshot,
+        &plan.character,
+        &plan.globals,
+        true,
+    ) {
+        Ok(saved) => saved,
+        Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+            result.caught.push(fault(stage, error));
+            return Ok(());
+        }
+        Err(error) => return Err(fault(stage, error)),
+    };
+    if saved.character != plan.character
+        || saved.snapshot.globals != plan.globals
+        || !crate::story3150_settlement::verify_pending_recovered(
+            &result.state.snapshot,
+            &row,
+            &saved.snapshot,
+            &saved.character,
+            now,
+        )
+        .map_err(|e| fault(stage, e))?
+    {
+        return Err(fault(stage, StoreError::InvalidRecord));
+    }
+    result.state.snapshot = saved.snapshot;
+    result.state.selected = Some(
+        source_selected_runtime(&result.state.snapshot, &saved.character)
+            .map_err(|e| fault(stage, e))?,
+    );
+    publish(result, stage, plan.packets, true, publisher)
+}
+
 /// TownBurstAsync delivers reserved story card mail after Ozma and before
 /// fragment recovery and town-area publication. Reuse the independent SQL
 /// document/confirmation stages; never grant the original reward a second time.
