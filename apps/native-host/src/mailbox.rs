@@ -323,6 +323,8 @@ fn prepare_mail_inner(
             {
                 if !crate::airship_first_fleet::exact_first_fleet_archive(
                     row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::formation::exact_formed_archive(
+                    row, raw_owner, &festival, now,
                 ) {
                     return Err(invalid());
                 }
