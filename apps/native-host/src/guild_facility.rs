@@ -125,14 +125,19 @@ fn commit(
     now: i64,
     message: String,
     failure: &'static str,
+    strict_normalization: bool,
 ) -> Reply {
     current.book["Groups"][current.guild.to_string()] = current.group;
+    let expected = strict_normalization.then(|| current.book.clone());
     normalize_extensions(
         &mut current.book,
         &current.roster,
         &current.snapshot.globals,
         now,
     )?;
+    if expected.as_ref().is_some_and(|old| old != &current.book) {
+        return Ok(Err(STALE));
+    }
     let mut globals = current.snapshot.globals.clone();
     globals["Guilds"] = current.book;
     match store.save_native_world_stage(&current.snapshot, &current.row, &globals, true) {
@@ -195,6 +200,7 @@ pub fn donate_first_contract(store: &NativeMysqlStore, scope: &Scope<'_>, amount
         scope.now,
         format!("捐款 {DONATION} 金币，公会资金 {DONATION}。"),
         "存档写入失败，未扣费或发放奖励，请稍后重试。",
+        false,
     )
 }
 /// Source C1762 action2, existing owner-only level1 NPC 400001064 one-day
@@ -250,7 +256,170 @@ pub fn open_first_contract(
     current.group["Extension"]["Revision"] = json!(revision);
     current.group["Extension"]["Receipts"][receipt] =
         json!({"Input":input,"Message":SAVED,"Value":0});
-    commit(store, current, scope.now, SAVED.into(), SAVE_FAILURE)
+    commit(store, current, scope.now, SAVED.into(), SAVE_FAILURE, false)
+}
+
+// The current source-shaped facility + original owner C1762 durable receipt
+// are independent persisted facts. A balance alone cannot prove a donation
+// or contract's provenance; the exact balance below is only a scope limit.
+fn has_current_first_contract(current: &Current, now: i64) -> Result<bool, StoreError> {
+    let f = facility(&current.group)?;
+    if n(&f, "Level")? != 1 || n(&f, "Upgrade")? != 0 || n(&f, "Contract")? <= now {
+        return Ok(false);
+    }
+    use std::fmt::Write as _;
+    let mut expected = String::new();
+    for value in [2_u32, FACILITY_ID, 0] {
+        for byte in value.to_le_bytes() {
+            write!(&mut expected, "{byte:02X}").expect("string write");
+        }
+    }
+    for (key, record) in map(&current.group["Extension"]["Receipts"])? {
+        let parts: Vec<_> = key.split(':').collect();
+        if parts.len() != 5
+            || parts[0].parse::<u16>().ok() != Some(current.row.id)
+            || parts[1].len() != 32
+            || !parts[1].bytes().all(|b| b.is_ascii_hexdigit())
+            || parts[2].parse::<u64>().is_err()
+            || parts[3].parse::<u16>().is_err()
+            || parts[4] != "1762"
+        {
+            continue;
+        }
+        if s(record, "Message")? != SAVED || n(record, "Value")? != 0 {
+            continue;
+        }
+        let input = s(record, "Input")?;
+        if input.len() >= 50
+            && input.len() % 2 == 0
+            && input.bytes().all(|b| b.is_ascii_hexdigit())
+            && input[26..50] == expected
+            && input[50..].bytes().all(|b| b == b'0')
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Source GuildBenefits 1004: one genuine founder-funded common crystal
+/// production and its explicit cancellation before any delivery. No crystal
+/// or item is granted, and no refund or other benefit can be selected.
+pub fn first_crystal_work(
+    store: &NativeMysqlStore,
+    scope: &Scope<'_>,
+    receipt: &str,
+    input: &str,
+    action: u32,
+) -> Reply {
+    const START: &str = "福利状态已保存。";
+    const CANCEL: &str = "生产已取消，费用不返还。";
+    const BAD: &str = "设施等级、契约或福利操作不符合要求。";
+    const MISSING: &str = "没有进行中的该项生产。";
+    const DUPLICATE: &str = "已拥有该福利或该设施正在生产。";
+    const WORK_COST: i64 = 10000;
+    let message = match action {
+        4 => START,
+        5 => CANCEL,
+        _ => return Ok(Err(BAD)),
+    };
+    let mut current = match fresh(store, scope)? {
+        Ok(v) => v,
+        Err(message) => return Ok(Err(message)),
+    };
+    if receipt.is_empty() || receipt.len() > 160 || input.is_empty() || input.len() > 4096 {
+        return Ok(Err("请求编号无效。"));
+    }
+    if let Some(replay) = current.group["Extension"]["Receipts"].get(receipt) {
+        if s(replay, "Input")? != input {
+            return Ok(Err("请求编号已用于其他操作。"));
+        }
+        if s(replay, "Message")? != message || n(replay, "Value")? != 0 {
+            return Ok(Err(STALE));
+        }
+        return Ok(Ok(Outcome {
+            saved: None,
+            message: message.into(),
+            replayed: true,
+        }));
+    }
+    // This narrow route does not perform any legacy/default or unrelated
+    // due facility/ranking/circle normalization as a side effect.
+    if current.snapshot.globals["Guilds"] != current.book {
+        return Ok(Err(STALE));
+    }
+    let prior = current.group.clone();
+    advance(&mut current.group, scope.now)?;
+    if current.group != prior {
+        return Ok(Err(STALE));
+    }
+    let hall = current.group["Extension"]["Facilities"]
+        .get("400001060")
+        .cloned()
+        .unwrap_or_else(|| json!({"Npc":400001060,"Level":1,"Upgrade":0,"Contract":0}));
+    if n(&current.group, "Tier")? != 1
+        || n(&current.group, "Promotion")? != 0
+        || n(&hall, "Npc")? != 400001060
+        || n(&hall, "Level")? != 1
+        || n(&hall, "Upgrade")? != 0
+    {
+        return Ok(Err(BAD));
+    }
+    if !has_current_first_contract(&current, scope.now)? {
+        return Ok(Err(BAD));
+    }
+    let funds = n(&current.group, "Funds")?;
+    let crystals = n(&current.group, "Crystals")?;
+    let benefits = current.group["Extension"]["Benefits"]
+        .as_array_mut()
+        .ok_or_else(invalid)?;
+    // Keep this first-production scope detached from other benefit/craft
+    // entries and preserve the source duplicate outcome.
+    if action == 4 {
+        if crystals >= 5000 {
+            return Ok(Err("公会结晶体已满。"));
+        }
+        if !benefits.is_empty() {
+            return Ok(Err(DUPLICATE));
+        }
+        if funds < WORK_COST {
+            return Ok(Err("资金或金币不足。"));
+        }
+        // Bound the current balance to the #476-tested ordinary state;
+        // this scalar is not a provenance or authorization claim.
+        if funds != DONATION - COST || crystals != 0 {
+            return Ok(Err(BAD));
+        }
+        benefits.push(json!({"Id":1004,"Character":0,"Ends":scope.now.checked_add(SECONDS).ok_or_else(invalid)?,"Value":1,"Craft":true}));
+        current.group["Funds"] = json!(funds - WORK_COST);
+    } else {
+        if benefits.len() != 1
+            || n(&benefits[0], "Id")? != 1004
+            || n(&benefits[0], "Character")? != 0
+            || n(&benefits[0], "Value")? != 1
+            || benefits[0]["Craft"] != true
+            || n(&benefits[0], "Ends")? <= scope.now
+            || funds != DONATION - COST - WORK_COST
+            || crystals != 0
+        {
+            return Ok(Err(MISSING));
+        }
+        benefits.clear();
+    }
+    let revision = n(&current.group["Extension"], "Revision")?
+        .checked_add(1)
+        .ok_or_else(invalid)?;
+    current.group["Extension"]["Revision"] = json!(revision);
+    current.group["Extension"]["Receipts"][receipt] =
+        json!({"Input":input,"Message":message,"Value":0});
+    commit(
+        store,
+        current,
+        scope.now,
+        message.into(),
+        SAVE_FAILURE,
+        true,
+    )
 }
 
 #[cfg(test)]

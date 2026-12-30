@@ -260,6 +260,12 @@ fn source_guild_create_then_donate_and_contract() {
     source_guild_create_fixture(true);
 }
 
+#[test]
+#[ignore = "current fd72 source actual own guild crystal work start/cancel; isolated native TCP/SQL"]
+fn source_guild_create_then_crystal_work() {
+    source_guild_create_fixture(true);
+}
+
 fn source_guild_create_fixture(facility: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_GUILD_CREATE_JSON").unwrap()).unwrap(),
@@ -419,10 +425,10 @@ fn actual_first_contract_pair(
     clock: &Clock,
 ) {
     let cases = source["FacilityCases"].as_array().unwrap();
-    assert_eq!(cases.len(), 9);
-    let mut receipt_sequence = None;
-    let mut native_receipt: Option<String> = None;
-    let mut native_receipt_value: Option<Value> = None;
+    let crystal = std::env::var("GUILD_CRYSTAL_SOURCE_MODE").as_deref() == Ok("1");
+    assert_eq!(cases.len(), if crystal { 19 } else { 9 });
+    let mut receipt_sequence = std::collections::BTreeMap::<String, u16>::new();
+    let mut native_receipt = std::collections::BTreeMap::<String, String>::new();
     let owner_row = store.characters("guild_owner").unwrap()[0].clone();
     // Only the exact ordinary action2 fixture is admitted, not any other
     // facility or upgrade route. Invalid shapes cannot change the world.
@@ -448,6 +454,16 @@ fn actual_first_contract_pair(
             "actual contract" => "actual-contract",
             "contract replay" => "contract-replay",
             "contract changed replay" => "changed-replay",
+            "crystal cancel missing" => "crystal-cancel-missing",
+            "crystal start rollback" => "crystal-start-rollback",
+            "crystal starts" => "crystal-starts",
+            "crystal start repeat" => "crystal-start-repeat",
+            "crystal start replay" => "crystal-start-replay",
+            "crystal start changed replay" => "crystal-start-changed",
+            "crystal cancel rollback" => "crystal-cancel-rollback",
+            "crystal cancels" => "crystal-cancels",
+            "crystal cancel replay" => "crystal-cancel-replay",
+            "crystal cancel repeat" => "crystal-cancel-repeat",
             _ => panic!("unknown source contract case"),
         };
         eprintln!("GUILD_FACILITY_HOST_STAGE:{marker}");
@@ -476,14 +492,16 @@ fn actual_first_contract_pair(
             decode(&case["Body"])
         };
         let sequence = client.outbound;
-        if marker == "actual-contract" {
-            receipt_sequence = Some(sequence);
+        let receipt = case["Receipt"].as_str().unwrap_or("");
+        let replay = case["Replay"] == true || case["Changed"] == true;
+        if opcode == 1762 && case["Success"] == true && !replay {
+            receipt_sequence.insert(receipt.to_string(), sequence);
         }
-        if matches!(marker, "contract-replay" | "changed-replay") {
-            client.outbound = receipt_sequence.unwrap();
+        if replay {
+            client.outbound = receipt_sequence[receipt];
         }
         let frames = client.exchange(opcode, &bytes);
-        if matches!(marker, "contract-replay" | "changed-replay") {
+        if replay {
             client.outbound = sequence;
         }
         if case["Fault"] == true {
@@ -568,33 +586,33 @@ fn actual_first_contract_pair(
         }
         let mut expected = expected_world["Guilds"].clone();
         let actual = &actual_world["Guilds"];
-        if let Some(value) = expected["Groups"]["1"]["Extension"]["Receipts"]
+        let expected_receipts = expected["Groups"]["1"]["Extension"]["Receipts"]
             .as_object_mut()
-            .unwrap()
-            .remove("own-contract")
-        {
-            let receipts = actual["Groups"]["1"]["Extension"]["Receipts"]
-                .as_object()
-                .unwrap();
-            assert_eq!(receipts.len(), 1);
-            let (key, observed) = receipts.iter().next().unwrap();
+            .unwrap();
+        let actual_receipts = actual["Groups"]["1"]["Extension"]["Receipts"]
+            .as_object()
+            .unwrap();
+        assert_eq!(expected_receipts.len(), actual_receipts.len());
+        let source_receipts = std::mem::take(expected_receipts);
+        for (source_key, value) in source_receipts {
+            let seq = receipt_sequence[&source_key];
+            let (key, observed) = actual_receipts
+                .iter()
+                .find(|(key, _)| {
+                    let parts: Vec<_> = key.split(':').collect();
+                    parts.len() == 5 && parts[3] == seq.to_string() && parts[4] == "1762"
+                })
+                .expect("committed source receipt identity");
             let parts: Vec<_> = key.split(':').collect();
-            assert_eq!(parts.len(), 5);
             assert_eq!(parts[0], owner_row.id.to_string());
             assert_eq!(parts[1].len(), 32);
             assert!(parts[1].bytes().all(|b| b.is_ascii_hexdigit()));
             assert!(parts[2].parse::<u64>().is_ok());
-            assert_eq!(parts[3], receipt_sequence.unwrap().to_string());
-            assert_eq!(parts[4], "1762");
             assert_eq!(*observed, value);
-            if let Some(previous) = native_receipt.as_ref() {
-                assert_eq!(key, previous);
-            } else {
-                native_receipt = Some(key.clone());
-                native_receipt_value = Some(observed.clone());
+            if let Some(previous) = native_receipt.insert(source_key, key.clone()) {
+                assert_eq!(*key, previous);
             }
-            assert_eq!(Some(observed), native_receipt_value.as_ref());
-            expected["Groups"]["1"]["Extension"]["Receipts"][key] = value;
+            expected_receipts.insert(key.clone(), value);
         }
         assert_eq!(*actual, expected);
         assert_eq!(
@@ -623,7 +641,13 @@ fn actual_first_contract_pair(
     );
     assert_eq!(
         store.world_globals().unwrap()["Guilds"]["Groups"]["1"]["Funds"],
-        57000
+        if crystal { 47000 } else { 57000 }
     );
+    if crystal {
+        let world = store.world_globals().unwrap();
+        let group = &world["Guilds"]["Groups"]["1"];
+        assert_eq!(group["Crystals"], 0);
+        assert_eq!(group["Extension"]["Benefits"], serde_json::json!([]));
+    }
     eprintln!("GUILD_FACILITY_HOST_STAGE:complete");
 }
