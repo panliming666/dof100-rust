@@ -37,6 +37,36 @@ pub fn execute(
 ) -> Result<Option<Outcome>, StoreError> {
     execute_with_random(store, selected, body, context, &mut TrustedLootRandom)
 }
+/// A trusted host may replay legal ticket representatives for observed source
+/// outcomes. This is never a native client request field or a final-state patch.
+pub fn execute_observed(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    context: &Context,
+    tickets: &[i64],
+) -> Result<Option<Outcome>, StoreError> {
+    struct Observed<'a>(std::slice::Iter<'a, i64>);
+    impl LootRandom for Observed<'_> {
+        fn draw(&mut self, kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+            if kind != DrawKind::NextMax || min != 0 || max != 2000 {
+                return Err(StoreError::InvalidRecord);
+            }
+            self.0
+                .next()
+                .copied()
+                .filter(|value| (min..max).contains(value))
+                .ok_or(StoreError::InvalidRecord)
+        }
+    }
+    execute_with_random(
+        store,
+        selected,
+        body,
+        context,
+        &mut Observed(tickets.iter()),
+    )
+}
 pub fn execute_with_random(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,

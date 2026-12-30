@@ -7,7 +7,8 @@ internal static class RandomGiftProbe
 {
  public static void Run(string output){
   const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
-  if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Original fd72 required");
+  if(Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Original fd72 required");
+  if(Environment.GetEnvironmentVariable("SOURCE_REFERENCE_SHA256") is {} expected&&Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(typeof(CharStore).Assembly.Location))).ToLowerInvariant()!=expected)throw new InvalidDataException("Original reference changed");
   Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);SoloLogin.ConfigureRemoteClientDirectory(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!,"factory-client"));
   if(ModCatalog.Data.Gifts.Count!=0||ModCatalog.Data.Kinds.Count!=0)throw new InvalidDataException("Factory original required");
   var cases=new List<object>();var observed=new HashSet<long>();const long now=1798675200;

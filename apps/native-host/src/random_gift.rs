@@ -8,7 +8,7 @@ use serde::Deserialize;
 use std::{collections::BTreeSet, sync::OnceLock};
 mod service;
 pub use crate::dark_remodel::{Outcome, publish};
-pub use service::{Context, execute, execute_with_random, recognizes};
+pub use service::{Context, execute, execute_observed, execute_with_random, recognizes};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -120,7 +120,10 @@ pub fn plan_with_random(
     now: i64,
     random: &mut impl LootRandom,
 ) -> Result<Option<GiftPlan>, StoreError> {
-    if opcode != 160 || !(body.len() == 6 || body.len() == 8 && body[6..] == [0, 0]) {
+    if row.level < 1
+        || opcode != 160
+        || !(body.len() == 6 || body.len() == 8 && body[6..] == [0, 0])
+    {
         return Ok(None);
     }
     let amount = u32::from_le_bytes(body[2..6].try_into().unwrap());

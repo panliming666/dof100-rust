@@ -54,6 +54,8 @@ mod live_activity_delivery;
 mod ordinary_quality_window;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
+#[path = "game_random_gift.rs"]
+mod random_gift_delivery;
 #[path = "game_rest_registration.rs"]
 mod rest_registration;
 #[path = "game_role_friends.rs"]
@@ -139,10 +141,22 @@ pub trait NativeAradCampaignEntropy: Send + Sync {
     ) -> Result<Option<crate::arad_progress::ObservedAradCampaignEntropy>, StoreError>;
 }
 
+/// Trusted host entropy for the original finite ordinary gift pool.
+/// Client packets never contain these primitive tickets.
+pub trait NativeRandomGiftEntropy: Send + Sync {
+    fn observe(
+        &self,
+        selected: &CharacterRecord,
+        body: &[u8],
+        opcode: u16,
+    ) -> Result<Option<Vec<i64>>, StoreError>;
+}
+
 struct NativeActivityInput {
     file: Option<PathBuf>,
     journey: Option<crate::journey_schedule::JourneySchedule>,
     arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
+    gift_entropy: Option<Arc<dyn NativeRandomGiftEntropy>>,
 }
 
 pub struct NativeGameServer {
@@ -152,6 +166,7 @@ pub struct NativeGameServer {
     activity_file: Option<PathBuf>,
     journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
     arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
+    gift_entropy: Option<Arc<dyn NativeRandomGiftEntropy>>,
     peer_delivery_failures: Arc<AtomicU32>,
     #[cfg(test)]
     test_services: Arc<Services>,
@@ -162,6 +177,7 @@ struct Services {
     handoff: ChannelHandoff,
     clock: Arc<dyn HostClock>,
     arad_entropy: Option<Arc<dyn NativeAradCampaignEntropy>>,
+    gift_entropy: Option<Arc<dyn NativeRandomGiftEntropy>>,
     config: NativeGameConfig,
     activity_file: Option<PathBuf>,
     stop: Arc<AtomicBool>,
@@ -269,6 +285,34 @@ impl NativeGameServer {
                 file: None,
                 journey: None,
                 arad_entropy: Some(entropy),
+                gift_entropy: None,
+            },
+        )
+    }
+
+    /// Optional trusted gift ticket provider, alongside the existing campaign
+    /// source. Other constructors retain system random gifts.
+    pub fn start_with_clock_and_gift_entropy(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        arad: Option<Arc<dyn NativeAradCampaignEntropy>>,
+        gift: Arc<dyn NativeRandomGiftEntropy>,
+    ) -> io::Result<Self> {
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::new(AtomicU32::new(0)),
+            NativeActivityInput {
+                file: None,
+                journey: None,
+                arad_entropy: arad,
+                gift_entropy: Some(gift),
             },
         )
     }
@@ -293,6 +337,7 @@ impl NativeGameServer {
                 file: activity_file,
                 journey: None,
                 arad_entropy: None,
+                gift_entropy: None,
             },
         )
     }
@@ -316,6 +361,7 @@ impl NativeGameServer {
                 file: None,
                 journey: Some(schedule),
                 arad_entropy: None,
+                gift_entropy: None,
             },
         )
     }
@@ -341,6 +387,7 @@ impl NativeGameServer {
                 file: self.activity_file.clone(),
                 journey: self.journey_schedule_override.clone(),
                 arad_entropy: self.arad_entropy.clone(),
+                gift_entropy: self.gift_entropy.clone(),
             },
         )
     }
@@ -358,6 +405,7 @@ impl NativeGameServer {
             file: activity_file,
             journey: journey_schedule_override,
             arad_entropy,
+            gift_entropy,
         } = activity;
         let journey_schedule =
             startup_activity_schedule(activity_file.clone(), journey_schedule_override.clone())?;
@@ -373,6 +421,7 @@ impl NativeGameServer {
             handoff: ChannelHandoff::default(),
             clock,
             arad_entropy: arad_entropy.clone(),
+            gift_entropy: gift_entropy.clone(),
             config,
             activity_file: activity_file.clone(),
             stop: Arc::clone(&stop),
@@ -425,6 +474,7 @@ impl NativeGameServer {
             activity_file,
             journey_schedule_override,
             arad_entropy,
+            gift_entropy,
             peer_delivery_failures,
             #[cfg(test)]
             test_services,
@@ -5368,6 +5418,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             if selection_gift_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if random_gift_delivery::apply(
                 &mut writer,
                 &mut session,
                 services,
