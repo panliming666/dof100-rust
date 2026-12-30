@@ -1,7 +1,7 @@
 name: Original and native isolated own weekly task8 current-owner login
 on:
   push:
-    branches: ['hold/prd-a139-native-combined']
+    branches: ['feat/prd-a139-native-weekly-combined']
     paths:
       - 'tools/csharp-weekly-mission-login-source-oracle/**'
       - 'apps/native-host/**'
