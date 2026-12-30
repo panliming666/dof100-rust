@@ -1,7 +1,7 @@
 name: Native isolated current owner Pixel occupied and missing shop refusals
 on:
   push:
-    branches: ['hold/prd-a092093-native-default-refusals']
+    branches: ['draft/prd-a092093-native-default-refusals']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/lib.rs'
