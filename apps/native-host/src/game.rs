@@ -7837,6 +7837,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.pixel_entry = pixel;
                         result?
                     } => {}
+                // A097 source exact current own first boss-unqualified refusal only.
+                680 if packet.key.class == 1
+                    && crate::pixel_boss_refusal::exact_request(&packet.body)
+                    && pixel_entry_delivery::try_boss_refusal(
+                        &mut writer,
+                        &session,
+                        services,
+                        &session.pixel_entry,
+                        &packet.body,
+                    )? => {}
                 // A074 exact current-owner nonfree zero-coin refusal only.
                 // No generic C680 route or positive jar purchase is added.
                 680 if crate::jar_shop_quote_refusal::requested(&packet.body)

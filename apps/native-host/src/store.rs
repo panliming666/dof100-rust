@@ -35,6 +35,7 @@ mod role_delete;
 pub(crate) use role_delete::DeleteRequest;
 mod pixel_daily_claim;
 pub(crate) use pixel_daily_claim::{DailyClaimRead, KnownDailyClaim};
+mod pixel_boss_refusal;
 mod pixel_entry;
 mod pixel_held_product;
 mod pixel_product_preview;

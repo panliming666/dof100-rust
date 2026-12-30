@@ -328,6 +328,7 @@ mod watcher_balance;
 mod weekly_display;
 pub mod worn_inventory;
 
+mod pixel_boss_refusal;
 mod pixel_daily_side_claim;
 mod pixel_default_refusal;
 mod pixel_entry;
