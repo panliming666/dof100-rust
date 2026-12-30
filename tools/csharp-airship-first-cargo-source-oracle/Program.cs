@@ -17,20 +17,21 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_AIRSHIP_FIRST_CARGO_CHECK:"+stage);throw new InvalidOperationException("Original Airship first cargo purchase invariant: "+stage);}}
-bool observeSale=args.Length==2&&args[1]=="--first-ordinary-sale";
+bool observeQueuedRefusal=args.Length==2&&args[1]=="--queued-sale-refusal";
+bool observeSale=args.Length==2&&args[1]=="--first-ordinary-sale"||observeQueuedRefusal;
 Need((args.Length==1||observeSale)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
 var options=new MySqlConnectionStringBuilder(connection);
-Need(Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")&&options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID==dbUser&&Regex.IsMatch(options.Database,"^dnf100_airship_first_cargo_source_[0-9]+$"),"isolated original MySQL");
+Need(Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")&&options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID==dbUser&&Regex.IsMatch(options.Database,observeQueuedRefusal?"^dnf100_airship_queued_sale_source_[0-9]+$":"^dnf100_airship_first_cargo_source_[0-9]+$"),"isolated original MySQL");
 var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWORD");var mac=Env("CN100_TEST_GAME_MAC");
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 string temporary=Env("RUNNER_TEMP");
 Need(OperatingSystem.IsLinux()&&Path.IsPathFullyQualified(temporary)&&Path.GetFullPath(temporary)==temporary&&Directory.Exists(temporary)&&(File.GetAttributes(temporary)&FileAttributes.ReparsePoint)==0&&
      Path.IsPathFullyQualified(args[0])&&args[0]==dir&&Path.GetDirectoryName(dir)==temporary&&
-     Regex.IsMatch(Path.GetFileName(dir),"^airship-first-cargo-source-[A-Za-z0-9]{6}$")&&Directory.Exists(dir)&&
+     Regex.IsMatch(Path.GetFileName(dir),observeQueuedRefusal?"^airship-queued-sale-source-[A-Za-z0-9]{6}$":"^airship-first-cargo-source-[A-Za-z0-9]{6}$")&&Directory.Exists(dir)&&
      (File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0&&File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute)&&
      !Directory.Exists(Path.Combine(dir,"world")),"private generated source directory");
 var config=new AppConfig();CharStore.InitializeMySql(config);
@@ -357,7 +358,14 @@ async Task<(JsonNode State,byte[] Panel)> SellOneCargo(Peer peer,int day,JsonNod
     byte[] request=new byte[12];
     BinaryPrimitives.WriteInt32LittleEndian(request,Event);
     BinaryPrimitives.WriteInt32LittleEndian(request.AsSpan(4),5);
-    var frames=await peer.Exchange(681,request);
+    byte[][]? queuedDenial=null;
+    byte[][] frames;
+    if(observeQueuedRefusal){
+        var pair=await peer.ExchangeOrdinaryDuplicateSale(request);
+        int split=Array.FindIndex(pair,packet=>Key(packet,0,2072));
+        Need(split>0&&pair.Count(packet=>Key(packet,1,681))==2,"ordinary local pair has first sale and source current full denial");
+        frames=pair[..split];queuedDenial=pair[split..];
+    }else frames=await peer.Exchange(681,request);
     Need(ReferenceEquals(Current(),actor)&&Day()==day,"same actual owner and day after sale");
     var after=Capture();var doc=OwnAuctionDocument(after)??throw new InvalidOperationException("Actual original sold cargo missing");
     Need(doc["Revision"]!.GetValue<long>()==beforeDoc["Revision"]!.GetValue<long>()+1,"one actual source sale document commit");
@@ -387,7 +395,7 @@ async Task<(JsonNode State,byte[] Panel)> SellOneCargo(Peer peer,int day,JsonNod
         Need(Body(feedback[i]).SequenceEqual(notice),"exact private sale feedback");
     }
     Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,99)||Key(f,0,53)),"no sale asset reward notification");
-    var duplicate=await peer.Exchange(681,request);
+    var duplicate=queuedDenial??await peer.Exchange(681,request);
     var duplicateAck=duplicate.Where(f=>Key(f,1,681)).ToArray();var duplicatePanels=duplicate.Where(f=>Key(f,0,2072)).ToArray();
     byte[] fail=new byte[47];BinaryPrimitives.WriteUInt16LittleEndian(fail.AsSpan(1),19);BinaryPrimitives.WriteInt32LittleEndian(fail.AsSpan(3),Event);BinaryPrimitives.WriteInt32LittleEndian(fail.AsSpan(7),5);
     var deniedFeedback=duplicate.Where(f=>Key(f,0,488)).ToArray();
@@ -395,6 +403,17 @@ async Task<(JsonNode State,byte[] Panel)> SellOneCargo(Peer peer,int day,JsonNod
         Array.IndexOf(duplicate,duplicatePanels[0])<Array.IndexOf(duplicate,duplicateAck[0])&&Array.IndexOf(duplicate,duplicateAck[0])<Array.IndexOf(duplicate,deniedFeedback[0])&&
         !duplicate.Any(f=>f[0]==0&&Op(f) is >=2073 and <=2076)&&
         !duplicate.Any(f=>Key(f,0,14)||Key(f,0,99)||Key(f,0,53)),"empty hold repeat refuses and returns same source view");
+    if(observeQueuedRefusal){
+        // Only actual manifestation of the original stale-slot queue warning
+        // counts; an ordinary empty-hold denial is not evidence of this branch.
+        byte[] deniedRaw=Encoding.GetEncoding(54936).GetBytes("飞空艇 · 上一笔交易后该格的货物有变化，请看刷新后的货舱再选。本次未扣货物或银币。");
+        for(int i=0;i<2;i++){
+            byte[] notice=new byte[5+deniedRaw.Length];notice[0]=(byte)(2+i);
+            BinaryPrimitives.WriteInt32LittleEndian(notice.AsSpan(1),deniedRaw.Length);deniedRaw.CopyTo(notice,5);
+            Need(Body(deniedFeedback[i]).SequenceEqual(notice),"actual original stale queued slot refusal, not ordinary empty-hold feedback");
+        }
+        Need(Array.IndexOf(duplicate,deniedFeedback[0])<Array.IndexOf(duplicate,deniedFeedback[1]),"actual source duplicate private feedback order");
+    }
     Same(after,Capture());
     return (after,full);
 }
@@ -441,7 +460,8 @@ try{
         var ready=await sold.Exchange(1715,new byte[16]);Need(ReferenceEquals(Current(),actor)&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&!ready.Any(f=>Key(f,0,2072)||Key(f,0,2074)),"actual sold fresh ready without duplicate panel");
         Same(retained,Capture());Configure(false);await Pulse(sold,"final-close-pulse",false,day);Same(retained,Capture());await Exit(sold);Same(retained,Capture());
         Need(Day()==day&&online.Count==0,"same source sale day and owner retired");
-        Console.WriteLine("CSHARP_AIRSHIP_FIRST_SALE_PASS real_auth=4 original_first_fleet=1 actual_formation=1 actual_purchase=1 bought_relogin=1 actual_sale_once=1 current_source_quote=1 exact_cargo_missions=1 source_ack_feedback=1 duplicate_zero=1 fresh_sold_retained=1 own_doc_commits=4 no_other_asset_reward_route=1");
+        if(observeQueuedRefusal)Console.WriteLine("CSHARP_A113_QUEUED_SALE_REFUSAL_PASS actual_auth=4 actual_first_owned_buy=1 actual_fresh_sale_owner=1 ordinary_local_pair=1 sale_once=1 source_stale_slot_refusal=1 exact_refusal_feedback=1 one_sale_document_commit=1 fresh_sold_retained=1 no_extra_assets_or_route=true");
+        else Console.WriteLine("CSHARP_AIRSHIP_FIRST_SALE_PASS real_auth=4 original_first_fleet=1 actual_formation=1 actual_purchase=1 bought_relogin=1 actual_sale_once=1 current_source_quote=1 exact_cargo_missions=1 source_ack_feedback=1 duplicate_zero=1 fresh_sold_retained=1 own_doc_commits=4 no_other_asset_reward_route=1");
     }else{
     Need(Day()==day&&online.Count==0&&initialPanels.Count==1&&arrangedPanels.Count==1&&cargoPanels.Count==2,"same actual source day exact first and retained bought cargo; owner retired");
     Console.WriteLine("CSHARP_AIRSHIP_FIRST_CARGO_PASS real_auth=3 original_first_fleet=1 actual_owned_formation=1 hold_capacity=3 source_current_port=301 actual_first_cargo=1 item1=1 price=200 balance800=1 purchase_count1=1 n2075_exact=1 private_feedback2=1 fresh_n2072_exact=1 own_doc_commits=3 same_day_zero_extra=true no_sale_sail_hidden_task_reward=true");
@@ -454,6 +474,26 @@ sealed class Peer:IDisposable
     public async Task<byte[]> Read(CancellationToken token)=>await Wire.ReadServerFrameAsync(Client.GetStream(),token);
     public async Task Send(ushort opcode,byte[] body,CancellationToken token){byte[] frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),opcode);BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);body.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));await Client.GetStream().WriteAsync(frame,token);}
     public async Task<byte[][]> Exchange(ushort opcode,byte[] body){using var token=new CancellationTokenSource(TimeSpan.FromSeconds(30));await Send(opcode,body,token.Token);await Send(637,[],token.Token);var frames=new List<byte[]>();for(int i=0;i<512;i++){var f=await Read(token.Token);if(f[0]==1&&BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1))==637)return frames.ToArray();frames.Add(f);}throw new InvalidOperationException("Source read-only barrier missing");}
+    // Ordinary duplicate request test only on the generated local owner.
+    // No source queue state, socket timing or server state is injected.
+    public async Task<byte[][]> ExchangeOrdinaryDuplicateSale(byte[] body){
+        using var token=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        byte[] Frame(ushort op,byte[] data){
+            byte[] frame=new byte[13+data.Length];frame[0]=1;
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),op);
+            BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);
+            data.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));
+            return frame;
+        }
+        await Client.GetStream().WriteAsync(Frame(681,body).Concat(Frame(681,body)).Concat(Frame(637,[])).ToArray(),token.Token);
+        var frames=new List<byte[]>();
+        for(int i=0;i<512;i++){
+            var frame=await Read(token.Token);if(frame[0]==1&&BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1))==637)return frames.ToArray();
+            frames.Add(frame);
+        }
+        throw new InvalidOperationException("Source ordinary duplicate read-only barrier missing");
+    }
     public void Dispose()=>Client.Dispose();
 }
 
