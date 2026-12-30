@@ -154,6 +154,7 @@ mod ordinary_fatigue_416;
 mod ordinary_gear_wear;
 mod ordinary_party;
 mod ordinary_recovery;
+mod ordinary_starter_disassembly;
 pub mod pc_rewards;
 pub(crate) mod pc_weapon;
 pub mod period_inventory;
