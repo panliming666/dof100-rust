@@ -103,6 +103,7 @@ mod forest_first_display;
 mod forest_first_display_profile;
 pub mod forest_title_bead;
 mod forge_zero;
+mod fruit_welfare_first;
 pub mod game;
 #[cfg(test)]
 mod game_emblem_ordinary_proof;
