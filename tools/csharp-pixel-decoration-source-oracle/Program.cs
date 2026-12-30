@@ -18,7 +18,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_PIXEL_DECORATION_CHECK:"+stage);throw new InvalidOperationException("Original Pixel decoration invariant: "+stage);}}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool interruptedPlacement=args.Length==2&&args[1]=="--interrupted-placement";
+Need((args.Length==1||interruptedPlacement)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -28,6 +29,14 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("pixel-decoration-source-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(interruptedPlacement){
+    var temp=Path.GetFullPath(Env("RUNNER_TEMP"));
+    Need(OperatingSystem.IsLinux()&&Path.IsPathFullyQualified(args[0])&&args[0]==dir&&
+         Path.GetDirectoryName(dir)==temp&&Regex.IsMatch(Path.GetFileName(dir),"^pixel-decoration-source-[A-Za-z0-9]{6}$")&&
+         (File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0&&
+         File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),
+         "private generated interrupted source directory");
+}
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -253,7 +262,7 @@ async Task Deny(Peer peer,string label,byte[] body){
     Need(!frames.Any(f=>Key(f,0,1940))&&ReferenceEquals(Current(),actor),"denied original action no town update");
     Same(before,Capture());
 }
-async Task PlaceRemove(Peer peer,int day,byte[] actualVisible){
+async Task<JsonNode> Place(Peer peer,int day,byte[] actualVisible){
     var actor=Current();Need(actualVisible.SequenceEqual(PixelView(1)),"actual original visible prior legal layout");
     // Read only the original fixed source menu/instance rule. No arbitrary
     // prop ID, balance or coordinate is generated in the source state.
@@ -284,6 +293,9 @@ async Task PlaceRemove(Peer peer,int day,byte[] actualVisible){
     // not a different instance or any invented ownership. Incorrect adjacent
     // coordinate is a normal original rejection and must not refund.
     await Deny(peer,"wrong-coordinate-remove-denied",Action(3,Decoration,Tool,PlaceX+1,PlaceY));
+    return placed;
+}
+async Task RemovePlaced(Peer peer,int day,JsonNode placed){
     var removed=placed.DeepClone();removed["Town601"]!["Version"]=3;
     removed["Town601"]!["Homes"]!.AsArray().RemoveAt(7);
     await ActualAction(peer,day,"actual-remove-no-refund",Action(3,Decoration,Tool,PlaceX,PlaceY),removed,3);
@@ -295,8 +307,19 @@ try{
         await SelectAndReady(peer,"closed-entry");await Pulse(peer,"closed-pulse",false,false);
         Configure(true);await Pulse(peer,"enabled-prior-view",true,true);
         byte[] entered=await Enter(peer,day);
-        await PlaceRemove(peer,day,entered);
+        var placed=await Place(peer,day,entered);
+        if(!interruptedPlacement)await RemovePlaced(peer,day,placed);
         retained=Capture();await Exit(peer);Same(retained,Capture());
+        if(interruptedPlacement){
+            using var resumed=await Authenticate("placed-recovery-auth");
+            await SelectAndReady(resumed,"placed-recovery-entry",enabled:true,pixelStage:2);
+            Same(retained,Capture());
+            var actor=Current();
+            Need(ActualDay()==day&&actor.Selected?.AccountId==owner&&JsonNode.DeepEquals(placed,await ReadExactSource("ReadSide03Async",actor,PixelEvent)),"actual same own fresh persisted placement");
+            Same(retained,Capture());
+            await RemovePlaced(resumed,day,placed);
+            retained=Capture();await Exit(resumed);Same(retained,Capture());
+        }
     }
     using(var fresh=await Authenticate("fresh-enabled-auth")){
         await SelectAndReady(fresh,"fresh-enabled-entry",enabled:true,pixelStage:3);
@@ -310,7 +333,8 @@ try{
         var end=Capture();await Exit(fresh);Same(end,Capture());
     }
     Need(online.Count==0,"all generated owner sockets retired");
-    Console.WriteLine("CSHARP_PIXEL_DECORATION_PASS real_auth=2 original_entry=1 actual_owned_balance=500 legal_place=1 source_cost=500 duplicate_place_denied=1 wrong_remove_denied=1 actual_remove=1 refund=0 duplicate_remove_denied=1 exact_own_doc_commits=3 fresh_retained=1 no_extra_asset_mail_reward=1");
+    if(interruptedPlacement)Console.WriteLine("CSHARP_PIXEL_DECORATION_INTERRUPTED_PASS real_auth=3 original_entry=1 actual_owned_balance=500 legal_place=1 source_cost=500 placed_relogin_zero=1 duplicate_place_denied=1 wrong_remove_denied=1 actual_fresh_remove=1 refund=0 duplicate_remove_denied=1 exact_own_doc_commits=3 fresh_retained=1 no_extra_asset_mail_reward=1");
+    else Console.WriteLine("CSHARP_PIXEL_DECORATION_PASS real_auth=2 original_entry=1 actual_owned_balance=500 legal_place=1 source_cost=500 duplicate_place_denied=1 wrong_remove_denied=1 actual_remove=1 refund=0 duplicate_remove_denied=1 exact_own_doc_commits=3 fresh_retained=1 no_extra_asset_mail_reward=1");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
