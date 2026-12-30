@@ -1,7 +1,7 @@
 name: Original and native Mia retained communicator boarding focused
 on:
   push:
-    branches: ['feat/prd-mia-boarding-native']
+    branches: ['feat/prd-mia-boarding-native-draft']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_mia_boarding.rs'
@@ -21,7 +21,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   focused:
-    if: github.ref == 'refs/heads/feat/prd-mia-boarding-native'
+    if: github.ref == 'refs/heads/feat/prd-mia-boarding-native-draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
