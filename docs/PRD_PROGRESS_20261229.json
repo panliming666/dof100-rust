@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "5b9fbdad72ea85ddaf53a0bea46466118407c0d2",
+  "rust_dev": "c80850e3bcc3f520313b9453d3947e84123dd8f2",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; F-020 F-113 F-117 F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
+  "counts_scope": "613 unique existing leaves; F-020 F-113 F-117 F-118 F-120 F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
   "additional_merged_prs": [
     371,
     372,
@@ -58,14 +58,18 @@
     434,
     435,
     438,
-    440
+    440,
+    432,
+    442,
+    443,
+    444
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 190,
+    "narrow_evidence": 192,
     "open": 356,
-    "component_or_static": 48,
+    "component_or_static": 46,
     "card_evidence": 16,
     "historical_failure": 3
   },
@@ -134,6 +138,37 @@
       ],
       "ci_status": "supplemental in progress at local-validated merge",
       "scope": "3ordinaryparents/6options;Sourceplan45 SQL34/53frames TCP31/50;independentSource3 authoritySQL3/4 TCP3/121;sharedF121SQL70/TCP70/edges;otherfamiliesopen"
+    },
+    {
+      "id": "F-120",
+      "from": "component_or_static",
+      "to": "narrow_evidence",
+      "pr": 442,
+      "head": "8b3fc4361add18a5f91518703315d929b12cfac3",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52646384413
+      ],
+      "ci_status": "first8passed,lastauthorityTCPfailed;originalassertions retained;Linuxfollowupongoing",
+      "scope": "17Stage0 slot tickets C44/C507130;RootnormalSQL/TCP34/340 activepassSQL/TCP2/25 edges35/10IO authorityTCP4/22 passSQL34rollback1;othercontextsopen"
+    },
+    {
+      "id": "F-118",
+      "from": "component_or_static",
+      "to": "narrow_evidence",
+      "pr": 443,
+      "head": "56ebb3b484009077780d342d25314757b3a12d58",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52647838064,
+        52647838142
+      ],
+      "jobs": [
+        162925466001,
+        162925466144
+      ],
+      "ci_status": "bothsuccess;actualSourceNativemarkersverified",
+      "scope": "ordinary8111singlepool;Rootplan8 SQL29/49 TCP26/46 independentlatecapacitySQL3/TCP3/7;CInewrandom48/45;otherfamiliesopen"
     }
   ],
   "requirements": [
@@ -607,7 +642,7 @@
     },
     {
       "id": "F-118",
-      "category": "component_or_static"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-119",
@@ -615,7 +650,7 @@
     },
     {
       "id": "F-120",
-      "category": "component_or_static"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-121",
