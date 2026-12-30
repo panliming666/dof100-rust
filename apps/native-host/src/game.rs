@@ -6919,7 +6919,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
-                    if let Some(request) = crate::stack_cash_purchase::parse_request(&packet.body) {
+                    if let Some(request) = crate::stack_cash_purchase::parse_request(&packet.body)
+                        .filter(|request| {
+                            !request.needs_warm_town()
+                                || (session.room_runtime.phase == "Town"
+                                    && session.room_runtime.backpack_init_sent)
+                        })
+                    {
                         let logical = command_selected_view(&session).map_err(db)?;
                         let outcome = crate::stack_cash_purchase::execute(
                             &services.store,
