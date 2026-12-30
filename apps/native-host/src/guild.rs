@@ -723,3 +723,6 @@ pub(crate) mod create;
 
 #[path = "guild_applications.rs"]
 pub(crate) mod application;
+
+#[path = "guild_clear.rs"]
+pub(crate) mod clear;

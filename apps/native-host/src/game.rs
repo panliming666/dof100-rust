@@ -66,6 +66,8 @@ mod selection_gift_delivery;
 mod title_bead_delivery;
 #[path = "game_unique_avatar.rs"]
 mod unique_avatar_delivery;
+#[path = "game_wisdom.rs"]
+mod wisdom_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
@@ -4820,6 +4822,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     post.now,
                 )?;
                 poll_ordinary_card_locked(&mut writer, &mut session, services)?;
+                wisdom_delivery::after_entry_core(
+                    &mut session,
+                    services,
+                    post.fatigue_before.as_ref(),
+                )?;
                 if let Some(before) = post.fatigue_before.as_ref() {
                     journey_fatigue(
                         &mut session,
@@ -4975,7 +4982,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 packet.key.opcode,
                 (now / 1000) as i64,
             )?;
-            if services.journey_schedule.current().enabled
+            if (services.journey_schedule.current().enabled
+                || session.room_runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
+                || packet.key.opcode == 16
+                    && packet.body.get(..4).is_some_and(|bytes| {
+                        u32::from_le_bytes(bytes.try_into().expect("four dungeon bytes"))
+                            == crate::wisdom_pillar::DUNGEON
+                    }))
                 && matches!(packet.key.opcode, 16 | 45)
                 && let Some(post) = post_dispatch.as_mut()
             {
@@ -7622,6 +7635,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     let dungeon =
                         u32::from_le_bytes(packet.body[..4].try_into().expect("checked C16"));
+                    if wisdom_delivery::enter(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
@@ -8203,6 +8225,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 39 | 43 => {
                     if packet.key.opcode == 43
+                        && wisdom_delivery::pickup(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
+                    if packet.key.opcode == 39
+                        && wisdom_delivery::combat(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
+                    if packet.key.opcode == 43
                         && session.selected.is_some()
                         && !current_town_owner(&session, services)?
                     {
@@ -8457,6 +8505,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 46 | 117 => {
+                    if packet.key.opcode == 46
+                        && wisdom_delivery::settle(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        post_dispatch = None;
+                        drop(command_guard.take());
+                        continue;
+                    }
                     let tutorial = crate::tutorial_flags::TUTORIAL_DUNGEONS
                         .contains(&session.room_runtime.dungeon_id);
                     if session.selected.is_none() || !tutorial {
@@ -8492,6 +8553,27 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    if packet.key.opcode == 42
+                        && wisdom_delivery::return_to_town(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        continue;
+                    }
+                    if wisdom_delivery::room_command(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     // An active third story must not fall through to the
                     // base exit with its unpaid/unknown reservation. The
                     // real settled C42 is handled by the dedicated dispatch

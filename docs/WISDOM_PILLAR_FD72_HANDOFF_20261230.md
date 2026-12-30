@@ -22,7 +22,7 @@ Run目前是未路由组件输入，并未增加第二套实际Session权威。�
 1. 原资格Level96/difficulty0或1/疲劳及票券或石头真实扣费；原C16冻结随机奖励计划、选原四图boss、首次N1774不置Initialized。
 2. 原C37/45合法移房后N1774成功才Initialized，维持原N29次序。
 3. C39真实普通怪至全清→柱单次携奖→共同N37→源清场，不制造额外击杀。
-4. 仅显式C46按原entered ticks收据结算智慧碎片；直接C42只回城不结算，同账号EpicPieces与角色收据同提交；重复/故障/重连保持源边界。
+4. 显式C46按原entered ticks收据结算智慧碎片，同账号EpicPieces与角色收据同提交；直接C42只回城，不补奖。通用故事PendingClearOnExit不包含Wisdom，不外推其隐式46。重复/故障/重连保持源边界。
 5. C43标准GroundDrop复用account负责的fd72 stale guard，不覆盖其OrdinaryCommandContext/card wrapper hunk。
 
 ## 精确专项
@@ -37,7 +37,7 @@ Run目前是未路由组件输入，并未增加第二套实际Session权威。�
 
 新增 `entry.rs`：原四种普通智慧石/票券、周签到/花篮/Neo开关与原扣费优先级的计划；疲劳、9000自动任务、入场后43包渲染。新增 `session.rs`：检查与奖励冻结、C16独立world保存、保留旧Selected的精确CAS、只在保存成功后采用新角色、N14前缀后才选择boss/建立run、逐包发布。这里只验证默认运营、普通96级旧角色、两难度、36普通智慧石的实际服务输入；其余成本/资格组合尚待专门Source对照，不称全部入场功能完成。
 
-- Source实际C4/1715/35/C36到78/0，再C16扣18石和8疲劳、C37/C45、原所有敌人、柱仅一个携奖N38/N37/N31、重复静默、显式C46结算后退场或直接C42仅回城（后者不结智慧碎片），两条完整Source链已过。Native目前只对其中入场段逐原StateJson及86包做组件对照，不将源端后半链当作Native完成。
+- Source实际C4/1715/35/C36到78/0，再C16扣18石和8疲劳、C37/C45、原所有敌人、柱仅一个携奖N38/N37/N31、重复静默、难度0显式C46后退场及难度1直接C42，两条完整Source链已过。后者实际只有回城9包、world revision零增量、没有1140或碎片结算；Source2原测试只断言到Town，此处依据逐包/SQL复核收窄旧文字，不增加原测试事实。Native目前只对其中入场段逐原StateJson及86包做组件对照，不将源端后半链当作Native完成。
 - Native SQL14实际通过：两难度各成功一次、N14/N9/ACK16/N1774/N29发布中断，以及真实world更新trigger拒绝，整个Source durable image/Selected与完整非随机包正文严格比较。生产可信RNG独立抽样，不比较不同实现的随机位序列；N1774两字节按原合法集合单独核，其余完整正文保留。
 - 原版抛IOException流实际6份（失败索引0/1/2/39/40/41）与Native SQL6逐项对照：N14失败虽已扣费但仍Town/map0/无run；后续失败为DungeonSelect；PendingRoom只在N29参数求值时采用，RoomLoad只在N29成功后采用；所有失败的真实SQL、旧角色、Backpack/MaterialRunPaid/PetFatiguePaid/EnteredTicks与包前缀保留。初步实现中提前采用这两个值的问题已依原Source6修正。
 - `RoomRuntime.wisdom`是唯一连接局部字段，`serde(skip)`，源持久存档和外部JSON不产生有效运行态。当前milestone无game接线、无Native TCP验收。

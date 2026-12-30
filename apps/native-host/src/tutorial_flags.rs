@@ -373,7 +373,20 @@ pub(crate) fn write_received_items(
     now: i64,
     maximum: impl Fn(i64) -> Option<u16>,
 ) -> Result<Option<CharacterRecord>, StoreError> {
-    write_received_items_inner(row, next, items, now, maximum)
+    write_received_items_inner(row, next, items, now, maximum, |_, _, _, _| Ok(true))
+}
+
+/// The source new-copy hook runs after ClearBagPosition/durability and before
+/// voucher/period stamps. Ordinary callers retain the same empty hook.
+pub(crate) fn write_received_items_with_craft(
+    row: &CharacterRecord,
+    next: Value,
+    items: &[(i32, i64, i64)],
+    now: i64,
+    maximum: impl Fn(i64) -> Option<u16>,
+    craft: impl FnMut(&mut Value, i32, i64, i64) -> Result<bool, StoreError>,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    write_received_items_inner(row, next, items, now, maximum, craft)
 }
 
 /// Source C64 aggregates all old coins into canonical slot one, then the
@@ -408,7 +421,14 @@ pub(crate) fn write_cash_coins(
     items.retain(|item| item.1 != 1);
     items.push((1, 1, total));
     next["cera"] = json!(cera_after);
-    write_received_items_inner(row, next, &items, now, |item| (item == 1).then_some(0))
+    write_received_items_inner(
+        row,
+        next,
+        &items,
+        now,
+        |item| (item == 1).then_some(0),
+        |_, _, _, _| Ok(true),
+    )
 }
 
 fn write_received_items_inner(
@@ -417,13 +437,14 @@ fn write_received_items_inner(
     items: &[(i32, i64, i64)],
     now: i64,
     maximum: impl Fn(i64) -> Option<u16>,
+    mut craft: impl FnMut(&mut Value, i32, i64, i64) -> Result<bool, StoreError>,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let before = row.state()?;
     let existing = inventory(&before, now);
     if items.iter().map(|i| i.0).collect::<BTreeSet<_>>().len() != items.len() {
         return Ok(None);
     }
-    for &(slot, item, _) in items {
+    for &(slot, item, count) in items {
         if existing.iter().any(|i| i.0 == slot && i.1 == item) {
             continue;
         }
@@ -444,6 +465,9 @@ fn write_received_items_inner(
                 next["durability"] = json!({});
             }
             next["durability"][slot.to_string()] = json!(durability);
+        }
+        if !craft(&mut next, slot, item, count)? {
+            return Ok(None);
         }
     }
     // StampNewVouchers inspects the raw prior array, not effective GetInventory.
@@ -632,6 +656,66 @@ mod cash_coin_writer_tests {
     }
     fn row_for_coins() -> CharacterRecord {
         row(json!([[3, 1, 2], [3, 1, 3], [65, 8474, 4]]))
+    }
+}
+
+#[cfg(test)]
+mod received_writer_source_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual fd72 shared writer inputs; excludes new mythology which old callers never admit"]
+    fn actual_fd72_default_hook_preserves_nonmyth_and_retained_copy_writer() {
+        let path = std::env::var("CSHARP_WISDOM_RECEIPTS_JSON").unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+        let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        let rules = crate::wisdom_pillar::pickup::metadata().unwrap()["Items"]
+            .as_array()
+            .unwrap();
+        let cases = source["Cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 773);
+        let mut count = 0;
+        for case in cases {
+            let rule = rules.iter().find(|r| r["Item"] == case["Item"]).unwrap();
+            if rule["Rarity"] == 7 && (case["Kind"] == "new" || case["Kind"] == "bad-count") {
+                continue;
+            }
+            let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+            let items: Vec<(i32, i64, i64)> =
+                serde_json::from_value(case["Items"].clone()).unwrap();
+            let actual = write_received_items(
+                &row,
+                row.state().unwrap(),
+                &items,
+                case["Now"].as_i64().unwrap(),
+                |item| {
+                    rules
+                        .iter()
+                        .find(|r| r["Item"].as_i64() == Some(item))
+                        .map(|r| r["Durability"].as_u64().unwrap() as u16)
+                },
+            )
+            .unwrap();
+            // Internal node writers are encoded by their source caller. The
+            // adapter is the same pinned encoder as the durable save paths.
+            let actual =
+                actual.map(|row| crate::source_state_json::state(&row.state().unwrap()).unwrap());
+            assert_eq!(
+                actual.as_deref(),
+                case["After"].as_str(),
+                "original default writer item={} kind={}",
+                case["Item"],
+                case["Kind"]
+            );
+            count += 1;
+        }
+        assert_eq!(count, 703);
+        println!(
+            "NATIVE_FD72_DEFAULT_RECEIVED_WRITER_PASS cases=703 full-state=true default-hook=true"
+        );
     }
 }
 
