@@ -7701,6 +7701,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                681 if crate::pixel_entry::dispatch::exact_dispatch_request(&packet.body)
+                    || crate::pixel_entry::dispatch::exact_projected_return_request(
+                        &packet.body,
+                    ) =>
+                {
+                    let mut pixel = std::mem::take(&mut session.pixel_entry);
+                    let result = pixel_entry_delivery::apply_dispatch(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut pixel,
+                        &packet.body,
+                    );
+                    session.pixel_entry = pixel;
+                    result?;
+                }
                 681 if crate::pixel_entry::exact_entry_request(&packet.body) => {
                     let mut pixel = std::mem::take(&mut session.pixel_entry);
                     let result = pixel_entry_delivery::apply_entry(
@@ -9602,6 +9618,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         break;
                     }
                     send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+                    let mut pixel = std::mem::take(&mut session.pixel_entry);
+                    pixel_entry_delivery::observe_authenticated(&session, &mut pixel);
+                    session.pixel_entry = pixel;
                     if session.list_due.is_some() {
                         session.list_due = None;
                         publish_roster(&mut writer, &mut session, services, now)?;
