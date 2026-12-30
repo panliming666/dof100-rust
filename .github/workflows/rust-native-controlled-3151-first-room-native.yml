@@ -2,7 +2,7 @@ name: Native controlled 3151 layered first room and safe return
 
 on:
   push:
-    branches: ['held/prd-controlled-3151-first-room-native']
+    branches: ['draft/prd-controlled-3151-first-room-native']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/ordinary3_entry.rs'
