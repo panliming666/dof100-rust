@@ -1,7 +1,7 @@
 name: Original same-owner isolated Pixel and Airship side ledgers
 on:
   push:
-    branches: ['draft/prd-a146-cross-ledger-source']
+    branches: ['hold/prd-a146-cross-ledger-source']
     paths:
       - 'tools/csharp-pixel-ship-cross-ledger-source-oracle/**'
       - '.github/workflows/csharp-a146-cross-ledger-source.yml'
