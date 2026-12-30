@@ -8453,6 +8453,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 40 | 41 => {
+                    if wisdom_delivery::life_command(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if run_ordinary_life(
                         &mut writer,
                         &mut session,

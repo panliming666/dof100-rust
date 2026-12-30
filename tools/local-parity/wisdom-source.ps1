@@ -188,7 +188,10 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($InventoryBoundary -and $Settlement){
+        if($LifeFlow -and -not $Tcp){
+            $life=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_life_sql','--locked','--offline','actual_fd72_wisdom_life_original_sql','--','--ignored','--exact','--nocapture') 'native-life-sql'
+            RequirePass $life.Output '^NATIVE_FD72_WISDOM_LIFE_SQL_PASS families=3 commands=27 saves=2 full-frames=true full-state=true canonical-coins=true\r?$'
+        }elseif($InventoryBoundary -and $Settlement){
             $settle=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_settlement_sql','--locked','--offline','actual_fd72_wisdom_settlement_sql_and_original_failures','--','--ignored','--exact','--nocapture') 'native-inventory-settlement'
             RequirePass $settle.Output '^NATIVE_FD72_WISDOM_SETTLEMENT_SQL_PASS cases=6 full-frames=true full-sql=true original-failures=true host=false\r?$'
         }elseif(($InventoryBoundary -or $PickupFlow -or $PickupFaults -or $PickupPublication) -and -not $Tcp){

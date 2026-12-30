@@ -338,6 +338,107 @@ pub(super) fn pickup(
 ) -> io::Result<bool> {
     ground_command(writer, session, services, 43, body, now_ms)
 }
+pub(super) fn life_command(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    if session.room_runtime.dungeon_id != wisdom_pillar::DUNGEON
+        || session.room_runtime.wisdom.is_none()
+        || session.selected.is_none()
+    {
+        return Ok(false);
+    }
+    let current = current_town_owner(session, services)?;
+    let snapshot = session
+        .owner_snapshot
+        .clone()
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let selected = command_selected_view(session)
+        .map_err(db)?
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let before_revision = snapshot.revision;
+    let before_selected = selected.clone();
+    let now = (now_ms / 1000) as i64;
+    let adventure = session
+        .endpoint
+        .adventure()
+        .map_err(db)?
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let state = crate::ordinary3_session::OrdinarySessionState {
+        snapshot,
+        character: selected,
+        runtime: session.room_runtime.clone(),
+        adventure,
+        auction: auction.clone(),
+        journey_shown: session.journey_shown.clone(),
+    };
+    let context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
+        opcode,
+        body,
+        current,
+        &services.pickup_rules,
+        (session.scene_guild, session.scene_circle),
+        session.arad_refresh_at,
+    );
+    let mut io_error = None;
+    let mut read_current = false;
+    let result = wisdom_pillar::dispatch::execute_factory_life(
+        &services.store,
+        state,
+        &context,
+        || {
+            services
+                .clock
+                .unix_millis()
+                .map(|ms| (ms / 1000) as i64)
+                .unwrap_or(now)
+        },
+        |publication| {
+            if publication.state.snapshot.revision != before_revision
+                || publication.state.character != before_selected
+            {
+                read_current = true;
+            }
+            adopt_combat(session, &publication.state, read_current)?;
+            *auction = publication.state.auction;
+            for packet in publication.packets {
+                writer
+                    .write_packet(
+                        MessageKey {
+                            class: packet.class,
+                            opcode: packet.opcode,
+                        },
+                        &packet.body,
+                        packet.compressed,
+                    )
+                    .map_err(|error| {
+                        io_error = Some(error);
+                        StoreError::Unavailable
+                    })?;
+            }
+            Ok(())
+        },
+    );
+    adopt_combat(session, &result.state, read_current).map_err(db)?;
+    *auction = result.state.auction;
+    if let Some(error) = io_error {
+        return Err(error);
+    }
+    if result.close_transport {
+        return Err(db(result
+            .failure
+            .map_or(StoreError::Unavailable, |f| f.error)));
+    }
+    Ok(true)
+}
 fn ground_command(
     writer: &mut SharedWriter,
     session: &mut Session,
