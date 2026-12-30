@@ -177,6 +177,10 @@ pub struct ActivitySession {
     golden_dust_shown: Option<(u16, i32)>,
     jar_shop_ready_closed_role: Option<u16>,
     jar_shop_shown: Option<(u16, i32, i64)>,
+    // A068 observes only a real closed-ready pulse on the same selected role.
+    jar_progress_ready_closed_role: Option<u16>,
+    jar_progress_shown: Option<(u16, i32)>,
+    jar_progress_initial_unverified_role: Option<u16>,
     last_display: Option<Vec<u8>>,
 }
 impl ActivitySession {
@@ -206,6 +210,19 @@ impl ActivitySession {
         } else if view.schedule.jar_shop_default_closed {
             self.jar_shop_shown = None;
         }
+        if view.rejected
+            || (!view.schedule.jar_progress_default_closed
+                && !view.schedule.jar_progress_default_read_only)
+        {
+            // No valid prior closed-ready observation survives invalid or
+            // mixed config. An unsupported initial active selection remains
+            // blocked until actual role retirement/reselection.
+            self.jar_progress_ready_closed_role = None;
+            self.jar_progress_shown = None;
+        }
+        // A068 uses original Added(143) on a real ready pulse, not a
+        // same-active revision change. Only a *closed ready pulse* clears
+        // the shown marker, never an unrelated command's config refresh.
         changed
     }
     pub fn weekly_pending(&self) -> bool {
@@ -254,6 +271,43 @@ impl ActivitySession {
     pub(crate) fn clear_jar_shop(&mut self) {
         self.jar_shop_ready_closed_role = None;
         self.jar_shop_shown = None;
+    }
+    pub(crate) fn jar_progress_observe_closed(&mut self, role: u16) {
+        if self.jar_progress_initial_unverified_role != Some(role) {
+            self.jar_progress_ready_closed_role = Some(role);
+            self.jar_progress_shown = None;
+        }
+    }
+    pub(crate) fn jar_progress_mark_unverified_selection(&mut self, role: u16) {
+        // A successful selection outside an explicit valid closed profile
+        // may have required source Day normalization. Do not fabricate a
+        // prior closed-ready fact, even when the config later closes.
+        self.jar_progress_initial_unverified_role = Some(role);
+        self.jar_progress_ready_closed_role = None;
+        self.jar_progress_shown = None;
+    }
+    pub(crate) fn jar_progress_observe_active(&mut self, role: u16) {
+        if self.jar_progress_ready_closed_role != Some(role) {
+            // The source's initial active entering path can persist the
+            // normalized day. This narrow read-only path cannot claim that
+            // prerequisite; wait for a new actual closed selection.
+            self.jar_progress_mark_unverified_selection(role);
+        }
+    }
+    pub(crate) fn jar_progress_pending(&self, role: u16, day: i32) -> bool {
+        self.jar_progress_initial_unverified_role != Some(role)
+            && self.jar_progress_ready_closed_role == Some(role)
+            && self
+                .jar_progress_shown
+                .is_none_or(|(shown_role, shown_day)| shown_role == role && day > shown_day)
+    }
+    pub(crate) fn jar_progress_published(&mut self, role: u16, day: i32) {
+        self.jar_progress_shown = Some((role, day));
+    }
+    pub(crate) fn clear_jar_progress(&mut self) {
+        self.jar_progress_ready_closed_role = None;
+        self.jar_progress_shown = None;
+        self.jar_progress_initial_unverified_role = None;
     }
     pub fn display_changed(&self, body: &[u8]) -> bool {
         self.last_display.as_deref() != Some(body)

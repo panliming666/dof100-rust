@@ -93,11 +93,19 @@ byte[] ZeroPanel(){
     for(byte id=1;id<=4;id++){writer.Write(id);writer.Write(0);writer.Write((byte)0);writer.Write(0);}
     return data.ToArray();
 }
+var privatePulses=new List<object>();
 async Task Pulse(Peer peer,string stage,bool visible,bool changed){
     Console.WriteLine("CSHARP_JAR_PROGRESS_PULSE_STAGE:"+stage);
     var actor=Current();
     Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"already ready current actor");
     var before=Capture();
+    var sourceProfile=game.Activities.Read();
+    var observed=DateTimeOffset.UtcNow;
+    int serviceDay=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[observed])!;
+    var sourceEntry=sourceProfile.Events.Single(e=>e.Id==JarEvent);
+    int relativeDay=-1;
+    bool active=sourceProfile.MasterEnabled&&ActivityControl.MayPeriod(sourceEntry,observed,out relativeDay);
+    Need(!active||relativeDay>=0,"actual source observed current May period");
     var frames=await peer.Exchange(1715,new byte[16]);
     Need(frames.Any(f=>Key(f,1,1715)&&f[16]==1),"actual original ordinary pulse");
     Need(ReferenceEquals(Current(),actor)&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"same ready current actor");
@@ -108,6 +116,14 @@ async Task Pulse(Peer peer,string stage,bool visible,bool changed){
     Need(!frames.Any(f=>Key(f,1,614)),"no claims sent");
     Need(!CharStore.GetInventory(actor.Selected!).Any(item=>item.ItemId==490026290),"no held fragment after pulse");
     Same(before,Capture());
+    var afterTime=DateTimeOffset.UtcNow;
+    int afterDay=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[afterTime])!;
+    int afterRelative=-1;
+    bool stillActive=sourceProfile.MasterEnabled&&ActivityControl.MayPeriod(sourceEntry,afterTime,out afterRelative);
+    Need(game.Activities.Read().Revision==sourceProfile.Revision&&serviceDay==afterDay&&active==stillActive&&relativeDay==afterRelative,
+        "same actual source day period and config during ready pulse");
+    privatePulses.Add(new{Label=stage,Profile=sourceProfile,ObservedMs=observed.ToUnixTimeMilliseconds(),ServiceDay=serviceDay,
+        RelativeDay=relativeDay,Body=visible?panels[0][16..].Select(b=>(int)b).ToArray():null,NoWrite=true,NoFragment=true});
 }
 async Task Exit(Peer peer){
     using var token=new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -142,6 +158,13 @@ try{
         Configure(true);
         await Pulse(peer,"enabled-pulse",true,true);
         await Pulse(peer,"repeat-pulse",false,false);
+        // The optional native-oracle receipt adds one genuine same-active
+        // source operator revision. No visible-list change or new N538 is
+        // permitted by ActivityPulse03 for an already shown current day.
+        if(Environment.GetEnvironmentVariable("CSHARP_JAR_PROGRESS_PULSE_JSON")!=null){
+            Configure(true);
+            await Pulse(peer,"same-active-revision",false,false);
+        }
         Configure(false);
         await Pulse(peer,"closed-again-pulse",false,true);
         Configure(true);
@@ -155,7 +178,17 @@ try{
         await Exit(closed);
     }
     Need(online.Count==0,"all generated owner sockets retired");
-    Console.WriteLine("CSHARP_JAR_PROGRESS_PULSE_PASS real_auth=2 source_operator_updates=4 ready_pulses=6 n538_exact=2 n538_absent=4 pulse_no_write=6 operator_no_player_write=4 no_claim_fragment_reward=true");
+    var receiptPath=Environment.GetEnvironmentVariable("CSHARP_JAR_PROGRESS_PULSE_JSON");
+    if(receiptPath!=null){
+        string expected=Path.Combine(dir,"jar-progress.json");
+        Need(Path.GetFullPath(receiptPath)==expected&&!File.Exists(expected),"exclusive private source projection receipt");
+        using var receipt=new FileStream(expected,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(receipt,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Scope="original-owned-jar-default-ready-read-only",
+            ActualSourceTcp=true,AuthenticReadyOwner=true,RoleLevel=role.Level,Pulses=privatePulses});
+    }
+    Console.WriteLine(receiptPath==null?
+        "CSHARP_JAR_PROGRESS_PULSE_PASS real_auth=2 source_operator_updates=4 ready_pulses=6 n538_exact=2 n538_absent=4 pulse_no_write=6 operator_no_player_write=4 no_claim_fragment_reward=true":
+        "CSHARP_JAR_PROGRESS_PULSE_NATIVE_ORACLE_PASS real_auth=2 source_operator_updates=5 ready_pulses=7 n538_exact=2 n538_absent=5 same_active_revision_absent=1 pulse_no_write=7 operator_no_player_write=5 no_claim_fragment_reward=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
