@@ -1,7 +1,7 @@
 name: Native isolated current owner Pixel first held recipe and fresh retention
 on:
   push:
-    branches: ['hold/prd-a093-native-held-product']
+    branches: ['draft/prd-a093-native-held-product']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/lib.rs'
