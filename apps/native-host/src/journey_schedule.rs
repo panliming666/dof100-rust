@@ -14,6 +14,8 @@ pub struct JourneySchedule {
     pub classic_enabled: bool,
     /// Exact isolated operator profile for a read-only existing contract.
     pub privilege_read_only: bool,
+    /// Existing isolated operator switch for N1340 only; never visible in N108.
+    pub(crate) assault_gift_read_only: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -66,6 +68,12 @@ impl JourneySchedule {
                     && snapshot.events.iter().any(|e| e.id == 2483 && !e.enabled)
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled || e.id == 2484),
+                // Only an explicit isolated source profile is eligible for
+                // the owner-only status packet. No claim or visibility gate.
+                assault_gift_read_only: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| e.id == 320 && e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 320),
             })
         }
     }
@@ -122,6 +130,7 @@ impl JourneySchedule {
             weekly_start_day,
             classic_enabled: false,
             privilege_read_only: false,
+            assault_gift_read_only: false,
         })
     }
     pub fn visibility(&self) -> std::io::Result<Vec<u8>> {
