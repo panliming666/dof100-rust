@@ -1,7 +1,7 @@
 name: Native isolated already-ready ordinary owner Flower default panel
 on:
   push:
-    branches: ['hold/prd-a055-native-flower-default']
+    branches: ['draft/prd-a055-native-flower-default']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/lib.rs'
