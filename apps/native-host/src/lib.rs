@@ -201,6 +201,7 @@ mod second_notice;
 pub mod selection_accepted;
 pub mod selection_allowance;
 pub mod selection_fragments;
+pub mod selection_gift;
 pub mod selection_packets;
 pub mod selection_session;
 pub mod selection_story_hunt;

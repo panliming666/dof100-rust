@@ -60,6 +60,8 @@ mod private_chat_delivery;
 mod rest_registration;
 #[path = "game_role_friends.rs"]
 mod role_friend_delivery;
+#[path = "game_selection_gift.rs"]
+mod selection_gift_delivery;
 #[path = "game_title_bead.rs"]
 mod title_bead_delivery;
 #[path = "game_unique_avatar.rs"]
@@ -5400,6 +5402,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             if growth_equip_ticket_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if selection_gift_delivery::apply(
                 &mut writer,
                 &mut session,
                 services,
