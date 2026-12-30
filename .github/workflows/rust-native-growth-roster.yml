@@ -1,7 +1,7 @@
 name: Native isolated own growth roster designation
 on:
   push:
-    branches: ['hold/prd-a032-growth-roster-native-20261230']
+    branches: ['draft/prd-a032-growth-roster-native-20261230']
     paths:
       - 'apps/native-host/src/growth_roster_designation.rs'
       - 'apps/native-host/src/store/growth_roster_designation.rs'
