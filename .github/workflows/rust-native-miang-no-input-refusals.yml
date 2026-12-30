@@ -1,0 +1,294 @@
+name: Original and native isolated Miang no-input refusal
+on:
+  push:
+    branches: ['hold/prd-miang-no-input-refusals-native-20261230']
+    paths:
+      - 'tools/csharp-miang-preview-refusal-source-oracle/**'
+      - 'apps/native-host/src/miang_no_input_refusal.rs'
+      - 'apps/native-host/src/game_miang_refusal.rs'
+      - 'apps/native-host/src/store/miang_refusal.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_live_activity.rs'
+      - 'apps/native-host/src/journey_schedule.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/tests/miang_preview_refusal_tcp.rs'
+      - 'apps/native-host/tests/miang_no_input_craft_refusal_tcp.rs'
+      - '.github/workflows/rust-native-miang-no-input-refusals.yml'
+permissions:
+  contents: read
+concurrency:
+  group: miang-no-input-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-native-no-input-refusals:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          962d647cfa5bb281260e43f87acb825f4d68544c GameServer.Miang.cs
+          d8cb26cbccd3a7d06c5442200388eafa2b73cd63 CharStore.Miang.cs
+          8b9f14c760071eb4d800fabec222926ff185456d JadeInventory.cs
+          8ff4a0b96677c19c793f4e0971568b2f307129eb MiangCatalog.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          cfaf87bc90c904a722b1583b17e8a8d68cd4dbcf GameServer.FestivalRoutes.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          7889bcb83c72d5ae6ad3fc8ea00229233cddf6bf AppConfig.cs
+          bb44516b6ca088f14c8e597a3f0902a3da965dd4 FileLog.cs
+          BLOBS
+          git diff --check
+      - name: Exact affected Miang pure guards and fixture names
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/miang-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'Miang fetch failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{miang_no_input_refusal,game_miang_refusal,game,game_live_activity,journey_schedule,lib,store}.rs apps/native-host/src/store/miang_refusal.rs apps/native-host/tests/{miang_preview_refusal_tcp,miang_no_input_craft_refusal_tcp}.rs >"$private/fmt.log" 2>&1; then
+            echo 'Miang affected format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test miang_preview_refusal_tcp --test miang_no_input_craft_refusal_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(miang_no_input_refusal|game_miang_refusal|miang_refusal|miang_preview_refusal_tcp|miang_no_input_craft_refusal_tcp|game|game_live_activity|journey_schedule)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'Miang exact strict failed (private log withheld)'
+            exit 1
+          fi
+          for full in miang_no_input_refusal::tests::exact_source_no_input_refusal_packet_order_and_bodies miang_no_input_refusal::tests::unsupported_requests_assets_owner_and_runtime_fail_closed miang_no_input_refusal::tests::exact_profile_observation_generation_and_mixed_refusal; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/unit.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|miang_no_input_refusal\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              echo "Miang exact pure $full failed (private log withheld)"
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/unit.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/unit.log"
+            echo "Miang exact pure $full pass=1"
+          done
+          for case in 'miang_preview_refusal_tcp:native_miang_preview_fixture_name_preflight' 'miang_no_input_craft_refusal_tcp:native_miang_craft_refusal_fixture_name_preflight'; do
+            suite="${case%%:*}"
+            target="${case#*:}"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test "$suite" --locked --offline "$target" -- --exact >"$private/name.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(miang_preview_refusal_tcp|miang_no_input_craft_refusal_tcp)\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+              echo 'Miang exact fixture name failed (private log withheld)'
+              exit 1
+            fi
+            grep -Fxq "test $target ... ok" "$private/name.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/name.log"
+            echo "Miang exact name $target pass=1"
+          done
+      - name: Two actual original and two independent native no-input fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="miang-no-input-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dirs=()
+          cleanup() {
+            local status=$? found observed d
+            trap - EXIT
+            set +e
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            for d in "${private_dirs[@]}"; do rm -rf -- "$d" || status=1; done
+            exit "$status"
+          }
+          trap cleanup EXIT
+          source_preview="$(mktemp -d "$RUNNER_TEMP/miang-preview-refusal-XXXXXX")"
+          private_dirs+=("$source_preview")
+          native_preview="$(mktemp -d "$RUNNER_TEMP/miang-preview-native-XXXXXX")"
+          private_dirs+=("$native_preview")
+          source_group="$(mktemp -d "$RUNNER_TEMP/miang-preview-refusal-XXXXXX")"
+          private_dirs+=("$source_group")
+          native_group="$(mktemp -d "$RUNNER_TEMP/miang-craft-native-XXXXXX")"
+          private_dirs+=("$native_group")
+          root_password="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          dbs=("dnf100_miang_preview_refusal_source_${suffix}1" "dnf100_f212_native_$suffix" "dnf100_miang_preview_refusal_source_${suffix}2" "dnf100_f213_group_native_$suffix")
+          users=()
+          passwords=()
+          owners=()
+          game_passwords=()
+          macs=()
+          echo "::add-mask::$root_password"
+          for i in 0 1 2 3; do
+            users+=("audit_$(openssl rand -hex 6)")
+            passwords+=("$(openssl rand -hex 24)")
+            owners+=("fixture_$(openssl rand -hex 6)")
+            game_passwords+=("$(openssl rand -hex 24)")
+            macs+=("$(openssl rand -hex 6)")
+            for value in "${dbs[i]}" "${users[i]}" "${passwords[i]}" "${owners[i]}" "${game_passwords[i]}" "${macs[i]}"; do echo "::add-mask::$value"; done
+          done
+          test "$(printf '%s\n' "${users[@]}" | sort -u | wc -l)" = 4
+          test "$(printf '%s\n' "${passwords[@]}" | sort -u | wc -l)" = 4
+          test "$(printf '%s\n' "${owners[@]}" | sort -u | wc -l)" = 4
+          test "$(printf '%s\n' "${dbs[@]}" | sort -u | wc -l)" = 4
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$source_preview/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$source_preview/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            for i in 0 1 2 3; do
+              printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "${users[i]}" "${passwords[i]}"
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "${dbs[i]}" "${dbs[i]}" "${users[i]}"
+            done
+          } | sql >"$source_preview/setup.log" 2>&1
+          owns_schema() {
+            docker exec -e "MYSQL_PWD=${passwords[$1]}" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="${users[$1]}" --database="${dbs[$2]}" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          }
+          for i in 0 1 2 3; do
+            owns_schema "$i" "$i"
+            for j in 0 1 2 3; do
+              if [[ "$i" != "$j" ]] && owns_schema "$i" "$j"; then
+                echo 'Miang isolated per-schema grant boundary failed'
+                exit 1
+              fi
+            done
+          done
+          unset MYSQL_ROOT_PASSWORD root_password
+          project=tools/csharp-miang-preview-refusal-source-oracle/Oracle.csproj
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          source_fixture() (
+            set -euo pipefail
+            local_index="$1"
+            private="$2"
+            shift 2
+            export RUST_AUTH_TEST_USER="${users[local_index]}" RUST_AUTH_TEST_PASSWORD="${passwords[local_index]}"
+            export CN100_TEST_GAME_OWNER="${owners[local_index]}" CN100_TEST_GAME_PASSWORD="${game_passwords[local_index]}" CN100_TEST_GAME_MAC="${macs[local_index]}"
+            export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_AUTH_TEST_USER;Password=$RUST_AUTH_TEST_PASSWORD;Database=${dbs[local_index]};SSL Mode=None;AllowPublicKeyRetrieval=true"
+            echo "::add-mask::$CN100_MYSQL_CONNECTION"
+            unset F212_SOURCE_RECEIPT F213_GROUP_SOURCE_RECEIPT
+            if [[ "$local_index" == 0 ]]; then export F212_SOURCE_RECEIPT=1; else export F213_GROUP_SOURCE_RECEIPT=1; fi
+            if ! dotnet run --project "$project" "-p:CSharpSourceRoot=$source_root" -- "$private" "$@" >"$private/source.log" 2>&1; then
+              grep -Ex 'CSHARP_MIANG_PREVIEW_REFUSAL_STAGE:(closed-auth|closed-entry|closed-place|closed-enter|closed-remove-empty|operator-enable|active-pulse|active-place-no-compass|active-enter-no-preview|active-remove-empty|operator-close|reclosed-pulse|reclosed-enter|fresh-closed-auth|fresh-closed-place|fresh-closed-remove-empty|craft-closed-auth|active-craft-pulse|reclosed-craft-pulse|fresh-closed-craft-auth|(closed-craft|active-craft|reclosed-craft|fresh-closed-craft)-(odd-compound|odd-seal|compass-compound|compass-fusion|funding-no-preview))' "$private/source.log" | tail -3 || true
+              grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private/source.log" | sort -u | head -8 || true
+              echo 'Original fixed Miang scope failed (private log withheld)'
+              exit 1
+            fi
+          )
+          receipt_digest() {
+            local receipt="$1" hash
+            test -f "$receipt" && test -s "$receipt" && test ! -L "$receipt" || return 1
+            test "$(stat -c '%a' "$receipt")" = 600 || return 1
+            test "$(stat -c '%h' "$receipt")" = 1 || return 1
+            test "$(stat -c '%s' "$receipt")" -le 16384 || return 1
+            read -r hash _ < <(sha256sum "$receipt") || return 1
+            [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || return 1
+            printf '%s\n' "$hash"
+          }
+          native_fixture() (
+            set -euo pipefail
+            local_index="$1"
+            private="$2"
+            source="$3"
+            suite="$4"
+            target="$5"
+            marker="$6"
+            export RUST_AUTH_TEST_USER="${users[local_index]}" RUST_AUTH_TEST_PASSWORD="${passwords[local_index]}"
+            if [[ "$local_index" == 1 ]]; then
+              receipt="$source/source-receipt.json"
+              expected="$(receipt_digest "$receipt")"
+              export F212_SOURCE_PRIVATE="$source" F212_SOURCE_RECEIPT_SHA256="$expected"
+              export F212_NATIVE_DATABASE="${dbs[local_index]}" F212_NATIVE_OWNER="${owners[local_index]}" F212_NATIVE_PASSWORD="${game_passwords[local_index]}" F212_NATIVE_MAC="${macs[local_index]}" F212_NATIVE_PRIVATE="$private"
+            else
+              receipt="$source/group-source-receipt.json"
+              expected="$(receipt_digest "$receipt")"
+              export F213_GROUP_SOURCE_PRIVATE="$source" F213_GROUP_SOURCE_RECEIPT_SHA256="$expected"
+              export F213_GROUP_NATIVE_DATABASE="${dbs[local_index]}" F213_GROUP_NATIVE_OWNER="${owners[local_index]}" F213_GROUP_NATIVE_PASSWORD="${game_passwords[local_index]}" F213_GROUP_NATIVE_MAC="${macs[local_index]}" F213_GROUP_NATIVE_PRIVATE="$private"
+            fi
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test "$suite" --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(miang_preview_refusal_tcp|miang_no_input_craft_refusal_tcp|miang_no_input_refusal|game_miang_refusal|miang_refusal)\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+              echo "Native exact Miang $target failed (private log withheld)"
+              exit 1
+            fi
+            grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+            test "$(receipt_digest "$receipt")" = "$expected"
+            echo "$marker"
+          )
+          source_fixture 0 "$source_preview"
+          marker='CSHARP_MIANG_PREVIEW_REFUSAL_PASS real_auth=2 source_C1782=9 closed_denial=4 active_no_ticket=2 empty_remove=3 no_actual_entry_compass_funding_reward=true no_player_write=true'
+          grep -Fxq "$marker" "$source_preview/source.log"
+          echo "$marker"
+          source_fixture 2 "$source_group" --no-input-craft-refusals
+          marker='CSHARP_MIANG_NO_INPUT_CRAFT_REFUSAL_PASS real_auth=2 exact_source_cases=20 closed=15 active=5 no_jades_compasses_preview_funding_run=true no_player_write=true'
+          grep -Fxq "$marker" "$source_group/source.log"
+          echo "$marker"
+          native_fixture 1 "$native_preview" "$source_preview" miang_preview_refusal_tcp actual_native_own_miang_empty_preview_refusals 'NATIVE_F212_MIANG_PREVIEW_REFUSAL_PASS actual_auth=2 source_C1782=9 closed_denial=4 active_no_ticket=2 empty_remove=3 no_actual_entry_compass_funding_reward=true no_player_write=true'
+          native_fixture 3 "$native_group" "$source_group" miang_no_input_craft_refusal_tcp actual_native_own_miang_no_input_craft_refusals 'NATIVE_F213_F217_MIANG_NO_INPUT_REFUSAL_PASS actual_auth=2 exact_source_cases=20 closed=15 active=5 no_jades_compasses_preview_funding_run=true no_player_write=true'
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="miang-no-input-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'Miang exact isolated cleanup failed'
+            exit 1
+          fi

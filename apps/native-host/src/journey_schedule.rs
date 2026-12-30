@@ -39,6 +39,8 @@ pub struct JourneySchedule {
     /// Explicit isolated original 601 current-owner default entry only.
     pub(crate) pixel_isolated_active: bool,
     pub(crate) pixel_isolated_closed: bool,
+    /// Exact isolated source 2535 current-owner no-input refusal only, never generic visibility.
+    pub(crate) miang_refusal_profile: crate::miang_no_input_refusal::MiangRefusalProfile,
     /// Isolated original 4181 current default panel / ordinary wrong-town refusal only.
     /// Never participates in generic N108 or positive activity admission.
     pub(crate) jewel_refusal_profile: crate::jewel_wrong_town_refusal::JewelRefusalProfile,
@@ -161,6 +163,8 @@ impl JourneySchedule {
                 growth_refusal_profile: crate::growth_gate_denial::RefusalProfile::from_snapshot(
                     &validated,
                 ),
+                miang_refusal_profile:
+                    crate::miang_no_input_refusal::MiangRefusalProfile::from_snapshot(&validated),
                 jewel_refusal_profile:
                     crate::jewel_wrong_town_refusal::JewelRefusalProfile::from_snapshot(&validated),
                 world_tree_isolated_active: snapshot.master_enabled
@@ -276,6 +280,7 @@ impl JourneySchedule {
             world_tree_isolated_closed: false,
             pixel_isolated_active: false,
             pixel_isolated_closed: false,
+            miang_refusal_profile: crate::miang_no_input_refusal::MiangRefusalProfile::Unsupported,
             jewel_refusal_profile:
                 crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported,
             portal_isolated_active: false,
