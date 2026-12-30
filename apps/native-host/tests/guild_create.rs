@@ -77,7 +77,7 @@ impl Client {
         self.send(opcode, body);
         self.probe()
     }
-    fn select_town(&mut self, slot: u16) -> Vec<Vec<u8>> {
+    fn select_seria(&mut self, slot: u16) -> Vec<Vec<u8>> {
         let _ = self.exchange(8, &[]);
         let frames = self.exchange(4, &slot.to_le_bytes());
         let reply = frames.iter().find(|f| f[0] == 1 && op(f) == 4);
@@ -87,6 +87,10 @@ impl Client {
             reply.map(|f| &f[16..])
         );
         let _ = self.exchange(1715, &[0; 16]);
+        frames
+    }
+    fn select_town(&mut self, slot: u16) -> Vec<Vec<u8>> {
+        let frames = self.select_seria(slot);
         let mut area = [0; 20];
         area[..4].copy_from_slice(&38u32.to_le_bytes());
         area[4] = 0;
@@ -266,6 +270,13 @@ fn source_guild_create_then_crystal_work() {
     source_guild_create_fixture(true);
 }
 
+#[test]
+#[ignore = "actual fd72 source and native solo first founder hall visit and ordinary return"]
+fn source_guild_create_then_hall_visit() {
+    assert_eq!(std::env::var("GUILD_HALL_SOURCE_MODE").unwrap(), "1");
+    source_guild_create_fixture(true);
+}
+
 fn source_guild_create_fixture(facility: bool) {
     let source: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CSHARP_GUILD_CREATE_JSON").unwrap()).unwrap(),
@@ -402,6 +413,9 @@ fn source_guild_create_fixture(facility: bool) {
     if facility {
         eprintln!("GUILD_FACILITY_HOST_STAGE:actual-founders");
         actual_first_contract_pair(&source, &store, &mut sql, &mut owner, &mut peer, &clock);
+        if std::env::var("GUILD_HALL_SOURCE_MODE").as_deref() == Ok("1") {
+            actual_first_hall_trip(&source, &store, &mut sql, &mut owner, &mut peer, &clock);
+        }
     }
     let _ = peer.exchange(7, &[]);
     let selected = peer.select_town(0);
@@ -650,4 +664,153 @@ fn actual_first_contract_pair(
         assert_eq!(group["Extension"]["Benefits"], serde_json::json!([]));
     }
     eprintln!("GUILD_FACILITY_HOST_STAGE:complete");
+}
+
+fn actual_first_hall_trip(
+    source: &Value,
+    store: &NativeMysqlStore,
+    sql: &mut Conn,
+    owner: &mut Client,
+    peer: &mut Client,
+    clock: &Clock,
+) {
+    fn physical(sql: &mut Conn) -> Value {
+        let accounts: Vec<String> = sql
+            .query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id")
+            .unwrap();
+        let characters: Vec<String> = sql
+            .query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+            .unwrap();
+        let world: (i64, String) = sql
+            .query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1")
+            .unwrap()
+            .unwrap();
+        let documents: Vec<(String, i64, String)> = sql
+            .query(
+                "SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",
+            )
+            .unwrap();
+        serde_json::json!({"accounts":accounts,"characters":characters,"world":world,"documents":documents})
+    }
+    let hall = &source["Hall"];
+    assert_eq!(hall["Complete"], true);
+    assert_eq!(hall["Scope"], "source-only-current-own-guild-hall");
+    assert_eq!(hall["NoPromotion"], true);
+    assert_eq!(hall["NoWrite"], true);
+    assert_eq!(hall["Before"], hall["After"]);
+    let visits = hall["Visits"].as_array().unwrap();
+    assert_eq!(visits.len(), 2);
+    assert_eq!(visits[0]["Label"], "hall");
+    assert_eq!(visits[1]["Label"], "return");
+    let hall_move = decode(&visits[0]["Move"]);
+    let hall_precheck = decode(&visits[0]["Precheck"]);
+    assert_eq!(hall_move, [8, 0, 0, 0, 0, 244, 1, 200, 0, 5]);
+    assert_eq!(
+        decode(&visits[1]["Move"]),
+        [38, 0, 0, 0, 0, 110, 2, 196, 0, 5]
+    );
+    // Both existing real independently founded current owners make their
+    // actual ordinary C1418 exit. Only first owner has the genuine original
+    // first contract; peer's own guild is unfunded and never becomes admitted.
+    for client in [&mut *peer, &mut *owner] {
+        ack(&client.exchange(7, &[]), 7, &[1, 0, 0, 0, 0]);
+        let _ = client.select_seria(0);
+        let exit = client.exchange(1418, &[]);
+        assert!(
+            exit.iter()
+                .any(|f| f[0] == 1 && op(f) == 1418 && f[16] == 1)
+        );
+        let area = exit.iter().find(|f| f[0] == 0 && op(f) == 23).unwrap();
+        assert_eq!(&area[18..28], &decode(&visits[1]["Move"]));
+    }
+    let _ = owner.probe();
+    let _ = peer.probe();
+    let before = physical(sql);
+    let globals = store.world_globals().unwrap();
+    assert_eq!(globals["Guilds"]["Groups"]["1"]["Funds"], 57000);
+    assert_eq!(globals["Guilds"]["Groups"]["1"]["Promotion"], 0);
+    assert_eq!(globals["Guilds"]["Groups"]["2"]["Funds"], 0);
+    eprintln!("GUILD_HALL_NATIVE_STAGE:unqualified-owner");
+    ack(&peer.exchange(745, &hall_precheck), 745, &[0, 19, 0]);
+    let denied = peer.exchange(36, &hall_move);
+    let mut denied_body = vec![0, 20, 0];
+    denied_body.extend(&hall_move[..5]);
+    ack(&denied, 36, &denied_body);
+    assert!(!denied.iter().any(|f| f[0] == 0 && op(f) == 23));
+    assert_eq!(physical(sql), before);
+    eprintln!("GUILD_HALL_NATIVE_STAGE:no-precheck");
+    ack(&owner.exchange(36, &hall_move), 36, &denied_body);
+    assert_eq!(physical(sql), before);
+    eprintln!("GUILD_HALL_NATIVE_STAGE:expired-precheck");
+    ack(&owner.exchange(745, &hall_precheck), 745, &[1]);
+    // Advance only the already existing injected monotonic test clock. No
+    // wall-clock, account, guild or position qualification is fabricated.
+    clock.1.fetch_add(2001, Ordering::SeqCst);
+    ack(&owner.exchange(36, &hall_move), 36, &denied_body);
+    assert_eq!(physical(sql), before);
+    // Re-establish a real new ordinary selection and C1418 door witness.
+    ack(&owner.exchange(7, &[]), 7, &[1, 0, 0, 0, 0]);
+    let _ = owner.select_seria(0);
+    let exit = owner.exchange(1418, &[]);
+    assert!(
+        exit.iter()
+            .any(|f| f[0] == 1 && op(f) == 1418 && f[16] == 1)
+    );
+    let area = exit.iter().find(|f| f[0] == 0 && op(f) == 23).unwrap();
+    assert_eq!(&area[18..28], &decode(&visits[1]["Move"]));
+    let _ = owner.probe();
+    let _ = peer.probe();
+    let before = physical(sql);
+    let owner_id = store.characters("guild_owner").unwrap()[0].id;
+    for case in visits {
+        let label = case["Label"].as_str().unwrap();
+        eprintln!(
+            "GUILD_HALL_NATIVE_STAGE:{}",
+            if label == "hall" { "hall" } else { "return" }
+        );
+        let precheck = owner.exchange(745, &decode(&case["Precheck"]));
+        let expected_pre = decode(&case["Reply"][0]);
+        assert_eq!(precheck.len(), 1);
+        assert_eq!((precheck[0][0], op(&precheck[0])), (1, 745));
+        assert_eq!(&precheck[0][16..], &expected_pre[16..]);
+        assert_eq!(physical(sql), before);
+        let moved = owner.exchange(36, &decode(&case["Move"]));
+        let self_area: Vec<_> = moved
+            .iter()
+            .filter(|f| f[0] == 0 && matches!(op(f), 23 | 24))
+            .collect();
+        assert!(self_area.len() >= 2);
+        assert_eq!((op(self_area[0]), op(self_area[1])), (23, 24));
+        for (actual, wanted) in self_area.iter().zip(case["Frames"].as_array().unwrap()) {
+            let expected = decode(wanted);
+            assert_eq!((actual[0], op(actual)), (expected[0], op(&expected)));
+            assert_eq!(&actual[16..], &expected[16..]);
+        }
+        assert!(!moved.iter().any(|f| f[0] == 1 && op(f) == 36));
+        let other = peer.probe();
+        // Source same public street may remove/reannounce when owner moves,
+        // but no foreign guild hall peer or its scene is ever published.
+        assert!(!other.iter().any(|f| f[0] == 0 && op(f) == 23));
+        for f in other.iter().filter(|f| f[0] == 0 && op(f) == 24) {
+            assert_eq!(&f[16..20], &38u32.to_le_bytes());
+            assert_eq!(f[20], 0);
+        }
+        if label == "hall" {
+            assert!(!other.iter().any(|f| f[0] == 0 && op(f) == 2));
+            for f in self_area.iter().skip(1) {
+                // Hall actor list is exactly the current owner; legitimate
+                // visibility refreshes never add the other guild's actor.
+                assert_eq!(op(f), 24);
+                assert_eq!(&f[16..20], &8u32.to_le_bytes());
+                assert_eq!(f[20], 0);
+                assert_eq!(u16::from_le_bytes(f[21..23].try_into().unwrap()), 1);
+                assert_eq!(u16::from_le_bytes(f[23..25].try_into().unwrap()), owner_id);
+            }
+        }
+        assert_eq!(physical(sql), before);
+    }
+    eprintln!("GUILD_HALL_NATIVE_STAGE:complete");
+    println!(
+        "NATIVE_GUILD_HALL_PASS actual-owner=true C1418=true precheck=2 C36=2 hall=8/0 safe-return=true no-promotion=true no-write=true other-guild-denied=true"
+    );
 }
