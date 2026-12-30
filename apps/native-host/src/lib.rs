@@ -128,6 +128,7 @@ pub mod medal_rune;
 pub mod monthly_capsule_feedback;
 mod mood;
 pub mod native_payment;
+pub mod nested_selection_gift;
 pub mod npc_favor;
 mod online_delivery;
 pub mod ordinary3_card_dispatch;

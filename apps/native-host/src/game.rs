@@ -52,6 +52,8 @@ mod guild_creation_delivery;
 mod jar_contract_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
+#[path = "game_nested_selection_gift.rs"]
+mod nested_selection_gift_delivery;
 #[path = "ordinary_quality_window.rs"]
 mod ordinary_quality_window;
 #[path = "game_private_chat.rs"]
@@ -5484,6 +5486,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             if random_gift_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if nested_selection_gift_delivery::apply(
                 &mut writer,
                 &mut session,
                 services,
