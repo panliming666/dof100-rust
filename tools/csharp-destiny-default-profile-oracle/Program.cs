@@ -39,10 +39,8 @@ try
     var high=store.CreateCharacter(owner,"DestinyHigh",0,0,0)??throw new InvalidDataException("Original high-role creation");
     byte grow=CharStore.NormalizeCareer(2,1);Need(grow==1&&SkillBranches.HasBranch(2,grow),"original ordinary low-role creation branch");
     var low=store.CreateCharacter(owner,"DestinyLow",2,1,grow)??throw new InvalidDataException("Original low-role creation");
-    var initial=JsonNode.Parse(high.StateJson)!.AsObject();initial["tutorial_finished"]=true;
-    initial["level"]=100;initial["exp"]=CharStore.TotalExpForLevel(100);
-    var commit=typeof(CharStore).GetMethod("CommitCharacterState",Private,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
-    var staged=(CharRow?)commit.Invoke(store,[high,initial.ToJsonString(),100])??throw new InvalidDataException("Controlled source level only");
+    // Original controlled-level public operation; do not seed tutorial, quest or Destiny state.
+    var staged=store.SetLevel(owner,high.Id,100)??throw new InvalidDataException("Controlled source level only");
     Need(staged.Level==100&&low.Level==1&&staged.AccountId==owner&&low.AccountId==owner&&staged.Id!=low.Id,"two actual own roles with controlled level only");
     CharRow Row(int id)=>store.FindCharacter(id)??throw new InvalidDataException("Missing current original role");
     Need(CharStore.GetCera(Row(high.Id))==0&&CharStore.GetCera(Row(low.Id))==0&&store.AdventureMaterials(owner).Festival==default,"no prior reward or festival material");
