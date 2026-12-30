@@ -298,16 +298,22 @@ fn source_account_cargo_native_tcp(count_resync_only: bool) {
             && login_password.len() == 48
             && mac.len() == 12
     );
+    let config = NativeMysqlConfig::local(
+        "127.0.0.1:33360".parse().unwrap(),
+        &database,
+        &user,
+        password.clone(),
+    )
+    .unwrap();
+    // The historical full workflow initializes the Rust schema in its
+    // preceding source-SQL test. This standalone network-only workflow
+    // starts with its own empty disposable schema instead.
     let store = Arc::new(
-        NativeMysqlStore::open(
-            NativeMysqlConfig::local(
-                "127.0.0.1:33360".parse().unwrap(),
-                &database,
-                &user,
-                password.clone(),
-            )
-            .unwrap(),
-        )
+        if count_resync_only {
+            NativeMysqlStore::initialize_empty(config)
+        } else {
+            NativeMysqlStore::open(config)
+        }
         .unwrap(),
     );
     let options = OptsBuilder::new()
