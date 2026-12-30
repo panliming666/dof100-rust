@@ -504,7 +504,21 @@ pub fn plan(
     let story3147 = crate::story3147_entry::requested(row, &runtime, dungeon)?;
     let story3148 = crate::story3148_entry::requested(row, &runtime, dungeon)?;
     let story3149 = crate::story3149_entry::requested(row, &runtime, dungeon)?;
-    let supported = if story3149 {
+    let story3150 = crate::story3150_entry::requested(row, &runtime, dungeon)?;
+    let supported = if story3150 {
+        context.actor.guild_id == 0
+            && context.actor.guild_group == 0
+            && crate::story3150_entry::preflight(
+                snapshot,
+                row,
+                &runtime,
+                context.current_owner,
+                body[4],
+                context.now,
+                context.entered_ticks,
+            )?
+            .is_some()
+    } else if story3149 {
         context.actor.guild_id == 0
             && context.actor.guild_group == 0
             && crate::story3149_entry::preflight(
@@ -627,7 +641,9 @@ pub fn plan(
     let accepted = crate::quests::accepted_ids(&state)?;
     let changed = accepted != runtime.accepted_quests;
     runtime.accepted_quests = accepted.clone();
-    let route = if story3149 {
+    let route = if story3150 {
+        Some(crate::story3150_entry::layout()?.clone())
+    } else if story3149 {
         Some(crate::story3149_room::layout()?.clone())
     } else if story3148 {
         Some(crate::story3148_room::layout()?.clone())
@@ -779,7 +795,9 @@ pub fn plan(
         info[8] = boss.x;
         info[9] = boss.y;
     }
-    let map = if story3149 {
+    let map = if story3150 {
+        crate::story3150_entry::first_room_body()?
+    } else if story3149 {
         crate::story3149_room::room_body(runtime.map_id, None)?
     } else if story3148 {
         crate::story3148_room::room_body(runtime.map_id, None)?
