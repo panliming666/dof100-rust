@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original GoldenDust panel invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool pulseOnly=args.Length==2&&args[1]=="--pulse-only";
+Need((args.Length==1||pulseOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -112,7 +113,43 @@ void Configure(bool master){
     Need(listed.Contains(GoldenDust.Event)==master&&!listed.Contains(GoldenDust.Counter),"actual source visible panel only, retired counter excluded");
     Same(before,Capture());
 }
+int ServiceDay()=>DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+async Task Pulse(Peer peer,string stage,bool visible,bool changed){
+    Console.WriteLine("CSHARP_GOLD_DUST_PANEL_STAGE:"+stage);
+    var actor=Current();
+    Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"actual already ready source owner");
+    var before=Capture();
+    var frames=await peer.Exchange(1715,new byte[16]);
+    Need(frames.Any(f=>Key(f,1,1715)&&f.AsSpan(16).SequenceEqual(new byte[]{1,0,0,0,0})),"actual source heartbeat ACK");
+    Need(ReferenceEquals(Current(),actor)&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"same actual ready source actor");
+    var panels=frames.Where(f=>Key(f,0,1565)).ToArray();
+    Need(panels.Length==(visible?1:0)&&panels.All(f=>f.AsSpan(16).SequenceEqual(new byte[8])),"exact original N1565 default or absence");
+    Need(frames.Any(f=>Key(f,0,108))==changed,"actual source original visibility change");
+    Need(!frames.Any(f=>Key(f,1,1443)),"no prayer command observed");
+    Same(before,Capture());
+}
 try{
+    if(pulseOnly){
+        using var peer=await Authenticate("closed-auth");
+        await SelectAndReady(peer,"closed-entry",false);
+        int day=ServiceDay();
+        await Pulse(peer,"closed-pulse",false,false);
+        Configure(true);
+        await Pulse(peer,"enabled-pulse",true,true);
+        await Pulse(peer,"repeat-pulse",false,false);
+        Configure(false);
+        await Pulse(peer,"reclosed-pulse",false,true);
+        Configure(true);
+        await Pulse(peer,"reopened-pulse",true,true);
+        await Pulse(peer,"second-repeat-pulse",false,false);
+        Configure(false);
+        await Pulse(peer,"final-close-pulse",false,true);
+        Need(ServiceDay()==day,"same actual source service day");
+        await Exit(peer);
+        Need(online.Count==0,"all generated owner sockets retired");
+        Console.WriteLine("CSHARP_GOLD_DUST_PULSE_PASS real_auth=1 operator_updates=4 ready_pulses=7 n1565_exact=2 n1565_absent=5 prayer=0 reserved=0 no_player_write=true no_prayer_drop_reward=true");
+    }
+    else{
     using(var closed=await Authenticate("closed-auth")){
         await SelectAndReady(closed,"closed-entry",false);
         await Exit(closed);
@@ -129,6 +166,7 @@ try{
     }
     Need(online.Count==0,"all generated owner sockets retired");
     Console.WriteLine("CSHARP_GOLD_DUST_PANEL_PASS real_auth=3 original_operator_updates=2 closed_absent=2 enabled_n1565=true prayer=0 reserved=0 counter_hidden=true ready_no_write=3 config_no_player_write=2 no_prayer_drop_reward=true");
+    }
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {

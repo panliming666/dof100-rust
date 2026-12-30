@@ -119,9 +119,95 @@ pub(super) fn publish_assault_gift(
     Ok(())
 }
 
+/// The fixed source default is a real typed owner-book state. Preserve
+/// existing unsupported-account/DustCN refusal instead of manufacturing a
+/// counter for a nondefault, malformed, or unavailable book.
+fn golden_dust_body(document: Option<&serde_json::Value>, owner: &str) -> Option<[u8; 8]> {
+    if owner.is_empty() {
+        return None;
+    }
+    let saved = match document {
+        Some(document) => match document.as_object()?.get("Festivals") {
+            Some(festivals) => festivals.as_object()?.get(owner),
+            None => None,
+        },
+        None => None,
+    };
+    let catalog = crate::festival::NativeFestivalCatalog::pinned().ok()?;
+    let account = catalog.normalize_account(saved).ok()?;
+    // The existing support guard still rejects changed unsupported festival
+    // fields. Never relax it for display or convert the stored owner book.
+    catalog.require_supported(&account).ok()?;
+    let default = catalog.normalize_account(None).ok()?;
+    let dust = account.get("DustCN")?;
+    if default.get("DustCN") != Some(dust) {
+        return None;
+    }
+    let prayers = i32::try_from(dust.get("Prayers")?.as_i64()?).ok()?;
+    let mut body = [0; 8];
+    body[..4].copy_from_slice(&prayers.to_le_bytes());
+    Some(body)
+}
+
+/// Only the already selected, current ready Town owner's default N1565
+/// status. Source At(service_day) only clears Found in the transient view;
+/// it cannot change Prayers, and we never write an owner book/day/drop.
+pub(super) fn publish_golden_dust(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if !services.journey_schedule.current().golden_dust_read_only
+        || session.entry_quest_pending
+        || session.room_runtime.phase != "Town"
+        || !super::current_town_owner(session, services)?
+    {
+        return Ok(());
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let id = row.id;
+    let owner = row.account_id.clone();
+    let Ok(day) = crate::journey::service_day((now / 1000) as i64) else {
+        return Ok(());
+    };
+    if !session.live_activity.golden_dust_pending(id, day) {
+        return Ok(());
+    }
+    let Ok(saved) = services.store.load_journey_document() else {
+        return Ok(());
+    };
+    let Some(body) = golden_dust_body(saved.document.as_ref(), &owner) else {
+        return Ok(());
+    };
+    if session.entry_quest_pending
+        || session.room_runtime.phase != "Town"
+        || !services.journey_schedule.current().golden_dust_read_only
+        || !super::current_town_owner(session, services)?
+        || !session
+            .selected
+            .as_ref()
+            .is_some_and(|row| row.id == id && row.account_id == owner)
+    {
+        return Ok(());
+    }
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 1565,
+        },
+        &body,
+        false,
+    )?;
+    session.live_activity.golden_dust_published(id, day);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::assault_gift_body;
+    use super::{assault_gift_body, golden_dust_body};
     use crate::{
         journey_schedule::JourneySchedule,
         live_activity_schedule::{ActivitySession, LiveActivityView, visibility_body},
@@ -210,5 +296,93 @@ mod tests {
         actor.assault_gift_published(7, 740000);
         actor.clear_assault_gift();
         assert!(actor.assault_gift_pending(7, 740000));
+    }
+
+    #[test]
+    fn golden_dust_default_owner_only_and_guard_preserved() {
+        assert_eq!(golden_dust_body(None, "owner"), Some([0; 8]));
+        for document in [
+            json!({}),
+            json!({"Festivals": {}}),
+            json!({"Festivals": {"other": {"DustCN":{"Prayers":1}}}}),
+            json!({"Festivals": {"owner": {"DustCN":{"Day":-1,"Found":[],"Prayers":0,"Shop":{}}}}}),
+        ] {
+            let original = document.clone();
+            assert_eq!(golden_dust_body(Some(&document), "owner"), Some([0; 8]));
+            assert_eq!(document, original);
+        }
+        for document in [
+            json!([]),
+            json!({"Festivals":null}),
+            json!({"Festivals":[]}),
+            json!({"Festivals":{"owner":null}}),
+            json!({"Festivals":{"owner":{"DustCN":null}}}),
+            json!({"Festivals":{"owner":{"DustCN":{"Prayers":"0"}}}}),
+            json!({"Festivals":{"owner":{"DustCN":{"Prayers":1}}}}),
+            json!({"Festivals":{"owner":{"DustCN":{"Day":740000}}}}),
+            json!({"Festivals":{"owner":{"DustCN":{"Found":[{}]}}}}),
+            json!({"Festivals":{"owner":{"DustCN":{"Shop":{"1":{}}}}}}),
+            json!({"Festivals":{"owner":{"Jars":{"Paid":1}}}}),
+        ] {
+            let original = document.clone();
+            assert_eq!(golden_dust_body(Some(&document), "owner"), None);
+            assert_eq!(document, original);
+        }
+    }
+
+    #[test]
+    fn golden_dust_isolated_profile_no_visibility_or_shared_gate_expansion() {
+        let closed = JourneySchedule::default();
+        let make = |master, dust, assault| {
+            JourneySchedule::from_shared_json(
+                &json!({"Revision":1,"MasterEnabled":master,"Events":[
+                    {"Id":2403,"Name":"Dust","Enabled":dust},
+                    {"Id":320,"Name":"Assault","Enabled":assault}
+                ]})
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let enabled = make(true, true, false);
+        assert!(enabled.golden_dust_read_only);
+        assert!(!enabled.assault_gift_read_only);
+        assert_eq!(
+            visibility_body(&enabled).unwrap(),
+            visibility_body(&closed).unwrap()
+        );
+        for profile in [
+            make(false, true, false),
+            make(true, false, false),
+            make(true, true, true),
+            JourneySchedule::from_shared_json(
+                r#"{"Revision":1,"MasterEnabled":true,"Events":[{"Id":615,"Name":"Other","Enabled":false}]}"#,
+            )
+            .unwrap(),
+        ] {
+            assert!(!profile.golden_dust_read_only);
+        }
+        assert!(JourneySchedule::from_shared_json(
+            r#"{"Revision":1,"MasterEnabled":true,"Events":[{"Id":389,"Name":"Journey","Enabled":true},{"Id":2403,"Name":"Dust","Enabled":true}]}"#,
+        ).is_err());
+        let mut actor = ActivitySession::default();
+        actor.observe(&LiveActivityView {
+            schedule: enabled,
+            generation: 1,
+            rejected: false,
+        });
+        assert!(actor.golden_dust_pending(7, 740000));
+        actor.golden_dust_published(7, 740000);
+        assert!(!actor.golden_dust_pending(7, 740000));
+        assert!(actor.golden_dust_pending(7, 740001));
+        assert!(actor.golden_dust_pending(8, 740000));
+        actor.observe(&LiveActivityView {
+            schedule: closed,
+            generation: 2,
+            rejected: true,
+        });
+        assert!(actor.golden_dust_pending(7, 740000));
+        actor.golden_dust_published(7, 740000);
+        actor.clear_golden_dust();
+        assert!(actor.golden_dust_pending(7, 740000));
     }
 }
