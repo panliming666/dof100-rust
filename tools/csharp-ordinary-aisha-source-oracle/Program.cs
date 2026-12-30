@@ -112,6 +112,16 @@ async Task<LessonClient> Join(string label){
         cases.Add(new{Label=label+"-tutorial",ActualOriginalEntry=true,ActualIncompleteReturn=true,NoKillOrReward=true,Before=before,Entered=entered,EnteredState=enteredState,Loaded=loaded,LoadedState=loadedState,Returned=returned,After=Capture()});
     }
     async Task Past(string label){
+        // The original tutorial return retains its last dungeon identifier.
+        // A normal genuine owner roster reselect resets the runtime, without
+        // manufacturing a completion or changing any quest eligibility.
+        phase="past-ready-reselect";var returned=Row(label);
+        Need(CharStore.IsTutorialFinished(returned)&&!CharStore.GetCompletedQuests(returned).Contains(3156u));
+        var roster=await peer!.Exchange(7,[]);Need(roster.Any(f=>Key(f,1,7)&&f[16]==1));
+        var selected=await peer.Exchange(4,[0,0]);Need(selected.Any(f=>Key(f,1,4)&&f[16]==1));
+        var ready=await peer.Exchange(1715,new byte[16]);var current=Current(label);
+        Need(current.Phase=="Town"&&current.DungeonId==0&&current.MapId==0&&current.BackpackInitSent&&!current.EntryQuestSyncPending
+            && CharStore.IsTutorialFinished(Row(label))&&!CharStore.GetCompletedQuests(Row(label)).Contains(3156u)&&Row(label).Id==returned.Id);
         var row=Row(label);var old=Physical();long rev=Revision();var physicalBefore=JsonSerializer.SerializeToElement(Capture());
         Need(!CharStore.GetCompletedQuests(row).Contains(3156u)&&!TownResume.RegionAccessAllowed(row,39,0));
         var plan=PastQuests.Plan(row);
@@ -144,7 +154,7 @@ async Task<LessonClient> Join(string label){
         phase="past-repeat";var repeatPlan=PastQuests.Plan(saved);Need(repeatPlan.Length==0);
         string completedPhysical=Physical();var repeat=await peer.Exchange(1449,[]);
         Need(Physical()==completedPhysical&&repeat.All(f=>!Key(f,0,14))&&repeat.Any(f=>Key(f,0,561))&&repeat.Any(f=>Key(f,0,342))&&repeat.Any(f=>Key(f,0,21)));
-        cases.Add(new{Label=label+"-past",Plan3156=true,Plan=plan,RepeatPlan=repeatPlan,Before=physicalBefore,Preview=preview,InvalidPreview=invalidPreview,InvalidSkip=invalidSkip,Rollback=rollback,Clear=clear,Repeat=repeat,After=Capture()});
+        cases.Add(new{Label=label+"-past",Plan3156=true,ActualFreshReselect=true,FreshRoster=roster,FreshSelection=selected,FreshReady=ready,Plan=plan,RepeatPlan=repeatPlan,Before=physicalBefore,Preview=preview,InvalidPreview=invalidPreview,InvalidSkip=invalidSkip,Rollback=rollback,Clear=clear,Repeat=repeat,After=Capture()});
     }
     async Task Area(string label,uint town,byte area,ushort x,ushort y){
         phase="travel-source-gate";var source=Current(label);var origin=(source.Town,source.Area);var row=Row(label);

@@ -81,6 +81,9 @@ fn exact_stage(actual: &[Vec<u8>], source: &Value, scope: &[(u8, u16)]) {
         .iter()
         .filter(|f| wanted(&decode(f)))
         .collect::<Vec<_>>();
+    if a.len() != b.len() {
+        eprintln!("AISHA_TUTORIAL_COUNT:actual={} source={}", a.len(), b.len());
+    }
     assert_eq!(a.len(), b.len());
     assert!(!a.is_empty());
     for (x, y) in a.into_iter().zip(b) {
@@ -339,7 +342,25 @@ fn run_aisha_prerequisite(past: bool) {
                     .contains(&json!(3156))
             );
             assert_eq!(source_past["RepeatPlan"], json!([]));
+            assert_eq!(source_past["ActualFreshReselect"], true);
+            // Preserve the original native no-dungeon-authority gate. A
+            // genuine normal roster reselect resets the retained tutorial
+            // runtime; never modify it or seed a quest or tutorial flag.
+            eprintln!("AISHA_PAST_STAGE:ready-reselect");
+            let roster = c.exchange(7, &[]);
+            exact_stage(&roster, &source_past["FreshRoster"], &[(1, 7)]);
+            let selected = c.exchange(4, &[0, 0]);
+            exact_stage(&selected, &source_past["FreshSelection"], &[(1, 4)]);
+            let ready = c.exchange(1715, &[0; 16]);
+            exact_stage(&ready, &source_past["FreshReady"], &[(1, 1715)]);
             let before = snapshot(&mut sql);
+            let actual = aisha_role(&before, &who).state().unwrap();
+            assert_eq!(actual["tutorial_finished"], true);
+            assert!(
+                !actual["completed_quests"]
+                    .as_array()
+                    .is_some_and(|v| v.contains(&json!(3156)))
+            );
             stage_state(
                 &before,
                 &before,

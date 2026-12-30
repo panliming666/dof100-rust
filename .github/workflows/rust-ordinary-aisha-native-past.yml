@@ -177,7 +177,7 @@ jobs:
           # Source original complete #548 guidance evidence. Native uses only the
           # exact private generated initial role and real tutorial lifecycle.
           if ! dotnet run --no-build --project "$project" "$property" -- "$raw/source.json" > "$raw/source.log" 2>&1; then
-            grep -E '^CSHARP_ORDINARY_AISHA_FAIL phase=(arguments|fixture-config|source-init|source-roles|source-sql|source-listeners|selection-adult|tutorial-source-gate|tutorial-bootstrap|tutorial-load|tutorial-incomplete-exit|past-adult|past-preview|past-invalid|past-rollback|past-success|past-repeat|ordinary-plaza|seria-exit|travel-source-gate|travel-precheck|travel-area|travel-remembered|wrong-location|near-aisha|guide|unmatched|reselect|relogin|selection-low|past-low|low-level|evidence) kind=(invaliddataexception|argumentexception|targetinvocationexception|nullreferenceexception|invalidoperationexception|ioexception|mysqlexception|socketexception|operationcanceledexception|jsonexception|typeinitializationexception|other)$' "$raw/source.log" | tail -n 1 || true
+            grep -E '^CSHARP_ORDINARY_AISHA_FAIL phase=(arguments|fixture-config|source-init|source-roles|source-sql|source-listeners|selection-adult|tutorial-source-gate|tutorial-bootstrap|tutorial-load|tutorial-incomplete-exit|past-adult|past-ready-reselect|past-preview|past-invalid|past-rollback|past-success|past-repeat|ordinary-plaza|seria-exit|travel-source-gate|travel-precheck|travel-area|travel-remembered|wrong-location|near-aisha|guide|unmatched|reselect|relogin|selection-low|past-low|low-level|evidence) kind=(invaliddataexception|argumentexception|targetinvocationexception|nullreferenceexception|invalidoperationexception|ioexception|mysqlexception|socketexception|operationcanceledexception|jsonexception|typeinitializationexception|other)$' "$raw/source.log" | tail -n 1 || true
             echo 'Original isolated Aisha source test failed.'
             exit 1
           fi
@@ -194,8 +194,9 @@ jobs:
           grep -Exq '(test manual_past_skip::tests::source_aisha_actual_past_vectors \.\.\. )?AISHA_PAST_SOURCE_VECTORS_PASS actual-roles=2 plan-exact=2 whole-state=2 repeat-empty=2 guarded-negatives=10 writes=0' "$raw/vectors.log"
           phase=native-route
           if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_aisha_tutorial_tcp source_ordinary_aisha_past_native -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
+            grep -E '^AISHA_TUTORIAL_COUNT:actual=[0-9]{1,4} source=[0-9]{1,4}$' "$raw/native.log" | tail -n 1 || true
             grep -E '^AISHA_TUTORIAL_FRAME:opcode=[0-9]{1,5} actual-len=[0-9]{1,7} source-len=[0-9]{1,7} first-offset=[0-9]{1,7}$' "$raw/native.log" | tail -n 1 || true
-            grep -E '^AISHA_PAST_STAGE:(preview|invalid|rollback|success|repeat)$' "$raw/native.log" | tail -n 2 || true
+            grep -E '^AISHA_PAST_STAGE:(ready-reselect|preview|invalid|rollback|success|repeat)$' "$raw/native.log" | tail -n 2 || true
             grep -E '^AISHA_TUTORIAL_STAGE:(selection|bootstrap|load|incomplete-return|relogin)$' "$raw/native.log" | tail -n 3 || true
             grep -Eo '(apps/native-host/)?(src/manual_past_skip|tests/ordinary_aisha_tutorial_tcp|tests/arad_box_shop_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 4 || true
             exit 1
