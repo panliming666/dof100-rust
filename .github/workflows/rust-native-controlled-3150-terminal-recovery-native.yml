@@ -187,6 +187,21 @@ jobs:
             exit 1
           fi
           echo 'NATIVE_CONTROLLED_3150_BUILD_PASS'
+      - name: Verify only the exact inactive 3150 post-hand-in progress guard
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          unit_log=$(mktemp "$RUNNER_TEMP/native3150-guard.XXXXXXXX")
+          trap 'rm -f -- "$unit_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib story3150_entry::tests::handin_progress_only_on_inactive_own_town_after_reselect -- --exact --test-threads=1 >"$unit_log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|story3150_entry\.rs:[0-9]{1,5}' "$unit_log" | sort -u | head -8 || true
+            echo 'NATIVE_CONTROLLED_3150_GUARD_UNIT_FAIL'
+            exit 1
+          fi
+          grep -qxF 'test story3150_entry::tests::handin_progress_only_on_inactive_own_town_after_reselect ... ok' "$unit_log"
+          grep -qxE 'test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$unit_log"
+          echo 'NATIVE_CONTROLLED_3150_GUARD_UNIT_PASS passed=1'
       - name: Actual three independently isolated complete source/native terminal routes
         run: |
           set -euo pipefail
