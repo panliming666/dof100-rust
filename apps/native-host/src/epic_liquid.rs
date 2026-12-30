@@ -1,4 +1,5 @@
-//! Deterministic original epic-machine liquid exchange, not charging or weapon selection.
+//! Deterministic original epic-machine liquid exchange and metadata-only target selection.
+//! No machine charging or equipment award is enabled here.
 use crate::store::{
     CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand, StoreError,
     fatigue_day,
@@ -492,6 +493,114 @@ pub(crate) fn execute(
         packets,
     })
 }
+// Original C1409 only chooses the future production target. Source 1411
+// charging and its eventual equipment result are not part of this service.
+fn target_plan(
+    expected: &NativeAccountSnapshot,
+    live: &NativeAccountSnapshot,
+    selected: &CharacterRecord,
+    target: i64,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    if selected.level < 55
+        || CHOICES
+            .get(usize::from(selected.job))
+            .is_none_or(|items| !items.contains(&target))
+    {
+        return Ok(None);
+    }
+    let before = crate::quest_shared_cube::physical_selected(expected, live, selected)?;
+    let runtime = crate::selection_switch::source_selected_runtime(live, &before)?;
+    let state = runtime.state()?;
+    let mut m = machine(&runtime, now)?;
+    if m.target != 0 {
+        return Ok(None);
+    }
+    // Source uses WithInventory even on this metadata-only operation. Limit
+    // this path to intact already-held inventory whose source write changes
+    // nothing except the machine record; never discard malformed/expired rows.
+    let Some(bag) = canonical(&state, now) else {
+        return Ok(None);
+    };
+    m.target = target;
+    let mut next_state = state.clone();
+    next_state[KEY] = serde_json::to_value(m).map_err(|_| invalid())?;
+    let Some(logical) = write_received_untimed(&runtime, next_state, &bag, now, |_| None)? else {
+        return Ok(None);
+    };
+    let next =
+        crate::quest_shared_cube::physical_after(&before, &logical, live, &live.globals, now)?;
+    let mut unaffected = next.state()?;
+    let mut original = before.state()?;
+    unaffected.as_object_mut().ok_or_else(invalid)?.remove(KEY);
+    original.as_object_mut().ok_or_else(invalid)?.remove(KEY);
+    if unaffected != original {
+        return Ok(None);
+    }
+    if machine(&next, now)?.target != target {
+        return Ok(None);
+    }
+    Ok(Some(next))
+}
+
+fn deny_target() -> Outcome {
+    Outcome {
+        saved: None,
+        packets: vec![packet(1, 1409, vec![0, 3, 0])],
+    }
+}
+
+/// Current ordinary owner, existing snapshot and actual state CAS are shared
+/// with C1412. This independent command never edits a wallet, bag, material
+/// pool or another role, and its success does not grant the selected item.
+pub(crate) fn execute_target(
+    store: &NativeMysqlStore,
+    scope: crate::epic_catalog::Scope<'_>,
+    receipts: &mut crate::epic_catalog::Receipts,
+    body: &[u8],
+) -> Result<Outcome, StoreError> {
+    let Some((row, expected)) = scope
+        .selected
+        .zip(scope.expected)
+        .filter(|_| scope.ordinary_owner && body.len() == 4)
+    else {
+        return Ok(deny_target());
+    };
+    if receipts.contains(row.id, scope.sequence) {
+        return Ok(deny_target());
+    }
+    let target = i32::from_le_bytes(body.try_into().map_err(|_| invalid())?) as i64;
+    let live = match store.account_snapshot(&row.account_id) {
+        Ok(s) => s,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return Ok(deny_target());
+        }
+        Err(e) => return Err(e),
+    };
+    let next = match target_plan(expected, &live, row, target, scope.now) {
+        Ok(Some(next)) => next,
+        Ok(None) | Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => {
+            return Ok(deny_target());
+        }
+        Err(e) => return Err(e),
+    };
+    let saved = match store.save_native_world_stage(&live, &next, &live.globals, true) {
+        Ok(s) => s,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return Ok(deny_target());
+        }
+        Err(e) => return Err(e),
+    };
+    receipts.committed(row.id, scope.sequence);
+    let mut ack = vec![1];
+    ack.extend((target as u32).to_le_bytes());
+    ack.extend([0; 4]);
+    Ok(Outcome {
+        saved: Some(saved),
+        packets: vec![packet(1, 1409, ack)],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,5 +830,122 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn target_snapshot(role: &CharacterRecord) -> NativeAccountSnapshot {
+        NativeAccountSnapshot {
+            revision: 3,
+            account: crate::store::AccountRecord {
+                id: role.account_id.clone(),
+                created: 0,
+                password_hash: None,
+                other: Default::default(),
+            },
+            globals: json!({"AccountFixedMaterials":{(role.account_id.clone()):{
+                "Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]
+            }},"AccountCera":{(role.account_id.clone()):0}}),
+            characters: vec![role.clone()],
+        }
+    }
+
+    #[test]
+    fn first_target_only_preserves_actual_role_and_all_77_source_choices() {
+        // Exact direct source rows from fd72 EpicProductionCN.Pvf.cs
+        // (all sixteen original job lists, including shared job models).
+        let source: &[&[i64]] = &[
+            &[101000747, 101010883, 101020693, 101030760, 101040510],
+            &[102000532, 102010595, 102020501, 102030501, 102040566],
+            &[104000567, 104010554, 104020551, 104030555, 104040571],
+            &[106000518, 106010546, 106020591, 106030623, 106040488],
+            &[108000520, 108010509, 108020427, 108030530, 108040478],
+            &[104000567, 104010554, 104020551, 104030555, 104040571],
+            &[109000488, 109010446, 109030338, 109040321],
+            &[102000532, 102010595, 102020501, 102030501, 102040566],
+            &[106000518, 106010546, 106020591, 106030623, 106040488],
+            &[101000747, 101010883, 101020693, 101030760, 101040510],
+            &[106000518, 106010546, 106020591, 106030623, 106040488],
+            &[101000747, 101010883, 101020693, 101030760, 101040510],
+            &[101000747, 101010883, 101020693, 101030760, 101040510],
+            &[114000243, 114010226, 114020124, 114030115],
+            &[108000520, 108010509, 108020427, 108030530, 108040478],
+            &[116000143, 116010124, 116020124, 116030154],
+        ];
+        assert_eq!(CHOICES, source);
+        assert_eq!(source.iter().map(|row| row.len()).sum::<usize>(), 77);
+        let now = 1_798_300_800;
+        for (job, choices) in source.iter().enumerate() {
+            for &target in *choices {
+                let mut old =
+                    row(json!({"inventory":[[121,3019,7]],"gold":1,"cera":0,"other":"keep"}));
+                old.level = 55;
+                old.job = job as u8;
+                let snap = target_snapshot(&old);
+                let next = target_plan(&snap, &snap, &old, target, now)
+                    .unwrap()
+                    .unwrap();
+                let mut state = next.state().unwrap();
+                let m = state.as_object_mut().unwrap().remove(KEY).unwrap();
+                assert_eq!(state, old.state().unwrap());
+                assert_eq!(m["Target"], target);
+                assert_eq!(m["Charge"], 0);
+                assert_eq!(m["Used"], 0);
+                assert_eq!(m["SinceBig"], 0);
+                assert_eq!(m["SpecialMade"], 0);
+                let p = view(&next, now).unwrap();
+                assert_eq!(&p[8..12], &(target as i32).to_le_bytes());
+                let next_snap = target_snapshot(&next);
+                assert!(
+                    target_plan(&next_snap, &next_snap, &next, target, now)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn target_selection_refuses_stale_wrong_owner_level_and_malformed_machine_or_bag() {
+        let now = 1_798_300_800;
+        let target = 101000747;
+        let mut valid = row(json!({"inventory":[],"gold":0,"cera":0}));
+        valid.level = 55;
+        let snap = target_snapshot(&valid);
+        assert!(
+            target_plan(&snap, &snap, &valid, 102000532, now)
+                .unwrap()
+                .is_none()
+        );
+        for wrong in [54_u8, 1] {
+            let mut low = valid.clone();
+            low.level = wrong;
+            let snapshot = target_snapshot(&low);
+            assert!(
+                target_plan(&snapshot, &snapshot, &low, target, now)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let mut wrong = snap.clone();
+        wrong.account.id = "fixture-foreign".into();
+        assert!(target_plan(&wrong, &snap, &valid, target, now).is_err());
+        let mut stale = snap.clone();
+        stale.globals["AccountFixedMaterials"]["synthetic"]["Revision"] = json!(1);
+        assert!(target_plan(&snap, &stale, &valid, target, now).is_err());
+        let mut stale = snap.clone();
+        stale.characters[0].state_json = json!({"inventory":[],"gold":1,"cera":0}).to_string();
+        assert!(target_plan(&snap, &stale, &valid, target, now).is_err());
+        for state in [
+            json!({"inventory":[],"epic_production":{"Week":"","Used":0,"Target":0,"Charge":1,"SinceBig":0,"SpecialMade":0}}),
+            json!({"inventory":[[121,3019,0]]}),
+            json!({"inventory":[[121,3019,1],[121,3019,1]]}),
+        ] {
+            let mut bad = valid.clone();
+            bad.state_json = state.to_string();
+            let snapshot = target_snapshot(&bad);
+            assert!(!matches!(
+                target_plan(&snapshot, &snapshot, &bad, target, now),
+                Ok(Some(_))
+            ));
+        }
     }
 }
