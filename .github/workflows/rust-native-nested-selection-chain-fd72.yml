@@ -1,7 +1,7 @@
 name: Native fd72 continuous parent child gear chain
 on:
   push:
-    branches: ['feat/prd-nested-selection-chain-candidate-20261230']
+    branches: ['feat/prd-nested-selection-chain-candidate-20261230', 'feat/prd-nested-selection-gift-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-nested-selection-gift-oracle/**'
