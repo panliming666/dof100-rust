@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "c2c93bc39688ff2c5c8cad9396ad57874cd7f5ac",
+  "rust_dev": "a912c0a8dd0fa12942c13e6a733d543abc18b498",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit.",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit. F188 exact current owner ordinary first-floor start, stop, failure and exit/disconnect cleanup, actual original/native TCP/SQL; no win, rewards or next floor.",
   "additional_merged_prs": [
     371,
     372,
@@ -86,13 +86,20 @@
     470,
     471,
     472,
-    473
+    473,
+    474,
+    475,
+    477,
+    479,
+    480,
+    482,
+    483
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 199,
-    "open": 344,
+    "narrow_evidence": 200,
+    "open": 343,
     "component_or_static": 51,
     "card_evidence": 16,
     "historical_failure": 3
@@ -357,6 +364,21 @@
         162987666939
       ],
       "scope": "same-pin actual original and native initial intro ticket award, original ordinary ticket first available, one native service paid draw/duplicate capsule and owner+SQL rollback. No full C1801 native TCP/other currencies or all type/roster scenarios."
+    },
+    {
+      "id": "F-188",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 482,
+      "head": "a277f5ddf08919bf4d70889265eaf31103a76ffa",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52670074336
+      ],
+      "jobs": [
+        162998943903
+      ],
+      "scope": "actual original and native current owner ordinary first-floor start/stop/defeat, C7/C3/EOF/reconnect cleanup; no win/settlement/reward or next-floor admission."
     }
   ],
   "requirements": [
@@ -1110,7 +1132,7 @@
     },
     {
       "id": "F-188",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-189",
