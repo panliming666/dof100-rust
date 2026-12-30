@@ -70,6 +70,27 @@ fn rule(item: u32) -> Option<(u8, i64)> {
                 _ => None,
             }
         }
+        // Source-guaranteed ordinary gold-shop snake skewer, already
+        // available through the level_gold_shop purchase path. No new
+        // acquisition, persistent buff, title or special action.
+        10305900 => {
+            use dof100_domain::native_regular_potion_metadata::{
+                PotionSourceDeclaration, potion_source_declaration,
+            };
+            match potion_source_declaration(item)? {
+                PotionSourceDeclaration::Regular(row)
+                    if row.minimum_level == 1
+                        && row.delay_ms == 10000
+                        && row.timer_key == 10
+                        && !row.keep
+                        && row.title == 0
+                        && row.second_title == 0 =>
+                {
+                    Some((1, 10))
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -348,6 +369,26 @@ pub(crate) fn execute_perfume(
         Err(error) => Err(error),
     }
 }
+// The existing host passes its own monotonic tick. Never start a group
+// deadline for a rejected request or a failing durable character save.
+fn next_ordinary_deadline(ready: &BTreeMap<i64, i64>, group: i64, tick: i64) -> Option<i64> {
+    if ready.get(&group).is_some_and(|until| *until > tick) {
+        return None;
+    }
+    tick.checked_add(10000)
+}
+
+fn commit_with_ordinary_deadline<T>(
+    ready: &mut BTreeMap<i64, i64>,
+    group: i64,
+    deadline: i64,
+    commit: impl FnOnce() -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    let saved = commit()?;
+    ready.insert(group, deadline);
+    Ok(saved)
+}
+
 pub(crate) fn execute(
     store: &NativeMysqlStore,
     selected: Option<&CharacterRecord>,
@@ -362,10 +403,7 @@ pub(crate) fn execute(
     let Some(row) = selected.filter(|_| c.current && c.legal) else {
         return Ok(deny());
     };
-    if ready.get(&group).is_some_and(|until| *until > c.tick) {
-        return Ok(deny());
-    }
-    let Some(next_tick) = c.tick.checked_add(10000) else {
+    let Some(next_tick) = next_ordinary_deadline(ready, group, c.tick) else {
         return Ok(deny());
     };
     let snapshot = store.account_snapshot(&row.account_id)?;
@@ -413,14 +451,15 @@ pub(crate) fn execute(
             u32::try_from(item).map_err(|_| StoreError::InvalidRecord)?,
         )?,
     )?;
-    let saved = match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
+    let saved = match commit_with_ordinary_deadline(ready, group, next_tick, || {
+        store.save_native_character_no_cera_delta_stage(&snapshot, &next)
+    }) {
         Ok(v) => v,
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
             return Ok(deny());
         }
         Err(e) => return Err(e),
     };
-    ready.insert(group, next_tick);
     let mut ack = vec![1];
     ack.extend(r.slot.to_le_bytes());
     ack.push(0);
@@ -682,7 +721,7 @@ mod tests {
             ] {
                 all_hash = fold(all_hash, field);
             }
-            let expected = matches!(row.item, 8474 | 1107 | 1113 | 8 | 2660671);
+            let expected = matches!(row.item, 8474 | 1107 | 1113 | 8 | 2660671 | 10305900);
             assert_eq!(rule(row.item).is_some(), expected);
             if let Some((min, group)) = rule(row.item) {
                 assert_eq!(u32::from(min), row.minimum_level);
@@ -697,7 +736,7 @@ mod tests {
             separate_hash = fold(separate_hash, item);
             assert!(rule(item).is_none());
         }
-        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 5));
+        assert_eq!((regular.len(), separate.len(), admitted), (83, 93, 6));
         assert_eq!(
             (all_hash, separate_hash),
             (0x044067757bf506f1, 0x2e529229cc88b165)
@@ -869,6 +908,146 @@ mod tests {
         for summon in [2600029, 2681922, 2600154, 10015717] {
             assert!(rule(summon).is_none());
         }
+    }
+
+    #[test]
+    fn purchased_snake_skewer_uses_exact_ordinary_group_and_held_stack() {
+        // Existing held stock in the source NPC610/shop265 gold-shop
+        // positions; acquisition already has its own original store/TCP
+        // proof. This is a detached consumption-plan fixture, not a grant.
+        let request = Request {
+            slot: 65,
+            instance: 1,
+            item: 10305900,
+        };
+        assert_eq!(rule(request.item), Some((1, 10)));
+        let mut body = request.slot.to_le_bytes().to_vec();
+        body.extend(request.instance.to_le_bytes());
+        body.extend(request.item.to_le_bytes());
+        assert!(parse(&body).is_some());
+        let mut full = request.slot.to_le_bytes().to_vec();
+        full.push(0);
+        full.extend(request.instance.to_le_bytes());
+        full.extend(request.item.to_le_bytes());
+        full.extend([0; 4]);
+        assert!(parse(&full).is_some());
+        full[2] = 1;
+        assert!(parse(&full).is_none());
+        assert!(rule(490008902).is_none()); // separate sustained reward effect stays closed
+        let state = json!({
+            "inventory":[[65,10305900,1000],[66,8474,1]],
+            "gold":20000,"cera":7,"title_actions":{"6579":8}
+        });
+        let before = row(1, state.clone());
+        let (next, left) = plan(&before, request, 1800000000).unwrap().unwrap();
+        assert_eq!(left, 999);
+        let mut expected = state.clone();
+        expected["inventory"][0][2] = json!(999);
+        assert_eq!(next.state().unwrap(), expected);
+        assert_eq!(before.state().unwrap(), state);
+        // No consumption on a stale, duplicate, invalid/over-cap or opaque
+        // row; the original persisted record remains unchanged.
+        for inventory in [
+            json!([]),
+            json!([[65, 8474, 1]]),
+            json!([[65, 10305900, 0]]),
+            json!([[65, 10305900, 1001]]),
+            json!([[65, 10305900, 1], [65, 10305900, 1]]),
+            json!([[65, 10305900, 1, 1]]),
+        ] {
+            let held = row(1, json!({"inventory":inventory,"gold":20000}));
+            let prior = held.clone();
+            assert!(plan(&held, request, 1800000000).unwrap().is_none());
+            assert_eq!(held, prior);
+        }
+        for (slot, extra) in [
+            (65, json!({"inventory_locks":{"65":true}})),
+            (65, json!({"sort_lock":{"65":false}})),
+            (177, json!({})),
+            (97, json!({})),
+        ] {
+            let mut s = extra;
+            s["inventory"] = json!([[slot, 10305900, 1]]);
+            let held = row(1, s);
+            assert!(
+                plan(
+                    &held,
+                    Request {
+                        slot: slot as u16,
+                        ..request
+                    },
+                    1800000000
+                )
+                .unwrap()
+                .is_none()
+            );
+        }
+        let expanded = row(
+            1,
+            json!({"inventory_expansion_stage":1,"inventory":[[97,10305900,2]]}),
+        );
+        let (next, left) = plan(
+            &expanded,
+            Request {
+                slot: 97,
+                ..request
+            },
+            1800000000,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(left, 1);
+        assert_eq!(
+            next.state().unwrap()["inventory"],
+            json!([[97, 10305900, 1]])
+        );
+        let held = row(
+            1,
+            json!({"inventory":[[3,10305900,1],[66,8474,1]],"gold":20000}),
+        );
+        let (next, left) = plan(&held, Request { slot: 3, ..request }, 1800000000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(next.state().unwrap()["inventory"], json!([[66, 8474, 1]]));
+        assert!(
+            plan(&next, Request { slot: 3, ..request }, 1800000000)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn new_ordinary_group_deadline_is_committed_only_after_success() {
+        // Unit boundary of the exact helper now used by execute. This is
+        // not a live SQL failure/clock test; the host clock and real store
+        // remain unchanged in production.
+        let mut ready = BTreeMap::from([(0, 50000), (2, 60000)]);
+        let prior = ready.clone();
+        let group = rule(10305900).unwrap().1;
+        let tick = 1234;
+        let deadline = next_ordinary_deadline(&ready, group, tick).unwrap();
+        assert_eq!(deadline, 11234);
+        for failure in [
+            StoreError::Unavailable,
+            StoreError::RevisionConflict,
+            StoreError::InvalidRecord,
+            StoreError::CommitOutcomeUnknown,
+        ] {
+            let outcome = commit_with_ordinary_deadline(&mut ready, group, deadline, || {
+                Err::<(), _>(failure)
+            });
+            assert_eq!(outcome, Err(failure));
+            assert_eq!(ready, prior);
+            assert_eq!(next_ordinary_deadline(&ready, group, tick), Some(deadline));
+        }
+        let actual = commit_with_ordinary_deadline(&mut ready, group, deadline, || Ok(7)).unwrap();
+        assert_eq!(actual, 7);
+        assert_eq!(ready, BTreeMap::from([(0, 50000), (2, 60000), (10, 11234)]));
+        assert_eq!(next_ordinary_deadline(&ready, group, tick), None);
+        assert_eq!(next_ordinary_deadline(&ready, group, deadline - 1), None);
+        assert_eq!(next_ordinary_deadline(&ready, group, deadline), Some(21234));
+        assert_eq!(next_ordinary_deadline(&ready, group, i64::MAX), None);
     }
 
     #[test]
