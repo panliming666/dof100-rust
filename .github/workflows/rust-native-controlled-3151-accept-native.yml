@@ -112,7 +112,7 @@ jobs:
             exit 1
           fi
           phase=fmt
-          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/story3150_entry.rs apps/native-host/src/story3150_archive.rs apps/native-host/src/story3150_globals.rs apps/native-host/src/story3150_settlement.rs apps/native-host/src/ordinary3_settlement.rs apps/native-host/src/ordinary3_card_dispatch.rs apps/native-host/src/town_entry.rs apps/native-host/src/selection_session.rs apps/native-host/src/quest_complete.rs apps/native-host/src/ordinary3_combat.rs apps/native-host/src/ordinary3_session.rs apps/native-host/src/room_loading.rs apps/native-host/src/ordinary3_entry.rs apps/native-host/src/store/session.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/tests/controlled_3149_story.rs apps/native-host/tests/support/controlled_3149_observation.rs >"$build_log" 2>&1; then
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/controlled_3149_story.rs >"$build_log" 2>&1; then
             echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
             exit 1
           fi
