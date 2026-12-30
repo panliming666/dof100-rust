@@ -1,7 +1,7 @@
 name: Native isolated current owner Pixel first boss reward unqualified refusals
 on:
   push:
-    branches: ['draft/prd-a097-native-boss-refusal']
+    branches: ['hold/prd-a097-native-boss-refusal']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/lib.rs'
