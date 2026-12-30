@@ -74,8 +74,27 @@ pub fn execute(
             // A successful SpendRevivalCoin attempts CommitCharacterState even
             // when the tolerant WithInventory reader returned the old bytes.
             // Keep Source's exact logical string CAS, never a JSON-value fence.
-            let fresh = store.account_snapshot(&out.state.selected.account_id)?;
-            let current = crate::ordinary3_card_session::selected_matches_current(
+            let fresh = match store.account_snapshot(&out.state.selected.account_id) {
+                Ok(snapshot) => snapshot,
+                Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+                    out.caught_save = true;
+                    let result = publish(Publication {
+                        state: out.state.clone(),
+                        saved: false,
+                        packet: reject(),
+                    });
+                    out.transport_failed = result.is_err();
+                    return result;
+                }
+                Err(error) => return Err(error),
+            };
+            let current = crate::selection_session::fixed_view_revision(
+                &fresh,
+                &out.state.selected.account_id,
+            )? == crate::selection_session::fixed_view_revision(
+                &out.state.snapshot,
+                &out.state.selected.account_id,
+            )? && crate::ordinary3_card_session::selected_matches_current(
                 &fresh,
                 &out.state.selected,
             )?;

@@ -408,6 +408,18 @@ pub(super) fn life_command(
                 read_current = true;
             }
             adopt_combat(session, &publication.state, read_current)?;
+            if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) = publication.stage
+            {
+                share_adventure_day_stage(
+                    session,
+                    services,
+                    stage,
+                    &publication.state.snapshot,
+                    &publication.state.adventure,
+                    now,
+                )
+                .map_err(|_| StoreError::Unavailable)?;
+            }
             *auction = publication.state.auction;
             for packet in publication.packets {
                 writer

@@ -176,7 +176,7 @@ fn actual_fd72_wisdom_life_paid_reentry_tcp() {
                 }
                 assert_eq!(
                     saved,
-                    row(&case["After"]["Characters"]
+                    row(case["After"]["Characters"]
                         .as_array()
                         .unwrap()
                         .iter()
