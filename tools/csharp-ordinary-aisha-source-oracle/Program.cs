@@ -1,0 +1,172 @@
+using FreshRoot;
+using MySqlConnector;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+// Fixed original source. Only the read-only ordinary Aisha guidance.
+// Controlled role level only; source original past-quest Plan and C1449
+// must really produce prerequisite 3156 before ordinary town entry.
+// No direct position/quest/asset seed, lesson acceptance, challenge or reward.
+const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+const string phrase="爱莎指引";
+const string guidance="爱莎 · 35级决斗和称号独胜/双胜/助阵、45级单挑/擂台/配合/个人、50级修炼、85级进阶。完成修炼或进阶后可练勇士。名称加接取，例如“单挑接取”。";
+string phase="arguments";
+try{
+    if(args.Length!=1)throw new ArgumentException("Private evidence path");
+    const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+    string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
+    if(Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidDataException("Fixed source pin");
+    phase="fixture-config";
+    string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
+    string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")!;
+    string[] subjects=["ADULT","LOW"];
+    var owners=subjects.ToDictionary(s=>s,s=>Environment.GetEnvironmentVariable("CN100_AISHA_"+s+"_OWNER")!);
+    var macs=subjects.ToDictionary(s=>s,s=>Environment.GetEnvironmentVariable("CN100_AISHA_"+s+"_MAC")!);
+    var password=Environment.GetEnvironmentVariable("CN100_TEST_GAME_PASSWORD")!;
+    var options=new MySqlConnectionStringBuilder(connection);
+    if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=dbUser||!Regex.IsMatch(dbUser,"^cn100_audit_[0-9a-f]{12}$")||
+        !Regex.IsMatch(options.Database,"^dnf100_ordinary_aisha_source_[0-9]+$")||!Regex.IsMatch(options.Password,"^[0-9a-f]{48}$")||
+        !Regex.IsMatch(password,"^[0-9a-f]{48}$")||owners.Values.Distinct().Count()!=2||owners.Values.Any(v=>!Regex.IsMatch(v,"^fixture_[0-9a-f]{12}$"))||
+        macs.Values.Distinct().Count()!=2||macs.Values.Any(v=>!Regex.IsMatch(v,"^[0-9a-f]{12}$")))throw new InvalidDataException("Local fixture only");
+    void Need(bool ok){if(!ok)throw new InvalidDataException("Original Aisha guidance observation");}
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    phase="source-init";
+    var dir=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;Directory.CreateDirectory(dir);
+    var config=new AppConfig();CharStore.InitializeMySql(config);var log=new FileLog(Path.Combine(dir,"source-log"));var worldDir=Path.Combine(dir,"source-world");var store=new CharStore(config,log,worldDir);
+    Need(store.Counts()==(0,0));
+    phase="source-roles";
+    var roles=new Dictionary<string,int>();
+    foreach(var label in subjects){
+        Need(store.CreateAccount(owners[label],password));var row=store.CreateCharacter(owners[label],"Guide"+label,0,0,0)!;
+        roles[label]=row.Id;Need(row.Job==0&&row.Level==1&&!CharStore.GetCompletedQuests(row).Contains(3156u));
+        row=store.SetLevel(owners[label],row.Id,label=="ADULT"?35:34)!;
+        Need(row.Level==(label=="ADULT"?35:34)&&!CharStore.GetCompletedQuests(row).Contains(3156u)&&!TownResume.RegionAccessAllowed(row,39,0));
+    }
+    CharRow Row(string label)=>store.FindCharacter(roles[label])??throw new InvalidDataException("Current owned role");
+    phase="source-sql";
+    using var sql=new MySqlConnection(connection);sql.Open();
+    string Scalar(string command){using var q=new MySqlCommand(command,sql);return q.ExecuteScalar()?.ToString()??throw new InvalidDataException("Source scalar");}
+    string[] Rows(string command){using var q=new MySqlCommand(command,sql);using var r=q.ExecuteReader();var rows=new List<string>();while(r.Read())rows.Add(r.GetString(0));return rows.ToArray();}
+    object Capture(){var accounts=Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id");var chars=Rows("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id");var docs=new List<object>();using(var q=new MySqlCommand("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key",sql))using(var r=q.ExecuteReader())while(r.Read())docs.Add(new{Key=r.GetString(0),Revision=r.GetInt64(1),Raw=r.GetString(2)});return new{Revision=long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1")),Globals=Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1"),Accounts=accounts,Characters=chars,Documents=docs};}
+    string Physical()=>JsonSerializer.Serialize(Capture());long Revision()=>long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1"));
+    phase="source-listeners";
+    var pending=new AuthPending();var stop=new CancellationTokenSource();var auth=new AuthHttpHost(store,log,pending,IPAddress.Loopback);var authLoop=auth.RunAsync(stop.Token);
+    var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
+    var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;
+    var cases=new List<object>();LessonClient? peer=null;
+    bool Key(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
+    GameSession Current(string label){
+        Need(online.Count==1&&online.TryGetValue(roles[label],out var session)&&session.Account==owners[label]&&session.Selected?.Id==roles[label]);
+        return online[roles[label]];
+    }
+async Task<LessonClient> Join(string label){
+    var owner=owners[label];var mac=macs[label];var body=JsonSerializer.SerializeToUtf8Bytes(new{account=owner,password,mac});
+    using(var tcp=new TcpClient()){await tcp.ConnectAsync(IPAddress.Loopback,AuthHttpHost.Port);using var stream=tcp.GetStream();var request=Encoding.ASCII.GetBytes($"POST /auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");await stream.WriteAsync(request);await stream.WriteAsync(body);using var response=new MemoryStream();await stream.CopyToAsync(response);Need(Encoding.ASCII.GetString(response.ToArray()).StartsWith("HTTP/1.1 200"));}
+    var peer=new LessonClient();await peer.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));Need(Key(await peer.Read(timeout.Token),1,1));
+    await peer.Send(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray(),timeout.Token);await peer.Send(8,[],timeout.Token);
+    var roster=new List<byte[]>();for(int i=0;i<30;i++){var f=await peer.Read(timeout.Token);roster.Add(f);if(Key(f,0,1767))break;}Need(roster.Any(f=>Key(f,0,2))&&Key(roster[^1],0,1767));
+    var mid=new List<byte>();var name=Encoding.ASCII.GetBytes(owner);Wire.PutU32(mid,(uint)name.Length);mid.AddRange(name);mid.Add(0);Wire.PutU32(mid,0);mid.Add(0);Wire.PutU32(mid,0);Wire.PutU32(mid,512);mid.AddRange(new byte[512+12+2]);await peer.Send(1,mid.ToArray(),timeout.Token);var login=await peer.Read(timeout.Token);Need(Key(login,1,1)&&login[16]==1);
+    var selection=await peer.Exchange(4,[0,0]);Need(selection.Any(f=>Key(f,1,4)&&f[16]==1));var ready=await peer.Exchange(1715,new byte[16]);var current=Current(label);Need(current.Phase=="Town"&&current.BackpackInitSent&&!current.EntryQuestSyncPending);return peer;
+}
+    async Task Leave(){
+        Need(peer!=null);
+        using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30))){
+            await peer!.Send(3,[0],timeout.Token);Need(Key(await peer.Read(timeout.Token),1,3));Need(await peer.Client.GetStream().ReadAsync(new byte[1],timeout.Token)==0);
+        }
+        peer!.Dispose();peer=null;
+        for(int i=0;i<100&&online.Count!=0;i++)await Task.Delay(20);
+        Need(online.Count==0);
+    }
+    async Task Past(string label){
+        var row=Row(label);var old=Physical();long rev=Revision();var physicalBefore=JsonSerializer.SerializeToElement(Capture());
+        Need(!CharStore.GetCompletedQuests(row).Contains(3156u)&&!TownResume.RegionAccessAllowed(row,39,0));
+        var plan=PastQuests.Plan(row);
+        // Fail closed if original Plan does not establish the prerequisite.
+        Need(plan.Contains(3156u));
+        var preview=await peer!.Exchange(1422,new byte[4]);Need(preview.Any(f=>Key(f,1,1422)&&f[16]==1)&&Physical()==old);
+        var clear=await peer.Exchange(1449,[]);
+        var saved=Row(label);Need(Revision()==rev+1&&CharStore.GetCompletedQuests(saved).Contains(3156u)&&TownResume.RegionAccessAllowed(saved,39,0)&&saved.Id==row.Id&&saved.AccountId==row.AccountId&&saved.Level==row.Level);
+        Need(clear.Any(f=>Key(f,0,561))&&clear.Any(f=>Key(f,0,342))&&clear.Any(f=>Key(f,0,21)));
+        var physicalAfter=JsonSerializer.SerializeToElement(Capture());
+        foreach(string key in new[]{"Accounts","Globals","Documents"})
+            Need(physicalBefore.GetProperty(key).GetRawText()==physicalAfter.GetProperty(key).GetRawText());
+        var oldRows=physicalBefore.GetProperty("Characters").EnumerateArray().Select(v=>v.GetString()!).ToArray();
+        var newRows=physicalAfter.GetProperty("Characters").EnumerateArray().Select(v=>v.GetString()!).ToArray();
+        Need(oldRows.Length==2&&newRows.Length==2);
+        for(int i=0;i<oldRows.Length;i++)
+            if(JsonSerializer.Deserialize<CharRow>(oldRows[i])!.Id!=row.Id)Need(oldRows[i]==newRows[i]);
+        Need(plan.All(id=>CharStore.GetCompletedQuests(saved).Contains(id)));
+        cases.Add(new{Label=label+"-past",Plan3156=true,Preview=preview,Clear=clear,After=Capture()});
+    }
+    async Task Area(string label,uint town,byte area,ushort x,ushort y){
+        var source=Current(label);var origin=(source.Town,source.Area);var row=Row(label);
+        var destination=new TownResume(town,area,x,y,5);
+        Need(TownResume.RegionAccessAllowed(row,town,area)&&destination.Allowed(row));
+        byte[] pre=new byte[17];BitConverter.GetBytes(town).CopyTo(pre,0);pre[4]=area;pre[16]=3;
+        var check=await peer!.Exchange(745,pre);Need(check.Any(f=>Key(f,1,745)&&f[16]==1));
+        byte[] move=new byte[20];BitConverter.GetBytes(town).CopyTo(move,0);move[4]=area;BitConverter.GetBytes(x).CopyTo(move,5);BitConverter.GetBytes(y).CopyTo(move,7);move[9]=5;
+        BitConverter.GetBytes(origin.Town).CopyTo(move,10);move[14]=(byte)origin.Area;
+        var response=await peer.Exchange(36,move);
+        var current=Current(label);Need(current.Phase=="Town"&&current.Town==town&&current.Area==area&&current.X==x&&current.Y==y);
+        Need(response.Any(f=>Key(f,0,23)));
+    }
+    async Task Plaza(string label){
+        if(Current(label).Town==38&&Current(label).Area==1)await Area(label,38,0,622,196);
+        await Area(label,39,0,582,188);
+    }
+    async Task Near(string label){
+        const ushort x=1934,y=190;
+        Need(Current(label).Town==39&&Current(label).Area==0&&new TownResume(39,0,x,y,5).Allowed(Row(label)));
+        byte[] walk=new byte[7];BitConverter.GetBytes(x).CopyTo(walk,0);BitConverter.GetBytes(y).CopyTo(walk,2);walk[4]=5;
+        await peer!.Exchange(35,walk);var now=Current(label);Need(now.X==x&&now.Y==y);
+    }
+    byte[] Chat(string text){using var ms=new MemoryStream();using var w=new BinaryWriter(ms);w.Write((byte)3);w.Write((ushort)0);w.Write(0u);Need(NativeSocialText.Write(w,text,8));var b=ms.ToArray();Need(b.Length==19);return b;}
+    string Feedback(byte[] f){if(!Key(f,0,488)||f.Length<21)return "";int at=17;return NativeSocialText.Read(f,ref at,1000,out var msg)&&at==f.Length?msg:"";}
+    async Task Observe(string label,string kind,string text,bool guide){
+        await peer!.Probe();await Task.Delay(300);
+        string before=Physical();var current=Current(label);var position=(current.Town,current.Area,current.X,current.Y);var row=Row(label);
+        var body=Chat(text);var frames=await peer.Exchange(17,body);var now=Current(label);
+        Need(Physical()==before&&now.Selected?.Id==row.Id&&(now.Town,now.Area,now.X,now.Y)==position);
+        var messages=frames.Where(f=>Key(f,0,488)).ToArray();
+        if(guide){
+            Need(messages.Length==2&&messages[0][16]==2&&messages[1][16]==3&&messages.All(f=>Feedback(f)==guidance)&&!frames.Any(f=>Key(f,0,12)));
+        }else{
+            // Original unmatched/insufficient cases remain the ordinary
+            // chat path; only this isolated selected owner exists online.
+            Need(messages.All(f=>Feedback(f)!=guidance)&&frames.Any(f=>Key(f,0,12)));
+        }
+        Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,561)||Key(f,0,342)||Key(f,0,118)||Key(f,1,31)||Key(f,1,34)||Key(f,1,16)));
+        cases.Add(new{Label=kind,Opcode=17,Body=body,Frames=frames,PhysicalZero=true,Guide=guide});
+    }
+    try{
+        phase="selection-adult";peer=await Join("ADULT");Need(Current("ADULT").Selected!.Level==35&&!game.Activities.Read().MasterEnabled);
+        phase="past-adult";await Past("ADULT");
+        phase="ordinary-plaza";await Plaza("ADULT");
+        phase="wrong-location";await Observe("ADULT","wrong-location",phrase,false);
+        phase="near-aisha";await Near("ADULT");
+        phase="guide";await Observe("ADULT","guide",phrase,true);await Observe("ADULT","repeat-guide",phrase,true);
+        phase="unmatched";await Observe("ADULT","unmatched","普通聊天",false);
+        phase="reselect";Need((await peer.Exchange(7,[])).Any(f=>Key(f,1,7)&&f[16]==1));Need((await peer.Exchange(4,[0,0])).Any(f=>Key(f,1,4)&&f[16]==1));await peer.Exchange(1715,new byte[16]);
+        Need(CharStore.GetCompletedQuests(Row("ADULT")).Contains(3156u));await Plaza("ADULT");await Near("ADULT");await Observe("ADULT","reselect-guide",phrase,true);
+        phase="relogin";await Leave();peer=await Join("ADULT");await Plaza("ADULT");await Near("ADULT");await Observe("ADULT","relogin-guide",phrase,true);await Leave();
+        phase="selection-low";peer=await Join("LOW");Need(Current("LOW").Selected!.Level==34);
+        phase="past-low";await Past("LOW");
+        phase="low-level";await Plaza("LOW");await Near("LOW");await Observe("LOW","low-level",phrase,false);await Leave();
+        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,ControlledLevelsOnly=true,ActualPast3156=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
+    }
+    finally{peer?.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
+    Console.WriteLine("CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1");
+}catch(Exception ex){var kind=ex.GetType().Name.ToLowerInvariant();if(kind is not ("invaliddataexception" or "argumentexception" or "targetinvocationexception" or "nullreferenceexception" or "invalidoperationexception" or "ioexception" or "mysqlexception" or "socketexception" or "operationcanceledexception" or "jsonexception" or "typeinitializationexception"))kind="other";Console.WriteLine($"CSHARP_ORDINARY_AISHA_FAIL phase={phase} kind={kind}");Environment.ExitCode=1;}
+sealed class LessonClient:IDisposable{
+    public TcpClient Client{get;}=new();ushort sequence;
+    public async Task<byte[]> Read(CancellationToken token)=>await Wire.ReadServerFrameAsync(Client.GetStream(),token);
+    public async Task Send(ushort opcode,byte[] body,CancellationToken token){byte[] frame=new byte[13+body.Length];frame[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(1),opcode);BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(3),frame.Length);BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(11),sequence++);body.CopyTo(frame,13);BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(7),Wire.Checksum(frame.AsSpan(11)));await Client.GetStream().WriteAsync(frame,token);}
+    public async Task<byte[][]> Exchange(ushort opcode,byte[] body){using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await Send(opcode,body,timeout.Token);return await Probe();}
+    public async Task<byte[][]> Probe(){using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await Send(637,[],timeout.Token);var frames=new List<byte[]>();for(int i=0;i<512;i++){var f=await Read(timeout.Token);if(f[0]==1&&BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1))==637)return frames.ToArray();frames.Add(f);}throw new InvalidDataException("Source barrier");}
+    public void Dispose()=>Client.Dispose();
+}
