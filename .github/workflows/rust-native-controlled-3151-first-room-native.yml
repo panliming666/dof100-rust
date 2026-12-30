@@ -2,7 +2,7 @@ name: Native controlled 3151 layered first room and safe return
 
 on:
   push:
-    branches: ['held/prd-controlled-3151-first-room-native']
+    branches: ['draft/prd-controlled-3151-first-room-native']
     paths:
       - 'apps/native-host/tests/controlled_3149_story.rs'
       - '.github/workflows/rust-native-controlled-3151-first-room-native.yml'
