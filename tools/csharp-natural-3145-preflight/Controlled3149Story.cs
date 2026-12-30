@@ -168,7 +168,7 @@ internal static class Controlled3149Story
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
         bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
-        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false)
+        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false, bool observeNext3150MiddleCells = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -454,7 +454,7 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(store, game, final, capture, role, current, step,
-                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell)
+                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell, observeNext3150MiddleCells)
         };
     }
 
@@ -462,7 +462,7 @@ internal static class Controlled3149Story
         CharStore store, GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move, Action<string> phase,
-        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell)
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell, bool observeMiddleCells)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -571,6 +571,7 @@ internal static class Controlled3149Story
         object? oneEvent=null;
         object? effects=null;
         object? wholeCell=null;
+        object? middleCells=null;
         if(observeFirstReturn)
         {
             // Actual source first-room loading is not the target ready/clear.
@@ -848,6 +849,124 @@ internal static class Controlled3149Story
                             Body29Length=thirdBody.Length,
                             Body29Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(thirdBody)).ToLowerInvariant(),
                             MoveOps=PacketKeys(thirdMove),LoadOps=PacketKeys(thirdLoad)};
+                        if(observeMiddleCells)
+                        {
+                            // Actual loaded third cell, fixed original route.
+                            // Only the 14 original lvl15 grade0 placements in
+                            // cells 3/4; fifth cell is presentation/retreat only.
+                            var middleMiddle=new List<object>();
+                            var middleAllKilled=new Dictionary<uint,HashSet<uint>>{{next.Id,new HashSet<uint>(known)}};
+                            int middleTotalKilled=known.Count;
+                            foreach(var (middleMapId,middleNextMapId,middleEnemyCount) in new[]{(76173u,76174u,6),(76174u,76175u,8)})
+                            {
+                                var middleDestination=layout.Rooms.Single(r=>r.Id==middleNextMapId);
+                                var middleStart=Live();
+                                Require(middleStart.Phase=="Dungeon"&&middleStart.MapId==middleMapId&&middleStart.RoomKills.Count==0
+                                    && middleStart.Kills==middleTotalKilled&&middleStart.KilledByMap.Count==middleAllKilled.Count
+                                    && middleAllKilled.All(p=>middleStart.KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true)
+                                    && !StoryFullClear.Required(Next)&&StoryFullClear.CanMove(middleStart,middleDestination.Id)
+                                    && StoryRouteDoors.CanMove(middleStart,layout,middleDestination));
+                                var middleRealEnemies=Packets.BaseRoomMonsters(middleMapId).Where(m=>!Packets.IsExtendedFriend(middleMapId,m.Item1)).ToArray();
+                                Require(middleRealEnemies.Length==middleEnemyCount&&Packets.RoomMonsterCount(middleMapId)==middleEnemyCount);
+                                var middleCurrentKilled=new HashSet<uint>();
+                                var middleEvents=new List<object>();
+                                foreach(var middleTarget in middleRealEnemies)
+                                {
+                                    var middleOldRole=Row();var middleOldLive=Live();var middleOldProgress=middleOldLive.Adventure;
+                                    Require(middleOldLive.Phase=="Dungeon"&&middleOldLive.MapId==middleMapId
+                                        && middleOldLive.Account==final.AccountId&&middleOldLive.Selected?.Id==final.Id
+                                        && middleOldLive.DungeonEnteredAt.UtcTicks==ticks&&!middleOldLive.PlayerDead
+                                        && middleOldLive.Kills==middleTotalKilled&&middleOldLive.RoomKills.SetEquals(middleCurrentKilled)
+                                        && !middleCurrentKilled.Contains(middleTarget.Item1)&&middleOldLive.ElfRing==null&&middleOldRole.Level<70
+                                        && !middleOldLive.SettlementStarted&&!middleOldLive.SettlementPublished&&!middleOldLive.Op31Sent
+                                        && middleAllKilled.All(p=>middleOldLive.KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true));
+                                    phase("controlled-3150-middle-provider");
+                                    var middleProviderFacts=ObserveEventProvider(game,middleOldLive,middleOldRole,middleTarget.Item1,middleTarget.Item2,
+                                        middleTarget.Item3,middleTarget.Item4,wholeCell:true,middleCells:true);
+                                    var middleXpBasis=checked(Packets.MonsterKillExp(middleTarget.Item3,middleOldRole.Level,1.0,middleOldLive.DungeonDifficulty)*2);
+                                    uint middleXp=store.GrowthContractExp(middleOldRole,middleXpBasis,quest:false);
+                                    var middlePrior=capture();var middleRetained=middleOldLive.GroundDrops.ToDictionary(p=>p.Key,p=>p.Value);
+                                    bool middleFirstInCell=middleCurrentKilled.Count==0;
+                                    byte[] middleEventReport=new byte[38];BitConverter.GetBytes((uint)middleTarget.Item1).CopyTo(middleEventReport,0);
+                                    phase("controlled-3150-middle-event");
+                                    var middleFrames=await step("controlled-3150-middle-event-"+middleTotalKilled,39,middleEventReport,false);
+                                    var middleNewRole=Row();var middleNewLive=Live();var middlePhysical=capture();
+                                    middleTotalKilled++;
+                                    Require(middleCurrentKilled.Add(middleTarget.Item1)&&middleNewLive.Kills==middleTotalKilled
+                                        && middleNewLive.RoomKills.SetEquals(middleCurrentKilled)
+                                        && middleNewLive.KilledByMap.GetValueOrDefault(middleMapId)?.SetEquals(middleCurrentKilled)==true
+                                        && middleAllKilled.All(p=>middleNewLive.KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true)
+                                        && middleNewLive.KilledByMap.Count==middleAllKilled.Count+1
+                                        && middleNewLive.Phase=="Dungeon"&&middleNewLive.MapId==middleMapId&&middleNewLive.DungeonEnteredAt.UtcTicks==ticks
+                                        && !middleNewLive.PlayerDead&&!middleNewLive.SettlementStarted&&!middleNewLive.SettlementPublished&&!middleNewLive.Op31Sent
+                                        && Notice(middleFrames,38)&&Notice(middleFrames,37)&&!Notice(middleFrames,31)&&!Notice(middleFrames,34)&&!Notice(middleFrames,35)
+                                        && (middleFirstInCell||!Notice(middleFrames,14))
+                                        && middleRetained.All(p=>middleNewLive.GroundDrops.TryGetValue(p.Key,out var d)&&d==p.Value)
+                                        && CharStore.GetFatigue(middleNewRole)==CharStore.GetFatigue(entered)&&middleNewRole.Level<70);
+                                    var middleFreshGround=middleNewLive.GroundDrops.Where(p=>!middleRetained.ContainsKey(p.Key)).Select(p=>p.Value).OrderBy(d=>d.Scene).ToArray();
+                                    Require(middleFreshGround.All(d=>d.Map==middleMapId));
+                                    var middleGroundFrame=middleFrames.Single(f=>f[0]==0&&Opcode(f)==38);
+                                    Require(middleGroundFrame.Length>=16&&middleGroundFrame[15] is 0 or 1);
+                                    byte[] middleGroundBody=middleGroundFrame[15]==1?Wire.ZlibDecompress(middleGroundFrame[16..]):middleGroundFrame[16..];
+                                    Require(middleGroundBody.SequenceEqual(Packets.GroundDeath(middleTarget.Item1,0,middleFreshGround)));
+                                    observedEventRow=middleNewRole;SameClosedHistory(middleNewRole);
+                                    phase("controlled-3150-middle-effects");
+                                    var middleNewProgress=store.AdventureFor(middleNewRole.AccountId);
+                                    Require(middleNewLive.AdventureOwner==middleNewRole.Id&&middleNewLive.Adventure==middleNewProgress);
+                                    string? middleProgressHash=null;
+                                    if(middleNewProgress!=middleOldProgress)
+                                    {
+                                        var middleProgressFrame=middleFrames.Single(f=>f[0]==0&&Opcode(f)==1337);
+                                        Require(middleProgressFrame.Length>16&&middleProgressFrame[15] is 0 or 1);
+                                        var middleProgressBody=middleProgressFrame[15]==1?Wire.ZlibDecompress(middleProgressFrame[16..]):middleProgressFrame[16..];
+                                        Require(middleProgressBody.SequenceEqual(Packets.AdventureUpdate((ushort)middleNewRole.Id,middleNewProgress)));
+                                        middleProgressHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(middleProgressBody)).ToLowerInvariant();
+                                    }
+                                    else Require(!Notice(middleFrames,1337));
+                                    bool middleProgressOnly=middleNewProgress.Points==middleOldProgress.Points&&middleNewProgress.Level==middleOldProgress.Level
+                                        && middleNewProgress.Glory==middleOldProgress.Glory&&middleNewProgress.Coins==middleOldProgress.Coins
+                                        && middleNewProgress.Materials==middleOldProgress.Materials
+                                        && !new ushort[]{1331,1878,1763,1765,2,13}.Any(op=>Notice(middleFrames,op));
+                                    var middleExact=ObserveEventEffects(middleProviderFacts,middlePrior,middlePhysical,middleOldRole,middleNewRole,middleXp,middleNewLive,middleProgressHash,
+                                        adventureProgressOnly:middleProgressOnly,wearAllowed:middleFirstInCell,duplicateWireProven:false,middleCells:true);
+                                    middleEvents.Add(new {Ordinal=middleCurrentKilled.Count,GroundCount=middleFreshGround.Length,
+                                        RevisionDelta=middlePhysical.Revision-middlePrior.Revision,ExpDelta=CharStore.GetExp(middleNewRole)-CharStore.GetExp(middleOldRole),
+                                        Effects=middleExact,EventOps=PacketKeys(middleFrames)});
+                                    loaded=middleNewRole;
+                                }
+                                middleAllKilled.Add(middleMapId,middleCurrentKilled);
+                                Require(middleCurrentKilled.SetEquals(middleRealEnemies.Select(a=>(uint)a.Item1))
+                                    && GameServer.StoryRoomCleared(Live(),middleMapId)
+                                    && !StoryFullClear.Required(Next)&&StoryFullClear.CanMove(Live(),middleDestination.Id)
+                                    && StoryRouteDoors.CanMove(Live(),layout,middleDestination));
+                                phase("controlled-3150-middle-move");
+                                var middleMoveFrames=await step("controlled-3150-middle-move-"+middleMapId,45,move(middleDestination.X,middleDestination.Y),true);
+                                var middlePending=Live();Require(Reply(middleMoveFrames,45)&&Notice(middleMoveFrames,29)
+                                    && middlePending.Phase=="DungeonSelect"&&middlePending.MapId==middleNextMapId&&middlePending.DungeonEnteredAt.UtcTicks==ticks
+                                    && middlePending.Kills==middleTotalKilled&&!middlePending.Op31Sent
+                                    && middleAllKilled.All(p=>middlePending.KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true));
+                                var middleMapFrame=middleMoveFrames.Single(f=>f[0]==0&&Opcode(f)==29);
+                                Require(middleMapFrame.Length>16&&middleMapFrame[15] is 0 or 1);
+                                var middleMapBody=middleMapFrame[15]==1?Wire.ZlibDecompress(middleMapFrame[16..]):middleMapFrame[16..];
+                                Require(middleMapBody.SequenceEqual(Packets.StartMap(middleNextMapId,523124044u))
+                                    && Packets.RoomMonsterCount(middleNextMapId)==(middleNextMapId==76174?8:6));
+                                phase("controlled-3150-middle-load");
+                                var middleLoadFrames=await step("controlled-3150-middle-load-"+middleNextMapId,37,[],true);
+                                Require(Reply(middleLoadFrames,37)&&!Notice(middleLoadFrames,31)&&!Notice(middleLoadFrames,34)&&!Notice(middleLoadFrames,35)
+                                    && Live().Phase=="Dungeon"&&Live().MapId==middleNextMapId&&Live().PendingRoom==null
+                                    && Live().LoadedRooms.TryGetValue((middleDestination.X,middleDestination.Y),out uint middleCached)&&middleCached==middleNextMapId
+                                    && Live().DungeonEnteredAt.UtcTicks==ticks&&Live().Kills==middleTotalKilled
+                                    && middleAllKilled.All(p=>Live().KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true)
+                                    && !Live().SettlementStarted&&!Live().SettlementPublished&&!Live().Op31Sent);
+                                SameClosedHistory(Row());Require(JsonNode.DeepEquals(State(Row()),State(loaded)));
+                                middleMiddle.Add(new {Map=middleMapId,ActualEvents=middleEnemyCount,Events=middleEvents,SourceFullClearRequired=false,
+                                    NextMap=middleNextMapId,MoveZero=1,LoadZero=1,Body29Length=middleMapBody.Length,
+                                    Body29Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(middleMapBody)).ToLowerInvariant(),
+                                    MoveOps=PacketKeys(middleMoveFrames),LoadOps=PacketKeys(middleLoadFrames)});
+                            }
+                            Require(middleTotalKilled==19&&Live().MapId==76175&&Live().RoomKills.Count==0);
+                            middleCells=new {ActualEvents=14,PriorActualEvents=5,NextMap=76175,Cells=middleMiddle,NoSettlement=true,NoPickup=true};
+                        }
                     }
                 }
             }
@@ -890,6 +1009,11 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
             Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         Require(CharStore.RestSeconds(restored)==600);
+        if(observeMiddleCells)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
+            FirstReturn=firstReturn,Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,WholeCell=wholeCell,MiddleCells=middleCells,
+            Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         if(observeWholeCell)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
             Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
@@ -921,14 +1045,14 @@ internal static class Controlled3149Story
     // no random draws, new drops, gameplay effects, or base route fallback.
     sealed record EventProvider(HashSet<long> Items,int GoldBase,int GoldRange,object Facts);
     static EventProvider ObserveEventProvider(GameServer game,GameSession live,CharRow row,
-        ushort actor,uint code,byte level,byte wireType,bool wholeCell=false)
+        ushort actor,uint code,byte level,byte wireType,bool wholeCell=false,bool middleCells=false)
     {
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         const BindingFlags InstancePrivate=BindingFlags.Instance|BindingFlags.NonPublic;
-        Require(live.DungeonId==8&&live.MapId==76172&&live.SirocoChainQuest==3150
+        Require(live.DungeonId==8&&(middleCells?live.MapId is 76173 or 76174:live.MapId==76172)&&live.SirocoChainQuest==3150
             && live.Phase=="Dungeon"&&live.PartyId==0&&live.DungeonDifficulty==0
             && (wholeCell?row.Level<70:row.Level<17)
-            && (wholeCell?(code is 4 or 7)&&Packets.BaseRoomMonsters(76172).Any(m=>m.Item1==actor&&m.Item2==code&&m.Item3==level&&m.Item4==wireType&&m.Item5!=1)
+            && (wholeCell?(middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))&&Packets.BaseRoomMonsters(live.MapId).Any(m=>m.Item1==actor&&m.Item2==code&&m.Item3==level&&m.Item4==wireType&&m.Item5!=1)
                 :actor==404&&code==4)
             && level==15&&wireType==0&&!Packets.IsExtendedFriend(live.MapId,actor)
             && !Packets.IsRoomBossActor(live.MapId,actor)&&GmPanelRates.World==100&&GmPanelRates.Equipment==100);
@@ -950,7 +1074,7 @@ internal static class Controlled3149Story
         // Source AppendIndependentMaterials only allows its exact separate
         // code list; confirmed code 4 is not an eligible source. Nonboss
         // original placement also excludes growth material/seed paths.
-        Require((code is 4 or 7)&&QuestCollectionDrops.Get(3150)==null&&EpicQuests.GetHunt(3150)==null);
+        Require((middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))&&QuestCollectionDrops.Get(3150)==null&&EpicQuests.GetHunt(3150)==null);
 
         using var raw=type.Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;
         using var gzip=new System.IO.Compression.GZipStream(raw,System.IO.Compression.CompressionMode.Decompress);
@@ -983,7 +1107,7 @@ internal static class Controlled3149Story
         Require(ids.All(id=>frozenItems.TryGetValue(id,out var node)
             && node!["Durability"]!.GetValue<int>()==RepairCatalog.MaxDurability(checked((int)id))));
         var rulesHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(rules))).ToLowerInvariant();
-        return new(ids,gold[1],gold[2],new {Map=76172,Level=15,Grade=0,Solo=true,
+        return new(ids,gold[1],gold[2],new {Map=live.MapId,Level=15,Grade=0,Solo=true,
             PureRuleTableEqual=true,StaticMaterialTableEqual=true,StaticItemMetadataEqual=true,RulesSha256=rulesHash,
             GearRows=gear.Length,StackRows=stacks.Length,MaterialRows=materials.Length,ItemCount=ids.Count,
             ExtraProviderZero=true,ModifiersDisabled=true,QuestCollectionZero=true,EpicHuntZero=true,AdventureMonsterZero=true});
@@ -991,7 +1115,7 @@ internal static class Controlled3149Story
 
     static object ObserveEventEffects(EventProvider provider,Physical before,Physical after,
         CharRow oldRow,CharRow newRow,ulong expectedXp,GameSession live,string? adventureWireSha256,
-        bool adventureProgressOnly=true,bool wearAllowed=true,bool duplicateWireProven=true)
+        bool adventureProgressOnly=true,bool wearAllowed=true,bool duplicateWireProven=true,bool middleCells=false)
     {
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         JsonObject State(CharRow row)=>JsonNode.Parse(row.StateJson)!.AsObject();
@@ -1039,7 +1163,7 @@ internal static class Controlled3149Story
         Require(revisionDelta==(growth.Length>0?1:0)+(wearCount>0?1:0));
         foreach(var (drop,index) in live.GroundDrops.Values.Select((drop,index)=>(drop,index)))
         {
-            Require(drop.Map==76172&&drop.Scene==2000+index&&drop.Key==200000u+drop.Scene
+            Require((middleCells?drop.Map is 76172 or 76173 or 76174:drop.Map==76172)&&drop.Scene==2000+index&&drop.Key==200000u+drop.Scene
                 && !drop.Picked&&drop.Slot==-1&&drop.Raw==null&&drop.CoinSource==null);
             if(drop.Item==0)
             {
