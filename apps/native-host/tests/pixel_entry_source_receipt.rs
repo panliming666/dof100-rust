@@ -117,13 +117,14 @@ fn decode_exact_hex(text: &str, expected: &[u8]) -> bool {
         })
 }
 
-fn compare(receipt: &Receipt, day: i32, commit: &str) {
+fn compare(receipt: &Receipt, day: i32, commit: &str, expected_entries: usize) {
     assert_eq!(receipt.schema, 1);
     assert_eq!(receipt.source_commit, SOURCE);
     assert_eq!(receipt.rust_commit, commit);
     assert_eq!(receipt.day, day);
     assert!(day > 0);
-    assert_eq!(receipt.entries.len(), 2);
+    assert!(matches!(expected_entries, 2 | 3));
+    assert_eq!(receipt.entries.len(), expected_entries);
     let (mut town, mut pixel) = defaults();
     assert!(decode_exact_hex(
         &receipt.prior_panel_hex,
@@ -142,10 +143,10 @@ fn compare(receipt: &Receipt, day: i32, commit: &str) {
             step.before_document_revision.checked_add(1),
             Some(step.after_document_revision)
         );
-        if i == 1 {
+        if i > 0 {
             assert_eq!(
                 step.before_document_revision,
-                receipt.entries[0].after_document_revision
+                receipt.entries[i - 1].after_document_revision
             );
         }
         town["Version"] = json!(i + 1);
@@ -244,9 +245,20 @@ fn actual_receipt() -> (Receipt, i32, String) {
 #[ignore = "requires same-run private actual original source receipt"]
 fn actual_source_canonical_pixel_entry_receipt() {
     let (receipt, day, commit) = actual_receipt();
-    compare(&receipt, day, &commit);
+    let expected_entries = if env::var("CSHARP_PIXEL_ENTRY_THIRD_REPEAT").as_deref() == Ok("1") {
+        3
+    } else {
+        2
+    };
+    if expected_entries == 3 {
+        assert_eq!(
+            env::var("CSHARP_PIXEL_ENTRY_PHASE_PROOF").as_deref(),
+            Ok("1")
+        );
+    }
+    compare(&receipt, day, &commit, expected_entries);
     println!(
-        "NATIVE_PIXEL_ENTRY_SOURCE_RECEIPT_PASS prior=1 entries=2 source_fact_once=1 retained=1 exact_default_no_import=1"
+        "NATIVE_PIXEL_ENTRY_SOURCE_RECEIPT_PASS prior=1 entries={expected_entries} source_fact_once=1 retained=1 exact_default_no_import=1"
     );
 }
 
@@ -442,7 +454,8 @@ fn native_pixel_entry_service_fixture_name_preflight() {
 #[ignore = "same-run original receipt and isolated synthetic owner SQL service proof only"]
 fn actual_owned_default_pixel_entry_document_cas() {
     let (receipt, day, commit) = actual_receipt();
-    compare(&receipt, day, &commit);
+    // Existing detached service proof remains the historical two-entry scope.
+    compare(&receipt, day, &commit, 2);
     let env = |key| env::var(key).expect("required generated isolated fixture");
     let database = env("RUST_PIXEL_ENTRY_DATABASE");
     let user = env("RUST_PIXEL_ENTRY_SQL_USER");
@@ -605,4 +618,518 @@ fn actual_owned_default_pixel_entry_document_cas() {
     println!(
         "NATIVE_PIXEL_ENTRY_DETACHED_CAS_PASS actual_service_auth=1 owned_physical_role=1 first=1 repeat=1 stale=1 rollback=1 strict_unsupported=3 no_client_route=true"
     );
+}
+
+#[cfg(test)]
+mod actual_live {
+    use super::*;
+    use dof100_native_host::{
+        activity_control::ActivityControl,
+        auth_http::{HostClock, SystemHostClock},
+        game::{NativeGameConfig, NativeGameServer},
+        journey_schedule::JourneySchedule,
+    };
+    use std::{
+        io::Write,
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        path::PathBuf,
+        time::Duration,
+    };
+
+    fn opcode(frame: &[u8]) -> u16 {
+        u16::from_le_bytes(frame[1..3].try_into().unwrap())
+    }
+    fn key(frame: &[u8], class: u8, op: u16) -> bool {
+        frame[0] == class && opcode(frame) == op
+    }
+    struct Client {
+        stream: TcpStream,
+        seq: u16,
+    }
+    impl Client {
+        fn connect(address: SocketAddr) -> Self {
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            let mut client = Self { stream, seq: 0 };
+            assert!(key(&client.frame(), 1, 1));
+            client
+        }
+        fn frame(&mut self) -> Vec<u8> {
+            let mut header = [0; 16];
+            self.stream.read_exact(&mut header).unwrap();
+            let length = u32::from_le_bytes(header[3..7].try_into().unwrap()) as usize;
+            assert!((16..=1_048_576).contains(&length));
+            let mut frame = vec![0; length];
+            frame[..16].copy_from_slice(&header);
+            self.stream.read_exact(&mut frame[16..]).unwrap();
+            assert!(matches!(frame[15], 0 | 1));
+            if frame[15] == 0 {
+                assert!(dof100_wire::checksum(&frame[11..]).to_le_bytes() == frame[7..11]);
+            }
+            frame
+        }
+        fn send(&mut self, opcode: u16, body: &[u8]) {
+            let mut frame = vec![1];
+            frame.extend(opcode.to_le_bytes());
+            frame.extend((13u32 + body.len() as u32).to_le_bytes());
+            frame.extend([0; 4]);
+            frame.extend(self.seq.to_le_bytes());
+            self.seq = self.seq.wrapping_add(1);
+            frame.extend(body);
+            let checksum = dof100_wire::checksum(&frame[11..]);
+            frame[7..11].copy_from_slice(&checksum.to_le_bytes());
+            self.stream.write_all(&frame).unwrap();
+        }
+        fn exchange(&mut self, op: u16, body: &[u8]) -> Vec<Vec<u8>> {
+            self.send(op, body);
+            self.send(637, &[]); // Existing bounded read-only barrier.
+            let mut frames = Vec::new();
+            for _ in 0..512 {
+                let frame = self.frame();
+                if key(&frame, 1, 637) {
+                    return frames;
+                }
+                frames.push(frame);
+            }
+            panic!("native read-only barrier missing");
+        }
+        fn observe_nonheartbeat(&mut self) -> Vec<Vec<u8>> {
+            self.send(637, &[]);
+            let mut frames = Vec::new();
+            for _ in 0..512 {
+                let frame = self.frame();
+                if key(&frame, 1, 637) {
+                    return frames;
+                }
+                frames.push(frame);
+            }
+            panic!("native observation barrier missing");
+        }
+        fn ready(&mut self) -> Vec<Vec<u8>> {
+            let frames = self.exchange(1715, &[0; 16]);
+            assert!(
+                frames
+                    .iter()
+                    .any(|f| key(f, 1, 1715) && f[16..] == [1, 0, 0, 0, 0])
+            );
+            frames
+        }
+        fn select(&mut self) -> Vec<Vec<u8>> {
+            let frames = self.exchange(4, &[0, 0]);
+            assert!(frames.iter().any(|f| key(f, 1, 4) && f[16] == 1));
+            frames
+        }
+        fn exit(&mut self) {
+            self.send(3, &[0]);
+            let ack = self.frame();
+            assert!(key(&ack, 1, 3) && ack[16..] == [1, 0, 0, 0, 0]);
+            assert!(self.stream.read(&mut [0; 1]).unwrap() == 0);
+        }
+    }
+
+    #[derive(PartialEq)]
+    struct Snapshot {
+        world: (i64, String),
+        accounts: Vec<String>,
+        roles: Vec<String>,
+        documents: Vec<(String, i64, String)>,
+    }
+    fn capture(sql: &mut Conn) -> Snapshot {
+        Snapshot {
+            world: sql.query_first("SELECT revision,globals_json FROM cn100_world WHERE singleton=1").unwrap().unwrap(),
+            accounts: sql.query("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id").unwrap(),
+            roles: sql.query("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id").unwrap(),
+            documents: sql.query("SELECT document_key,revision,payload FROM cn100_documents ORDER BY document_key").unwrap(),
+        }
+    }
+    fn doc(image: &Snapshot) -> Option<&(String, i64, String)> {
+        image
+            .documents
+            .iter()
+            .find(|(key, _, _)| key == "auction-mailbox")
+    }
+    fn day_now() -> i32 {
+        service_day((SystemHostClock.unix_millis().unwrap() / 1000) as i64).unwrap()
+    }
+    fn configure(control: &ActivityControl, enabled: bool) {
+        let before = control.read().unwrap();
+        let next = before
+            .events
+            .iter()
+            .cloned()
+            .map(|mut event| {
+                event.enabled = enabled && event.id == 601;
+                event
+            })
+            .collect::<Vec<_>>();
+        let updated = control
+            .update_validated(before.revision, enabled, &next, |candidate| {
+                JourneySchedule::from_shared_json(
+                    &serde_json::to_string(candidate).map_err(std::io::Error::other)?,
+                )
+                .map(|_| ())
+            })
+            .unwrap();
+        assert!(updated.revision == before.revision + 1 && updated.enabled(601) == enabled);
+        assert!(updated.events.iter().all(|e| !e.enabled || e.id == 601));
+        assert!(updated.events.iter().any(|e| e.id == 2403 && !e.enabled));
+        let pixel = updated.events.iter().find(|e| e.id == 601).unwrap();
+        assert!(pixel.start_utc.is_none() && pixel.end_utc.is_none());
+    }
+    fn position(frames: &[Vec<u8>], class: u8, opcode: u16) -> usize {
+        frames
+            .iter()
+            .position(|f| key(f, class, opcode))
+            .expect("required source frame")
+    }
+    fn pixel_panel(frames: &[Vec<u8>], expected: Option<&str>) {
+        let panels = frames
+            .iter()
+            .filter(|f| key(f, 0, 1940))
+            .collect::<Vec<_>>();
+        assert!(panels.len() == usize::from(expected.is_some()));
+        if let Some(hex) = expected {
+            assert!(panels[0][15] == 0 && decode_exact_hex(hex, &panels[0][16..]));
+        }
+        // This test deliberately validates only the entry lifecycle before a
+        // visitor heartbeat. A094 real due visitor is a separate scope.
+        assert!(!frames.iter().any(|f| key(f, 0, 1941)));
+        assert!(!frames.iter().any(|f| f[0] == 0
+            && matches!(
+                opcode(f),
+                1340 | 1565 | 2055 | 2134 | 538 | 2110 | 2149 | 2163
+            )));
+    }
+    fn pixel_visibility(frames: &[Vec<u8>]) {
+        let notices = frames.iter().filter(|f| key(f, 0, 108)).collect::<Vec<_>>();
+        assert!(notices.len() == 1 && notices[0][15] == 1);
+        let mut raw = Vec::new();
+        flate2::read::ZlibDecoder::new(&notices[0][16..])
+            .take(512)
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert!(raw.len() == 2 + 15 * 5 + 1 && raw[..2] == 5u16.to_le_bytes());
+        let ids = raw[2..raw.len() - 1]
+            .chunks_exact(15)
+            .map(|row| {
+                assert!(row[2] == 1 && row[3..].iter().all(|&v| v == 0));
+                u16::from_le_bytes(row[..2].try_into().unwrap())
+            })
+            .collect::<Vec<_>>();
+        assert!(ids == [414, 462, 482, 601, 2449] && raw.last() == Some(&0));
+    }
+    fn no_positive(frames: &[Vec<u8>]) {
+        pixel_panel(frames, None);
+        assert!(
+            !frames
+                .iter()
+                .any(|f| key(f, 1, 681) && f.get(16) == Some(&1))
+        );
+    }
+
+    /// Actual future targeted client test, not a substitute for the
+    /// separate detached service CAS previously proven by #619.
+    #[test]
+    #[ignore = "future exact same-run source receipt and isolated native own TCP only"]
+    fn actual_native_own_pixel_entry_three_times() {
+        let env = |key| std::env::var(key).expect("generated isolated fixture required");
+        assert!(
+            env("CSHARP_PIXEL_ENTRY_PHASE_PROOF") == "1"
+                && env("CSHARP_PIXEL_ENTRY_THIRD_REPEAT") == "1"
+        );
+        let (reference, day, commit) = actual_receipt();
+        compare(&reference, day, &commit, 3);
+        assert!(day_now() == day);
+        let database = env("A091_LIVE_DATABASE");
+        assert!(
+            database
+                .strip_prefix("dnf100_a091_live_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let user = env("RUST_AUTH_TEST_USER");
+        assert!(
+            user.strip_prefix("audit_")
+                .is_some_and(|s| generated_hex(s, 12))
+        );
+        let db_password = env("RUST_AUTH_TEST_PASSWORD");
+        let owner = env("A091_LIVE_OWNER");
+        let password = env("A091_LIVE_PASSWORD");
+        let mac = env("A091_LIVE_MAC");
+        assert!(
+            generated_hex(&db_password, 48)
+                && generated_hex(&password, 48)
+                && generated_hex(&mac, 12)
+        );
+        assert!(
+            owner
+                .strip_prefix("fixture_")
+                .is_some_and(|s| generated_hex(s, 12))
+        );
+        let private = PathBuf::from(env("A091_LIVE_PRIVATE"));
+        let root = PathBuf::from(env("RUNNER_TEMP"));
+        let suffix = private
+            .file_name()
+            .and_then(|v| v.to_str())
+            .and_then(|v| v.strip_prefix("pixel-town-native-"))
+            .expect("private generated native directory");
+        assert!(
+            root.is_absolute()
+                && private.is_absolute()
+                && private.parent() == Some(root.as_path())
+                && suffix.len() == 6
+                && suffix.bytes().all(|v| v.is_ascii_alphanumeric())
+        );
+        assert!(
+            fs::symlink_metadata(&root).is_ok_and(|m| m.file_type().is_dir())
+                && fs::symlink_metadata(&private).is_ok_and(|m| m.file_type().is_dir())
+                && fs::canonicalize(&private).is_ok_and(|p| p == private)
+        );
+        let activity_file = private.join("native-activities.json");
+        assert!(!activity_file.exists());
+        let control = ActivityControl::new(&activity_file);
+        configure(&control, false);
+        let store = Arc::new(
+            NativeMysqlStore::initialize_empty(
+                NativeMysqlConfig::local(
+                    "127.0.0.1:33360".parse().unwrap(),
+                    &database,
+                    &user,
+                    db_password.clone(),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database))
+                .user(Some(user))
+                .pass(Some(db_password)),
+        )
+        .unwrap();
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let now = SystemHostClock.unix_millis().unwrap();
+        assert!(
+            auth.register(
+                &serde_json::to_vec(&json!({"account":owner,"password":password})).unwrap(),
+                (now / 1000) as i64
+            )
+            .unwrap()
+            .status
+                == 200
+        );
+        let row = store
+            .create_character(
+                &owner,
+                &service_fixture_name(),
+                2,
+                1,
+                50,
+                (now / 1000) as i64,
+            )
+            .unwrap()
+            .unwrap();
+        assert!((row.level, row.job, row.slot) == (1, 2, 0) && row.account_id == owner);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock_and_activity_file(
+            listener,
+            store,
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            Arc::new(SystemHostClock),
+            Some(activity_file),
+        )
+        .unwrap();
+        let join = || {
+            assert!(
+                auth.login(
+                    &serde_json::to_vec(&json!({"account":owner,"password":password,"mac":mac}))
+                        .unwrap(),
+                    SystemHostClock.unix_millis().unwrap()
+                )
+                .unwrap()
+                .status
+                    == 200
+            );
+            let mut client = Client::connect(address);
+            client.send(585, &[&[0; 8][..], mac.as_bytes()].concat());
+            let mut login = (owner.len() as u32).to_le_bytes().to_vec();
+            login.extend(owner.as_bytes());
+            login.push(0);
+            login.extend(0u32.to_le_bytes());
+            login.push(0);
+            login.extend(0u32.to_le_bytes());
+            login.extend(512u32.to_le_bytes());
+            login.extend([0; 512 + 12 + 2]);
+            assert!(
+                client
+                    .exchange(1, &login)
+                    .iter()
+                    .any(|f| key(f, 1, 1) && f[16] == 1)
+            );
+            assert!(client.exchange(8, &[]).iter().any(|f| key(f, 0, 2)));
+            client
+        };
+        let mut client = join();
+        pixel_panel(&client.select(), None);
+        let before_ready = capture(&mut sql);
+        pixel_panel(&client.ready(), None);
+        let baseline = capture(&mut sql);
+        assert!(before_ready == baseline);
+        assert!(baseline.accounts.len() == 1 && baseline.roles.len() == 1);
+        let base = default_auction().unwrap();
+        let default_book = NativeFestivalCatalog::pinned()
+            .unwrap()
+            .normalize_account(None)
+            .unwrap();
+        let initial_own = with_owned_book(base.clone(), &owner, default_book.clone()).unwrap();
+        if let Some((_, revision, raw)) = doc(&baseline) {
+            assert!(*revision > 0);
+            let actual: Value = serde_json::from_str(raw).unwrap();
+            assert!(actual == base || actual == initial_own);
+        }
+        configure(&control, true);
+        let prior = client.ready();
+        pixel_panel(&prior, Some(&reference.prior_panel_hex));
+        pixel_visibility(&prior);
+        assert!(
+            position(&prior, 1, 1715) < position(&prior, 0, 108)
+                && position(&prior, 0, 108) < position(&prior, 0, 1940)
+        );
+        assert!(baseline == capture(&mut sql));
+        let repeated_ready = client.ready();
+        pixel_panel(&repeated_ready, None);
+        assert!(!repeated_ready.iter().any(|f| key(f, 0, 108)));
+        assert!(baseline == capture(&mut sql));
+
+        // Existing invalid C4 cannot mint or retire a valid prior own marker.
+        let invalid = client.exchange(4, &[0xff, 0xff]);
+        assert!(
+            invalid
+                .iter()
+                .any(|f| key(f, 1, 4) && f[16..] == [0, 20, 0])
+        );
+        no_positive(&invalid);
+        assert!(baseline == capture(&mut sql));
+        let request = [
+            601i32.to_le_bytes(),
+            14i32.to_le_bytes(),
+            1i32.to_le_bytes(),
+        ]
+        .concat();
+
+        // Native-only isolated definite fault: no source rollback frame
+        // parity is claimed from the older source positive fixture.
+        sql.query_drop("CREATE TRIGGER a091_entry_insert_fault BEFORE INSERT ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pixel rollback'; END IF; END").unwrap();
+        sql.query_drop("CREATE TRIGGER a091_entry_update_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pixel rollback'; END IF; END").unwrap();
+        let fault = client.exchange(681, &request);
+        no_positive(&fault);
+        assert!(baseline == capture(&mut sql));
+        sql.query_drop("DROP TRIGGER a091_entry_insert_fault")
+            .unwrap();
+        sql.query_drop("DROP TRIGGER a091_entry_update_fault")
+            .unwrap();
+
+        // The expected book is independently constructed from pinned native
+        // defaults, not imported from source or written by the fixture.
+        let mut book = default_book;
+        let original_revision = doc(&baseline).map_or(0, |(_, r, _)| *r);
+        for (index, source) in reference.entries.iter().enumerate() {
+            let frames = client.exchange(681, &request);
+            pixel_panel(&frames, Some(&source.panel_hex));
+            let acks = frames.iter().filter(|f| key(f, 1, 681)).collect::<Vec<_>>();
+            assert!(
+                acks.len() == 1
+                    && acks[0][15] == 0
+                    && decode_exact_hex(&source.ack_hex, &acks[0][16..])
+            );
+            assert!(position(&frames, 0, 1940) < position(&frames, 1, 681));
+            assert!(
+                !frames
+                    .iter()
+                    .any(|f| f[0] == 0 && matches!(opcode(f), 14 | 99))
+            );
+            book["Town601"]["Version"] = json!(index + 1);
+            if index == 0 {
+                book["Pixel"]["Day"] = json!(day);
+                book["Pixel"]["Revision"] = json!(1);
+                book["Pixel"]["LastConnect"] = json!(day);
+                book["Pixel"]["PixelBossMask"] = json!(0);
+                book["Pixel"]["Today"] = json!({"0":1,"3":0});
+                book["Pixel"]["Total"] = json!({"0":1,"1":1,"2":1,"17":0});
+            }
+            let expected = with_owned_book(base.clone(), &owner, book.clone()).unwrap();
+            let after = capture(&mut sql);
+            assert!(
+                baseline.world == after.world
+                    && baseline.accounts == after.accounts
+                    && baseline.roles == after.roles
+            );
+            assert!(
+                after
+                    .documents
+                    .iter()
+                    .filter(|(k, _, _)| k != "auction-mailbox")
+                    .eq(baseline
+                        .documents
+                        .iter()
+                        .filter(|(k, _, _)| k != "auction-mailbox"))
+            );
+            let (_, revision, raw) = doc(&after).expect("actual native entry document");
+            assert!(*revision == original_revision + index as i64 + 1);
+            assert!(serde_json::from_str::<Value>(raw).unwrap() == expected);
+            assert!(day_now() == day);
+        }
+        let committed = capture(&mut sql);
+        // Source market was really armed by the three entries. A config
+        // close/reopen with no actual changed C1715 visibility is not a
+        // proven clear. This narrow native path must refuse re-admission;
+        // no assertion of source rejection or A094 behavior is made.
+        configure(&control, false);
+        let observed = client.observe_nonheartbeat();
+        no_positive(&observed);
+        assert!(!observed.iter().any(|f| key(f, 0, 108)));
+        configure(&control, true);
+        let observed = client.observe_nonheartbeat();
+        no_positive(&observed);
+        assert!(!observed.iter().any(|f| key(f, 0, 108)));
+        no_positive(&client.exchange(681, &request));
+        assert!(committed == capture(&mut sql));
+        client.exit();
+        assert!(committed == capture(&mut sql));
+        let mut fresh = join();
+        // Authenticated account is not a current selected actor.
+        no_positive(&fresh.exchange(681, &request));
+        assert!(committed == capture(&mut sql));
+        let fresh_select = fresh.select();
+        assert!(reference.fresh_panels_hex.len() == 1);
+        pixel_panel(&fresh_select, Some(&reference.fresh_panels_hex[0]));
+        assert!(position(&fresh_select, 1, 4) < position(&fresh_select, 0, 1940));
+        pixel_visibility(&fresh_select);
+        assert!(position(&fresh_select, 0, 108) < position(&fresh_select, 0, 1940));
+        let fresh_ready = fresh.ready();
+        pixel_panel(&fresh_ready, None);
+        assert!(!fresh_ready.iter().any(|f| key(f, 0, 108)));
+        assert!(committed == capture(&mut sql));
+        configure(&control, false);
+        pixel_panel(&fresh.ready(), None);
+        assert!(committed == capture(&mut sql));
+        fresh.exit();
+        assert!(committed == capture(&mut sql) && day_now() == day);
+        game.stop();
+        println!(
+            "NATIVE_A091_LIVE_ENTRY_PASS actual_auth=2 original_phase_exact=1 native_entry=3 source_frames_exact=3 one_daily_fact=1 whole_document_only=3 invalid_c4_no_write=1 definite_fault_no_write=1 unselected_no_write=1 unobserved_close_reopen_zero=1 fresh_c4_exact=1 fresh_ready_duplicate=0 no_visitor_due_claim=true"
+        );
+    }
 }

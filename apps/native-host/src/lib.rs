@@ -284,9 +284,9 @@ pub mod story3149_room;
 mod story3149_settlement;
 mod story3150_archive;
 mod story3150_entry;
-mod story3151_entry;
 mod story3150_globals;
 mod story3150_settlement;
+mod story3151_entry;
 pub mod switch_commands;
 mod texture_ordinary;
 pub(crate) mod town_beast;
@@ -312,6 +312,7 @@ mod watcher_balance;
 mod weekly_display;
 pub mod worn_inventory;
 
+mod pixel_entry;
 pub(crate) mod sale;
 pub(crate) mod temporary_relic_sale;
 pub mod weekly_attendance;

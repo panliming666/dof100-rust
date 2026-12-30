@@ -28,6 +28,11 @@ var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("pixel-town-entry-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
 string? receiptPath=Environment.GetEnvironmentVariable("CSHARP_PIXEL_ENTRY_RECEIPT_JSON");
 if(receiptPath is not null)Need(Path.GetFullPath(receiptPath)==Path.Combine(dir,"pixel-entry-receipt.json")&&!File.Exists(receiptPath),"private new entry comparison receipt");
+bool phaseProof=Environment.GetEnvironmentVariable("CSHARP_PIXEL_ENTRY_PHASE_PROOF")=="1";
+bool thirdRepeat=Environment.GetEnvironmentVariable("CSHARP_PIXEL_ENTRY_THIRD_REPEAT")=="1";
+Need(!phaseProof||receiptPath is not null,"phase proof requires same-run private receipt");
+Need(!thirdRepeat||phaseProof,"third actual entry requires phase proof and same-run receipt");
+int expectedEntries=thirdRepeat?3:2;
 string? priorPanelHex=null;
 string[]? freshPanelHex=null;
 JsonNode? freshTown=null,freshPixel=null;
@@ -90,6 +95,17 @@ async Task SelectAndReady(Peer peer,string stage,bool enabled=false, bool entere
     actor=Current();
     Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"real Town ready completed");
     var panels=select.Concat(ready).Where(f=>Key(f,0,1940)).ToArray();
+    if(phaseProof){
+        Need(ready.Any(f=>Key(f,1,1715)&&f[16]==1),"actual ready ACK boundary");
+        var selectPanels=select.Where(f=>Key(f,0,1940)).ToArray();
+        var readyPanels=ready.Where(f=>Key(f,0,1940)).ToArray();
+        if(enabled){
+            Need(entered&&selectPanels.Length==1&&readyPanels.Length==0,"fresh active exact C4 panel without ready duplicate");
+            Need(Array.FindIndex(select,f=>Key(f,1,4))<Array.IndexOf(select,selectPanels[0]),"fresh C4 ACK precedes source panel");
+            var visibility=select.Where(f=>Key(f,0,108)).ToArray();
+            Need(visibility.Length==1&&ready.All(f=>!Key(f,0,108))&&Array.IndexOf(select,visibility[0])<Array.IndexOf(select,selectPanels[0])&&Wire.ZlibDecompress(visibility[0][16..]).SequenceEqual(PixelActiveVisibility()),"fresh C4 exact source active visibility before panel without duplicate");
+        }else Need(selectPanels.Length==0&&readyPanels.Length==0,"closed C4 and ready no panel");
+    }
     if(enabled)Need(panels.Length>=1&&panels.All(f=>f.AsSpan(16).SequenceEqual(PixelView(entered))),"actual original selected owner's canonical Pixel view");
     else Need(panels.Length==0,"closed pixel view absent");
     Same(before,Capture());
@@ -103,6 +119,11 @@ int ActualDay(){
     int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[now])!;
     Need(day==DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber&&day>0,"actual original wall-clock day");
     return day;
+}
+byte[] PixelActiveVisibility(){
+    var data=new List<byte>();Wire.PutU16(data,5);
+    foreach(ushort id in new ushort[]{414,462,482,601,2449}){Wire.PutU16(data,id);data.Add(1);data.AddRange(new byte[12]);}
+    data.Add(0);return data.ToArray();
 }
 byte[] PixelView(bool entered){
     var homes=FestivalRules.PixelBuildings;
@@ -132,6 +153,10 @@ async Task Pulse(Peer peer,string stage,bool visible,bool changed,bool entered=f
     if(visible)Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(PixelView(entered)),"exact original owner window prior or persisted entry");
     else Need(panels.Length==0,"no absent or duplicate pixel window");
     Need(frames.Any(f=>Key(f,0,108))==changed,"actual source visibility change");
+    if(phaseProof&&visible){
+        Need(changed&&frames.Count(f=>Key(f,0,108))==1&&Array.FindIndex(frames,f=>Key(f,1,1715))<Array.FindIndex(frames,f=>Key(f,0,108))&&Array.FindIndex(frames,f=>Key(f,0,108))<Array.IndexOf(frames,panels[0]),"actual ready ACK then visibility then Added Pixel panel");
+        Need(Wire.ZlibDecompress(frames.Single(f=>Key(f,0,108))[16..]).SequenceEqual(PixelActiveVisibility()),"exact original isolated visibility bytes");
+    }
     Same(before,Capture());
     if(receiptPath is not null&&visible&&!entered){
         Need(priorPanelHex is null,"one actual prior panel receipt");
@@ -154,14 +179,16 @@ void NoOtherPhysical(JsonNode before,JsonNode after){
     var a=after["Documents"]!.AsArray().Where(d=>d!["Key"]!.GetValue<string>()!="auction-mailbox").ToArray();
     Need(b.Length==a.Length&&b.Zip(a).All(pair=>JsonNode.DeepEquals(pair.First,pair.Second)),"no other documents");
 }
-async Task Enter(Peer peer,int day,bool repeat){
-    Console.WriteLine("CSHARP_PIXEL_TOWN_ENTRY_STAGE:"+(repeat?"same-day-repeat":"actual-entry"));
+async Task Enter(Peer peer,int day,int priorVersion){
+    Need(priorVersion is >=0 and <=2,"fixed ordinary entry test stages");
+    bool repeat=priorVersion>0;
+    Console.WriteLine("CSHARP_PIXEL_TOWN_ENTRY_STAGE:"+(priorVersion==0?"actual-entry":priorVersion==1?"same-day-repeat":"second-same-day-repeat"));
     var actor=Current();Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&actor.Selected?.AccountId==owner,"actual ready own actor");
     var before=Capture();var old=await ReadExactSource("ReadSide03Async",actor,PixelEvent);
     var sourceAuction=await ReadExactSource("EnsureAuctionStateAsync");
     Same(before,Capture());
     var town=old["Town601"]!;var missions=old["Pixel"]!;
-    Need(town["Version"]!.GetValue<long>()==(repeat?1:0)&&missions["PixelCoins"]!.GetValue<int>()==500&&
+    Need(town["Version"]!.GetValue<long>()==priorVersion&&missions["PixelCoins"]!.GetValue<int>()==500&&
          town["Roster"]!.AsObject().Count==0&&town["BossWins"]!.AsArray().Count==0&&town["NextTrip"]!.GetValue<long>()==0&&
          town["Homes"]!.AsArray().Count==7&&town["Bag"]!.AsObject().Count==1&&town["Bag"]!["10"]!.GetValue<int>()==10,"actual source canonical defaults and no live trip");
     Need(missions["LastConnect"]!.GetValue<int>()==(repeat?day:-1)&&missions["Revision"]!.GetValue<long>()==(repeat?1:0),"original prior entry state");
@@ -175,7 +202,7 @@ async Task Enter(Peer peer,int day,bool repeat){
     Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(PixelView(true))&&Array.IndexOf(frames,panels[0])<Array.FindIndex(frames,f=>Key(f,1,681)),"exact original entry view before ACK");
     Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,99)),"no asset or mail notification");
     NoOtherPhysical(before,after);
-    var expected=old.DeepClone();expected["Town601"]!["Version"]=repeat?2:1;
+    var expected=old.DeepClone();expected["Town601"]!["Version"]=priorVersion+1;
     if(!repeat){
         expected["Pixel"]!["Day"]=day;expected["Pixel"]!["Revision"]=1;expected["Pixel"]!["LastConnect"]=day;expected["Pixel"]!["PixelBossMask"]=0;
         expected["Pixel"]!["Today"]=JsonSerializer.SerializeToNode(new Dictionary<int,int>{{0,1},{3,0}});
@@ -240,8 +267,9 @@ try{
         Configure(true);
         await Pulse(peer,"enabled-prior-view",true,true);
         await Pulse(peer,"repeat-prior-view",false,false);
-        await Enter(peer,day,false);
-        await Enter(peer,day,true);
+        await Enter(peer,day,0);
+        await Enter(peer,day,1);
+        if(thirdRepeat)await Enter(peer,day,2);
         var end=Capture();
         await Exit(peer);Same(end,Capture());
     }
@@ -249,7 +277,7 @@ try{
         await SelectAndReady(fresh,"fresh-enabled-entry",enabled:true,entered:true);
         var actor=Current();var before=Capture();
         var book=await ReadExactSource("ReadSide03Async",actor,PixelEvent);
-        Need(book["Town601"]!["Version"]!.GetValue<long>()==2&&book["Town601"]!["NextTrip"]!.GetValue<long>()==0&&
+        Need(book["Town601"]!["Version"]!.GetValue<long>()==expectedEntries&&book["Town601"]!["NextTrip"]!.GetValue<long>()==0&&
              book["Town601"]!["Roster"]!.AsObject().Count==0&&book["Pixel"]!["Revision"]!.GetValue<long>()==1&&
              book["Pixel"]!["LastConnect"]!.GetValue<int>()==day&&ActualDay()==day,"fresh same owner true entry retained with no orphan");
         Same(before,Capture());
@@ -259,12 +287,13 @@ try{
     }
     Need(online.Count==0,"all generated owner sockets retired");
     if(receiptPath is not null){
-        Need(priorPanelHex is not null&&receiptEntries.Count==2&&freshPanelHex is {Length:>0}&&freshTown is not null&&freshPixel is not null,"all actual source entry receipt phases");
+        Need(priorPanelHex is not null&&receiptEntries.Count==expectedEntries&&freshPanelHex is {Length:>0}&&freshTown is not null&&freshPixel is not null,"all actual source entry receipt phases");
         using var output=new FileStream(receiptPath,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         JsonSerializer.Serialize(output,new{Schema=1,SourceCommit=Pin,RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Day=day,
             PriorPanelHex=priorPanelHex,Entries=receiptEntries,FreshPanelsHex=freshPanelHex,FreshTown601=freshTown,FreshPixel=freshPixel});
     }
-    Console.WriteLine("CSHARP_PIXEL_TOWN_ENTRY_PASS real_auth=2 prior_view=1 actual_entry=1 repeat_entry=1 daily_fact_once=1 town_version=2 canonical_assets_unchanged=1 fresh_reselect=1 no_trip=1 no_claim_mail_reward=1");
+    if(phaseProof)Console.WriteLine("CSHARP_PIXEL_TOWN_ENTRY_PHASE_PASS closed_c4_panel=0 closed_ready_panel=0 added_ready_panel=1 added_order=1 fresh_c4_panel=1 fresh_ready_duplicate=0 read_only=true");
+    Console.WriteLine($"CSHARP_PIXEL_TOWN_ENTRY_PASS real_auth=2 prior_view=1 actual_entry=1 repeat_entry={expectedEntries-1} daily_fact_once=1 town_version={expectedEntries} canonical_assets_unchanged=1 fresh_reselect=1 no_trip=1 no_claim_mail_reward=1");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
