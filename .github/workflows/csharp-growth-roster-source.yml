@@ -1,7 +1,7 @@
 name: Original A032 own roster designation only
 on:
   push:
-    branches: ['hold/prd-a032-growth-roster-source-20261230']
+    branches: ['draft/prd-a032-growth-roster-source-20261230']
     paths:
       - 'tools/csharp-growth-roster-oracle/**'
       - '.github/workflows/csharp-growth-roster-source.yml'
