@@ -1,0 +1,297 @@
+{
+  "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "source_blob_ids": {
+    "CashShopCatalog.cs": "894dd655b8cf18c6de77276e1e83b88f58f05e6f",
+    "avatar-option-rules.json": "3fe5187db0d42c68add3104f27480f9b747afb01",
+    "avatar-model-jobs.json.gz": "9b8813adc2bd914e85fbde083b0aceed80b570d3",
+    "equipment-kinds.json.gz": "6efd417a711d8fe198f70443bfc681e7b66d75be",
+    "AvatarOptionRules.cs": "880c0452132d4ccf44723e378e9a8a35d4bfbd82",
+    "GiftCatalog.cs": "e0916ed72d44dc7a85c616514237e9dbe4743c48",
+    "NativeCashCart.cs": "f0bb794eb53357ff9485e267f5a3a88a50d7fd75",
+    "GameServer.CashCart.cs": "1cdcf2c984e8d8d5f48db4654eb21ff42758da93",
+    "GameServer.cs": "de4cea8fa043b27da61222537c6a95024a78d05a",
+    "CharStore.BagReceipts.cs": "ff372ddf4cde3a9c748c4bdb9aa696ff047b1918",
+    "CharStore.AppearanceShop.cs": "43582d86403995c17e6e942e91437da8834fc052",
+    "Packets.cs": "dc9d839474025f6e1ba04986c0215c1ce7ea3185"
+  },
+  "family": [
+    {
+      "product": 120002,
+      "item": 39032,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120005,
+      "item": 39033,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120008,
+      "item": 39034,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120011,
+      "item": 39035,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120014,
+      "item": 39040,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120017,
+      "item": 39041,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120020,
+      "item": 39042,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120023,
+      "item": 39043,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120026,
+      "item": 39044,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120029,
+      "item": 39045,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120032,
+      "item": 39047,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 120035,
+      "item": 39046,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hat avatar]",
+      "worn_kind_index": 0,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    }
+  ],
+  "cart_scope": "ordinary plain current-Town one-line purchase, no special/mixed/timed products",
+  "fixture_scope": "source metadata only; not application/transport/SQL verification"
+}
