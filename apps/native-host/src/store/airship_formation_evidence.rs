@@ -2,6 +2,10 @@
 //! Future private child of the existing store/airship_first_fleet module.
 //! Account credentials and credential-derived digest are never read,
 //! serialized, queried as payload, or transferred. No writer or route.
+#[path = "airship_navigation_evidence.rs"]
+mod navigation_evidence;
+pub(crate) use navigation_evidence::KnownNavigation;
+
 use super::*;
 use crate::store::NativeAccountSnapshot;
 use sha2::{Digest, Sha256};
