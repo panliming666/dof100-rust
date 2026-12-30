@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "236f3abe3e7aa4852fa0074b54a6ede2bfcef89a",
+  "rust_dev": "8b0e96ee46e9dea21d26086a14fe6b5d225470da",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance.",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement.",
   "additional_merged_prs": [
     371,
     372,
@@ -75,14 +75,19 @@
     457,
     458,
     459,
-    461
+    461,
+    462,
+    463,
+    464,
+    466,
+    467
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 197,
+    "narrow_evidence": 198,
     "open": 345,
-    "component_or_static": 52,
+    "component_or_static": 51,
     "card_evidence": 16,
     "historical_failure": 3
   },
@@ -314,6 +319,23 @@
         162976157635
       ],
       "scope": "single fixed ordinary warm Town paid permanent avatar SKU120002; actual isolated service SQL debit/rollback/owner/hidden stale, full planner packet shape; other SKUs/mixed cold and TCP remain open."
+    },
+    {
+      "id": "F-159",
+      "from": "component_or_static",
+      "to": "narrow_evidence",
+      "pr": 463,
+      "head": "b6404f4aeccbcf1819f4cdd7a7a1fd01645375cf",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52662239692,
+        52664585345
+      ],
+      "jobs": [
+        162973158876,
+        162980948533
+      ],
+      "scope": "actual same-role ordinary 3149 real hand-in and original 3150 C31 acceptance duplicate no-save and same role native C4 restore of exact accepted current state. Native 3150 C16, room/settlement not yet accepted."
     }
   ],
   "requirements": [
@@ -951,7 +973,7 @@
     },
     {
       "id": "F-159",
-      "category": "component_or_static"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-160",
