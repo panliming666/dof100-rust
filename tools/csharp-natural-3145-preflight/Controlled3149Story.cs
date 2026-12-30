@@ -168,7 +168,7 @@ internal static class Controlled3149Story
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
         bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
-        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false, bool observeNext3150MiddleCells = false, bool observeNext3150Terminal = false, bool observeNext3150Settlement = false, bool observeNext3150ReadyRecovery = false, bool observeNext3150PendingRecovery = false)
+        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false, bool observeNext3150MiddleCells = false, bool observeNext3150Terminal = false, bool observeNext3150Settlement = false, bool observeNext3150ReadyRecovery = false, bool observeNext3150PendingRecovery = false, bool observeNext3151Accept = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -454,7 +454,7 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(store, game, final, capture, role, current, step,
-                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell, observeNext3150MiddleCells, observeNext3150Terminal, observeNext3150Settlement, observeNext3150ReadyRecovery, observeNext3150PendingRecovery)
+                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell, observeNext3150MiddleCells, observeNext3150Terminal, observeNext3150Settlement, observeNext3150ReadyRecovery, observeNext3150PendingRecovery, observeNext3151Accept)
         };
     }
 
@@ -462,7 +462,7 @@ internal static class Controlled3149Story
         CharStore store, GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move, Action<string> phase,
-        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell, bool observeMiddleCells, bool observeTerminal, bool observeSettlement, bool observeReadyRecovery, bool observePendingRecovery)
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell, bool observeMiddleCells, bool observeTerminal, bool observeSettlement, bool observeReadyRecovery, bool observePendingRecovery, bool observe3151Accept)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -1147,7 +1147,7 @@ internal static class Controlled3149Story
                                     // Only after the actual original terminal
                                     // above, continue the separate original
                                     // ordinary legitimate settlement/hand-in.
-                                    var settlement=await Observe3150SettlementAsync(store,game,Row,Live,capture,current,step,quest,phase,observePendingRecovery);
+                                    var settlement=await Observe3150SettlementAsync(store,game,Row,Live,capture,current,step,quest,phase,observePendingRecovery,observe3151Accept);
                                     return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout.Rooms.Length,
                                         Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,WrongGateZero=1,FreshEntry=1,
                                         EntryDebit=1,ArchivePreserved=true,Directory=directory,FirstLoadOps=PacketKeys(loadedFrames),Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
@@ -1257,7 +1257,7 @@ internal static class Controlled3149Story
     // or generate an independent random reward for comparison.
     static async Task<object> Observe3150SettlementAsync(CharStore store,GameServer game,Func<CharRow> row,
         Func<GameSession> live,Func<Physical> capture,Func<Physical,GameSession?> current,
-        Func<string,ushort,byte[],bool,Task<byte[][]>> step,Func<ushort,uint,byte[]> quest,Action<string> phase,bool recoverOnSelect=false)
+        Func<string,ushort,byte[],bool,Task<byte[][]>> step,Func<ushort,uint,byte[]> quest,Action<string> phase,bool recoverOnSelect=false,bool observe3151Accept=false)
     {
         const uint id=3150;
         const BindingFlags SP=BindingFlags.Static|BindingFlags.NonPublic;
@@ -1439,6 +1439,25 @@ internal static class Controlled3149Story
         Require(live().Account==cleared.AccountId&&live().Selected?.Id==cleared.Id&&live().Phase=="Town"
             && Ready3150(handBefore)&&JsonNode.DeepEquals(State(handBefore),State(returned))
             && (handBefore with {StateJson=returned.StateJson})==returned);
+        if(observe3151Accept)
+        {
+            // The same real current role has cleared and returned from
+            // 3150 but has not yet handed it in. The original prerequisite
+            // must reject the next ordinary task without changing any row.
+            const uint next=3151;
+            Require(!recoverOnSelect&&!CharStore.GetCompletedQuests(handBefore).Contains(id)
+                && !QuestCatalog.RequirementsMet(handBefore,next)
+                && !QuestCatalog.CanAccept(handBefore,next,game.Activities)
+                && !CharStore.GetAcceptedQuests(handBefore).Contains(next)
+                && !CharStore.GetCompletedQuests(handBefore).Contains(next)
+                && !CharStore.WisdomReady(handBefore,next));
+            phase("controlled-3151-prerequisite-denied");
+            var denied=await step("controlled-3151-prerequisite-denied",31,quest(31,next),true);
+            var deniedReply=denied.Single(f=>f[0]==1&&Opcode(f)==31);
+            Require(deniedReply.Length==19&&deniedReply[15]==0
+                && deniedReply[16..].SequenceEqual(new byte[]{0,20,0})
+                && row()==handBefore&&!Notice(denied,561)&&!Notice(denied,21));
+        }
         // The original 3150 has three fixed ordinary equipment awards, not
         // a choice reward, account material, or another map completion.
         var reward=QuestRewards.Resolve(handBefore,id,0)??throw new InvalidDataException();
@@ -1504,7 +1523,48 @@ internal static class Controlled3149Story
             && CharStore.GetAcceptedQuests(final).Count==0&&QuestCatalog.RequirementsMet(final,3151)
             && QuestCatalog.CharacterEligible(final,3151)&&QuestCatalog.CanAccept(final,3151,game.Activities)
             && QuestCatalog.Available(final,game.Activities).Contains(3151u)&&!CharStore.GetCompletedQuests(final).Contains(3151u));
-        return new {ActualTerminal=1,Settled=1,Card=1,Returned=1,ReadyReselect=1,HandIn=1,RepeatZero=2,NextAvailable=3151,RecoveredOnSelect=recoverOnSelect,PreClearLevel=cleared.Level,CardPoolSha256=currentPoolHash,
+        object? nextAcceptance=null;
+        if(observe3151Accept)
+        {
+            // Only the actual newly completed, selected original role above.
+            // Observe ordinary acceptance/reselection; do not enter a dungeon.
+            const uint next=3151;
+            var priorPhysical=capture();
+            var priorSession=live();
+            Require(!recoverOnSelect&&priorSession.Account==final.AccountId&&priorSession.Selected?.Id==final.Id
+                && priorSession.Phase=="Town"&&CharStore.GetCompletedQuests(final).Contains(id)
+                && CharStore.GetAcceptedQuests(final).Count==0&&!CharStore.WisdomReady(final,next));
+            var acceptedState=State(final);acceptedState["accepted_quests"]=new JsonArray(next);
+            phase("controlled-3151-actual-accept");
+            var acceptFrames=await step("controlled-3151-actual-accept",31,quest(31,next),false);
+            var acceptedNext=row();var acceptPhysical=capture();
+            Require(Reply(acceptFrames,31)&&acceptPhysical.Revision==priorPhysical.Revision+1
+                && JsonNode.DeepEquals(State(acceptedNext),acceptedState)
+                && acceptedNext.Level==final.Level&&!CharStore.WisdomReady(acceptedNext,next)
+                && CharStore.GetAcceptedQuests(acceptedNext).SequenceEqual(new[]{next})
+                && !CharStore.GetCompletedQuests(acceptedNext).Contains(next));
+            SameOther(priorPhysical,acceptPhysical,final,acceptedNext);
+            Require(JsonNode.DeepEquals(JsonNode.Parse(acceptPhysical.Globals),JsonNode.Parse(priorPhysical.Globals)));
+            phase("controlled-3151-repeat-accept");
+            var repeatFrames=await step("controlled-3151-repeat-accept",31,quest(31,next),true);
+            Require(Reply(repeatFrames,31)&&row()==acceptedNext);
+            phase("controlled-3151-reselect-list");
+            Require((await step("controlled-3151-reselect-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7)
+                && current(capture())==null);
+            phase("controlled-3151-reselect-role");
+            var selectFrames=await step("controlled-3151-reselect-role",4,[0,0],false);
+            var reselected=row();var finalPhysical=capture();var finalLive=live();
+            Require(Reply(selectFrames,4)&&finalLive.Phase=="Town"&&finalLive.Account==final.AccountId
+                && finalLive.Selected?.Id==final.Id&&reselected==acceptedNext
+                && finalPhysical.Revision==acceptPhysical.Revision
+                && finalPhysical.Characters.SequenceEqual(acceptPhysical.Characters)
+                && finalPhysical.Accounts.SequenceEqual(acceptPhysical.Accounts)
+                && finalPhysical.Documents.SequenceEqual(acceptPhysical.Documents)
+                && JsonNode.DeepEquals(JsonNode.Parse(finalPhysical.Globals),JsonNode.Parse(acceptPhysical.Globals)));
+            nextAcceptance=new {Quest=next,PredecessorDenied=1,ActualAccept=1,RepeatZero=1,Reselect=1,NoEntry=true,
+                ExactPhysical=true,AcceptOps=Keys(acceptFrames),RepeatOps=Keys(repeatFrames),ReselectOps=Keys(selectFrames)};
+        }
+        return new {ActualTerminal=1,Settled=1,Card=1,Returned=1,ReadyReselect=1,HandIn=1,RepeatZero=2,NextAvailable=3151,NextAcceptance=nextAcceptance,RecoveredOnSelect=recoverOnSelect,PreClearLevel=cleared.Level,CardPoolSha256=currentPoolHash,
             NoGroundPickup=true,NoPaidCardClaim=true,ExactSettlementProjection=true,ExactCardProjection=true,ExactHandInProjection=true,
             ClearBasis=basis,ClearExperience=expectedClear,QuestExperience=handTotal-CharStore.GetExp(handBefore),RewardCount=reward.Items.Count,
             FreeCardWireExact=true,PlayResultBodyLength=Body(settleFrames,34).Length,
