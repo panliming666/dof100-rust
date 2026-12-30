@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_airship_first_fleet.rs"]
+mod airship_first_fleet_delivery;
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -608,6 +610,7 @@ struct Session {
     epic_choice_refusal: epic_choice_refusal_delivery::State,
     knight_history: knight_history_delivery::State,
     elf_song_default: elf_song_default_delivery::State,
+    airship_first_fleet: airship_first_fleet_delivery::State,
     jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
     jar_quote: jar_quote_delivery::State,
@@ -2950,7 +2953,7 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same ten optional source observation profiles.
+// Private tuple alias for the same eleven optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
@@ -2962,6 +2965,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<epic_choice_refusal_delivery::Profile>,
     &'a Option<honey_first_delivery::Profile>,
     &'a Option<flower_default_delivery::Profile>,
+    &'a Option<airship_first_fleet_delivery::SelectionProfile>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -2986,6 +2990,7 @@ fn try_staged_selection(
         epic_choice_profile,
         honey_profile,
         flower_profile,
+        airship_profile,
     ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3411,6 +3416,9 @@ fn try_staged_selection(
             session
                 .flower_default
                 .completed_selection(row.id, flower_profile.as_ref().cloned());
+            session
+                .airship_first_fleet
+                .completed_selection(row.id, airship_profile.as_ref().cloned());
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -5672,6 +5680,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         epic_choice_refusal: Default::default(),
         knight_history: Default::default(),
         elf_song_default: Default::default(),
+        airship_first_fleet: Default::default(),
         jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
         jar_quote: Default::default(),
@@ -5794,6 +5803,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut flower = std::mem::take(&mut session.flower_default);
                     flower_default_delivery::publish_selection(&session, services, &mut flower);
                     session.flower_default = flower;
+                    // Only an actual completed C4 with the prior own Adventure fact may publish.
+                    let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                    let result = airship_first_fleet_delivery::publish_selection(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut fleet,
+                    );
+                    session.airship_first_fleet = fleet;
+                    result?;
                     live_activity_delivery::publish_weekly_mission_selection(
                         &mut writer,
                         &mut session,
@@ -8041,6 +8060,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.miang_refusal.retire();
                         session.knight_history.retire();
                         session.elf_song_default.retire();
+                        session.airship_first_fleet.retire();
                         session.world_tree_portal.retire();
                         session.jar_quote.retire();
                         session.jewel_refusal.retire();
@@ -10029,6 +10049,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let portal_profile = world_tree_portal_delivery::capture_profile(services);
                     let honey_profile = honey_first_delivery::capture_profile(services);
                     let flower_profile = flower_default_delivery::capture_profile(services);
+                    let airship_profile = airship_first_fleet_delivery::capture_selection(
+                        &session, services, &selected,
+                    );
                     if try_staged_selection(
                         &mut writer,
                         &mut session,
@@ -10047,6 +10070,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &epic_choice_profile,
                             &honey_profile,
                             &flower_profile,
+                            &airship_profile,
                         ),
                     )? {
                         continue;
@@ -10170,6 +10194,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .flower_default
                             .completed_selection(row.id, flower_profile);
+                        session
+                            .airship_first_fleet
+                            .completed_selection(row.id, airship_profile);
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -13129,6 +13156,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     );
                     session.flower_default = flower;
                     result?;
+                    // A103/A142 same-day observed reopen only after actual verified first C4.
+                    let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                    let result = airship_first_fleet_delivery::publish_ready(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut fleet,
+                    );
+                    session.airship_first_fleet = fleet;
+                    result?;
                 }
                 7 if session.account.is_some() => {
                     session.assault_attachment.clear();
@@ -13154,6 +13191,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.epic_choice_refusal.retire();
                     session.knight_history.retire();
                     session.elf_song_default.retire();
+                    session.airship_first_fleet.retire();
                     session.world_tree_portal.retire();
                     session.jar_quote.retire();
                     session.jewel_refusal.retire();
