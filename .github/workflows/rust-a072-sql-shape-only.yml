@@ -1,0 +1,142 @@
+name: A072 isolated SQL document-shape diagnostic only
+on:
+  push:
+    branches: ['hold/prd-a072-sql-shape-only-20261230']
+    paths:
+      - 'apps/native-host/tests/a072_sql_shape_only.rs'
+      - '.github/workflows/rust-a072-sql-shape-only.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a072-sql-shape-only-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+jobs:
+  sql-shape-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact unchanged production predicate and focused diagnostic compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          # Same actual tested production store; probe reads only its exact
+          # constant, never adds a writer, changes it, or invokes game code.
+          test "$(git rev-parse HEAD:apps/native-host/src/store/jar_free_wood.rs)" = 1c74f45e7247e06cf0e573a0bdc2b01f995eaf75
+          test "$(git rev-parse HEAD:tools/csharp-jar-free-wood-oracle/Program.cs)" = 7856eec3e37a124f992e107d91c12a4bf0526190
+          test "$(git rev-parse HEAD:tools/csharp-jar-free-wood-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-jar-free-wood-source.yml)" = 37d874327ed65fbae0bf8d8293546a7c08af1ffd
+          git diff --check
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/a072-shape-preflight-XXXXXX")"
+          cleanup() { local status=$?; trap - EXIT; rm -rf -- "$private" || status=1; exit "$status"; }
+          trap cleanup EXIT
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/compile.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >> "$private/compile.log" 2>&1 ||
+             ! cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml -- --check >> "$private/compile.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test a072_sql_shape_only --locked --offline -- -D warnings >> "$private/compile.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|a072_sql_shape_only\.rs:[0-9]{1,5}' "$private/compile.log" | sort -u | head -12 || true
+            echo 'phase=sql-shape-preflight pass=0 fail=1'; exit 1
+          fi
+          echo 'A072_SQL_SHAPE_PREFLIGHT_PASS target=1 unchanged_store=true no_game=true'
+      - name: Evaluate exact SQL shape against disposable expression values only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a072-shape-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$private" ]]; then rm -rf -- "$private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          private="$(mktemp -d "$RUNNER_TEMP/a072-sql-shape-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A072_SHAPE_DATABASE="dnf100_a072_shape_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$A072_SHAPE_DATABASE"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          # Empty schema and SELECT-only user. No account/role/mail tables,
+          # gameplay writes, actual or seeded receipt, or data import.
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT SELECT ON %s.* TO '%s'@'%%';\n" "$A072_SHAPE_DATABASE" "$A072_SHAPE_DATABASE" "$db_user"
+          } | sql > "$private/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test a072_sql_shape_only --locked --offline actual_a072_source_shape_predicate_only -- --exact --ignored --nocapture --test-threads=1 > "$private/native.log" 2>&1 || status=$?
+          grep -oE 'A072_SQL_SHAPE:case=(empty|used) group=(full|root|festival|mail) index=[0-9]{1,2} ok=(true|false) error=(true|false)' "$private/native.log" | head -128 || true
+          if (( status != 0 )); then
+            grep -oE 'error\[E[0-9]{4}\]|a072_sql_shape_only\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | tail -8 || true
+            echo 'A072_SQL_SHAPE_RESULT pass=0 fail=1 no_game=true no_persisted_rows=true'
+            exit 1
+          fi
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/native.log"
+          echo 'A072_SQL_SHAPE_RESULT pass=1 fail=0 no_game=true no_persisted_rows=true'
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD password
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a072-shape-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          docker rm -fv "$found" >/dev/null 2>&1
