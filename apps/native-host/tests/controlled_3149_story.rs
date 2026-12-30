@@ -2576,7 +2576,10 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
     if let Some(hash) = hand_source["HandInProgressSha256"].as_str() {
         assert_eq!(
             hash,
-            format!("{:x}", Sha256::digest(controlled_view(&finished_frames, 1337)))
+            format!(
+                "{:x}",
+                Sha256::digest(controlled_view(&finished_frames, 1337))
+            )
         );
     } else {
         assert!(!controlled_notice(&finished_frames, 1337));
