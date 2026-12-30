@@ -116,6 +116,7 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
                     &snapshot, physical,
                 )
                 .unwrap();
+                assert_eq!(native.state_json,selected.state_json,"original fixture keeps the exact positive logical source encoding");
                 assert_eq!(native.state().unwrap(), selected.state().unwrap());
                 let mut identity = native.clone();
                 identity.state_json = selected.state_json.clone();
