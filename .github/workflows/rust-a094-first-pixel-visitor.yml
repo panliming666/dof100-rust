@@ -1,7 +1,7 @@
 name: Native isolated current owner first natural Pixel visitor
 on:
   push:
-    branches: ['hold/prd-a094-first-pixel-visitor']
+    branches: ['draft/prd-a094-first-pixel-visitor']
     paths:
       - 'apps/native-host/src/game_pixel_entry.rs'
       - 'apps/native-host/src/pixel_market_observed.rs'
