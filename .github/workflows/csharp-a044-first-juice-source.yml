@@ -1,7 +1,7 @@
 name: Original natural first owned fruit juice recipe
 on:
   push:
-    branches: ['draft/prd-a044-first-juice-source-20261230']
+    branches: ['hold/prd-a044-first-juice-source-20261230']
     paths:
       - 'tools/csharp-first-fruit-juice-source-oracle/**'
       - '.github/workflows/csharp-a044-first-juice-source.yml'
