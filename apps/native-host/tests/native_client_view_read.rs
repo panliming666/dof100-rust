@@ -181,14 +181,23 @@ fn actual_local_client_view_read() {
         r#"{"Revision":null}"#,
         r#"{"Revision":"0"}"#,
         r#"{"Revision":9223372036854775808}"#,
-        "not-json",
     ] {
         replace(&mut sql, payload);
         rejected(&f, &mut sql);
     }
+    // The existing native schema itself rejects syntactically invalid JSON.
+    // Prove that independent boundary without weakening its check or trying
+    // to fabricate an impossible persisted document for the CLI.
+    let before_invalid_syntax = physical(&mut sql);
+    let rejected_syntax = sql.exec_drop(
+        "UPDATE cn100_documents SET payload=:p WHERE document_key='client-view-settings'",
+        params! {"p" => "not-json"},
+    );
+    assert!(rejected_syntax.is_err());
+    assert!(physical(&mut sql) == before_invalid_syntax);
     replace(&mut sql, r#"{"Revision":23,"HideStory":false}"#);
     read(&f, &mut sql, "--client-view-read", 23, false);
     println!(
-        "NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=10 no_writes=true no_auto_schema=true exact_two_fields=true"
+        "NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=9 invalid_json_storage_refusal=1 no_writes=true no_auto_schema=true exact_two_fields=true"
     );
 }

@@ -113,8 +113,8 @@ jobs:
             exit 1
           fi
           grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/native.log"
-          grep -Eq '^(test actual_local_client_view_read \.\.\. )?NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=10 no_writes=true no_auto_schema=true exact_two_fields=true$' "$private_dir/native.log"
-          echo 'NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=10 no_writes=true no_auto_schema=true exact_two_fields=true'
+          grep -Eq '^(test actual_local_client_view_read \.\.\. )?NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=9 invalid_json_storage_refusal=1 no_writes=true no_auto_schema=true exact_two_fields=true$' "$private_dir/native.log"
+          echo 'NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=9 invalid_json_storage_refusal=1 no_writes=true no_auto_schema=true exact_two_fields=true'
       - name: Remove only this run's isolated container and attached anonymous volume
         if: always()
         shell: bash
