@@ -1,21 +1,22 @@
 //! The actual client-view document controls C1438, not a request-supplied flag.
-use crate::store::StoreError;
-use serde::Deserialize;
+use crate::store::{NativeMysqlStore, StoreError};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Deserialize)]
+/// Exactly the original two non-private display policy fields.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
-struct ClientViewSettings {
+pub struct ClientViewSettings {
     #[serde(rename = "Revision")]
-    _revision: i64,
+    pub revision: i64,
     #[serde(rename = "HideStory")]
-    hide_story: bool,
+    pub hide_story: bool,
 }
 
 impl Default for ClientViewSettings {
     fn default() -> Self {
         Self {
-            _revision: 0,
+            revision: 0,
             hide_story: true,
         }
     }
@@ -24,15 +25,27 @@ impl Default for ClientViewSettings {
 /// Source ClientViews uses a default record only when the document is absent.
 /// Present null, invalid field types and out-of-range revision are failures;
 /// unknown fields and case-sensitive property matching follow System.Text.Json.
-pub(crate) fn hide_story(document: Option<&Value>) -> Result<bool, StoreError> {
+fn parse(document: Option<&Value>) -> Result<ClientViewSettings, StoreError> {
     match document {
-        None => Ok(true),
+        None => Ok(ClientViewSettings::default()),
         Some(document) if document.is_object() => {
             serde_json::from_value::<ClientViewSettings>(document.clone())
-                .map(|settings| settings.hide_story)
                 .map_err(|_| StoreError::InvalidRecord)
         }
         Some(_) => Err(StoreError::InvalidRecord),
+    }
+}
+
+pub(crate) fn hide_story(document: Option<&Value>) -> Result<bool, StoreError> {
+    parse(document).map(|view| view.hide_story)
+}
+
+impl NativeMysqlStore {
+    /// Read only the one original display policy from the already configured
+    /// existing local store. Never initialize or return the raw document.
+    pub fn read_client_view_settings(&self) -> Result<ClientViewSettings, StoreError> {
+        let document = self.native_document("client-view-settings")?;
+        parse(document.as_ref())
     }
 }
 
