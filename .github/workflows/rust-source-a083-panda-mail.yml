@@ -1,7 +1,7 @@
 name: Original fd72 one earned unclaimed Panda mail
 on:
   push:
-    branches: ['feat/prd-a083-panda-mail-source-20261230']
+    branches: ['draft/prd-a083-panda-mail-source-20261230']
     paths:
       - 'tools/csharp-panda-mail-oracle/**'
       - '.github/workflows/rust-source-a083-panda-mail.yml'
