@@ -1,7 +1,7 @@
 name: Native fd72 random gift late capacity rollback
 on:
   push:
-    branches: ['feat/prd-random-gift-late-bag-candidate-20261230']
+    branches: ['feat/prd-random-gift-late-bag-candidate-20261230', 'feat/prd-random-gift-candidate-20261230']
     paths:
       - 'apps/native-host/**'
       - 'tools/csharp-random-gift-oracle/**'
