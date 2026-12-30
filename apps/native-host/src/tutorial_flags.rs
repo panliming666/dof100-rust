@@ -659,6 +659,66 @@ mod cash_coin_writer_tests {
     }
 }
 
+#[cfg(test)]
+mod received_writer_source_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual fd72 shared writer inputs; excludes new mythology which old callers never admit"]
+    fn actual_fd72_default_hook_preserves_nonmyth_and_retained_copy_writer() {
+        let path = std::env::var("CSHARP_WISDOM_RECEIPTS_JSON").unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() < 536_870_912);
+        let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        let rules = crate::wisdom_pillar::pickup::metadata().unwrap()["Items"]
+            .as_array()
+            .unwrap();
+        let cases = source["Cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 773);
+        let mut count = 0;
+        for case in cases {
+            let rule = rules.iter().find(|r| r["Item"] == case["Item"]).unwrap();
+            if rule["Rarity"] == 7 && (case["Kind"] == "new" || case["Kind"] == "bad-count") {
+                continue;
+            }
+            let row: CharacterRecord = serde_json::from_value(case["Row"].clone()).unwrap();
+            let items: Vec<(i32, i64, i64)> =
+                serde_json::from_value(case["Items"].clone()).unwrap();
+            let actual = write_received_items(
+                &row,
+                row.state().unwrap(),
+                &items,
+                case["Now"].as_i64().unwrap(),
+                |item| {
+                    rules
+                        .iter()
+                        .find(|r| r["Item"].as_i64() == Some(item))
+                        .map(|r| r["Durability"].as_u64().unwrap() as u16)
+                },
+            )
+            .unwrap();
+            // Internal node writers are encoded by their source caller. The
+            // adapter is the same pinned encoder as the durable save paths.
+            let actual =
+                actual.map(|row| crate::source_state_json::state(&row.state().unwrap()).unwrap());
+            assert_eq!(
+                actual.as_deref(),
+                case["After"].as_str(),
+                "original default writer item={} kind={}",
+                case["Item"],
+                case["Kind"]
+            );
+            count += 1;
+        }
+        assert_eq!(count, 703);
+        println!(
+            "NATIVE_FD72_DEFAULT_RECEIVED_WRITER_PASS cases=703 full-state=true default-hook=true"
+        );
+    }
+}
+
 enum Potion {
     Seen,
     Full,
