@@ -167,7 +167,8 @@ internal static class Controlled3149Story
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
-        bool captureNext3150Directory = false)
+        bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
+        bool observeNext3150FirstReturn = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -453,7 +454,7 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(game, final, capture, role, current, step,
-                quest, area, phase, captureNext3150Directory)
+                quest, area, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn)
         };
     }
 
@@ -461,7 +462,7 @@ internal static class Controlled3149Story
         GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Action<string> phase,
-        bool captureDirectory)
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -559,10 +560,70 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true};
         if(!captureDirectory)return original;
         phase("controlled-3150-static-directory");
+        var directory=Capture3150Directory(layout!,entry,live.DungeonDifficulty);
+        if(!observeCleanup)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory};
+
+        object? firstReturn=null;
+        if(observeFirstReturn)
+        {
+            // Actual source first-room loading is not the target ready/clear.
+            // Its two static friend actors are not enemies and no kill,
+            // movement, settlement or hand-in is attempted.
+            Require(!CharStore.PcRestProtected(entered,DateTimeOffset.UtcNow)
+                && CharStore.RestSeconds(entered)==0&&entered.Level<70);
+            var origin=(live.PreDungeonTown,live.PreDungeonArea,live.PreDungeonX,live.PreDungeonY,live.PreDungeonDir);
+            phase("controlled-3150-first-load");
+            var loadedFrames=await step("controlled-3150-first-load",37,[],true);
+            var loaded=Row();SameClosedHistory(loaded);
+            var active=Live();
+            Require(Reply(loadedFrames,37)&&!Notice(loadedFrames,31)&&!Notice(loadedFrames,34)&&!Notice(loadedFrames,35)
+                && active.Phase=="Dungeon"&&active.MapId==76171&&active.DungeonId==8
+                && active.ActiveDungeonRoute?.Quest==3150&&active.PendingRoom==null
+                && active.LoadedRooms.TryGetValue((0,0),out uint firstMap)&&firstMap==76171
+                && !active.SettlementStarted&&!active.SettlementPublished&&!active.Op31Sent
+                && CharStore.GetFatigue(loaded)==CharStore.GetFatigue(entered));
+            var beforeReturn=capture();
+            phase("controlled-3150-incomplete-return");
+            var returnedFrames=await step("controlled-3150-incomplete-return",42,[],false);
+            var returned=Row();SameClosedHistory(returned);
+            var home=Live();
+            Require(Reply(returnedFrames,42)&&Notice(returnedFrames,23)
+                && !Notice(returnedFrames,31)&&!Notice(returnedFrames,34)&&!Notice(returnedFrames,35)
+                && home.Phase=="Town"&&(home.Town,home.Area,home.X,home.Y,home.Dir)==origin
+                && CharStore.GetFatigue(returned)==CharStore.GetFatigue(entered)
+                && CharStore.RestSeconds(returned)==600
+                && capture().Revision==beforeReturn.Revision+1);
+            var expectedReturn=State(loaded);
+            expectedReturn["town_rest_seconds"]=600;
+            Require(JsonNode.DeepEquals(State(returned),expectedReturn));
+            firstReturn=new {FirstLoadZero=1,IncompleteReturn=1,RestSeconds=600,NoReward=true,
+                ReturnRevisionDelta=1,PaidFatiguePreserved=true};
+        }
+        // Existing original C7 leaves the current selection without reward;
+        // C4 restores this same physical row with its original paid fatigue.
+        phase("controlled-3150-roster-return");
+        Require((await step("controlled-3150-roster-return",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7));
+        Require(current(capture())==null);
+        var afterList=Row();SameClosedHistory(afterList);
+        Require(CharStore.GetFatigue(afterList)==CharStore.GetFatigue(entered));
+        phase("controlled-3150-cleanup-reselect");
+        Require(Reply(await step("controlled-3150-cleanup-reselect",4,[0,0],false),4));
+        var restored=Row();SameClosedHistory(restored);
+        Require(CharStore.GetFatigue(restored)==CharStore.GetFatigue(entered)
+            && Live().Phase=="Town"&&Live().DungeonId==0&&Live().MapId==0
+            && Live().Selected?.Id==final.Id&&Live().Account==final.AccountId);
+        if(!observeFirstReturn)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
+            Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
+        Require(CharStore.RestSeconds(restored)==600);
         return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
             Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
-            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,
-            Directory=Capture3150Directory(layout,entry,live.DungeonDifficulty)};
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
+            FirstReturn=firstReturn,
+            Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
     }
 
     // Observe original serializer output only. No route, room, actor or

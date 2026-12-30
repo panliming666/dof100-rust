@@ -16,7 +16,9 @@ bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
 // New source-only continuation. Existing 3149 evidence keeps its original pin.
-bool controlled3150Directory=args.Length==2&&args[1]=="--controlled-3150-entry-directory";
+bool controlled3150FirstReturn=args.Length==2&&args[1]=="--controlled-3150-first-room-return-source";
+bool controlled3150Cleanup=controlled3150FirstReturn||args.Length==2&&args[1]=="--controlled-3150-entry-cleanup";
+bool controlled3150Directory=controlled3150Cleanup||args.Length==2&&args[1]=="--controlled-3150-entry-directory";
 bool controlled3150=controlled3150Directory||args.Length==2&&args[1]=="--controlled-3150-entry-source";
 bool privateQuestCompare=args.Length==2&&args[1]=="--private-quest-isolation-compare";
 bool privateQuestIsolation=privateQuestCompare||args.Length==2&&args[1]=="--private-quest-isolation";
@@ -339,10 +341,15 @@ try
         if(controlled3149||controlled3150){
             var result=await Controlled3149Story.RunAsync(store,game,born,Capture,Role,Current,Step,
                 Quest,Area,OrdinaryRoomMove,label=>phase=label,controlled3150?Next3150Pin:Pin,Required("RUST_COMMIT"),
-                observeNext3150:controlled3150,captureNext3150Directory:controlled3150Directory);
+                observeNext3150:controlled3150,captureNext3150Directory:controlled3150Directory,
+                observeNext3150Cleanup:controlled3150Cleanup,observeNext3150FirstReturn:controlled3150FirstReturn);
             phase=controlled3150?"controlled-3150-private-summary":"controlled-3149-private-summary";
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
-            Console.WriteLine(controlled3150Directory
+            Console.WriteLine(controlled3150FirstReturn
+                ?"CSHARP_CONTROLLED_3150_FIRST_RETURN_PASS actual-entry-match=1 first-load-zero=1 incomplete-return=1 rest=600 roster-return=1 reselect=1 no-reward=1"
+                :controlled3150Cleanup
+                ?"CSHARP_CONTROLLED_3150_CLEANUP_PASS actual-entry-match=1 roster-return=1 reselect=1 paid-fatigue-preserved=1 no-reward=1"
+                :controlled3150Directory
                 ?"CSHARP_CONTROLLED_3150_DIRECTORY_PASS prior3149=actual accepted=1 maps=6 first-map=76171 first-actors=2 first-enemies=0 actual-entry-match=1"
                 :controlled3150
                 ?"CSHARP_CONTROLLED_3150_ENTRY_PASS prior3149=actual accepted=1 wrong-gate-zero=1 fresh-entry=1 controlled-prior=true"
@@ -749,7 +756,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
