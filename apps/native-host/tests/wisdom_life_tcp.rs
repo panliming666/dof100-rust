@@ -77,7 +77,8 @@ fn actual_fd72_wisdom_life_paid_reentry_tcp() {
     )
     .unwrap();
     let families = source["WisdomFlow"]["Families"].as_array().unwrap();
-    assert_eq!(families.len(), 3);
+    let positive = source["LifePositive"] == true;
+    assert_eq!(families.len(), if positive { 2 } else { 3 });
     let mut life_count = 0;
     for family in families {
         let cases = family["Commands"].as_array().unwrap();
@@ -157,6 +158,17 @@ fn actual_fd72_wisdom_life_paid_reentry_tcp() {
             let frames = command(&mut socket, &mut sequence, opcode, &body);
             let after = store.account_snapshot(owner).unwrap();
             let saved = current(&store, owner, id);
+            if positive {
+                assert_eq!(
+                    after.globals["AccountFixedMaterials"][owner]["Counts"][0],
+                    23
+                );
+                assert_eq!(
+                    held(&saved, 3033),
+                    0,
+                    "fixed materials remain physical ledger only after life/reentry/reselect"
+                );
+            }
             if matches!(opcode, 40 | 41) {
                 let expected = case["Frames"].as_array().unwrap();
                 assert_eq!(
@@ -212,11 +224,41 @@ fn actual_fd72_wisdom_life_paid_reentry_tcp() {
                 assert!(!frames.iter().any(|p| op(p) == 1140));
                 assert_eq!(after.revision, before.revision);
             }
+            if opcode == 7 {
+                assert!(frames.iter().any(|p| p[0] == 1 && op(p) == 7 && p[16] == 1));
+                assert_eq!(saved, old, "C7 preserves the paid coin and ledger image");
+            }
+            if opcode == 4 {
+                assert!(frames.iter().any(|p| p[0] == 1 && op(p) == 4 && p[16] == 1));
+                let source_bags = case["Frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(decode)
+                    .filter(|p| op(p) == 13)
+                    .collect::<Vec<_>>();
+                let native_bags = frames.iter().filter(|p| op(p) == 13).collect::<Vec<_>>();
+                assert_eq!(native_bags.len(), source_bags.len());
+                for (actual, expected) in native_bags.into_iter().zip(source_bags) {
+                    assert_eq!(
+                        &actual[16..],
+                        &expected[16..],
+                        "original positive bag after C7/C4"
+                    );
+                }
+            }
         }
         assert_eq!(entries, 2);
         assert_eq!(held(&current(&store, owner, id), 10312874), 0);
         drop(socket);
         server.stop();
+    }
+    if positive {
+        assert_eq!(life_count, 18);
+        println!(
+            "NATIVE_FD72_WISDOM_LIFE_POSITIVE_TCP_PASS families=2 paid-entries=4 life-commands=18 c7-reselect=true original13=true pool23=true"
+        );
+        return;
     }
     assert_eq!(life_count, 27);
     println!(
