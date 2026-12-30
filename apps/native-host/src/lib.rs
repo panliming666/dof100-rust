@@ -97,6 +97,7 @@ mod expert_machine;
 mod expert_production;
 mod expert_recipe;
 pub mod festival;
+mod flower_default_display;
 pub mod flower_panel;
 pub mod forest_title_bead;
 mod forge_zero;

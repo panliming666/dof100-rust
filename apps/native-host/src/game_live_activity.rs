@@ -101,6 +101,13 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .elf_song_default
         .observe_profile(elf_song_profile.as_ref());
+    if session.flower_default.tracking() {
+        let flower_profile = super::flower_default_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .flower_default
+            .observe_profile(flower_profile.as_ref());
+    }
     if session.airship_first_fleet.tracking() {
         let airship_profile = super::airship_first_fleet_delivery::capture_profile(services)
             .filter(|p| p.matches_view(&view));
