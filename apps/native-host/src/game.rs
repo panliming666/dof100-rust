@@ -273,6 +273,31 @@ impl NativeGameServer {
         )
     }
 
+    /// Combine trusted time, activity configuration and random primitives.
+    pub fn start_with_clock_and_activity_file_and_arad_entropy(
+        listener: TcpListener,
+        store: Arc<NativeMysqlStore>,
+        pending: Arc<PendingLogins>,
+        config: NativeGameConfig,
+        clock: Arc<dyn HostClock>,
+        activity_file: Option<PathBuf>,
+        entropy: Arc<dyn NativeAradCampaignEntropy>,
+    ) -> io::Result<Self> {
+        Self::start_with_counter(
+            listener,
+            store,
+            pending,
+            config,
+            clock,
+            Arc::new(AtomicU32::new(0)),
+            NativeActivityInput {
+                file: activity_file,
+                journey: None,
+                arad_entropy: Some(entropy),
+            },
+        )
+    }
+
     /// Explicit source-compatible activity switch file; absence is disabled.
     pub fn start_with_clock_and_activity_file(
         listener: TcpListener,
