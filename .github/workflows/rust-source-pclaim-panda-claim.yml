@@ -1,7 +1,7 @@
 name: Original fd72 actually earned Panda mailbox claim
 on:
   push:
-    branches: ['feat/prd-pclaim-panda-claim-source-20261230']
+    branches: ['draft/prd-pclaim-panda-claim-source-20261230']
     paths:
       - 'tools/csharp-panda-claim-oracle/**'
       - '.github/workflows/rust-source-pclaim-panda-claim.yml'
