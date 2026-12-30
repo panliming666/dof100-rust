@@ -380,6 +380,87 @@ pub(super) fn publish_jar_shop_default(
     Ok(())
 }
 
+/// A068 only: source default Jar03 for the same actual already-ready
+/// ordinary selected owner after a genuine valid closed C1715. Initial
+/// active selection can save source Day and is intentionally unsupported.
+/// No progress/receipt/claim/fragment, general visibility or book write.
+pub(super) fn publish_jar_progress_default(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if session.entry_quest_pending
+        || !session.room_runtime.backpack_init_sent
+        || session.room_runtime.phase != "Town"
+        || !super::current_town_owner(session, services)?
+    {
+        return Ok(());
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let id = row.id;
+    let owner = row.account_id.clone();
+    let level = i32::from(row.level);
+    // Original Lv17+ default also emits a private fragment hint; only the
+    // source-proven no-hint low-level projection is implemented here.
+    if !(1..17).contains(&level) {
+        return Ok(());
+    }
+    let schedule = services.journey_schedule.current();
+    if schedule.jar_progress_default_closed {
+        session.live_activity.jar_progress_observe_closed(id);
+        return Ok(());
+    }
+    if !schedule.jar_progress_default_read_only {
+        return Ok(());
+    }
+    session.live_activity.jar_progress_observe_active(id);
+    let Some(period) = crate::jar_progress_panel::DefaultJarPeriod::from_validated_anchor(
+        schedule.jar_progress_start,
+        now,
+    ) else {
+        return Ok(());
+    };
+    let day = period.service_day();
+    if !session.live_activity.jar_progress_pending(id, day) {
+        return Ok(());
+    }
+    let Ok(saved) = services.store.load_journey_document() else {
+        return Ok(());
+    };
+    let Some(body) = crate::jar_progress_panel::default_owner_body(
+        saved.document.as_ref(),
+        &owner,
+        level,
+        period,
+    ) else {
+        return Ok(());
+    };
+    if session.entry_quest_pending
+        || !session.room_runtime.backpack_init_sent
+        || session.room_runtime.phase != "Town"
+        || services.journey_schedule.current() != schedule
+        || !super::current_town_owner(session, services)?
+        || !session.selected.as_ref().is_some_and(|row| {
+            row.id == id && row.account_id == owner && i32::from(row.level) == level
+        })
+    {
+        return Ok(());
+    }
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 538,
+        },
+        &body,
+        false,
+    )?;
+    session.live_activity.jar_progress_published(id, day);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{assault_gift_body, golden_dust_body};
@@ -624,5 +705,88 @@ mod tests {
         actor.jar_shop_observe_closed(7);
         actor.clear_jar_shop();
         assert!(!actor.jar_shop_pending(7, 740000, 3));
+    }
+    #[test]
+    fn jar_progress_isolated_closed_ready_added_not_same_active_revision() {
+        let make = |revision, master, jar, dust, shop| {
+            JourneySchedule::from_shared_json(&json!({"Revision":revision,"MasterEnabled":master,"Events":[
+                {"Id":143,"Name":"Jar progress","Enabled":jar,"StartUtc":"1970-01-01T00:00:00.1230000+00:00","EndUtc":"1970-01-02T00:00:00+00:00"},
+                {"Id":2403,"Name":"Dust","Enabled":dust},
+                {"Id":615,"Name":"Jar shop","Enabled":shop}
+            ]}).to_string()).unwrap()
+        };
+        let closed = make(1, false, false, false, false);
+        let enabled = make(2, true, true, false, false);
+        let same_active = make(3, true, true, false, false);
+        assert!(closed.jar_progress_default_closed && !closed.jar_progress_default_read_only);
+        assert!(enabled.jar_progress_default_read_only && !enabled.jar_progress_default_closed);
+        assert_eq!(enabled.jar_progress_start, Some((0, 1_230_000)));
+        assert!(
+            !enabled.assault_gift_read_only
+                && !enabled.golden_dust_read_only
+                && !enabled.destiny_default_read_only
+                && !enabled.jar_shop_default_read_only
+        );
+        assert_eq!(
+            visibility_body(&closed).unwrap(),
+            visibility_body(&enabled).unwrap()
+        );
+        for mixed in [
+            make(2,true,true,true,false),
+            make(2,true,true,false,true),
+            make(2,false,true,false,false),
+            JourneySchedule::from_shared_json(r#"{"Revision":2,"MasterEnabled":true,"Events":[{"Id":143,"Name":"Jar progress","Enabled":true}]}"#).unwrap(),
+        ] {
+            assert!(!mixed.jar_progress_default_read_only&&!mixed.jar_progress_default_closed);
+        }
+        let view = |schedule, generation, rejected| LiveActivityView {
+            schedule,
+            generation,
+            rejected,
+        };
+        let mut actor = ActivitySession::default();
+        actor.observe(&view(closed.clone(), 1, false));
+        actor.jar_progress_observe_closed(7);
+        actor.observe(&view(enabled.clone(), 2, false));
+        actor.jar_progress_observe_active(7);
+        assert!(actor.jar_progress_pending(7, 740000));
+        actor.jar_progress_published(7, 740000);
+        actor.observe(&view(same_active, 3, false));
+        actor.jar_progress_observe_active(7);
+        assert!(!actor.jar_progress_pending(7, 740000));
+        assert!(!actor.jar_progress_pending(7, 739999));
+        assert!(!actor.jar_progress_pending(8, 740001));
+        assert!(actor.jar_progress_pending(7, 740001));
+        // A configuration closed/open transition without a real ready pulse
+        // is not the original Added observation in the ready window.
+        actor.observe(&view(closed.clone(), 4, false));
+        actor.observe(&view(enabled.clone(), 5, false));
+        assert!(!actor.jar_progress_pending(7, 740000));
+        actor.observe(&view(closed.clone(), 6, false));
+        actor.jar_progress_observe_closed(7);
+        actor.observe(&view(enabled.clone(), 7, false));
+        actor.jar_progress_observe_active(7);
+        assert!(actor.jar_progress_pending(7, 740000));
+        actor.jar_progress_published(7, 740000);
+        actor.observe(&view(JourneySchedule::default(), 8, true));
+        assert!(!actor.jar_progress_pending(7, 740001));
+        actor.observe(&view(enabled.clone(), 9, false));
+        actor.jar_progress_observe_active(7);
+        actor.observe(&view(closed.clone(), 10, false));
+        actor.jar_progress_observe_closed(7);
+        actor.observe(&view(enabled.clone(), 11, false));
+        assert!(!actor.jar_progress_pending(7, 740001));
+        actor.clear_jar_progress();
+        // An actual initial active selection is intentionally unsupported.
+        actor.jar_progress_observe_active(7);
+        assert!(!actor.jar_progress_pending(7, 740000));
+        actor.observe(&view(closed.clone(), 12, false));
+        actor.jar_progress_observe_closed(7);
+        assert!(!actor.jar_progress_pending(7, 740000));
+        actor.clear_jar_progress();
+        actor.jar_progress_observe_closed(8);
+        actor.observe(&view(enabled, 13, false));
+        actor.jar_progress_observe_active(8);
+        assert!(actor.jar_progress_pending(8, 740000));
     }
 }

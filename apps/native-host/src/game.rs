@@ -7505,6 +7505,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.live_activity.clear_golden_dust();
                         session.live_activity.clear_assault_gift();
                         session.live_activity.clear_jar_shop();
+                        session.live_activity.clear_jar_progress();
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -9422,6 +9423,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     };
                     session.live_activity.clear_jar_shop();
+                    session.live_activity.clear_jar_progress();
                     if try_staged_selection(&mut writer, &mut session, services, selected.id, now)?
                     {
                         continue;
@@ -12257,6 +12259,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         now,
                     )?;
+                    live_activity_delivery::publish_jar_progress_default(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        now,
+                    )?;
                 }
                 7 if session.account.is_some() => {
                     remember_public_town(&mut session, services, now)?;
@@ -12272,6 +12280,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.live_activity.clear_golden_dust();
                     session.live_activity.clear_assault_gift();
                     session.live_activity.clear_jar_shop();
+                    session.live_activity.clear_jar_progress();
                     session.selected = None;
                     session.selected_resume_view = None;
                     session
