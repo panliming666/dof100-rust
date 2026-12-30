@@ -38,6 +38,110 @@ pub(super) fn publish_changed(
     Ok(())
 }
 
+/// F219 only: actual completed C4 has already published its selection ACK
+/// and registered the selected current owner. No heartbeat, general event
+/// visibility, room, allocation, material or reward operation is reachable.
+pub(super) fn publish_destiny_default(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+) -> io::Result<()> {
+    let Some(id) = session.destiny_default_selection.take() else {
+        return Ok(());
+    };
+    if !services
+        .journey_schedule
+        .current()
+        .destiny_default_read_only
+        || session.room_runtime.phase != "Town"
+        || session.room_runtime.dungeon_id != 0
+        || session.room_runtime.map_id != 0
+        || session.room_runtime.active_dungeon_route.is_some()
+        || session.room_runtime.pending_story_walk.is_some()
+        || session.room_runtime.wisdom.is_some()
+        || session.room_runtime.player_dead
+        || !super::story3147_current_town_owner(session, services)?
+    {
+        return Ok(());
+    }
+    let Some(current) = session
+        .selected
+        .as_ref()
+        .filter(|r| r.id == id && r.level >= 100)
+    else {
+        return Ok(());
+    };
+    let owner = current.account_id.clone();
+    let Ok(snapshot) = services.store.account_snapshot(&owner) else {
+        return Ok(());
+    };
+    let Some(physical) = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == id && r.account_id == owner)
+    else {
+        return Ok(());
+    };
+    if snapshot.account.id != owner
+        || physical.level < 100
+        || (physical != current
+            && crate::selection_switch::source_selected_runtime(&snapshot, physical)
+                .ok()
+                .as_ref()
+                != Some(current))
+    {
+        return Ok(());
+    }
+    // Source ReadDestinyAsync reads the current auction image under its
+    // existing lock. Keep the fresh read separate from the cache and never
+    // save/create a Festival or inspect any unrelated owner.
+    let body = {
+        let _guard = services
+            .auction
+            .lock()
+            .map_err(|_| io::Error::other("auction read lock"))?;
+        let Ok(saved) = services.store.load_journey_document() else {
+            return Ok(());
+        };
+        crate::destiny_default_read::default_body(
+            services
+                .journey_schedule
+                .current()
+                .destiny_default_read_only,
+            &owner,
+            physical.level,
+            &snapshot.globals,
+            saved.document.as_ref(),
+            (services.clock.unix_millis()? / 1000) as i64,
+        )
+    };
+    let Some(body) = body else {
+        return Ok(());
+    };
+    if !services
+        .journey_schedule
+        .current()
+        .destiny_default_read_only
+        || session.room_runtime.phase != "Town"
+        || !super::story3147_current_town_owner(session, services)?
+        || !session
+            .selected
+            .as_ref()
+            .is_some_and(|r| r.id == id && r.account_id == owner)
+    {
+        return Ok(());
+    }
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 2055,
+        },
+        &body,
+        false,
+    )?;
+    Ok(())
+}
+
 /// Read only the selected account's source day receipt, with the original
 /// absent dictionary/owner default. Malformed typed data is not unclaimed.
 fn assault_gift_body(
