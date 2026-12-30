@@ -188,9 +188,9 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if(($PickupFlow -or $PickupFaults -or $PickupPublication) -and -not $Tcp){
+        if(($InventoryBoundary -or $PickupFlow -or $PickupFaults -or $PickupPublication) -and -not $Tcp){
             $pickup=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_pickup_sql','--locked','--offline','actual_fd72_wisdom_pickup_full_source_sql','--','--ignored','--exact','--nocapture') 'native-pickup-sql'
-            RequirePass $pickup.Output $(if($PickupFaults){'^NATIVE_FD72_WISDOM_PICKUP_FAULT_PASS cases=6 full-state=true full-frames=true raw-cas=true retry=true\r?$'}elseif($PickupPublication){'^NATIVE_FD72_WISDOM_PICKUP_IO_PASS cases=4 committed-prefix=true full-state=true full-frames=true\r?$'}else{'^NATIVE_FD72_WISDOM_PICKUP_SQL_PASS families=2 all-source-c43=true full-state=true full-frames=true returned-instance=true\r?$'})
+            RequirePass $pickup.Output $(if($InventoryBoundary){'^NATIVE_FD72_WISDOM_INVENTORY_BOUNDARY_PASS cases=4 positive-pool=true full-materials=true exact-native-cas=true\r?$'}elseif($PickupFaults){'^NATIVE_FD72_WISDOM_PICKUP_FAULT_PASS cases=6 full-state=true full-frames=true raw-cas=true retry=true\r?$'}elseif($PickupPublication){'^NATIVE_FD72_WISDOM_PICKUP_IO_PASS cases=4 committed-prefix=true full-state=true full-frames=true\r?$'}else{'^NATIVE_FD72_WISDOM_PICKUP_SQL_PASS families=2 all-source-c43=true full-state=true full-frames=true returned-instance=true\r?$'})
         }elseif($PickupReceipts){
             $script:Environment.CSHARP_WISDOM_RECEIPTS_JSON=Join-Path $script:LogRoot 'source.json'
             $receipts=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_pickup','--locked','--offline','actual_fd72_wisdom_received_copy_and_retained_metadata','--','--ignored','--exact','--nocapture') 'native-receipts'
