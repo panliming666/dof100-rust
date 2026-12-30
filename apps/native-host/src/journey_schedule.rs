@@ -43,6 +43,8 @@ pub struct JourneySchedule {
     pub(crate) miang_refusal_profile: crate::miang_no_input_refusal::MiangRefusalProfile,
     /// Fixed current-own Lv1 history denial only, never visibility or race eligibility.
     pub(crate) knight_history_profile: crate::knight_history_denial::KnightHistoryProfile,
+    /// Isolated source 4180 default panel only, never generic visibility or entry.
+    pub(crate) elf_song_default_profile: crate::elf_song_default_display::ElfSongDefaultProfile,
     /// Isolated source 313 first-tier owner clock; never generic N108.
     pub(crate) honey_first_profile: crate::honey_first_claim::HoneyProfileKind,
     /// Isolated original 4181 current default panel / ordinary wrong-town refusal only.
@@ -171,6 +173,10 @@ impl JourneySchedule {
                     crate::miang_no_input_refusal::MiangRefusalProfile::from_snapshot(&validated),
                 knight_history_profile:
                     crate::knight_history_denial::KnightHistoryProfile::from_snapshot(&validated),
+                elf_song_default_profile:
+                    crate::elf_song_default_display::ElfSongDefaultProfile::from_snapshot(
+                        &validated,
+                    ),
                 honey_first_profile: crate::honey_first_claim::HoneyProfileKind::from_snapshot(
                     &validated,
                 ),
@@ -291,6 +297,8 @@ impl JourneySchedule {
             pixel_isolated_closed: false,
             miang_refusal_profile: crate::miang_no_input_refusal::MiangRefusalProfile::Unsupported,
             knight_history_profile: crate::knight_history_denial::KnightHistoryProfile::Unsupported,
+            elf_song_default_profile:
+                crate::elf_song_default_display::ElfSongDefaultProfile::Unsupported,
             honey_first_profile: crate::honey_first_claim::HoneyProfileKind::Unsupported,
             jewel_refusal_profile:
                 crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported,

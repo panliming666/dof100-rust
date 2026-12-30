@@ -74,6 +74,7 @@ pub mod custody_replay;
 pub mod daily_fatigue;
 pub mod daily_session;
 pub mod dungeon_entry;
+mod elf_song_default_display;
 pub mod elite;
 pub mod elite_deployment;
 pub mod elite_loading;
