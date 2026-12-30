@@ -33,3 +33,18 @@ wisdom-source.ps1 -Execute -LifeFlow -LifePublication -Native <同参数>
 ```
 
 精确目标 `wisdom_life_sql::actual_fd72_wisdom_life_original_sql`、`wisdom_life_tcp::actual_fd72_wisdom_life_paid_reentry_tcp`（均 ignored）。固定 Source、Rust1.88、受影响 fmt/strictClippy、全 tests 编译与上述四项由 `.github/workflows/rust-native-wisdom-life-fd72.yml` 和 `ci-life.sh` 执行；分支 `feat/prd-wisdom-life-candidate-20261230`，`bash -n` 已检查。旧32/普通玩法回归并非此次全量重跑。
+
+## 冻结实证
+
+业务 head `fdb38cce9b7ce99923581fa7f80b61a7e8d3279c` 已完整重跑上述四项并全部通过，`cargo check --tests`、库及两专项 strictClippy、受影响 rustfmt、bash语法、git whitespace 均通过。独立 `target-wisdom-life` 当前空闲，所有本轮双库与用户已清理，Source锁已释放。
+
+私有源文件在 `D:/dnf/rust-parity-audit/local-env/private-wisdom-runs/` 下，各项 `source.json` 路径后缀和 SHA256：
+
+| 模式 | 目录 | SHA256 |
+|---|---|---|
+| 正常 Source3 / Native SQL27 | `20261230010900661-223575c6` | `6b05c9e9fd47232f70af06a54636b7fef31222f11fb3fca52d343315369aa89e` |
+| 正常 Source3 / TCP3 | `20261230010921844-4b702433` | `52aa2b66e61c90d41f25f7f24da76a0a2d2d2ca581d229470d38287bd17c83ba` |
+| 原SQL/rawCAS3 / Native15 | `20261230010935026-a4e30177` | `842e11f5e8f674cb6c8d9beaedb8d6015a4a3d0ef57af495e5795ef973106194` |
+| 原发送故障5 / Native19 | `20261230010942385-7b6f3c72` | `09f9aaa8c5938758551ddeca9502382ba8f374e9965e79919b4398dc8ef81e5b` |
+
+每目录 `summary.json` 均 passed、ResourcesCleaned=true，完整日志保持私有；不把发送故障的服务/SQL对照表述成实际TCP故障注入。
