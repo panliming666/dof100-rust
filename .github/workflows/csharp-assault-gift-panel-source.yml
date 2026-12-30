@@ -1,7 +1,7 @@
 name: Original read-only Assault gift status on already-ready owned Town heartbeat
 on:
   push:
-    branches: ['feat/prd-a024-assault-gift-panel-source-20261230']
+    branches: ['hold/prd-a024-assault-gift-panel-source-20261230']
     paths:
       - 'tools/csharp-assault-gift-panel-source-oracle/**'
       - '.github/workflows/csharp-assault-gift-panel-source.yml'
