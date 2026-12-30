@@ -303,7 +303,8 @@ impl JourneySchedule {
             knight_history_profile: crate::knight_history_denial::KnightHistoryProfile::Unsupported,
             elf_song_default_profile:
                 crate::elf_song_default_display::ElfSongDefaultProfile::Unsupported,
-            flower_default_profile: crate::flower_default_display::FlowerDefaultProfile::Unsupported,
+            flower_default_profile:
+                crate::flower_default_display::FlowerDefaultProfile::Unsupported,
             honey_first_profile: crate::honey_first_claim::HoneyProfileKind::Unsupported,
             jewel_refusal_profile:
                 crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported,
