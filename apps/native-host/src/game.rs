@@ -56,6 +56,8 @@ mod guild_hall_delivery;
 mod jar_contract_delivery;
 #[path = "game_live_activity.rs"]
 mod live_activity_delivery;
+#[path = "game_mia_boarding.rs"]
+pub(crate) mod mia_boarding_delivery;
 #[path = "game_nested_selection_gift.rs"]
 mod nested_selection_gift_delivery;
 #[path = "game_ordinary_horn.rs"]
@@ -601,6 +603,7 @@ struct Session {
     epic_target_receipts: crate::epic_catalog::Receipts,
     classic_clock: crate::classic_jar::transport::Clock,
     last_ticket_use_millis: Option<i64>,
+    last_airship_use: Option<(u16, i64)>,
     growth_ticket_post: Option<(CharacterRecord, u16)>,
     battle_pass_view: Option<crate::growth_equip_ticket::pass::ViewMarker>,
 }
@@ -5515,6 +5518,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         epic_target_receipts: Default::default(),
         classic_clock: Default::default(),
         last_ticket_use_millis: None,
+        last_airship_use: None,
         growth_ticket_post: None,
         battle_pass_view: None,
     };
@@ -6272,6 +6276,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             if dark_remodel_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if mia_boarding_delivery::apply(
                 &mut writer,
                 &mut session,
                 services,

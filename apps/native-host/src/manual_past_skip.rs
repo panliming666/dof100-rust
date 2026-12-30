@@ -33,7 +33,7 @@ fn supported(item: i64) -> bool {
     item == COMMUNICATOR || TRANSFERS.iter().any(|r| r.1 == item)
 }
 
-fn canonical_bag(state: &Value, now: i64) -> Option<Bag> {
+pub(crate) fn canonical_bag(state: &Value, now: i64) -> Option<Bag> {
     if !canonical_position_metadata(state) || unmapped(state, false) {
         return None;
     }
@@ -127,7 +127,7 @@ fn place(state: &Value, bag: &mut Bag, item: i64, count: i64) -> bool {
     true
 }
 
-fn canonical_quests(state: &Value) -> bool {
+pub(crate) fn canonical_quests(state: &Value) -> bool {
     ["accepted_quests", "completed_quests"]
         .into_iter()
         .all(|key| {
