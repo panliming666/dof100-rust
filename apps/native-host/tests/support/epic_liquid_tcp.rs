@@ -219,3 +219,227 @@ fn native_epic_liquid_owned_exchange() {
         "NATIVE_EPIC_LIQUID_LOCAL_PASS commits=3 denied=5 sql_rollbacks=1 relogins=1 exact_costs=true"
     );
 }
+
+#[test]
+#[ignore = "isolated ordinary owned level55 C4 and source C1409 target readback; Actions only"]
+fn native_epic_target_owned_selection() {
+    let db = std::env::var("CN100_TARGET_RUST_DATABASE").unwrap();
+    assert!(
+        db.strip_prefix("epic_target_rs_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let user = std::env::var("CN100_TARGET_DB_USER").unwrap();
+    assert!(
+        user.strip_prefix("epic_")
+            .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    );
+    let password = std::env::var("CN100_TARGET_DB_PASSWORD").unwrap();
+    assert!(password.len() == 64 && password.bytes().all(|b| b.is_ascii_hexdigit()));
+    let port: u16 = std::env::var("CN100_TARGET_DB_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let config = NativeMysqlConfig::local(
+        (std::net::Ipv4Addr::LOCALHOST, port).into(),
+        &db,
+        &user,
+        password.clone(),
+    )
+    .unwrap();
+    let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
+    let now = 1_798_300_800_000_u64;
+    let seconds = (now / 1000) as i64;
+    let registration = AuthService::new(store.clone(), Arc::new(PendingLogins::default()));
+    let other = "synthetic_target_foreign";
+    for owner in [OWNER, other] {
+        assert_eq!(
+            registration
+                .register(
+                    &serde_json::to_vec(&json!({"account":owner,
+            "password":synthetic_fixture::login_secret()}))
+                    .unwrap(),
+                    seconds
+                )
+                .unwrap()
+                .status,
+            200
+        );
+    }
+    let profile = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+    let role_name = NativeEncodedRoleName::from_decoded(profile, "TargetA").unwrap();
+    let mut role = store
+        .create_character(OWNER, &role_name, 0, 0, 50, seconds)
+        .unwrap()
+        .unwrap();
+    let sibling_name = NativeEncodedRoleName::from_decoded(profile, "TargetB").unwrap();
+    let sibling = store
+        .create_character(OWNER, &sibling_name, 0, 0, 50, seconds)
+        .unwrap()
+        .unwrap();
+    let foreign_name = NativeEncodedRoleName::from_decoded(profile, "TargetC").unwrap();
+    let foreign = store
+        .create_character(other, &foreign_name, 0, 0, 50, seconds)
+        .unwrap()
+        .unwrap();
+    // Existing source-valid ordinary level55 role, exact source experience.
+    // New role registration and C4 still run their ordinary real host flow.
+    role.level = 55;
+    let mut state = role.state().unwrap();
+    state["level"] = json!(55);
+    state["exp"] = json!(experience_for_level(55).unwrap());
+    state["tutorial_finished"] = json!(true);
+    role.state_json = state.to_string();
+    let prior = snapshot(&store);
+    store
+        .save_native_character_no_cera_delta_stage(&prior, &role)
+        .unwrap();
+    let before = snapshot(&store);
+    let current = before
+        .characters
+        .iter()
+        .find(|r| r.id == role.id)
+        .unwrap()
+        .clone();
+    let mut globals = before.globals.clone();
+    // Existing canonical *empty* shared-material documents, not material or
+    // privilege grants. C1409 never increments or decrements these records.
+    for owner in [OWNER, other] {
+        globals["AccountFixedMaterials"][owner] =
+            json!({"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]});
+    }
+    store
+        .save_native_world_stage(&before, &current, &globals, true)
+        .unwrap();
+    let account = snapshot(&store).account;
+    let (game, addr, pending) = host(store.clone(), Arc::new(Clock(AtomicU64::new(now))));
+    let (mut stream, mut seq, entry) = join(addr, store.clone(), pending, &account, now);
+    assert!(entry.iter().all(|f| op(f) != 1346));
+    let _ = fence(&mut stream, &mut seq);
+    let base = snapshot(&store);
+    let selected = base.characters.iter().find(|r| r.id == role.id).unwrap();
+    assert_eq!(selected.level, 55);
+    assert!(selected.state().unwrap().get("epic_production").is_none());
+    let foreign_before = store.account_snapshot(other).unwrap();
+    assert_eq!(foreign_before.characters[0].id, foreign.id);
+    let denied = |frames: &[Vec<u8>]| {
+        let replies = frames
+            .iter()
+            .filter(|f| f[0] == 1 && op(f) == 1409)
+            .collect::<Vec<_>>();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(&replies[0][16..], &[0, 3, 0]);
+        assert!(
+            frames
+                .iter()
+                .all(|f| !(f[0] == 0 && matches!(op(f), 13 | 14 | 916 | 1346)))
+        );
+    };
+    let target = 101000747_i32;
+    for request_body in [
+        vec![1, 2, 3],
+        102000532_i32.to_le_bytes().to_vec(),
+        0_i32.to_le_bytes().to_vec(),
+    ] {
+        request(&mut stream, &mut seq, 1409, &request_body);
+        denied(&fence(&mut stream, &mut seq));
+        same(&base, &snapshot(&store));
+    }
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(port)
+            .db_name(Some(db))
+            .user(Some(user))
+            .pass(Some(password))
+            .prefer_socket(false),
+    )
+    .unwrap();
+    sql.query_drop("CREATE TRIGGER synthetic_target_rollback BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated target rollback'").unwrap();
+    request(&mut stream, &mut seq, 1409, &target.to_le_bytes());
+    denied(&fence(&mut stream, &mut seq));
+    sql.query_drop("DROP TRIGGER synthetic_target_rollback")
+        .unwrap();
+    same(&base, &snapshot(&store));
+    let mut replay = seq;
+    request(&mut stream, &mut seq, 1409, &target.to_le_bytes());
+    let frames = fence(&mut stream, &mut seq);
+    let replies = frames
+        .iter()
+        .filter(|f| f[0] == 1 && op(f) == 1409)
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), 1);
+    let mut ack = vec![1];
+    ack.extend(target.to_le_bytes());
+    ack.extend([0; 4]);
+    assert_eq!(&replies[0][16..], &ack);
+    assert!(
+        frames
+            .iter()
+            .all(|f| !(f[0] == 0 && matches!(op(f), 13 | 14 | 916 | 1346)))
+    );
+    let after = snapshot(&store);
+    assert_eq!(after.revision, base.revision + 1);
+    assert_eq!(after.globals, base.globals);
+    let mut changed = after
+        .characters
+        .iter()
+        .find(|r| r.id == role.id)
+        .unwrap()
+        .state()
+        .unwrap();
+    let machine = changed
+        .as_object_mut()
+        .unwrap()
+        .remove("epic_production")
+        .unwrap();
+    assert_eq!(machine["Target"], target);
+    assert_eq!(machine["Charge"], 0);
+    assert_eq!(machine["Used"], 0);
+    assert_eq!(machine["SinceBig"], 0);
+    assert_eq!(machine["SpecialMade"], 0);
+    assert_eq!(changed, selected.state().unwrap());
+    assert_eq!(
+        after.characters.iter().find(|r| r.id == sibling.id),
+        base.characters.iter().find(|r| r.id == sibling.id)
+    );
+    assert_eq!(
+        store.account_snapshot(other).unwrap().characters,
+        foreign_before.characters
+    );
+    request(&mut stream, &mut replay, 1409, &target.to_le_bytes());
+    denied(&fence(&mut stream, &mut seq));
+    same(&after, &snapshot(&store));
+    request(&mut stream, &mut seq, 1409, &101020693_i32.to_le_bytes());
+    denied(&fence(&mut stream, &mut seq));
+    same(&after, &snapshot(&store));
+    drop(sql);
+    drop(stream);
+    game.stop();
+    let (game, addr, pending) = host(store.clone(), Arc::new(Clock(AtomicU64::new(now))));
+    let (stream, _, entry) = join(addr, store.clone(), pending, &account, now);
+    let pages = entry
+        .iter()
+        .filter(|f| f[0] == 0 && op(f) == 1346)
+        .collect::<Vec<_>>();
+    assert_eq!(pages.len(), 1);
+    let mut expected = vec![0; 32];
+    expected[..2].copy_from_slice(&role.id.to_le_bytes());
+    expected[8..12].copy_from_slice(&target.to_le_bytes());
+    assert_eq!(&pages[0][16..], &expected);
+    let reloaded = snapshot(&store);
+    assert_eq!(
+        reloaded
+            .characters
+            .iter()
+            .find(|r| r.id == role.id)
+            .unwrap()
+            .state()
+            .unwrap()["epic_production"],
+        machine
+    );
+    drop(stream);
+    game.stop();
+    println!(
+        "NATIVE_EPIC_TARGET_LOCAL_PASS commits=1 invalid=3 rollback=1 duplicate=2 relogin=1 metadata_only=true"
+    );
+}

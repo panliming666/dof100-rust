@@ -1,0 +1,129 @@
+name: Native ordinary epic machine target 1409 focused regression
+
+on:
+  push:
+    branches: ['feat/prd-epic-target-1409']
+    paths:
+      - 'apps/native-host/src/epic_liquid.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/tests/support/epic_liquid_tcp.rs'
+      - '.github/workflows/rust-native-epic-target-1409.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-epic-target-1409-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+
+jobs:
+  native-target-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Generate job-scoped synthetic login fixture
+        run: bash tools/ci/init-synthetic-fixture.sh
+      - name: Verify source-choice and native target module cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustfmt +1.88.0 --edition 2024 --check apps/native-host/src/epic_liquid.rs apps/native-host/tests/support/epic_liquid_tcp.rs
+          private_log="$(mktemp "$RUNNER_TEMP/epic-target-1409-unit-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml > "$private_log" 2>&1; then
+            echo 'Epic target dependency fetch failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib epic_liquid::tests:: > "$private_log" 2>&1; then
+            echo 'Epic target module failed (private test log withheld)'
+            exit 1
+          fi
+          grep -q '^test result: ok. 9 passed; 0 failed;' "$private_log"
+          echo 'Native epic target module passed; pinned source-rule metadata checked'
+      - name: Verify current owner level55 C1409 native TCP and SQL readback
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="native-epic-target-1409-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dir="$(mktemp -d "$RUNNER_TEMP/epic-target-1409-sql-XXXXXX")"
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -f "$target" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$private_dir"
+            unset CN100_TARGET_DB_PASSWORD CN100_TARGET_DB_USER MYSQL_ROOT_PASSWORD CN100_SYNTHETIC_LOGIN_SECRET
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 32)"
+          password="$(openssl rand -hex 32)"
+          user="epic_$(openssl rand -hex 8)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          database="epic_target_rs_$suffix"
+          [[ "$root_password" =~ ^[0-9a-f]{64}$ && "$password" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$database" =~ ^epic_target_rs_[0-9]+$ && "$user" =~ ^epic_[0-9a-f]{16}$ ]]
+          test "${#user}" -le 32
+          test "${#database}" -le 64
+          for secret in "$root_password" "$password" "$user" "$database"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1::3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          binding="$(docker port "$cid" 3306/tcp)"
+          [[ "$binding" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          port="${BASH_REMATCH[1]}"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          export CN100_TARGET_RUST_DATABASE="$database"
+          export CN100_TARGET_DB_USER="$user"
+          export CN100_TARGET_DB_PASSWORD="$password"
+          export CN100_TARGET_DB_PORT="$port"
+          # Native host evidence only. The fixed source choices were audited
+          # statically; no independent C# execution or source TCP is claimed.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test daily_session daily_rental_refresh::epic_liquid_tcp::native_epic_target_owned_selection -- --ignored --exact --nocapture > "$private_dir/test.log" 2>&1; then
+            echo 'Native epic target TCP/SQL failed (private test log withheld)'
+            exit 1
+          fi
+          grep -Fq 'NATIVE_EPIC_TARGET_LOCAL_PASS commits=1 invalid=3 rollback=1 duplicate=2 relogin=1 metadata_only=true' "$private_dir/test.log"
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/test.log"
+          echo 'NATIVE_EPIC_TARGET_LOCAL_PASS commits=1 invalid=3 rollback=1 duplicate=2 relogin=1 metadata_only=true'
+      - name: Recover only this run's disposable MySQL container
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="native-epic-target-1409-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -f "$label" >/dev/null 2>&1
+          fi
