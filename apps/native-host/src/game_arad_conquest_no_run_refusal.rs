@@ -15,6 +15,21 @@ use std::{
     fs::File,
     io::{self, Read},
 };
+#[path = "game_arad_conquest_no_run_refusal/gabriel.rs"]
+mod gabriel;
+
+/// Same exact current-owner guard as actual F189; closed default source
+/// refusal only. No shop opening, purchase or generic action permission.
+pub(super) fn try_gabriel_closed_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    op: u16,
+    body: &[u8],
+) -> io::Result<bool> {
+    gabriel::try_closed_refusal(writer, session, services, op, body)
+}
+
 const CONFIG_LIMIT: u64 = 1_048_576;
 
 #[derive(Clone, PartialEq, Eq)]

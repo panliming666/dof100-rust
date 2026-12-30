@@ -17,7 +17,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_AIRSHIP_FIRST_CARGO_CHECK:"+stage);throw new InvalidOperationException("Original Airship first cargo purchase invariant: "+stage);}}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool observeSale=args.Length==2&&args[1]=="--first-ordinary-sale";
+Need((args.Length==1||observeSale)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -319,6 +320,84 @@ async Task<JsonNode> BuyOneCargo(Peer peer,int day,JsonNode before){
     Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,99)||Key(f,0,53)),"no bag/wallet/mail/reward notification");
     cargoPanels.Add(full);Same(after,Capture());return after;
 }
+async Task<(JsonNode State,byte[] Panel)> SellOneCargo(Peer peer,int day,JsonNode before){
+    Console.WriteLine("CSHARP_AIRSHIP_FIRST_CARGO_STAGE:actual-first-ordinary-sale");
+    var actor=Current();Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&Day()==day,"actual ready current original own sale actor");
+    Same(before,Capture());
+    Need(cargoPanels.Count==2&&cargoPanels[0].SequenceEqual(cargoPanels[1]),"genuine prior purchase and fresh retained current panel");
+    var bought=cargoPanels[1];ExactBytes(bought,day,true,true);
+    var rule=FestivalRules.GoodsByPort.Single(g=>g.Id==1);
+    int market=Value(bought,0);
+    Need(market==RealMarket(day)&&Value(bought,8)==301&&Value(bought,0xd0)==1,"actual current source market port and cargo slot");
+    int[] columns=FestivalRules.CityColumns;
+    int column=-1;
+    for(int i=0;i+1<columns.Length;i+=2)if(columns[i]==301)column=columns[i+1];
+    Need(column>=0&&column<8,"source current port quote column");
+    int[] prices=rule.DailyPrices;int quoted=0;
+    for(int i=0;i+8<prices.Length;i+=9)if(prices[i]==market){quoted=prices[i+1+column];break;}
+    Need(quoted>0,"source actual current market quote exists");
+    int[] trends=FestivalRules.Trending;
+    for(int i=0;i+2<trends.Length;){
+        int count=trends[i+2];Need(count>=0&&count<=trends.Length-i-3,"source bounded market trend records");
+        if(trends[i]==market&&trends[i+1]==301&&Array.IndexOf(trends,1,i+3,count)>=0){
+            quoted=checked(quoted*FestivalRules.TrendRate/10000);break;
+        }
+        i+=3+count;
+    }
+    var quoteMethod=typeof(GameServer).GetMethod("AirQuote",BindingFlags.Static|BindingFlags.NonPublic)!;
+    Need(quoteMethod.Invoke(null,new object[]{rule,301,market}) is int sourceQuote&&sourceQuote==quoted&&quoted>0&&quoted<45000,"source pure current actual sale quote matches table");
+    var beforeDoc=OwnAuctionDocument(before)??throw new InvalidOperationException("Actual own bought cargo missing");
+    var expectation=JsonNode.Parse(beforeDoc["Raw"]!.GetValue<string>())!;
+    var festival=expectation["Festivals"]![owner]!;
+    var fleet=festival["Air2557"]!;
+    var ship=festival["Ship"]!;
+    Need(fleet["Version"]!.GetValue<long>()==3&&fleet["Silver"]!.GetValue<int>()==800&&fleet["Cargo"]!.AsObject().Count==1&&fleet["Cargo"]!["1"]!.GetValue<int>()==1&&
+        fleet["Purchases"]!.AsObject().Count==1&&fleet["Purchases"]!["1"]!.GetValue<int>()==1&&ship["Total"]!.AsObject().Count==0,
+        "exact actual own retained paid cargo and initial sale missions");
+    byte[] request=new byte[12];
+    BinaryPrimitives.WriteInt32LittleEndian(request,Event);
+    BinaryPrimitives.WriteInt32LittleEndian(request.AsSpan(4),5);
+    var frames=await peer.Exchange(681,request);
+    Need(ReferenceEquals(Current(),actor)&&Day()==day,"same actual owner and day after sale");
+    var after=Capture();var doc=OwnAuctionDocument(after)??throw new InvalidOperationException("Actual original sold cargo missing");
+    Need(doc["Revision"]!.GetValue<long>()==beforeDoc["Revision"]!.GetValue<long>()+1,"one actual source sale document commit");
+    fleet["Version"]=4;fleet["Silver"]=checked(800+quoted);fleet["Cargo"]=new JsonObject();
+    ship["Revision"]=ship["Revision"]!.GetValue<long>()+2;
+    foreach(int id in Enumerable.Range(17,5))ship["Total"]![id.ToString()]=quoted;
+    Need(JsonNode.DeepEquals(expectation,JsonNode.Parse(doc["Raw"]!.GetValue<string>())),"complete exact own sold balance cargo and source sale missions");
+    JsonNode WithoutAuction(JsonNode original){var clone=original.DeepClone();var docs=clone["Documents"]!.AsArray();var own=OwnAuctionDocument(clone);if(own!=null)docs.Remove(own);return clone;}
+    Same(WithoutAuction(before),WithoutAuction(after));
+    var full=OriginalSerializer(day);var predicted=bought.ToArray();
+    BinaryPrimitives.WriteInt32LittleEndian(predicted.AsSpan(0x2c),800+quoted);
+    BinaryPrimitives.WriteInt32LittleEndian(predicted.AsSpan(0xd0),0);
+    foreach(int id in Enumerable.Range(17,5))BinaryPrimitives.WriteInt32LittleEndian(predicted.AsSpan(0x4d0+15*(id-1)+4),quoted);
+    Need(full.SequenceEqual(predicted),"full original sold panel only actual balance cargo and mission counters changed");
+    var sections=frames.Where(f=>f[0]==0&&Op(f) is >=2072 and <=2076).ToArray();
+    var acks=frames.Where(f=>Key(f,1,681)).ToArray();
+    var feedback=frames.Where(f=>Key(f,0,488)).ToArray();
+    Need(sections.Length==2&&Key(sections[0],0,2075)&&Key(sections[1],0,2074)&&acks.Length==1&&feedback.Length==2&&
+        Array.IndexOf(frames,sections[1])<Array.IndexOf(frames,acks[0])&&Array.IndexOf(frames,acks[0])<Array.IndexOf(frames,feedback[0]),"source cargo mission sections then ACK and feedback");
+    Need(Body(sections[0]).SequenceEqual(full[..0x44].Concat(full.AsSpan(0xd0,0x400).ToArray()))&&
+        Body(sections[1]).SequenceEqual(full[..0x44].Concat(full.AsSpan(0x4d0,0x3c0).ToArray())),"exact sold original cargo and mission section payloads");
+    byte[] ack=new byte[45];ack[0]=1;BinaryPrimitives.WriteInt32LittleEndian(ack.AsSpan(1),Event);BinaryPrimitives.WriteInt32LittleEndian(ack.AsSpan(5),5);
+    Need(Body(acks[0]).SequenceEqual(ack),"exact source successful sale receipt");
+    byte[] raw=Encoding.GetEncoding(54936).GetBytes($"飞空艇 · 售出赫顿玛尔 · 越桔 ×1，获得 {quoted} 银币，余额 {800+quoted}。");
+    for(int i=0;i<2;i++){
+        byte[] notice=new byte[5+raw.Length];notice[0]=(byte)(2+i);BinaryPrimitives.WriteInt32LittleEndian(notice.AsSpan(1),raw.Length);raw.CopyTo(notice,5);
+        Need(Body(feedback[i]).SequenceEqual(notice),"exact private sale feedback");
+    }
+    Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,99)||Key(f,0,53)),"no sale asset reward notification");
+    var duplicate=await peer.Exchange(681,request);
+    var duplicateAck=duplicate.Where(f=>Key(f,1,681)).ToArray();var duplicatePanels=duplicate.Where(f=>Key(f,0,2072)).ToArray();
+    byte[] fail=new byte[47];BinaryPrimitives.WriteUInt16LittleEndian(fail.AsSpan(1),19);BinaryPrimitives.WriteInt32LittleEndian(fail.AsSpan(3),Event);BinaryPrimitives.WriteInt32LittleEndian(fail.AsSpan(7),5);
+    var deniedFeedback=duplicate.Where(f=>Key(f,0,488)).ToArray();
+    Need(duplicateAck.Length==1&&Body(duplicateAck[0]).SequenceEqual(fail)&&duplicatePanels.Length==1&&Body(duplicatePanels[0]).SequenceEqual(full)&&deniedFeedback.Length==2&&
+        Array.IndexOf(duplicate,duplicatePanels[0])<Array.IndexOf(duplicate,duplicateAck[0])&&Array.IndexOf(duplicate,duplicateAck[0])<Array.IndexOf(duplicate,deniedFeedback[0])&&
+        !duplicate.Any(f=>f[0]==0&&Op(f) is >=2073 and <=2076)&&
+        !duplicate.Any(f=>Key(f,0,14)||Key(f,0,99)||Key(f,0,53)),"empty hold repeat refuses and returns same source view");
+    Same(after,Capture());
+    return (after,full);
+}
 try{
     int day=Day();Need(day>0,"actual real service day");
     Configure(false);
@@ -345,13 +424,28 @@ try{
         await Pulse(enabled,"same-day-repeat",false,day,true,true);Same(retained,Capture());
         await Exit(enabled);Same(retained,Capture());
     }
+    byte[]? soldPanel=null;
     using(var fresh=await Authenticate("same-day-fresh-auth")){
         await SelectAndReady(fresh,"same-day-fresh-entry",true,day,true,true);Same(retained,Capture());
-        Configure(false);await Pulse(fresh,"final-close-pulse",false,day,true,true);Same(retained,Capture());
+        if(observeSale){var sale=await SellOneCargo(fresh,day,retained);retained=sale.State;soldPanel=sale.Panel;}
+        else {Configure(false);await Pulse(fresh,"final-close-pulse",false,day,true,true);Same(retained,Capture());}
         await Exit(fresh);Same(retained,Capture());
     }
+    if(observeSale){
+        using var sold=await Authenticate("sold-fresh-auth");
+        var select=await sold.Exchange(4,[0,0]);
+        Need(select.Any(f=>Key(f,1,4)&&f[16]==1)&&select.Any(f=>Key(f,0,1)),"actual fresh sold own C4");
+        var panels=select.Where(f=>Key(f,0,2072)).ToArray();
+        Need(soldPanel!=null&&panels.Length==1&&Body(panels[0]).SequenceEqual(soldPanel),"fresh original sold panel retained exactly");
+        var actor=Current();Need(actor.EntryQuestSyncPending,"real sold selected before ready");
+        var ready=await sold.Exchange(1715,new byte[16]);Need(ReferenceEquals(Current(),actor)&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&!ready.Any(f=>Key(f,0,2072)||Key(f,0,2074)),"actual sold fresh ready without duplicate panel");
+        Same(retained,Capture());Configure(false);await Pulse(sold,"final-close-pulse",false,day);Same(retained,Capture());await Exit(sold);Same(retained,Capture());
+        Need(Day()==day&&online.Count==0,"same source sale day and owner retired");
+        Console.WriteLine("CSHARP_AIRSHIP_FIRST_SALE_PASS real_auth=4 original_first_fleet=1 actual_formation=1 actual_purchase=1 bought_relogin=1 actual_sale_once=1 current_source_quote=1 exact_cargo_missions=1 source_ack_feedback=1 duplicate_zero=1 fresh_sold_retained=1 own_doc_commits=4 no_other_asset_reward_route=1");
+    }else{
     Need(Day()==day&&online.Count==0&&initialPanels.Count==1&&arrangedPanels.Count==1&&cargoPanels.Count==2,"same actual source day exact first and retained bought cargo; owner retired");
     Console.WriteLine("CSHARP_AIRSHIP_FIRST_CARGO_PASS real_auth=3 original_first_fleet=1 actual_owned_formation=1 hold_capacity=3 source_current_port=301 actual_first_cargo=1 item1=1 price=200 balance800=1 purchase_count1=1 n2075_exact=1 private_feedback2=1 fresh_n2072_exact=1 own_doc_commits=3 same_day_zero_extra=true no_sale_sail_hidden_task_reward=true");
+    }
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
