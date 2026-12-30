@@ -306,5 +306,5 @@ pub(crate) mod title_return_query;
 
 pub mod myth_light_fd72;
 
-pub mod growth_equip_ticket;
 pub mod awakening_ticket;
+pub mod growth_equip_ticket;
