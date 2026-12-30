@@ -123,6 +123,8 @@ pub mod item_options_source_read;
 pub mod jar_contract;
 mod jar_progress_panel;
 mod jar_shop_display;
+mod jewel_default_panel;
+mod jewel_wrong_town_refusal;
 pub mod journey;
 pub mod journey_rewards;
 pub mod journey_schedule;

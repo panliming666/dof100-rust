@@ -1,0 +1,245 @@
+name: Original and native isolated current-owner default Jewel wrong-town refusal
+on:
+  push:
+    branches: ['hold/prd-a123-jewel-wrong-town-native']
+    paths:
+      - 'tools/csharp-jewel-default-pulse-source-oracle/**'
+      - 'apps/native-host/src/jewel_default_panel.rs'
+      - 'apps/native-host/src/jewel_wrong_town_refusal.rs'
+      - 'apps/native-host/src/game_jewel_refusal.rs'
+      - 'apps/native-host/src/store/jewel_refusal.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_live_activity.rs'
+      - 'apps/native-host/src/journey_schedule.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/tests/jewel_wrong_town_denial.rs'
+      - '.github/workflows/rust-a123-jewel-wrong-town-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a123-jewel-wrong-town-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-and-native-own-jewel-wrong-town:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          62ecc64c076bcf6233c4e3dbb111fb55470d2f3d Activities03/GameServer.JewelWorkshop03.cs
+          fa4328fbb89cfc8f16e3d10d6d3e320928a09bac Activities03/GameServer.PandaMatch.cs
+          cfaf87bc90c904a722b1583b17e8a8d68cd4dbcf GameServer.FestivalRoutes.cs
+          f57bc3a3db5b0bc594b3ac252bb4136525634a0e WorldTreeStory.cs
+          b185e53ead6cfe2477f1dd50c50e24976c681016 ElfActivities.Pvf.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          BLOBS
+          git diff --check
+      - name: Exact affected read-only Jewel Rust guards and fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/a123-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A123 fetch failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/{jewel_default_panel,jewel_wrong_town_refusal,game_jewel_refusal,game,game_live_activity,journey_schedule,lib,store}.rs apps/native-host/src/store/jewel_refusal.rs apps/native-host/tests/jewel_wrong_town_denial.rs >"$private/fmt.log" 2>&1; then
+            echo 'A123 affected format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test jewel_wrong_town_denial --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_jewel_refusal|jewel_refusal|jewel_default_panel|jewel_wrong_town_refusal|jewel_wrong_town_denial|game|game_live_activity|journey_schedule)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A123 exact strict check failed (private log withheld)'
+            exit 1
+          fi
+          for full in jewel_default_panel::tests::source_default_37_bytes_and_no_mutation jewel_default_panel::tests::source_scope_and_nondefault_fail_closed jewel_wrong_town_refusal::tests::exact_default_and_fixed_wrong_town_packet_order_no_write jewel_wrong_town_refusal::tests::rejects_other_request_owner_location_assets_and_stale_ready jewel_wrong_town_refusal::tests::checked_profiles_have_no_generic_visibility_or_stale_generation; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/unit.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(jewel_default_panel|jewel_wrong_town_refusal|game_jewel_refusal|jewel_refusal)\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              echo "A123 exact pure $full failed (private log withheld)"
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/unit.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/unit.log"
+            echo "A123 exact pure $full pass=1"
+          done
+          target=native_jewel_wrong_town_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jewel_wrong_town_denial --locked --offline "$target" -- --exact >"$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|jewel_wrong_town_denial\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'A123 native fixture name preflight failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/name.log"
+          echo 'A123 exact name preflight pass=1'
+      - name: Four original wrong-town refusals and one independent native current-owner test
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a123-jewel-wrong-town-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          source_private=''
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$? found observed
+            trap - EXIT
+            set +e
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            if [[ -n "$source_private" ]]; then rm -rf -- "$source_private" || status=1; fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          source_private="$(mktemp -d "$RUNNER_TEMP/jewel-default-pulse-XXXXXX")"
+          native_private="$(mktemp -d "$RUNNER_TEMP/jewel-wrong-town-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          source_user="audit_$(openssl rand -hex 6)"
+          source_password="$(openssl rand -hex 24)"
+          source_owner="fixture_$(openssl rand -hex 6)"
+          source_game_password="$(openssl rand -hex 24)"
+          source_mac="$(openssl rand -hex 6)"
+          native_user="audit_$(openssl rand -hex 6)"
+          native_password="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_jewel_default_pulse_source_$suffix"
+          export A123_NATIVE_DATABASE="dnf100_a123_native_$suffix"
+          export A123_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A123_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A123_NATIVE_MAC="$(openssl rand -hex 6)"
+          [[ "$source_user" != "$native_user" && "$source_owner" != "$A123_NATIVE_OWNER" ]]
+          export A123_SOURCE_PRIVATE="$source_private" A123_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$source_user" "$source_password" "$source_owner" "$source_game_password" "$source_mac" "$source_db" "$native_user" "$native_password" "$A123_NATIVE_DATABASE" "$A123_NATIVE_OWNER" "$A123_NATIVE_PASSWORD" "$A123_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$source_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$source_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$source_user" "$source_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$source_user"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$native_user" "$native_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A123_NATIVE_DATABASE" "$A123_NATIVE_DATABASE" "$native_user"
+          } | sql >"$source_private/setup.log" 2>&1
+          owns_schema() {
+            docker exec -e "MYSQL_PWD=$2" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$1" --database="$3" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          }
+          owns_schema "$source_user" "$source_password" "$source_db"
+          owns_schema "$native_user" "$native_password" "$A123_NATIVE_DATABASE"
+          if owns_schema "$source_user" "$source_password" "$A123_NATIVE_DATABASE" || owns_schema "$native_user" "$native_password" "$source_db"; then
+            echo 'A123 isolated per-schema grant boundary failed'
+            exit 1
+          fi
+          unset MYSQL_ROOT_PASSWORD
+          export RUST_AUTH_TEST_USER="$source_user" RUST_AUTH_TEST_PASSWORD="$source_password"
+          export CN100_TEST_GAME_OWNER="$source_owner" CN100_TEST_GAME_PASSWORD="$source_game_password" CN100_TEST_GAME_MAC="$source_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$source_user;Password=$source_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export CSHARP_JEWEL_WRONG_TOWN_RECEIPT=1
+          if ! dotnet run --project tools/csharp-jewel-default-pulse-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$source_private" --wrong-town-refusal >"$source_private/source.log" 2>&1; then
+            grep -Ex 'CSHARP_JEWEL_WRONG_TOWN_STAGE:(closed-refusal|enabled-refusal|enabled-repeat-refusal|reclosed-refusal)|CSHARP_JEWEL_DEFAULT_PULSE_STAGE:(closed-auth|closed-entry|closed-pulse|operator-enable|operator-close|enabled-pulse|closed-again-pulse)' "$source_private/source.log" | tail -8 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$source_private/source.log" | sort -u | head -8 || true
+            echo 'Original current own Jewel wrong-town scope failed (private log withheld)'
+            exit 1
+          fi
+          marker='CSHARP_JEWEL_WRONG_TOWN_PASS real_auth=1 real_c681=4 closed_panel_absent=2 enabled_default_panel=2 exact_fail19=4 private_feedback=8 no_material_or_ring=true no_player_write=true no_tree_or_reward=true'
+          grep -Fxq "$marker" "$source_private/source.log"
+          echo "$marker"
+          receipt="$source_private/jewel-wrong-town-receipt.json"
+          test -s "$receipt"
+          test ! -L "$receipt"
+          test "$(stat -c '%a' "$receipt")" = 600
+          test "$(stat -c '%s' "$receipt")" -le 4096
+          read -r A123_SOURCE_RECEIPT_SHA256 _ < <(sha256sum "$receipt")
+          [[ "$A123_SOURCE_RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          export A123_SOURCE_RECEIPT_SHA256
+          unset CN100_MYSQL_CONNECTION CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD CSHARP_JEWEL_WRONG_TOWN_RECEIPT
+          export RUST_AUTH_TEST_USER="$native_user" RUST_AUTH_TEST_PASSWORD="$native_password"
+          target=actual_native_own_jewel_wrong_town_denial
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test jewel_wrong_town_denial --locked --offline "$target" -- --exact --ignored --nocapture >"$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(jewel_wrong_town_denial|jewel_wrong_town_refusal|game_jewel_refusal|jewel_refusal)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | head -8 || true
+            echo 'A123 actual current owner native denial failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A123_WRONG_TOWN_PASS actual_auth=1 source_refusals_exact=4 default_panel=2 closed_panel_absent=2 private_feedback=8 no_player_write=true no_ring_gem_reward=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$native_private/native.log"
+          read -r checked _ < <(sha256sum "$receipt")
+          test "$checked" = "$A123_SOURCE_RECEIPT_SHA256"
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a123-jewel-wrong-town-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A123 exact isolated cleanup failed'
+            exit 1
+          fi
