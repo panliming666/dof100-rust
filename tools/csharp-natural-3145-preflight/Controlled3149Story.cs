@@ -1268,8 +1268,8 @@ internal static class Controlled3149Story
             foreach(var choice in choices)
             {
                 long item=(long)choice!.GetType().GetProperty("Item")!.GetValue(choice)!;
-                int weight=(int)choice.GetType().GetProperty("Weight")!.GetValue(choice)!;
-                Require(item is >=10149045 and <=10149052&&weight==12500&&extraItems.Add(item));
+                int bookWeight=(int)choice.GetType().GetProperty("Weight")!.GetValue(choice)!;
+                Require(item is >=10149045 and <=10149052&&bookWeight==12500&&extraItems.Add(item));
             }
             Require(extraItems.Count==8);bookSourceCount=1;
         }
