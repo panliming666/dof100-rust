@@ -44,7 +44,7 @@ try {
     $program += [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-growth-equip-ticket-oracle/StoreCases.cs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
-        Write-Host "LOCAL_GROWTH_EQUIP_STORE_PLAN source=$SourcePin rules=17 cases=34 saved=34 source-only=true"
+        Write-Host "LOCAL_GROWTH_EQUIP_PLAN suite=$Suite source=$SourcePin expected-marker=$sourceMarker"
         Write-Host 'LOCAL_GROWTH_EQUIP_STORE_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
         exit 0
     }
@@ -127,7 +127,7 @@ try {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
     }
-    $script:Summary.Status='passed';$script:Summary['Tests']=@('actual-csharp-source-only')
+    $script:Summary.Status='passed';$script:Summary['Tests']=@($sourceMarker)
     $resultCode=0;Write-Host "LOCAL_HOST_END suite=$Suite status=passed"
 } catch {
     $category=if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') {$Matches[1]} else {'runner-exception'}

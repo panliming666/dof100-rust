@@ -494,6 +494,22 @@ pub fn view(
     }))
 }
 impl ViewPlan {
+    pub fn hint_packets(
+        &self,
+        neo_dimension_enabled: bool,
+    ) -> Result<Vec<crate::town_entry::EntryPacket>, StoreError> {
+        self.first_hints(neo_dimension_enabled)?
+            .into_iter()
+            .map(|text| {
+                Ok(crate::town_entry::EntryPacket {
+                    class: 0,
+                    opcode: 488,
+                    body: crate::town_entry::activity_body(&text, false)?,
+                    compressed: false,
+                })
+            })
+            .collect()
+    }
     /// Build one body at its send boundary; a malformed later row must retain
     /// the preceding successful packets and leave the view mark unchanged.
     pub fn packet(&self, index: usize) -> Result<crate::town_entry::EntryPacket, StoreError> {

@@ -10,6 +10,9 @@ param(
     [string]$SourceFixture,
     [string]$SourceFixtureSha256,
     [string]$TargetDir='D:/dnf/rust-parity-audit/local-env/target-unique-avatar',
+    [string]$LoginProof,
+    [string]$LoginProofSha256,
+    [switch]$IncludeTcp,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -44,8 +47,8 @@ try {
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'apps/native-host/tests/growth_equip_ticket_transaction.rs'))
     if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
-        Write-Host "LOCAL_DARK_REMODEL_PLAN source=$SourcePin cases=34 saves=34 native-sql=true"
-        Write-Host 'LOCAL_DARK_REMODEL_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
+        Write-Host "LOCAL_GROWTH_EQUIP_PLAN suite=$Suite source=$SourcePin expected-marker=$sourceMarker"
+        Write-Host 'LOCAL_GROWTH_EQUIP_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
         exit 0
     }
     if (-not $IsWindows) {Fail 'windows-required'}
@@ -120,11 +123,23 @@ try {
     $result=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','growth_equip_ticket_transaction','--locked','--offline','actual_fd72_equipment_slot_ticket_sql_and_projection','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql' -ExtraEnvironment $envs
     RequirePass $result.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $result.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
+    if ($IncludeTcp) {
+        if (-not $LoginProof -or $LoginProofSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $LoginProof -Algorithm SHA256).Hash.ToLowerInvariant() -cne $LoginProofSha256) {Fail 'source-proof-hash'}
+        $proof=Get-Content -LiteralPath $LoginProof -Raw | ConvertFrom-Json
+        if ($proof.Account -cne 'growth_ticket' -or $proof.LoginPassword -cnotmatch '^[a-f0-9]{32}$' -or $proof.Mac -cnotmatch '^[a-f0-9]{12}$') {Fail 'source-proof-shape'}
+        $script:Secrets.Add($proof.LoginPassword);$script:Secrets.Add($proof.Mac)
+        $envs.RUST_PROTECTION_AUTHORITY_LOGIN_PASSWORD=$proof.LoginPassword
+        $envs.RUST_PROTECTION_AUTHORITY_MAC=$proof.Mac
+        $tcp=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','growth_equip_ticket_tcp','--locked','--offline','actual_fd72_equipment_slot_ticket_native_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp' -ExtraEnvironment $envs
+        RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
+        $marker='NATIVE_FD72_GROWTH_EQUIP_TICKET_TCP_PASS rules=17 saves=34 frames=340 repeats=34 reselect=33'
+        RequirePass $tcp.Output ('^'+[regex]::Escape($marker)+'\r?$');Write-Host $marker
+    }
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
     }
-    $script:Summary.Status='passed';$script:Summary['Tests']=@('equip-ticket-dual-cases34','source-stock-and-craft','raw-hidden-ownership-unchanged')
+    $script:Summary['IncludesTcp']=[bool]$IncludeTcp;$script:Summary.Status='passed';$script:Summary['Tests']=@($sourceMarker)
     $resultCode=0;Write-Host "LOCAL_HOST_END suite=$Suite status=passed"
 } catch {
     $category=if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') {$Matches[1]} else {'runner-exception'}
