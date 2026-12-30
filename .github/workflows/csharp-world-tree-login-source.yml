@@ -62,11 +62,22 @@ jobs:
           private_dir="$(mktemp -d "$RUNNER_TEMP/world-tree-login-XXXXXX")"
           cid=''
           cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
             local target="${cid:-$label}"
-            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
-              docker rm -fv "$target" >/dev/null 2>&1 || true
+            local observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              if ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'
+                status=1
+              fi
+            elif [[ -n "$observed" || -n "$cid" ]]; then
+              status=1
             fi
-            rm -rf -- "$private_dir"
+            if ! rm -rf -- "$private_dir"; then status=1; fi
+            exit "$status"
           }
           trap cleanup EXIT
           root_password="$(openssl rand -hex 24)"
@@ -113,6 +124,11 @@ jobs:
         run: |
           set -euo pipefail
           label="world-tree-login-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
-            docker rm -fv "$label" >/dev/null 2>&1
+          found="$(docker ps -aq --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ "$found" == *$'\n'* ]] ||
+             [[ "$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
           fi
