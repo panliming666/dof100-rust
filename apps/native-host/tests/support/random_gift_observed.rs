@@ -10,6 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// RNG bytes. A rejected draw is opaque; the same closed pool's first interval
 /// is used to test that rejected operation without feeding any final state.
 pub fn tickets(case: &Value) -> Vec<i64> {
+    if case["FailureClass"] == "one-free-cell-distinct-two-result" {
+        return vec![0, 1000];
+    }
     if case["Saved"] == true {
         assert!(matches!(
             case["OutcomeEvidence"].as_str().unwrap(),

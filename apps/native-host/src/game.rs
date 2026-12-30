@@ -342,6 +342,7 @@ impl NativeGameServer {
                 file: activity_file,
                 journey: None,
                 arad_entropy: Some(entropy),
+                gift_entropy: None,
             },
         )
     }

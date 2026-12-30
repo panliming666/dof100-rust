@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 internal static class RandomGiftHost
 {
- public static async Task Read(string output)
+ public static async Task Read(string output,bool lateBag=false)
  {
   string checkpoint="preflight";
   try{
@@ -39,21 +39,23 @@ internal static class RandomGiftHost
    var world=JsonSerializer.Deserialize<JsonElement>(afterEntry).GetProperty("World")[0].GetString()!;var campaign=JsonNode.Parse(JsonNode.Parse(world[(world.IndexOf(':')+1)..])!["AdventureAccounts"]![account]!["AradState"]!.GetValue<string>())!["Campaign"]!;var entropy=new{LimitRegion=campaign["LimitRegion"]!.GetValue<int>(),DailyAttributes=campaign["DailyAttributes"]!.DeepClone(),Formation=campaign["Formation"]!.DeepClone()};
    var cases=new List<object>();var setup=new List<object>();
    async Task Prepare(long box,int amount,Action<JsonObject>? change=null){string before=Physical();var archive=Archive(box,amount,change);string afterArchive=Physical();await Call(7,[]);await Call(8,[]);await Call(637,[]);await Call(4,[0,0]);await Call(637,[]);setup.Add(new{CaseIndex=cases.Count,Before=before,Archive=archive,AfterArchive=afterArchive,After=Physical()});}
-   async Task Case(string name,byte[] body,bool saved,ushort opcode=160,int? failAt=null,bool sqlDenied=false){
-    checkpoint=name;string before=Physical();long revision=Revision(),now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var selected=session.Selected!;var cache=Cache();
+   async Task<bool> Case(string name,byte[] body,bool? expectedSaved,ushort opcode=160,int? failAt=null,bool sqlDenied=false){
+    checkpoint=name;int logStart=File.ReadAllText(log.Path).Length;string before=Physical();long revision=Revision(),now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var selected=session.Selected!;var cache=Cache();
     if(sqlDenied)new MySqlCommand("CREATE TRIGGER selection_deny BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic selection persistence boundary'",sql).ExecuteNonQuery();
     using var fault=failAt.HasValue?new RandomGiftPrefixStream(failAt.Value):null;byte[][] frames;string? error=null;
     try{frames=await Call(opcode,body,fault);}catch(Exception failure){error=failure.GetBaseException().GetType().Name;frames=await Frames(fault?.Captured??stream);}finally{if(sqlDenied)new MySqlCommand("DROP TRIGGER selection_deny",sql).ExecuteNonQuery();}
-    long delta=Revision()-revision;
-    if(delta!=(saved?1:0)||error!=(failAt.HasValue?"IOException":null)||!failAt.HasValue&&(frames.Length<1||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=opcode||frames[0][16]!=(saved?1:0)))throw new InvalidDataException("Original selection save/ACK boundary changed");
+    long delta=Revision()-revision;bool saved=delta==1;
+    if(delta is <0 or >1||expectedSaved.HasValue&&saved!=expectedSaved.Value||error!=(failAt.HasValue?"IOException":null)||!failAt.HasValue&&(frames.Length<1||frames[0][0]!=1||BitConverter.ToUInt16(frames[0],1)!=opcode||frames[0][16]!=(saved?1:0)))throw new InvalidDataException("Original selection save/ACK boundary changed");
+    bool capacityRejected=File.ReadAllText(log.Path)[logStart..].Split('\n').Any(line=>line.Contains("DIAG gift-open-rejected op=160",StringComparison.Ordinal)&&line.TrimEnd().EndsWith("reason=Gift cannot fit in unlocked inventory slots",StringComparison.Ordinal));
     var outcomes=new List<long>();string evidence="rejected-outcome-unobserved";
     if(saved){
      var ack=frames.FirstOrDefault(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==160&&frame.Length>=34&&frame[16]==1);
      if(ack!=null){int rewards=BitConverter.ToUInt16(ack,32);if(ack.Length!=34+10*rewards)throw new InvalidDataException("Original opened layout changed");for(int index=0;index<rewards;index++){long item=BitConverter.ToUInt32(ack,34+10*index);if(item is not(8107 or 8108)||BitConverter.ToUInt32(ack,38+10*index)!=1)throw new InvalidDataException("Original outside finite pool");outcomes.Add(item);}evidence="actual-ack-outcomes";}
      else{var oldBag=CharStore.GetInventory(selected);foreach(long item in new long[]{8107,8108}){long addedCount=CharStore.GetInventory(session.Selected!).Where(entry=>entry.ItemId==item).Sum(entry=>entry.Count)-oldBag.Where(entry=>entry.ItemId==item).Sum(entry=>entry.Count);for(long index=0;index<addedCount;index++)outcomes.Add(item);}if(outcomes.Count!=1)throw new InvalidDataException("Single committed copy required after lost ACK");evidence="actual-single-new-copy";}
     }
-    cases.Add(new{Name=name,Outcomes=outcomes,OutcomeEvidence=evidence,Opcode=opcode,Body=body,Before=before,After=Physical(),SelectedBefore=selected,Selected=session.Selected,CacheBefore=cache,CacheAfter=Cache(),Phase=session.Phase,NowMillis=now,FixedRevision=fixedProperty.GetValue(selected),Saved=saved,FailAt=failAt,Error=error,SqlDenied=sqlDenied,Frames=frames});Console.WriteLine($"RANDOM_GIFT_HOST_CASE index={cases.Count-1} saved={saved} frames={frames.Length} io={failAt.HasValue}");
+    cases.Add(new{Name=name,LateCapacityRejection=lateBag&&capacityRejected,FailureClass=lateBag&&!saved?"one-free-cell-distinct-two-result":null,Outcomes=outcomes,OutcomeEvidence=evidence,Opcode=opcode,Body=body,Before=before,After=Physical(),SelectedBefore=selected,Selected=session.Selected,CacheBefore=cache,CacheAfter=Cache(),Phase=session.Phase,NowMillis=now,FixedRevision=fixedProperty.GetValue(selected),Saved=saved,FailAt=failAt,Error=error,SqlDenied=sqlDenied,Frames=frames});Console.WriteLine($"RANDOM_GIFT_HOST_CASE index={cases.Count-1} saved={saved} frames={frames.Length} io={failAt.HasValue}");return capacityRejected;
    }
+   if(!lateBag){
    foreach(uint amount in new uint[]{1,2,3,100})foreach(int shape in new[]{6,8}){
     await Prepare(8111,(int)amount);await Case("batch-"+cases.Count,Body(amount,shape),true);await Case("spent-repeat-"+cases.Count,Body(amount,shape),false);
    }
@@ -65,8 +67,18 @@ internal static class RandomGiftHost
     if(prefix>0){var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original reconnect failed");session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
     await Prepare(8111,2);await Case("send-prefix-"+prefix,Body(),true,failAt:prefix);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
    }
-   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases}));
-   Console.WriteLine($"CSHARP_FD72_RANDOM_GIFT_HOST_PASS cases={cases.Count} source=8111 positivePool=true original-entry=true");
+   }else{
+    bool rejected=false;
+    for(int attempt=0;attempt<32&&!rejected;attempt++){
+     await Prepare(8111,3,state=>{var bag=new JsonArray();for(int slot=65;slot<=96;slot++){if(slot==66)continue;bag.Add(new JsonArray(slot,slot==65?8111:6002,slot==65?3:1));}for(int slot=3;slot<=8;slot++)bag.Add(new JsonArray(slot,6002,1));bag.Add(new JsonArray(363,3033,23));state["inventory"]=bag;});
+     var before=Physical();long revision=Revision();var single=GiftCatalog.Build(session.Selected!,Body(),160,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),0);if(single.Rewards.Count!=1||!single.Inventory.Any(item=>item.Slot==66&&item.ItemId==single.Rewards[0].Item)||Physical()!=before)throw new InvalidDataException("Original first independent draw must fit without persistence");
+     bool capacityReason=await Case("one-free-cell-"+attempt,Body(2),null);rejected=Revision()==revision;if(rejected&&!capacityReason)throw new InvalidDataException("Original rejected for a different reason");
+     if(rejected&&before!=Physical())throw new InvalidDataException("Original late batch rejection changed storage");
+    }
+    if(!rejected)throw new InvalidDataException("Original sample did not observe a distinct pair within bounded attempts");
+   }
+   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=pin,Host=true,LateBag=lateBag,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Setup=setup,Cases=cases}));
+   Console.WriteLine(lateBag?"CSHARP_FD72_RANDOM_GIFT_LATE_BAG_PASS firstFits=true lateRejected=true rollback=true":$"CSHARP_FD72_RANDOM_GIFT_HOST_PASS cases={cases.Count} source=8111 positivePool=true original-entry=true");
   }catch(Exception error){Console.Error.WriteLine($"RANDOM_GIFT_HOST_FAILURE checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");foreach(var frame in new System.Diagnostics.StackTrace(error.GetBaseException(),true).GetFrames().Take(6))Console.Error.WriteLine($"RANDOM_GIFT_HOST_STACK method={frame.GetMethod()?.Name} line={frame.GetFileLineNumber()}");Environment.ExitCode=1;}
  }
 }
