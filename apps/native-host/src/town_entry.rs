@@ -340,6 +340,24 @@ pub(crate) fn pristine_account(snapshot: &NativeAccountSnapshot) -> Result<(), S
     }
     Ok(())
 }
+/// Fixed closed-activity C4 only. Other deferred owner systems retain the
+/// original guard, and this reads rather than normalizes the saved pass.
+pub fn retained_closed_pass_account(snapshot: &NativeAccountSnapshot) -> Result<(), StoreError> {
+    for key in ["DevilServices", "BattlePass", "BladeSong", "RubyChests"] {
+        if let Some(value) = snapshot
+            .globals
+            .get(key)
+            .and_then(|book| book.get(&snapshot.account.id))
+            .filter(|value| !value.is_null())
+        {
+            if key != "BattlePass" {
+                return Err(invalid());
+            }
+            crate::growth_equip_ticket::pass::retained_closed_ledger(value, &snapshot.account.id)?;
+        }
+    }
+    Ok(())
+}
 fn fresh_reward_counts() -> Result<Vec<u8>, StoreError> {
     let original = include_bytes!("../resources/native-entry/ExitOp1734.bin");
     let mut rows = original[1..]

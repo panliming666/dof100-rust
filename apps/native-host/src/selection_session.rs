@@ -445,7 +445,14 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, None, None, clock, publisher)
+    execute_inner(
+        store,
+        state,
+        context,
+        EntryAuthority::default(),
+        clock,
+        publisher,
+    )
 }
 /// Trusted original campaign random observations; ordinary host execution
 /// retains system entropy. No persisted or derived output is supplied here.
@@ -461,7 +468,17 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
-    execute_inner(store, state, context, None, Some(entropy), clock, publisher)
+    execute_inner(
+        store,
+        state,
+        context,
+        EntryAuthority {
+            entropy: Some(entropy),
+            ..EntryAuthority::default()
+        },
+        clock,
+        publisher,
+    )
 }
 /// Real host C4 starts from its actual cached roster; stale rows are
 /// intentional until the original Unregister and Starter lookup boundaries.
@@ -481,8 +498,10 @@ where
         store,
         state,
         context,
-        Some(requested),
-        None,
+        EntryAuthority {
+            requested: Some(requested),
+            ..EntryAuthority::default()
+        },
         clock,
         publisher,
     )
@@ -504,8 +523,45 @@ where
         store,
         state,
         context,
-        Some(requested),
-        Some(entropy),
+        EntryAuthority {
+            requested: Some(requested),
+            entropy: Some(entropy),
+            ..EntryAuthority::default()
+        },
+        clock,
+        publisher,
+    )
+}
+#[derive(Default)]
+struct EntryAuthority<'a> {
+    requested: Option<&'a RequestedRoster>,
+    entropy: Option<&'a crate::arad_progress::ObservedAradCampaignEntropy>,
+    retained_closed_pass: bool,
+}
+/// The host must establish that configured event 2520 is disabled. This keeps
+/// the ordinary APIs strict and retains every saved ledger byte on each save.
+pub fn execute_retained_closed_pass_requested<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    requested: &RequestedRoster,
+    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    execute_inner(
+        store,
+        state,
+        context,
+        EntryAuthority {
+            requested: Some(requested),
+            entropy,
+            retained_closed_pass: true,
+        },
         clock,
         publisher,
     )
@@ -514,8 +570,7 @@ fn execute_inner<P, C>(
     store: &NativeMysqlStore,
     state: SelectionSessionState,
     context: &SelectionContext<'_>,
-    requested: Option<&RequestedRoster>,
-    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
+    authority: EntryAuthority<'_>,
     mut clock: C,
     mut publisher: P,
 ) -> SelectionSessionResult
@@ -534,8 +589,7 @@ where
         store,
         &mut result,
         context,
-        requested,
-        entropy,
+        authority,
         &mut clock,
         &mut publisher,
     ) {
@@ -548,8 +602,7 @@ fn run<P, C>(
     store: &NativeMysqlStore,
     result: &mut SelectionSessionResult,
     context: &SelectionContext<'_>,
-    requested: Option<&RequestedRoster>,
-    entropy: Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
+    authority: EntryAuthority<'_>,
     clock: &mut C,
     publisher: &mut P,
 ) -> Result<(), SelectionFault>
@@ -557,6 +610,11 @@ where
     P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
     C: FnMut() -> i64,
 {
+    let EntryAuthority {
+        requested,
+        entropy,
+        retained_closed_pass,
+    } = authority;
     let target = result
         .state
         .snapshot
@@ -567,8 +625,12 @@ where
         .ok_or_else(|| fault(SelectionServiceStage::Guard, StoreError::InvalidRecord))?;
     crate::town_entry::validate_ordinary_entry_character_with_switch(&target)
         .map_err(|e| fault(SelectionServiceStage::Guard, e))?;
-    crate::town_entry::pristine_account(&result.state.snapshot)
-        .map_err(|e| fault(SelectionServiceStage::Guard, e))?;
+    if retained_closed_pass {
+        crate::town_entry::retained_closed_pass_account(&result.state.snapshot)
+    } else {
+        crate::town_entry::pristine_account(&result.state.snapshot)
+    }
+    .map_err(|e| fault(SelectionServiceStage::Guard, e))?;
     if context.black_diamond || context.room_type != if context.legacy_room { 128 } else { 0 } {
         return Err(fault(
             SelectionServiceStage::Guard,

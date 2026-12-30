@@ -624,3 +624,40 @@ impl ViewPlan {
         Ok(result)
     }
 }
+
+/// A disabled pass is not refreshed or rewritten on C4. Admission here covers
+/// retained, well-formed original ledgers only; all bytes stay in the world.
+pub(crate) fn retained_closed_ledger(value: &Value, owner: &str) -> Result<(), StoreError> {
+    let state: State =
+        serde_json::from_value(value.clone()).map_err(|_| StoreError::InvalidRecord)?;
+    if state.account_id.as_deref() != Some(owner)
+        || state.revision < 0
+        || !(1..=100).contains(&state.level)
+        || state.experience < 0
+        || state.claimed.as_ref().is_none_or(|bytes| bytes.len() != 28)
+        || state.daily.as_ref().is_none_or(|rows| rows.len() != 6)
+        || state.weekly.as_ref().is_none_or(|rows| rows.len() != 6)
+        || state.seasonal.as_ref().is_none_or(|rows| rows.len() != 32)
+        || state.reserved_raid.is_none()
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    for row in state
+        .daily
+        .iter()
+        .chain(&state.weekly)
+        .chain(&state.seasonal)
+        .flatten()
+    {
+        let row = row.as_ref().ok_or(StoreError::InvalidRecord)?;
+        if row.count < 0
+            || !catalog()?
+                .missions
+                .iter()
+                .any(|mission| mission.id == row.id)
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+    }
+    Ok(())
+}

@@ -2425,8 +2425,23 @@ fn try_staged_selection(
         all_characters: &all_characters,
         guild_runtime: &guild_runtime,
     };
+    let retained_closed_pass =
+        crate::skin_slot_unlock::visible_configured_events(services.activity_file.as_deref())
+            .map_err(db)?
+            .is_empty()
+            && state
+                .snapshot
+                .globals
+                .get("BattlePass")
+                .and_then(|book| book.get(&state.snapshot.account.id))
+                .is_some_and(|value| !value.is_null());
+    let account_admission = if retained_closed_pass {
+        crate::town_entry::retained_closed_pass_account(&state.snapshot)
+    } else {
+        crate::town_entry::pristine_account(&state.snapshot)
+    };
     if crate::town_entry::validate_ordinary_entry_character_with_switch(&row).is_err()
-        || crate::town_entry::pristine_account(&state.snapshot).is_err()
+        || account_admission.is_err()
         || crate::selection_session::validate_admission(&state, &row, &context, (now / 1000) as i64)
             .is_err()
     {
@@ -2576,7 +2591,17 @@ fn try_staged_selection(
             }
             Ok(())
         };
-    let result = if let Some(entropy) = entropy.as_ref() {
+    let result = if retained_closed_pass {
+        crate::selection_session::execute_retained_closed_pass_requested(
+            &services.store,
+            state,
+            &context,
+            &requested,
+            entropy.as_ref(),
+            || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+            publisher,
+        )
+    } else if let Some(entropy) = entropy.as_ref() {
         crate::selection_session::execute_observed_requested(
             &services.store,
             state,
