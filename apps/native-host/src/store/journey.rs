@@ -129,7 +129,9 @@ impl NativeMysqlStore {
         let mut tx = sql
             .start_transaction(TxOpts::default())
             .map_err(|_| StoreError::Unavailable)?;
-        let payload = document.to_string();
+        // The original auction/mail SaveNativeDocument uses the framework's
+        // default string encoder; retain the shared cache Value and CAS token.
+        let payload = crate::source_state_json::state(&document)?;
         if expected.revision == 0 {
             tx.exec_drop("INSERT INTO cn100_documents(document_key,revision,payload) VALUES('auction-mailbox',1,:payload)",params!{"payload"=>&payload}).map_err(|error|match error{mysql::Error::MySqlError(error)if error.code==1062=>StoreError::RevisionConflict,_=>StoreError::Unavailable})?;
         } else {
