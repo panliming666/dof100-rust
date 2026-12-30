@@ -1,7 +1,7 @@
 name: Native actual source-aligned Assault gift cross-role daily receipt
 on:
   push:
-    branches: ['feat/prd-a027-assault-cross-role-native-20261230']
+    branches: ['hold/prd-a027-assault-cross-role-native-20261230']
     paths:
       - 'tools/csharp-assault-cross-role-oracle/**'
       - 'apps/native-host/src/assault_gift_claim.rs'
