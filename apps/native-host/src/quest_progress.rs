@@ -878,6 +878,71 @@ impl<'a> NativeQuestProgressView<'a> {
             },
         )
     }
+    /// Original 6581/6582 display reads use CharStore's typed avatar
+    /// lists. Keep this N561-only until those reward claims have their own
+    /// source validation; this does not alter `remaining` or claim admission.
+    fn avatar_title561(&self, id: u32) -> Option<u32> {
+        if !matches!(id, 6581 | 6582)
+            || self.catalog.kinds.get(&id).map(String::as_str) != Some("title")
+            || self.catalog.title_history.contains_key(&id)
+        {
+            return None;
+        }
+        let goal = self.catalog.title_rules.get(&id)?;
+        if self.row.level < goal.min_level {
+            return Some(1);
+        }
+        let worn = crate::avatar_inventory::read_worn(&self.state);
+        if id == 6582 {
+            let mut missing = 0;
+            for slot in 0..8 {
+                let mut found = worn.iter().filter(|a| a.slot == slot);
+                let Some(a) = found.next() else {
+                    missing += 1;
+                    continue;
+                };
+                if found.next().is_some()
+                    || !active_avatar(i64::from(a.period), a.started, self.now)
+                    || self.catalog.avatars.get(&a.item).copied() != Some(slot)
+                    || !self.catalog.clone_craft.get(&a.item).is_some_and(|v| {
+                        matches!(v[0], 3 | 4)
+                            && v[2] == slot
+                            && self.row.job < 16
+                            && (v[1] & (1 << self.row.job)) != 0
+                    })
+                {
+                    missing += 1;
+                }
+            }
+            return Some(missing);
+        }
+        let mut need = i64::from(goal.avatars);
+        for a in crate::avatar_inventory::read_bag(&self.state) {
+            if self
+                .catalog
+                .avatars
+                .get(&a.item)
+                .is_some_and(|slot| *slot >= 0)
+                && active_avatar(i64::from(a.period), a.started, self.now)
+            {
+                need -= need.min(a.count);
+            }
+        }
+        for a in worn {
+            if need > 0
+                && self
+                    .catalog
+                    .avatars
+                    .get(&a.item)
+                    .is_some_and(|slot| *slot >= 0 && *slot == a.slot)
+                && active_avatar(i64::from(a.period), a.started, self.now)
+            {
+                need -= 1;
+            }
+        }
+        Some(need as u32)
+    }
+
     pub fn active561(&self) -> Result<Vec<u8>, StoreError> {
         let mut ids = self.quests.effective_accepted(self.row, false)?;
         ids.sort_unstable();
@@ -887,7 +952,11 @@ impl<'a> NativeQuestProgressView<'a> {
             .to_vec();
         for id in ids {
             body.extend((id as u16).to_le_bytes());
-            body.extend(self.remaining(id)?.to_le_bytes());
+            let remaining = match self.avatar_title561(id) {
+                Some(value) => value,
+                None => self.remaining(id)?,
+            };
+            body.extend(remaining.to_le_bytes());
         }
         Ok(body)
     }
@@ -1105,5 +1174,111 @@ mod ordinary_collection_observed_progress_tests {
             "NATIVE_ORDINARY_COLLECTION_OBSERVED_PROGRESS_PASS cases={cases} quests=2 locks=4 sha256={:x} read-only=true no-db=true no-drop=true",
             digest.finalize()
         );
+    }
+}
+
+#[cfg(test)]
+mod avatar_title561_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn existing_avatar_title561_uses_typed_readers_without_changing_claim_scope() {
+        let quests = NativeQuestCatalog::pinned().unwrap();
+        let catalog = NativeQuestProgressCatalog::pinned().unwrap();
+        // The two original avatar title claims remain excluded by the
+        // independent manual completion boundary; exercise only the display.
+        assert!(!quests.manual_acceptance_scope(6581));
+        assert!(!quests.manual_acceptance_scope(6582));
+        let bag = json!([[0, 1600026, 3, 0, 2, 0]]);
+        let worn = json!([[0, 42601, 3, 0, 0], [1, 42603, 3, 0, 0]]);
+        let cases = [
+            (bag.clone(), worn.clone(), 26u32, 6u32, true),
+            (
+                json!([["invalid", 1600026, 3, 0, 2, 0]]),
+                worn.clone(),
+                28,
+                6,
+                false,
+            ),
+            (
+                json!([[0, 1600026, 3, 0, 2, 0], [1, 1600026, 3, 0, 1, i64::MAX]]),
+                worn.clone(),
+                28,
+                6,
+                false,
+            ),
+            (
+                json!([[0, 1600026, 3, 0, 2, 0], [i64::MAX, 1600026, 3, 0, 1, 0]]),
+                worn.clone(),
+                28,
+                6,
+                false,
+            ),
+            (
+                bag.clone(),
+                json!([["invalid", 42601, 3, 0, 0], [1, 42603, 3, 0, 0]]),
+                27,
+                7,
+                false,
+            ),
+            (
+                bag.clone(),
+                json!([[0, 42601, 3, 0, 0], [1, 42603, 3, 0, i64::MAX]]),
+                28,
+                8,
+                false,
+            ),
+            (
+                json!([[0, 1600026, 1, 0, 2, 0]]),
+                json!([[0, 42601, 1, i64::MAX, 0], [1, 42603, 3, 0, 0]]),
+                29,
+                7,
+                true,
+            ),
+            (
+                bag,
+                json!([[0, 42601, 3, 0, 0], [0, 42601, 3, 0, 0]]),
+                26,
+                8,
+                true,
+            ),
+        ];
+        for (bag, worn, avatars, clones, lawful) in cases {
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "synthetic".into(),
+                slot: 0,
+                favorite_slot: 0,
+                name: "Local".into(),
+                level: 10,
+                job: 0,
+                state_json: json!({
+                    "level": 10,
+                    "grow_type": 0,
+                    "accepted_quests": [6582, 6595, 6581],
+                    "completed_quests": [],
+                    "avatar_inventory": bag,
+                    "worn_avatars": worn,
+                })
+                .to_string(),
+                other: BTreeMap::new(),
+            };
+            let original = row.state_json.clone();
+            let view = NativeQuestProgressView::new(&row, quests, catalog, 1_800_000_000).unwrap();
+            let mut expected = 3u32.to_le_bytes().to_vec();
+            for (id, remaining) in [(6581u16, avatars), (6582, clones), (6595, 1)] {
+                expected.extend(id.to_le_bytes());
+                expected.extend(remaining.to_le_bytes());
+            }
+            assert_eq!(view.active561().unwrap(), expected);
+            assert_eq!(view.active561().unwrap(), expected);
+            assert_eq!(view.remaining(6595).unwrap(), 1);
+            if lawful {
+                assert_eq!(view.remaining(6581).unwrap(), avatars);
+                assert_eq!(view.remaining(6582).unwrap(), clones);
+            }
+            assert_eq!(row.state_json, original);
+        }
     }
 }

@@ -294,3 +294,96 @@ fn actual_csharp_tutorial_exit_return_readiness_and_counters() {
         counters.len()
     );
 }
+
+#[test]
+fn dark_trace_remaining_observes_original_raw_precheck_without_writes() {
+    use dof100_domain::FatigueDay;
+    use serde_json::json;
+
+    let now = 1_767_225_600;
+    let day = FatigueDay::from_unix_seconds(now).ordinal() + 719_162;
+    // An independently supplied existing-role snapshot for the already
+    // supported read-only N1734 projection, not a new event entry or clear.
+    let row = CharacterRecord {
+        id: 1,
+        account_id: "synthetic-owner".into(),
+        slot: 0,
+        name: "Synthetic".into(),
+        level: 100,
+        job: 0,
+        state_json: r#"{"completed_quests":[12217]}"#.into(),
+        favorite_slot: 0,
+        other: Default::default(),
+    };
+    let snapshot = |role: &CharacterRecord| NativeAccountSnapshot {
+        revision: 7,
+        globals: json!({"unrelated":{"preserved":true}}),
+        account: AccountRecord {
+            id: role.account_id.clone(),
+            created: 0,
+            password_hash: None,
+            other: Default::default(),
+        },
+        characters: vec![role.clone()],
+    };
+
+    let baseline = reward_counts_body(&snapshot(&row), &row, now).unwrap();
+    assert_eq!(baseline.len(), 1 + 5 * usize::from(baseline[0]));
+    let offset = baseline[1..]
+        .chunks_exact(5)
+        .position(|entry| u32::from_le_bytes(entry[..4].try_into().unwrap()) == 9650)
+        .map(|index| 1 + index * 5 + 4)
+        .unwrap();
+    assert_eq!(baseline[offset], 5);
+    // C# CharStore.DarkRewards.cs::DarkUsed: a raw substring precheck,
+    // followed by the decoded two-int field; no receipt creation or update.
+    for (raw, left) in [
+        (r#""unrelated":"dark_trace_special_reward""#.into(), 0),
+        (r#""dark_trace_special_reward":null"#.into(), 0),
+        (format!(r#""dark_trace_special_reward":[{day},3]"#), 2),
+        (format!(r#""dark_trace_special_reward":[{},3]"#, day - 1), 5),
+        (format!(r#""dark_trace_special_reward":[{},3]"#, day + 1), 0),
+        (format!(r#""dark_trace_special_reward":[{day},6]"#), 0),
+        (format!(r#""dark_trace_special_reward":[{day},"3"]"#), 0),
+        (format!(r#""dark_trace_special_rewar\u0064":[{day},3]"#), 5),
+        (
+            format!(
+                r#""dark_trace_special_rewar\u0064":[{day},3],"unknown":"dark_trace_special_reward""#
+            ),
+            2,
+        ),
+    ] {
+        let observed = CharacterRecord {
+            state_json: format!(r#"{{"completed_quests":[12217],{raw}}}"#),
+            ..row.clone()
+        };
+        let account = snapshot(&observed);
+        let mut expected = baseline.clone();
+        expected[offset] = left;
+        assert_eq!(
+            reward_counts_body(&account, &observed, now).unwrap(),
+            expected
+        );
+        assert_eq!(account.characters, vec![observed]);
+        assert_eq!(account.revision, 7);
+        assert_eq!(account.globals, json!({"unrelated":{"preserved":true}}));
+    }
+    // A display compatibility fix alone does not make a role eligible.
+    for ineligible in [
+        CharacterRecord {
+            level: 99,
+            ..row.clone()
+        },
+        CharacterRecord {
+            state_json: r#"{"completed_quests":[],"dark_trace_special_reward":null}"#.into(),
+            ..row.clone()
+        },
+    ] {
+        let body = reward_counts_body(&snapshot(&ineligible), &ineligible, now).unwrap();
+        assert!(
+            body[1..]
+                .chunks_exact(5)
+                .all(|entry| u32::from_le_bytes(entry[..4].try_into().unwrap()) != 9650)
+        );
+    }
+}

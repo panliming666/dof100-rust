@@ -101,9 +101,15 @@ pub fn land_count(row: &CharacterRecord, now: i64) -> Result<Option<Vec<u8>>, St
     let state = row.state()?;
     let today = FatigueDay::from_unix_seconds(now).ordinal() + 719_162;
     let left = if let Some(data) = state.get("lost_land_day").and_then(Value::as_object) {
+        // The original LandLeft uses GetValue<int>() ?? -1.
+        // Explicit JSON null is default, but a date must be a signed i32.
         let date = data
             .get("day")
-            .map_or(Some(-1), Value::as_i64)
+            .filter(|value| !value.is_null())
+            .map_or(Some(-1), |value| {
+                value.as_i64().and_then(|n| i32::try_from(n).ok())
+            })
+            .map(i64::from)
             .ok_or_else(invalid)?;
         match date.cmp(&today) {
             std::cmp::Ordering::Greater => 0,
@@ -112,10 +118,12 @@ pub fn land_count(row: &CharacterRecord, now: i64) -> Result<Option<Vec<u8>>, St
                 u8::from(
                     !data
                         .get("used")
+                        .filter(|value| !value.is_null())
                         .map_or(Some(false), Value::as_bool)
                         .ok_or_else(invalid)?,
                 ) + u8::from(
                     data.get("ticket")
+                        .filter(|value| !value.is_null())
                         .map_or(Some(false), Value::as_bool)
                         .ok_or_else(invalid)?,
                 )
@@ -232,4 +240,118 @@ pub fn dazzlement_window(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, Sto
         );
     }
     Ok(body)
+}
+
+#[cfg(test)]
+mod lost_land_count_tests {
+    use super::*;
+    use serde_json::json;
+
+    const NOW: i64 = 1_700_000_000;
+
+    fn today(now: i64) -> i64 {
+        FatigueDay::from_unix_seconds(now).ordinal() + 719_162
+    }
+
+    fn row(level: u8, state: Value) -> CharacterRecord {
+        CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level,
+            job: 0,
+            state_json: state.to_string(),
+            other: Default::default(),
+        }
+    }
+
+    fn assert_count(state: Value, now: i64, left: u8) {
+        let row = row(25, state);
+        let before = row.clone();
+        let view = land_count(&row, now).unwrap();
+        assert_eq!(view, Some(vec![160, 15, 0, 0, left, 255]));
+        assert_eq!(row, before, "read-only selected-role display");
+        assert_eq!(land_count(&row, now).unwrap(), view);
+    }
+
+    #[test]
+    fn land_count_original_json_null_defaults_and_lazy_old_day_read() {
+        let day = today(NOW);
+        for data in [
+            json!({}),
+            json!({"day":null, "used":"not-read"}),
+            json!({"day":day-1, "used":"not-read", "ticket":[]}),
+            json!({"day":i32::MIN}),
+        ] {
+            assert_count(json!({"lost_land_day":data}), NOW, 1);
+        }
+        for data in [Value::Null, json!(42), json!([])] {
+            assert_count(json!({"lost_land_day":data}), NOW, 1);
+        }
+        assert_count(json!({}), NOW, 1);
+        for data in [
+            json!({"day":day+1,"used":[],"ticket":"not-read"}),
+            json!({"day":i32::MAX}),
+        ] {
+            assert_count(json!({"lost_land_day":data}), NOW, 0);
+        }
+        for (used, ticket, expected) in [
+            (Value::Null, Value::Null, 1),
+            (Value::Null, json!(true), 2),
+            (json!(true), Value::Null, 0),
+            (json!(false), json!(true), 2),
+            (json!(true), json!(true), 1),
+            (json!(false), json!(false), 1),
+        ] {
+            assert_count(
+                json!({"lost_land_day":{
+                    "day":day, "used":used, "ticket":ticket, "unknown":{"keep":true}
+                }}),
+                NOW,
+                expected,
+            );
+        }
+        assert_count(json!({"lost_land_day":{"day":day}}), NOW, 1);
+    }
+
+    #[test]
+    fn land_count_preserves_original_typed_scalar_rejection_and_level_gate() {
+        let day = today(NOW);
+        for data in [
+            json!({"day":i64::from(i32::MAX)+1}),
+            json!({"day":i64::from(i32::MIN)-1}),
+            json!({"day":"legacy"}),
+            json!({"day":1.5}),
+            json!({"day":day,"used":0}),
+            json!({"day":day,"ticket":"true"}),
+            json!({"day":day,"used":[]}),
+        ] {
+            let row = row(25, json!({"lost_land_day":data}));
+            assert!(matches!(
+                land_count(&row, NOW),
+                Err(StoreError::InvalidRecord)
+            ));
+            let (low, before) = (
+                CharacterRecord {
+                    level: 24,
+                    ..row.clone()
+                },
+                row.clone(),
+            );
+            assert_eq!(land_count(&low, NOW).unwrap(), None);
+            assert_eq!(row, before);
+        }
+    }
+
+    #[test]
+    fn land_count_original_daily_boundary_is_beijing_six_am() {
+        let boundary = NOW.div_euclid(86_400) * 86_400 + 22 * 3600;
+        let old_day = today(boundary - 1);
+        assert_eq!(today(boundary), old_day + 1);
+        let data = json!({"lost_land_day":{"day":old_day,"used":true,"ticket":false}});
+        assert_count(data.clone(), boundary - 1, 0);
+        assert_count(data, boundary, 1);
+    }
 }
