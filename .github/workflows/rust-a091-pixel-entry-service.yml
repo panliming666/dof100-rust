@@ -1,7 +1,7 @@
 name: Original Pixel entry receipt and detached native owner document CAS
 on:
   push:
-    branches: ['feat/prd-a091-pixel-entry-service-hold']
+    branches: ['feat/prd-a091-pixel-entry-service-draft']
     paths:
       - 'tools/csharp-pixel-town-entry-source-oracle/**'
       - 'apps/native-host/tests/pixel_entry_source_receipt.rs'
