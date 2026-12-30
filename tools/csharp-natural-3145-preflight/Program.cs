@@ -16,8 +16,10 @@ bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
 // New source-only continuation. Existing 3149 evidence keeps its original pin.
+bool controlled3150ReadyRecovery=args.Length==2&&args[1]=="--controlled-3150-ready-recovery-source";
+bool controlled3150PendingRecovery=args.Length==2&&args[1]=="--controlled-3150-pending-recovery-source";
 bool controlled3150Settlement=args.Length==2&&args[1]=="--controlled-3150-settlement-source";
-bool controlled3150Terminal=controlled3150Settlement||args.Length==2&&args[1]=="--controlled-3150-terminal-source";
+bool controlled3150Terminal=controlled3150ReadyRecovery||controlled3150PendingRecovery||controlled3150Settlement||args.Length==2&&args[1]=="--controlled-3150-terminal-source";
 bool controlled3150MiddleCells=controlled3150Terminal||args.Length==2&&args[1]=="--controlled-3150-middle-cells-source";
 bool controlled3150WholeCell=controlled3150MiddleCells||args.Length==2&&args[1]=="--controlled-3150-whole-cell-source";
 bool controlled3150Effects=controlled3150WholeCell||args.Length==2&&args[1]=="--controlled-3150-event-effects-source";
@@ -351,10 +353,14 @@ try
                 observeNext3150:controlled3150,captureNext3150Directory:controlled3150Directory,
                 observeNext3150Cleanup:controlled3150Cleanup,observeNext3150FirstReturn:controlled3150FirstReturn,
                 observeNext3150Adjacent:controlled3150Adjacent,observeNext3150OneEvent:controlled3150OneEvent,
-                observeNext3150Effects:controlled3150Effects,observeNext3150WholeCell:controlled3150WholeCell,observeNext3150MiddleCells:controlled3150MiddleCells,observeNext3150Terminal:controlled3150Terminal,observeNext3150Settlement:controlled3150Settlement);
+                observeNext3150Effects:controlled3150Effects,observeNext3150WholeCell:controlled3150WholeCell,observeNext3150MiddleCells:controlled3150MiddleCells,observeNext3150Terminal:controlled3150Terminal,observeNext3150Settlement:controlled3150Settlement,observeNext3150ReadyRecovery:controlled3150ReadyRecovery,observeNext3150PendingRecovery:controlled3150PendingRecovery);
             phase=controlled3150?"controlled-3150-private-summary":"controlled-3149-private-summary";
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(result));
-            Console.WriteLine(controlled3150Settlement
+            Console.WriteLine(controlled3150ReadyRecovery
+                ?"CSHARP_CONTROLLED_3150_READY_RECOVERY_PASS actual-terminal=1 no-settlement=1 no-card=1"
+                :controlled3150PendingRecovery
+                ?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_PASS actual-terminal=1 settled=1 reserved-card=1 recovered-on-select=1 handin=1 repeat-zero=2 no-paid-card-claim=1"
+                :controlled3150Settlement
                 ?"CSHARP_CONTROLLED_3150_SETTLEMENT_PASS actual-terminal=1 settled=1 card=1 returned=1 ready-reselect=1 handin=1 repeat-zero=2 next3151=1 no-ground-pickup=1 no-paid-card-claim=1"
                 :controlled3150Terminal
                 ?"CSHARP_CONTROLLED_3150_TERMINAL_PASS prior-events=19 final-events=7 target=76176 ready=1 clear=1 settlement-published=0 no-pickup=1 no-card=1 no-handin=1"
@@ -779,7 +785,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
