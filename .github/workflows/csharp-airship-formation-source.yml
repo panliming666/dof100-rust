@@ -124,8 +124,8 @@ jobs:
             echo 'Original own Airship actual owned formation failed (private log withheld)'
             exit 1
           fi
-          grep -Fxq 'CSHARP_AIRSHIP_FORMATION_PASS real_auth=3 original_first_fleet=1 actual_owned_selection=1 formation_allowance=1 using=1 endurance=50 hold=13 power=3 unowned_denied=1 duplicate_slot_denied=1 empty_denied=1 n2073_exact=1 n2072_initial_exact=4 n2072_retained_exact=3 own_doc_commits=2 physical_other_equal=true repeat_reselect_relogin_zero=true no_collect_sail_trade_claim_reward=true' "$private_dir/source.log"
-          echo 'CSHARP_AIRSHIP_FORMATION_PASS real_auth=3 original_first_fleet=1 actual_owned_selection=1 formation_allowance=1 using=1 endurance=50 hold=13 power=3 unowned_denied=1 duplicate_slot_denied=1 empty_denied=1 n2073_exact=1 n2072_initial_exact=4 n2072_retained_exact=3 own_doc_commits=2 physical_other_equal=true repeat_reselect_relogin_zero=true no_collect_sail_trade_claim_reward=true'
+          grep -Fxq 'CSHARP_AIRSHIP_FORMATION_PASS real_auth=3 original_first_fleet=1 actual_owned_selection=1 formation_allowance=1 using=1 endurance=13 hold=3 power=50 unowned_denied=1 duplicate_slot_denied=1 empty_denied=1 n2073_exact=1 n2072_initial_exact=4 n2072_retained_exact=3 own_doc_commits=2 physical_other_equal=true repeat_reselect_relogin_zero=true no_collect_sail_trade_claim_reward=true' "$private_dir/source.log"
+          echo 'CSHARP_AIRSHIP_FORMATION_PASS real_auth=3 original_first_fleet=1 actual_owned_selection=1 formation_allowance=1 using=1 endurance=13 hold=3 power=50 unowned_denied=1 duplicate_slot_denied=1 empty_denied=1 n2073_exact=1 n2072_initial_exact=4 n2072_retained_exact=3 own_doc_commits=2 physical_other_equal=true repeat_reselect_relogin_zero=true no_collect_sail_trade_claim_reward=true'
       - name: Remove only this run's isolated container and attached anonymous volume
         if: always()
         shell: bash

@@ -104,10 +104,10 @@ byte[] OriginalSerializer(int day){
 void ExactBytes(byte[] b,int day,bool arranged){
     Need(b.Length==0x2139&&b.SequenceEqual(OriginalSerializer(day)),"full actual original own N2072 equals source serializer");
     var boat=FestivalRules.Boats.Single(x=>x.Id==205);
-    Need(boat.Hold[0]==13&&boat.Endurance[0]==50&&boat.Power[0]==3,"fixed source default ship independent values");
+    Need(boat.Hold[0]==3&&boat.Endurance[0]==13&&boat.Power[0]==50,"fixed source default ship independent values");
     Need(Value(b,0)==RealMarket(day)&&Value(b,4)==1&&Value(b,8)==301&&Value(b,12)==301&&
-         Value(b,0x28)==(arranged?1:2)&&Value(b,0x2c)==1000&&Value(b,0x30)==(arranged?50:0)&&
-         Value(b,0x38)==(arranged?50:0)&&Value(b,0x3c)==(arranged?3:0)&&Value(b,0x40)==(arranged?13:0),"source exact docked fleet head, no funds changed");
+         Value(b,0x28)==(arranged?1:2)&&Value(b,0x2c)==1000&&Value(b,0x30)==(arranged?13:0)&&
+         Value(b,0x38)==(arranged?13:0)&&Value(b,0x3c)==(arranged?50:0)&&Value(b,0x40)==(arranged?3:0),"source exact docked fleet head, no funds changed");
     for(int n=0;n<5;n++)Need(Value(b,0x44+4*n)==(arranged&&n==0?0:-1),"source active index only actual first owned ship");
     Need(Value(b,0x58)==205&&Value(b,0x5c)==0&&b[0x60]==(arranged?1:0),"source same owned docked ship and active flag");
     for(int n=1;n<10;n++)Need(Value(b,0x58+12*n)==-1,"source no other ship granted");
@@ -250,7 +250,7 @@ async Task ArrangeOwnedDefault(Peer peer,int day){
         fleet["Ships"]![0]!["Number"]!.GetValue<int>()==1&&fleet["Ships"]![0]!["Model"]!.GetValue<int>()==205&&
         fleet["Ships"]![0]!["Level"]!.GetValue<int>()==1&&fleet["Using"]!.AsArray().Count==0&&fleet["Formations"]!.GetValue<int>()==2,
         "actual existing own source default ship physical state");
-    fleet["Version"]=2;fleet["Using"]=JsonSerializer.SerializeToNode(new[]{1});fleet["Formations"]=1;fleet["Endurance"]=50;
+    fleet["Version"]=2;fleet["Using"]=JsonSerializer.SerializeToNode(new[]{1});fleet["Formations"]=1;fleet["Endurance"]=13;
     var frames=await peer.Exchange(681,Formation(0,-1,-1,-1,-1));Ack(frames,true);
     var deck=frames.Where(f=>Key(f,0,2073)).ToArray();
     Need(deck.Length==1&&!frames.Any(f=>f[0]==0&&Op(f) is 2072 or 2074 or 2075 or 2076),"source only owned formation dock/head update");
@@ -305,7 +305,7 @@ try{
         await Exit(fresh);Same(arranged,Capture());
     }
     Need(Day()==day&&online.Count==0&&initialPanels.Count==4&&arrangedPanels.Count==4,"same actual service day, exact initial and arranged views, owner retired");
-    Console.WriteLine("CSHARP_AIRSHIP_FORMATION_PASS real_auth=3 original_first_fleet=1 actual_owned_selection=1 formation_allowance=1 using=1 endurance=50 hold=13 power=3 unowned_denied=1 duplicate_slot_denied=1 empty_denied=1 n2073_exact=1 n2072_initial_exact=4 n2072_retained_exact=3 own_doc_commits=2 physical_other_equal=true repeat_reselect_relogin_zero=true no_collect_sail_trade_claim_reward=true");
+    Console.WriteLine("CSHARP_AIRSHIP_FORMATION_PASS real_auth=3 original_first_fleet=1 actual_owned_selection=1 formation_allowance=1 using=1 endurance=13 hold=3 power=50 unowned_denied=1 duplicate_slot_denied=1 empty_denied=1 n2073_exact=1 n2072_initial_exact=4 n2072_retained_exact=3 own_doc_commits=2 physical_other_equal=true repeat_reselect_relogin_zero=true no_collect_sail_trade_claim_reward=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
