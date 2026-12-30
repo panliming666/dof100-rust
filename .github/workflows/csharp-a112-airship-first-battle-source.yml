@@ -1,7 +1,7 @@
 name: Original own Airship first ordinary same-region battle
 on:
   push:
-    branches: ['draft/prd-a112-airship-first-battle-source-20261230']
+    branches: ['hold/prd-a112-first-battle-source']
     paths:
       - 'tools/csharp-a112-airship-first-battle-source-oracle/**'
       - '.github/workflows/csharp-a112-airship-first-battle-source.yml'
