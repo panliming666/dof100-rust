@@ -1,7 +1,7 @@
 name: Original weekly mission first login on actual ready owner
 on:
   push:
-    branches: ['feat/prd-a139-weekly-mission-login-source']
+    branches: ['draft/prd-a139-weekly-mission-login-source']
     paths:
       - 'tools/csharp-weekly-mission-login-source-oracle/**'
       - '.github/workflows/csharp-weekly-mission-login-source.yml'
