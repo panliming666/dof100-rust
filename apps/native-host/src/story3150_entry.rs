@@ -1,8 +1,8 @@
-//! Source-proven first three cells and second-room events of 3150 only.
+//! Source-proven first five cells and second through fourth events of 3150 only.
 //! Historical receipts are observed for unchanged state; no live receipt,
 //! reward or settlement authority is constructed by this module.
 //! The source-proven first load and ordinary incomplete return are separate
-//! from entry; only the original first→second→third edges are supported.
+//! from entry; only the original adjacent first→second→third→fourth→fifth edges are supported.
 use crate::{
     ordinary3_entry::Ordinary3Layout,
     room_loading::{RoomGroundDrop, RoomRuntime},
@@ -114,7 +114,7 @@ fn second_room_body() -> Result<Vec<u8>, StoreError> {
 }
 
 // Fixed fd72 original third-cell N29 proven by source run 52681998607.
-// These actors are presentation-only; no third-cell combat is admitted.
+// #538 subsequently proved the exact ordinary third-cell events.
 fn third_room_body() -> Result<Vec<u8>, StoreError> {
     serialize_room(&FirstRoom {
         id: 76173,
@@ -129,6 +129,44 @@ fn third_room_body() -> Result<Vec<u8>, StoreError> {
             (414, 11, 15, 0, 0, 255),
         ],
         enemies: vec![409, 410, 411, 412, 413, 414],
+    })
+}
+
+// Fixed fd72 original fourth/fifth N29, independently proven by actual
+// source run 52684349621. Fifth actors are presentation only in this scope.
+fn fourth_room_body() -> Result<Vec<u8>, StoreError> {
+    serialize_room(&FirstRoom {
+        id: 76174,
+        x: 1,
+        y: 2,
+        monsters: vec![
+            (415, 5002, 15, 0, 0, 255),
+            (416, 5002, 15, 0, 0, 255),
+            (417, 5003, 15, 0, 0, 255),
+            (418, 5002, 15, 0, 0, 255),
+            (419, 7, 15, 0, 0, 255),
+            (420, 7, 15, 0, 0, 255),
+            (421, 7, 15, 0, 0, 255),
+            (422, 13, 15, 0, 0, 255),
+        ],
+        enemies: vec![415, 416, 417, 418, 419, 420, 421, 422],
+    })
+}
+
+fn fifth_room_body() -> Result<Vec<u8>, StoreError> {
+    serialize_room(&FirstRoom {
+        id: 76175,
+        x: 2,
+        y: 2,
+        monsters: vec![
+            (423, 7, 15, 0, 0, 255),
+            (424, 7, 15, 0, 0, 255),
+            (425, 4, 15, 0, 0, 255),
+            (426, 12, 15, 0, 0, 255),
+            (427, 4, 15, 0, 0, 255),
+            (428, 7, 15, 0, 0, 255),
+        ],
+        enemies: vec![423, 424, 425, 426, 427, 428],
     })
 }
 
@@ -374,7 +412,7 @@ fn cell_scope(
         || runtime.accepted_quests.as_slice() != [3150]
         || !matches!(
             (runtime.map_id, runtime.room),
-            (76171, 0) | (76172, 1) | (76173, 2)
+            (76171, 0) | (76172, 1) | (76173, 2) | (76174, 3) | (76175, 4)
         )
         || runtime.active_dungeon_route.as_ref()
             != Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
@@ -423,10 +461,22 @@ fn cell_scope(
     const FIRST: [u32; 3] = [0, 0, 76171];
     const SECOND: [u32; 3] = [0, 1, 76172];
     const THIRD: [u32; 3] = [1, 1, 76173];
+    const FOURTH: [u32; 3] = [1, 2, 76174];
+    const FIFTH: [u32; 3] = [2, 2, 76175];
     let (cell, prior, loaded): (_, &[[u32; 3]], &[[u32; 3]]) = match runtime.map_id {
         76171 => (FIRST, &[], &[FIRST]),
         76172 => (SECOND, &[FIRST], &[FIRST, SECOND]),
         76173 => (THIRD, &[FIRST, SECOND], &[FIRST, SECOND, THIRD]),
+        76174 => (
+            FOURTH,
+            &[FIRST, SECOND, THIRD],
+            &[FIRST, SECOND, THIRD, FOURTH],
+        ),
+        76175 => (
+            FIFTH,
+            &[FIRST, SECOND, THIRD, FOURTH],
+            &[FIRST, SECOND, THIRD, FOURTH, FIFTH],
+        ),
         _ => return Ok(false),
     };
     let pending = runtime.phase == "DungeonSelect"
@@ -440,7 +490,7 @@ fn cell_scope(
     Ok(ready || !require_loaded && pending)
 }
 
-// Nonserialized observation of the *actual successful* second-room events.
+// Nonserialized observation of the *actual successful* source-room events.
 // A report, static room metadata or a serialized kill flag cannot create it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedStory3150Event {
@@ -450,36 +500,50 @@ pub struct VerifiedStory3150Event {
     revision: i64,
     entered: i64,
     ground: BTreeMap<u32, RoomGroundDrop>,
-    actors: BTreeSet<u32>,
+    killed: BTreeMap<u32, BTreeSet<u32>>,
 }
 
-pub(super) fn second_room_actor(actor: u32) -> bool {
-    matches!(actor, 404..=408)
+/// Only actors in the three source-proven ordinary combat cells. The
+/// fifth and terminal placements never enter this current combat scope.
+pub(super) fn current_actor(map: u32, actor: u32) -> bool {
+    matches!(
+        (map, actor),
+        (76172, 404..=408) | (76173, 409..=414) | (76174, 415..=422)
+    )
 }
 
-// Actual source kill set and retained ground from this one second cell.
-// Moving into the third clears RoomKills, not KilledByMap or GroundDrops.
-fn second_event_shape(runtime: &RoomRuntime) -> bool {
-    let Some(actors) = runtime.killed_by_map.get(&76172) else {
-        return false;
-    };
-    matches!(runtime.map_id, 76172 | 76173)
-        && !actors.is_empty()
-        && actors.iter().all(|&actor| second_room_actor(actor))
-        && usize::try_from(runtime.kills).ok() == Some(actors.len())
-        && runtime.killed_by_map.len() == 1
-        && (if runtime.map_id == 76172 {
-            &runtime.room_kills == actors
-        } else {
-            runtime.room_kills.is_empty()
+fn combat_cell(map: u32) -> bool {
+    matches!(map, 76172..=76174)
+}
+
+// Actual per-map prior kill sets and retained ground. A new room starts
+// with an empty RoomKills, not a fabricated clear or new KilledByMap.
+fn event_scope_shape(runtime: &RoomRuntime) -> bool {
+    let total = runtime
+        .killed_by_map
+        .values()
+        .map(BTreeSet::len)
+        .sum::<usize>();
+    matches!(runtime.map_id, 76172..=76175)
+        && !runtime.killed_by_map.is_empty()
+        && runtime.killed_by_map.iter().all(|(&map, actors)| {
+            map <= runtime.map_id
+                && combat_cell(map)
+                && !actors.is_empty()
+                && actors.iter().all(|&actor| current_actor(map, actor))
         })
-        && runtime.ground_drops.len() <= 9 * actors.len()
+        && usize::try_from(runtime.kills).ok() == Some(total)
+        && runtime.killed_by_map.get(&runtime.map_id).map_or_else(
+            || runtime.room_kills.is_empty(),
+            |actors| &runtime.room_kills == actors,
+        )
+        && runtime.ground_drops.len() <= 9 * total
         && runtime
             .ground_drops
             .iter()
             .enumerate()
             .all(|(index, (key, drop))| {
-                drop.map == 76172
+                runtime.killed_by_map.contains_key(&drop.map)
                     && !drop.picked
                     && drop.item >= 0
                     && drop.count > 0
@@ -514,8 +578,8 @@ fn committed_event_scope(
     let Some(proof) = runtime.story3150_event.as_ref() else {
         return Ok(false);
     };
-    Ok(second_event_shape(runtime)
-        && runtime.killed_by_map.get(&76172) == Some(&proof.actors)
+    Ok(event_scope_shape(runtime)
+        && runtime.killed_by_map == proof.killed
         && proof.row == serde_json::to_value(row).map_err(|_| invalid())?
         && proof.entered == runtime.dungeon_entered_at_ticks
         && same_event_revision(snapshot.revision, proof.revision)
@@ -569,11 +633,11 @@ pub(super) fn event_request_scope(
     now: i64,
     current_owner: bool,
 ) -> Result<bool, StoreError> {
-    if body.len() != 38 || body[4..].iter().any(|&b| b != 0) || runtime.map_id != 76172 {
+    if body.len() != 38 || body[4..].iter().any(|&b| b != 0) || !combat_cell(runtime.map_id) {
         return Ok(false);
     }
     let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
-    if !second_room_actor(actor) {
+    if !current_actor(runtime.map_id, actor) {
         return Ok(false);
     }
     let observed = committed_event_scope(snapshot, row, runtime, now, current_owner, true)?;
@@ -587,7 +651,7 @@ pub(super) fn event_request_scope(
         row.level < 17
     }) && !premium.active(84, now)
         && (observed || first_room_scope(snapshot, row, runtime, current_owner, now, true)?)
-        && (observed || safe_wear(row, now)?))
+        && (!runtime.room_kills.is_empty() || safe_wear(row, now)?))
 }
 
 /// Duplicate recognition is bound to the durable current witness. Its replay
@@ -602,7 +666,7 @@ pub(super) fn observed_duplicate(
 ) -> Result<bool, StoreError> {
     Ok(body.len() == 38
         && body[4..].iter().all(|&b| b == 0)
-        && runtime.map_id == 76172
+        && combat_cell(runtime.map_id)
         && runtime.room_kills.contains(&u32::from_le_bytes(
             body[..4].try_into().map_err(|_| invalid())?,
         ))
@@ -623,11 +687,19 @@ pub(super) fn record_event_after_commit(
 ) -> Result<(), StoreError> {
     let prior = committed_event_scope(before, old, original, now, true, true)?;
     if !(prior || first_room_scope(before, old, original, true, now, true)?)
-        || original.map_id != 76172
-        || runtime.map_id != 76172
+        || !combat_cell(original.map_id)
+        || runtime.map_id != original.map_id
         || runtime.dungeon_entered_at_ticks != original.dungeon_entered_at_ticks
         || runtime.story3150_event != original.story3150_event
-        || !second_event_shape(runtime)
+        || !event_scope_shape(runtime)
+        || !original
+            .killed_by_map
+            .iter()
+            .filter(|(map, _)| **map != original.map_id)
+            .eq(runtime
+                .killed_by_map
+                .iter()
+                .filter(|(map, _)| **map != original.map_id))
         || !original.room_kills.is_subset(&runtime.room_kills)
         || runtime.room_kills.len() != original.room_kills.len() + 1
         || !original
@@ -674,7 +746,9 @@ pub(super) fn record_event_after_commit(
     }
     let growth = changed.iter().any(|k| k.as_str() != "durability");
     let wear = changed.iter().any(|k| k.as_str() == "durability");
-    if (prior && wear) || after.revision - before.revision != i64::from(growth) + i64::from(wear) {
+    if (!original.room_kills.is_empty() && wear)
+        || after.revision - before.revision != i64::from(growth) + i64::from(wear)
+    {
         return Err(invalid());
     }
     runtime.story3150_event = Some(VerifiedStory3150Event {
@@ -682,7 +756,7 @@ pub(super) fn record_event_after_commit(
         revision: after.revision,
         entered: runtime.dungeon_entered_at_ticks,
         ground: runtime.ground_drops.clone(),
-        actors: runtime.room_kills.clone(),
+        killed: runtime.killed_by_map.clone(),
     });
     Ok(())
 }
@@ -700,8 +774,8 @@ pub(super) fn retreat_scope(
     )
 }
 
-/// The current owner may load a pending first/second/third cell. A third
-/// cell with events retains the exact same earlier nonserialized proof.
+/// The current owner may load the original adjacent cell, retaining the
+/// exact prior committed per-map proof. C37 must never reset current kills.
 pub(super) fn loading_scope(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -712,7 +786,8 @@ pub(super) fn loading_scope(
 ) -> Result<bool, StoreError> {
     Ok(
         first_room_scope(snapshot, row, runtime, current_owner, now, require_loaded)?
-            || (runtime.map_id == 76173
+            || (matches!(runtime.map_id, 76173..=76175)
+                && runtime.room_kills.is_empty()
                 && committed_event_scope(
                     snapshot,
                     row,
@@ -750,6 +825,8 @@ pub(super) fn plan_move(
     let destination = match (runtime.map_id, body.get(..2)) {
         (76171, Some([0, 1])) => Some((76172, 1, second_room_body()?)),
         (76172, Some([1, 1])) => Some((76173, 2, third_room_body()?)),
+        (76173, Some([1, 2])) => Some((76174, 3, fourth_room_body()?)),
+        (76174, Some([2, 2])) => Some((76175, 4, fifth_room_body()?)),
         _ => None,
     };
     // Original 3150 does not require full clear to move. The current proof
@@ -811,7 +888,7 @@ pub(super) fn retreat_plan_matches(
         && !plan.runtime.settlement_published)
 }
 
-/// Only source-proven first and second cells are active; C7/C4 or
+/// Only the proven prefix of the fixed source route is active; C7/C4 or
 /// disconnect remains independent. No combat or rewards.
 pub(super) fn first_slice_active(runtime: &RoomRuntime) -> bool {
     runtime.dungeon_id == 8
@@ -841,19 +918,20 @@ mod tests {
     }
 
     #[test]
-    fn source_current_actor_set_excludes_third_room_and_unknowns() {
-        assert!((404..=408).all(second_room_actor));
-        for actor in [0, 403, 409, 414, u32::MAX] {
-            assert!(!second_room_actor(actor));
+    fn source_current_actor_set_excludes_other_cells_and_fifth() {
+        for (map, first, last) in [(76172, 404, 408), (76173, 409, 414), (76174, 415, 422)] {
+            assert!((first..=last).all(|actor| current_actor(map, actor)));
+            assert!(!current_actor(map, first - 1));
+            assert!(!current_actor(map, last + 1));
         }
         let bad = RoomRuntime {
-            map_id: 76173,
+            map_id: 76175,
             kills: 1,
-            room_kills: BTreeSet::from([409]),
-            killed_by_map: BTreeMap::from([(76173, BTreeSet::from([409]))]),
+            room_kills: BTreeSet::from([423]),
+            killed_by_map: BTreeMap::from([(76175, BTreeSet::from([423]))]),
             ..Default::default()
         };
-        assert!(!second_event_shape(&bad));
+        assert!(!event_scope_shape(&bad));
     }
 
     #[test]

@@ -264,7 +264,8 @@ fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError
 }
 // Pure source level15 rule table and relevant item metadata, independently
 // checked against original fd72 3150 actor effects in #507. This resource
-// has no base map/admission provider and cannot be used for another actor.
+// carries only the pure level15 grade0 table; exact independently proven
+// current source actor/map scope is checked separately (#531/#538).
 fn story3150_event_catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -1068,23 +1069,60 @@ struct CombatMaps {
 }
 fn story3150_event_maps() -> &'static CombatMaps {
     static DATA: OnceLock<CombatMaps> = OnceLock::new();
-    DATA.get_or_init(|| CombatMaps {
-        maps: vec![CombatMap {
-            map: 76172,
-            room_monster_count: 5,
+    DATA.get_or_init(|| {
+        let source_map = |map, count, actors: &[(u32, u32)]| CombatMap {
+            map,
+            room_monster_count: count,
             boss_room: false,
-            // Actual original five source-listed placements, #531.
-            actors: (404..=408)
-                .map(|id| Monster {
+            actors: actors
+                .iter()
+                .map(|&(id, code)| Monster {
                     id,
-                    code: if id <= 406 { 4 } else { 7 },
+                    code,
                     level: 15,
                     kind: 0,
                     special: 0,
                     friend: false,
                 })
                 .collect(),
-        }],
+        };
+        // #531 and #538 actual fixed fd72 original placements. The fifth
+        // room's extra book provider and real terminal remain outside.
+        CombatMaps {
+            maps: vec![
+                source_map(
+                    76172,
+                    5,
+                    &[(404, 4), (405, 4), (406, 4), (407, 7), (408, 7)],
+                ),
+                source_map(
+                    76173,
+                    6,
+                    &[
+                        (409, 13),
+                        (410, 11),
+                        (411, 11),
+                        (412, 11),
+                        (413, 13),
+                        (414, 11),
+                    ],
+                ),
+                source_map(
+                    76174,
+                    8,
+                    &[
+                        (415, 5002),
+                        (416, 5002),
+                        (417, 5003),
+                        (418, 5002),
+                        (419, 7),
+                        (420, 7),
+                        (421, 7),
+                        (422, 13),
+                    ],
+                ),
+            ],
+        }
     })
 }
 fn maps(dungeon: u32) -> Result<&'static CombatMaps, StoreError> {
@@ -1412,7 +1450,7 @@ fn plan39_core(
                     actor,
                 )?,
                 CombatRoute::Story3150OneEvent => {
-                    crate::story3150_entry::second_room_actor(actor)
+                    crate::story3150_entry::current_actor(runtime.map_id, actor)
                         && crate::story3150_entry::event_request_scope(
                             snapshot,
                             row,
@@ -1807,11 +1845,24 @@ pub(crate) fn plan39_story3150_one_event(
         context,
         CombatRoute::Story3150OneEvent,
         |monster| {
-            // #531 proved the exact same level15 grade0 pure source table
-            // and absent extra providers for both 4 and 7 placements.
+            // #531/#538 prove the exact same lvl15 grade0 source table
+            // and absent extra providers for each original placement.
             if !matches!(
-                (monster.id, monster.code, monster.level, monster.kind),
-                (404..=406, 4, 15, 0) | (407..=408, 7, 15, 0)
+                (
+                    context.runtime.map_id,
+                    monster.id,
+                    monster.code,
+                    monster.level,
+                    monster.kind
+                ),
+                (76172, 404..=406, 4, 15, 0)
+                    | (76172, 407..=408, 7, 15, 0)
+                    | (76173, 409 | 413, 13, 15, 0)
+                    | (76173, 410..=412 | 414, 11, 15, 0)
+                    | (76174, 415 | 416 | 418, 5002, 15, 0)
+                    | (76174, 417, 5003, 15, 0)
+                    | (76174, 419..=421, 7, 15, 0)
+                    | (76174, 422, 13, 15, 0)
             ) {
                 return Err(invalid());
             }
@@ -1819,7 +1870,7 @@ pub(crate) fn plan39_story3150_one_event(
                 story3150_event_catalog()?,
                 &LootContext {
                     dungeon: 8,
-                    map: 76172,
+                    map: context.runtime.map_id,
                     actor: monster.id,
                     monster: monster.code,
                     level: 15,
