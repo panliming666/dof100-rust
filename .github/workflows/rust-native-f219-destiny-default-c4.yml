@@ -1,7 +1,7 @@
 name: Original and native current owner Destiny default exact C4 stage
 on:
   push:
-    branches: ['feat/prd-f219-native-destiny-default-c4-20261230']
+    branches: ['hold/prd-f219-native-destiny-default-c4-20261230']
     paths:
       - 'tools/csharp-destiny-default-profile-oracle/**'
       - '.github/workflows/rust-native-f219-destiny-default-c4.yml'
