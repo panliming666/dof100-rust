@@ -154,6 +154,7 @@ mod ordinary_fatigue_416;
 mod ordinary_gear_wear;
 mod ordinary_kept_potion;
 mod ordinary_party;
+mod ordinary_quality81;
 mod ordinary_recovery;
 mod ordinary_starter_disassembly;
 pub mod pc_rewards;

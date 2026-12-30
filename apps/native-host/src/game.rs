@@ -12966,6 +12966,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                81 => {
+                    let context = crate::ordinary_quality81::Context {
+                        current: story3147_current_town_owner(&session, services)?,
+                        // Exact source #495 current normal selected Seria
+                        // room. No new room or owner admission.
+                        original_town: session.room_runtime.phase == "Town"
+                            && session.room_runtime.town == 38
+                            && session.room_runtime.area == 1
+                            && session.room_runtime.backpack_init_sent
+                            && !session.entry_quest_pending
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.pending_story_walk.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0
+                            && session.room_runtime.dungeon_id == 0
+                            && !session.room_runtime.player_dead,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|r| session.roster_authority.get(&r.id))
+                            .and_then(|v| v.fixed_revision),
+                    };
+                    let outcome = crate::ordinary_quality81::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
                 23 => {
                     let current = session.selected.as_ref().is_some_and(|row| {
                         session.account.as_deref() == Some(row.account_id.as_str())
