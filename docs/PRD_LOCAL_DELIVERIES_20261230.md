@@ -1,5 +1,15 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#440 / 三种普通父级选择礼包
+
+业务dev为5b9fbdad72ea85ddaf53a0bea46466118407c0d2。[#440](https://github.com/panliming666/dof100-rust/pull/440)最终a4cbd3e3d2e613d2956a499d83118d4baad9acf5，固定C# fd72；父盒10304847/10304848/10155152共六个原选项。保留原批量规划、满包整单、堆叠/锁/实例属性规则与一次保存；采用当前角色和当前ID名册后再ACK/N14，旁角色缓存保留旧值。详见[业务范围](ORDINARY_SELECTION_GIFT_20261230.md)及[独立旧凭据见证](ORDINARY_SELECTION_GIFT_AUTHORITY_20261230.md)。
+
+主控本地复核：原规划45（30成功）、SQL34/53帧、真实TCP31/50帧；三发送失败只计发布测试。另一独立原Source3验证外部旧raw拒绝、旁角色固定材料+1/-1后同值隐藏版本拒绝、合法当前角色发奖时保留旁角色旧缓存及直接C4选兄弟：SQL3/4帧、TCP3/121帧全部通过。受共享Preview/commit helper影响的F-121保留35盒SQL70/210帧、TCP70/210帧及69次重选；独立边界positive2/rejected13/IO3/saves5全部通过。格式、脚本AST/四组bash语法、原入口Plan及受影响strictClippy通过，四套主控资源清理均true。
+
+主流程复核于e26772d4，共享边界于c80ff0f7，最终a4cbd3e3的生产代码及资源与e267逐字相同；后续仅增加独立authority测试/文档和CI。按用户最新本地验证为主、Actions补充的授权合入，原远端分支已核清理。[主流程Actions52643353801](https://github.com/panliming666/dof100-rust/actions/runs/52643353801)和[authority52643353928](https://github.com/panliming666/dof100-rust/actions/runs/52643353928)当前仍在补充运行，不预记通过。首次CI诊断grep漏引号已修复，两个脚本各2块经bash -n；业务/Source断言未削弱。
+
+F-117从component_or_static推进narrow_evidence一次，独立613叶变为16卡级/190窄范围/48组件/356未闭环/3历史失败，206项有实际范围证据。不是六个选项新增六叶，亦非选择家族全部完成。后续F-118随机父盒、F-120完成券和智慧C43继续并行；mailbox编码的新修复仍待独立验收，未预记合入。
+
 ## 最新增量：#438 / 可信关闭配置下保留的旧报名
 
 业务dev为57e6dfe9ff7063846fdf1d8d1fa756b2581dc1e6。[#438](https://github.com/panliming666/dof100-rust/pull/438)最终f509a1cbff03ed2143e2aa7fbac4f2d550aa0a07主控独立2条原保守保护单元、Source217只读谓词、关闭活动后实际C6删/重复/外户3命令21帧与全部物理raw/world/docs通过，ResourcesCleaned=true；原配置及Source散列完整校验。[Actions52638280640](https://github.com/panliming666/dof100-rust/actions/runs/52638280640)/job162893356126 fresh Source/Native、受影响strictClippy及格式全部通过，精确head合入，原分支已清理。
