@@ -1,7 +1,7 @@
 name: Original first HoneyTime daily claim after natural real online interval
 on:
   push:
-    branches: ['feat/prd-a040-honey-first-claim-source-20261230']
+    branches: ['hold/prd-a040-honey-first-claim-source-20261230']
     paths:
       - 'tools/csharp-honey-first-claim-oracle/**'
       - '.github/workflows/csharp-honey-first-claim-source.yml'
