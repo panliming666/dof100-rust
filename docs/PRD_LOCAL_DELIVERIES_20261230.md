@@ -1,5 +1,43 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新增量：#440 / 三种普通父级选择礼包
+
+业务dev为5b9fbdad72ea85ddaf53a0bea46466118407c0d2。[#440](https://github.com/panliming666/dof100-rust/pull/440)最终a4cbd3e3d2e613d2956a499d83118d4baad9acf5，固定C# fd72；父盒10304847/10304848/10155152共六个原选项。保留原批量规划、满包整单、堆叠/锁/实例属性规则与一次保存；采用当前角色和当前ID名册后再ACK/N14，旁角色缓存保留旧值。详见[业务范围](ORDINARY_SELECTION_GIFT_20261230.md)及[独立旧凭据见证](ORDINARY_SELECTION_GIFT_AUTHORITY_20261230.md)。
+
+主控本地复核：原规划45（30成功）、SQL34/53帧、真实TCP31/50帧；三发送失败只计发布测试。另一独立原Source3验证外部旧raw拒绝、旁角色固定材料+1/-1后同值隐藏版本拒绝、合法当前角色发奖时保留旁角色旧缓存及直接C4选兄弟：SQL3/4帧、TCP3/121帧全部通过。受共享Preview/commit helper影响的F-121保留35盒SQL70/210帧、TCP70/210帧及69次重选；独立边界positive2/rejected13/IO3/saves5全部通过。格式、脚本AST/四组bash语法、原入口Plan及受影响strictClippy通过，四套主控资源清理均true。
+
+主流程复核于e26772d4，共享边界于c80ff0f7，最终a4cbd3e3的生产代码及资源与e267逐字相同；后续仅增加独立authority测试/文档和CI。按用户最新本地验证为主、Actions补充的授权合入，原远端分支已核清理。[主流程Actions52643353801](https://github.com/panliming666/dof100-rust/actions/runs/52643353801)和[authority52643353928](https://github.com/panliming666/dof100-rust/actions/runs/52643353928)当前仍在补充运行，不预记通过。首次CI诊断grep漏引号已修复，两个脚本各2块经bash -n；业务/Source断言未削弱。
+
+F-117从component_or_static推进narrow_evidence一次，独立613叶变为16卡级/190窄范围/48组件/356未闭环/3历史失败，206项有实际范围证据。不是六个选项新增六叶，亦非选择家族全部完成。后续F-118随机父盒、F-120完成券和智慧C43继续并行；mailbox编码的新修复仍待独立验收，未预记合入。
+
+## 最新增量：#438 / 可信关闭配置下保留的旧报名
+
+业务dev为57e6dfe9ff7063846fdf1d8d1fa756b2581dc1e6。[#438](https://github.com/panliming666/dof100-rust/pull/438)最终f509a1cbff03ed2143e2aa7fbac4f2d550aa0a07主控独立2条原保守保护单元、Source217只读谓词、关闭活动后实际C6删/重复/外户3命令21帧与全部物理raw/world/docs通过，ResourcesCleaned=true；原配置及Source散列完整校验。[Actions52638280640](https://github.com/panliming666/dof100-rust/actions/runs/52638280640)/job162893356126 fresh Source/Native、受影响strictClippy及格式全部通过，精确head合入，原分支已清理。
+
+报名输入通过原HTTP入口函数/585/8、原GM开2107及实际C681[368,1,0,0]保存一次取得，并证明活动仍开时原C6拒删零改；主验收关闭活动后开启原新host。Native不冒称已实现该报名流程。修复只由可信services.activity_file=None的固定关闭上下文决定旧报名不额外禁删，客户端无该选择；配置操作员文件的环境保持原注册保护。legacy标记、双等级、公会、在线、身份、raw/hidden均保持，未扩展活动开放、热切换或多在线。
+
+本项扩展F-020已有窄范围，不重复增加叶：613分类仍16/189/49/356/3。后续三组为F-117普通选项礼包、F-120完成券与type13战令同事务、智慧C43/神话词条；智慧默认/携宠/公会三个阶段已有本地及CI证明，完整宿主草稿仍待拾取阶段。
+
+## 最新增量：#435 / F-020旧角色删除实际窄范围
+
+业务dev为6c25f75743464846437d74224ef8a60487ae6e7a。[#435](https://github.com/panliming666/dof100-rust/pull/435)最终18be2f42ec4b8606cc116d8b9eb6a1d61cbce3ff主控四套独立本地通过且清理：原只读谓词217；正常16状态/33条C6、10删5转换/231帧；转换SQL失败5条C6/35帧；删除事务异常/重登2条C6/7帧；另独立新schema跑Native-only原全部身份/公会/外户/回滚/重复/Selected/重开保护。三类真实Source共40命令/273帧，不将217记作实际删除。
+
+原角色记录/物理ParseState两层限制、稳定ID/精确名字和现有保护保留；发送名单在PrimeRosterAdventure之前逐个独立转换。删除自身SQL异常按原零ACK/零名单关闭并回滚，普通重新认证后可重试成功。原SaveFile的全基线缺省钱包准备在同一C6事务复用既有no-delta算法，未新增保存或扣款。物理raw、全部world/revision/docs与原守恒断言完整保留。
+
+最终三套同head Actions均已核实际Source/Native通过标记：[正常52635633384](https://github.com/panliming666/dof100-rust/actions/runs/52635633384)/job162884577458、[转换失败52635633475](https://github.com/panliming666/dof100-rust/actions/runs/52635633475)/job162884577733、[事务回滚52635633438](https://github.com/panliming666/dof100-rust/actions/runs/52635633438)/job162884577501（另第二隔离库旧保护）。affected strictClippy/格式、AST及七套Plan通过，精确head合入后原分支已清理。Root旧回归首次参数错误未启动，直接参数重跑通过，未删改Source或业务断言。
+
+范围仍为活动master关闭、新成长注册缺省的既有旧角色；其它注册/多在线等继续。F-020原为open，本次仅推进narrow一次，613唯一叶更新为16/189/49/356/3，205项实际范围证据不作为全功能完成率。智慧#432携宠本地七组及两套Actions已过，C43/guild待补仍保持草稿；F-120独立继续。
+
+## 最新增量：#434 / F-121首次实际窄范围
+
+业务dev为9e762db06b23cacb7b00325a48313b2b7b48faa0，固定C#再次核实仍fd72。[#434](https://github.com/panliming666/dof100-rust/pull/434)在最终head2a4824e9e76083e8561809dbb2f43a958a928943主控独立通过三纯（70计划/12拒绝、nullable4、实际入场候选70）、SQL70/210帧、真实TCP70/69次退选重选/C44零写负例，以及正池2/拒绝13/IO3/保存5边界。最终两套ResourcesCleaned=true。[Actions52629177389](https://github.com/panliming666/dof100-rust/actions/runs/52629177389)/job162862886034重新生成原Source并通过全部10个Source/Native标记、受影响strictClippy与格式检查后，按精确head合入；原远端分支已核实清理。
+
+效果是35种盒子（五产品各七档）只消费一件，在唯一新增装备槽写入对应改造等级，保留旧同产品及旧craft；提交后先采用当前ID缓存，再ACK160与逐槽N14。Source真实入口是C160，C44的14字节选择体按原12字节拒绝并零保存。早期Build(opcode44)参考不当网络成功证据；C510仍缺独立网络验收。nullable4是完整纯链，正池与IO为实际Source/Native SQL+publisher，均不外推其网络组合。详细证据见[交付范围](DARK_REMODEL_C160_FD72_20261230.md)。
+
+Root首轮本地已过纯与SQL，但传错证明文件名，在TCP启动前退出并清理；更正为真实login-proof.json并核对原SHA后完整重跑通过。原Source和全部业务断言未改写。
+
+F-121是原open叶，本次仅推进narrow_evidence一次：613唯一叶变为16卡级/188窄范围/49组件/357未闭环/3历史失败，有实际范围证据204，不是完整功能完成率。智慧#432虽已有默认无宠物链本地六组与Actions通过，仍待真实pet/C43/guild缺口，不最终合入。F-020独立验证中，第三组已继续F-120完成券双入口；本地优先、Actions补充，开发持续。
+
 ## 最新增量：#429至#431
 
 最新dev为c8af96dde2a7667647816977e61b53252ca3cfa8，最后业务/测试合并为433fc1d9814fe1a43141d6dc6b9bcf5519de5a00。固定C#仍fd72；以下均已按最终head核验合入，原远端候选分支已核实清理。

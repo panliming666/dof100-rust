@@ -58,6 +58,8 @@ mod private_chat_delivery;
 mod rest_registration;
 #[path = "game_role_friends.rs"]
 mod role_friend_delivery;
+#[path = "game_selection_gift.rs"]
+mod selection_gift_delivery;
 #[path = "game_title_bead.rs"]
 mod title_bead_delivery;
 #[path = "game_unique_avatar.rs"]
@@ -5378,6 +5380,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             )? {
                 continue;
             }
+            if selection_gift_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
             match packet.key.opcode {
                 // The native activity profile does not offer level acceleration.
                 // Existing ordinary owners receive only the original unavailable
@@ -7961,6 +7972,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &request,
                                 expected,
                                 (now / 1000) as i64,
+                                // No operator file means the supported fixed
+                                // factory activity profile; growth is closed.
+                                services.activity_file.is_none(),
                             ) {
                                 Ok(removed) => removed,
                                 Err(crate::store::StoreError::CommitOutcomeUnknown) => {
@@ -7968,7 +7982,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                         "role removal commit outcome unknown",
                                     ));
                                 }
-                                Err(_) => false,
+                                // DeleteCharacterByIdentity/SaveRosterRemoval
+                                // does not catch SaveFile failures. Preserve
+                                // the original zero-ACK transport close and
+                                // transaction rollback; only a declined bool
+                                // is the normal fail-delete response.
+                                Err(error) => return Err(db(error)),
                             }
                         } else {
                             false
@@ -13200,6 +13219,27 @@ fn publish_roster_snapshot(
         .ok_or_else(|| io::Error::other("unbound roster"))?;
     if snapshot.account.id != account {
         return Err(db(StoreError::InvalidRecord));
+    }
+    // SendRosterAsync converts each already-capped legacy BladeSong row
+    // before PrimeRosterAdventure and any N2 write. These are independent
+    // CommitCharacterState saves, including when C6 itself was rejected.
+    let converted = crate::blade_delete::convert_roster(&services.store, snapshot, || {
+        services
+            .clock
+            .unix_millis()
+            .map(|millis| (millis / 1000) as i64)
+            .map_err(|_| StoreError::Unavailable)
+    })
+    .map_err(db)?;
+    let snapshot = converted.snapshot;
+    if let Some(selected) = session.selected.as_mut()
+        && let Some(saved) = converted
+            .changed
+            .iter()
+            .find(|row| row.id == selected.id && row.account_id == selected.account_id)
+    {
+        *selected = saved.clone();
+        session.owner_snapshot = Some(snapshot.clone());
     }
     let adventure =
         NativeAdventureProfile::from_snapshot(&snapshot, (now / 1000) as i64).map_err(db)?;
