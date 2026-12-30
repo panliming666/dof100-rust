@@ -2,7 +2,7 @@ name: Source controlled 3150 original readiness and pending-card recovery
 
 on:
   push:
-    branches: ['feat/prd-controlled-3150-recovery-source']
+    branches: ['draft/prd-controlled-3150-recovery-source']
     paths:
       - 'tools/csharp-natural-3145-preflight/**'
       - 'apps/native-host/tests/support/story3150-static-room-directory.json'
@@ -95,7 +95,7 @@ jobs:
               target="$(docker inspect --type container --format '{{.Id}}' "$label" 2>/dev/null || true)"
             fi
             if [[ -n "$target" ]]; then
-              if [[ "$target" =~ ^[0-9a-f]{64}$ ]] && [[ "$(docker inspect --type container --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" == "$label" ]]; then
+              if [[ "$target" =~ ^[0-9a-f]{64}$ ]] && [[ "$(docker inspect --type container --format '{{.Name}}' "$target" 2>/dev/null)" == "/$label" ]] && [[ "$(docker inspect --type container --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" == "$label" ]]; then
                 docker rm -fv "$target" >/dev/null 2>&1 || status=1
               else
                 status=1
