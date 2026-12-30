@@ -50,7 +50,7 @@ jobs:
           attempted=0
           phase=pin
           source_marker="CSHARP_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 expired-input=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1"
-          marker="NATIVE_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 rollback=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1"
+          marker="NATIVE_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 rollback=1 deselected-deny=1 entry-pending-deny=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1"
           finish() {
             local status=$?
             trap - EXIT
@@ -186,15 +186,16 @@ jobs:
             exit 1
           fi
           grep -q '^test result: ok. 1 passed; 0 failed;' "$raw/guards.log"
+          grep -Exq '(test ordinary_kept_potion::tests::source_owned_kept_potion_guard_negatives \.\.\. )?KEPT_POTION_ROOM_GUARDS_PASS normal-login-room=1 entry-pending=1 wrong-room=9' "$raw/guards.log"
           grep -Exq '(test ordinary_kept_potion::tests::source_owned_kept_potion_guard_negatives \.\.\. )?KEPT_POTION_GUARDS_PASS malformed=14 unrelated-switch=1 candidates=0 writes=0' "$raw/guards.log"
           phase=native-route
           if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --test ordinary_kept_potion_tcp source_ordinary_kept_potion_native -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
-            grep -E '^KEPT_POTION_STAGE:(selection|unheld|learn|craft|rollback|consume|repeat|relogin)$' "$raw/native.log" | tail -n 3 || true
+            grep -E '^KEPT_POTION_STAGE:(selection|unheld|learn|craft|deselected|entry-pending|selected-room-ready|rollback|consume|repeat|relogin)$' "$raw/native.log" | tail -n 3 || true
             grep -Eo '(apps/native-host/)?(src/ordinary_kept_potion|src/game|tests/ordinary_kept_potion_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 4 || true
             exit 1
           fi
           grep -q '^test result: ok. 1 passed; 0 failed;' "$raw/native.log"
-          grep -Exq '(test source_ordinary_kept_potion_native \.\.\. )?NATIVE_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 rollback=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1' "$raw/native.log"
+          grep -Exq '(test source_ordinary_kept_potion_native \.\.\. )?NATIVE_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 rollback=1 deselected-deny=1 entry-pending-deny=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1' "$raw/native.log"
           # Raw fixture, logs, owner snapshots and credentials stay private
           # and are deleted by the EXIT trap. No artifact upload.
           phase=complete

@@ -11875,14 +11875,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if let Some(request) = crate::ordinary_kept_potion::parse(&packet.body) {
                         let context = crate::ordinary_kept_potion::Context {
                             current: story3147_current_town_owner(&session, services)?,
-                            legal: session.room_runtime.phase == "Town"
-                                && session.room_runtime.backpack_init_sent
-                                && !session.entry_quest_pending
-                                && !session.room_runtime.in_login_room
-                                && session.room_runtime.active_dungeon_route.is_none()
-                                && session.room_runtime.pending_story_walk.is_none()
-                                && session.room_runtime.siroco_chain_quest == 0
-                                && !session.room_runtime.player_dead,
+                            legal: crate::ordinary_kept_potion::legal_room(
+                                &session.room_runtime,
+                                session.entry_quest_pending,
+                            ),
                             now_ms: now,
                             fixed_revision: session
                                 .selected

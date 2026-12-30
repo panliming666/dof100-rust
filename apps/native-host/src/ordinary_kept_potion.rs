@@ -214,6 +214,26 @@ fn plan(
     Ok(Some((candidate, remaining)))
 }
 
+/// Fixed source C4 sets InLoginRoom for ordinary channel22 Town38/area1
+/// (GameServer.cs:3310-3311). Actual #484 uses C4+C1715, without leaving
+/// that location, and the original C44 accepts the already held item.
+/// Preserve every other prior gate, allowing only that exact login room.
+pub(crate) fn legal_room(runtime: &crate::room_loading::RoomRuntime, entry_pending: bool) -> bool {
+    runtime.phase == "Town"
+        && runtime.backpack_init_sent
+        && !entry_pending
+        && (!runtime.in_login_room
+            || (runtime.town == 38
+                && runtime.area == 1
+                && runtime.dungeon_id == 0
+                && runtime.map_id == 0
+                && runtime.pending_room.is_none()
+                && runtime.wisdom.is_none()))
+        && runtime.active_dungeon_route.is_none()
+        && runtime.pending_story_walk.is_none()
+        && runtime.siroco_chain_quest == 0
+        && !runtime.player_dead
+}
 pub(crate) struct Context {
     pub current: bool,
     pub legal: bool,
@@ -366,6 +386,46 @@ mod tests {
         let now = case["Now"].as_u64().unwrap();
         let request = parse(&STANDARD.decode(case["Body"].as_str().unwrap()).unwrap()).unwrap();
         let slot = request.slot;
+        // Use the existing actual selection adapter, not a guessed room
+        // shape; source #484's current role is the same owner fixture.
+        let mut room = crate::room_loading::RoomRuntime::default();
+        room.apply_ordinary_selection(None, &row, false, 0).unwrap();
+        assert!(room.in_login_room && room.town == 38 && room.area == 1);
+        assert!(legal_room(&room, false));
+        assert!(!legal_room(&room, true));
+        let mut denied = Vec::new();
+        let mut wrong = room.clone();
+        wrong.town = 40;
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.area = 2;
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.phase = "Dungeon".into();
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.backpack_init_sent = false;
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.player_dead = true;
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.dungeon_id = 3;
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.map_id = 1;
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.pending_room = Some([0, 0, 1]);
+        denied.push(wrong);
+        let mut wrong = room.clone();
+        wrong.siroco_chain_quest = 1;
+        denied.push(wrong);
+        assert_eq!(denied.len(), 9);
+        for invalid in denied {
+            assert!(!legal_room(&invalid, false));
+        }
+        println!("KEPT_POTION_ROOM_GUARDS_PASS normal-login-room=1 entry-pending=1 wrong-room=9");
         let actual = row.state().unwrap();
         assert!(canonical_position_metadata(&actual));
         assert!(retained_archive(&actual));

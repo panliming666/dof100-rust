@@ -257,6 +257,52 @@ fn source_ordinary_kept_potion_native() {
         learned["Revision"].as_i64().unwrap() + 1
     );
 
+    // The actual selected role now owns both genuine products with the
+    // original expired timer. Exercise both authority gates before allowing
+    // the normal selected login-room use.
+    eprintln!("KEPT_POTION_STAGE:deselected");
+    assert!(
+        client
+            .exchange(7, &[])
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 7 && f[16] == 1)
+    );
+    let deselected = snapshot(&mut sql);
+    let refused = client.exchange(44, &use_body);
+    potion_reply(&refused, 44, false);
+    assert!(
+        !refused
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 14 | 561))
+    );
+    assert_eq!(snapshot(&mut sql), deselected);
+    eprintln!("KEPT_POTION_STAGE:entry-pending");
+    assert!(
+        client
+            .exchange(4, &[0, 0])
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
+    );
+    let pending = snapshot(&mut sql);
+    let pending_state = potion_state(&pending);
+    assert_eq!(total(&pending_state, 2600020), 2);
+    assert_eq!(title_count(&pending_state), 0);
+    assert_eq!(pending_state["potion_cooldowns"]["354"], expired);
+    let refused = client.exchange(44, &use_body);
+    potion_reply(&refused, 44, false);
+    assert!(
+        !refused
+            .iter()
+            .any(|f| f[0] == 0 && matches!(op(f), 14 | 561))
+    );
+    assert_eq!(snapshot(&mut sql), pending);
+    client.exchange(1715, &[0; 16]);
+    let crafted = snapshot(&mut sql);
+    let ready = potion_state(&crafted);
+    assert_eq!(total(&ready, 2600020), 2);
+    assert_eq!(title_count(&ready), 0);
+    assert_eq!(ready["potion_cooldowns"]["354"], expired);
+    eprintln!("KEPT_POTION_STAGE:selected-room-ready");
     eprintln!("KEPT_POTION_STAGE:rollback");
     let use_time = cases[2]["Now"].as_u64().unwrap();
     set_clock(use_time);
@@ -332,6 +378,6 @@ fn source_ordinary_kept_potion_native() {
     drop(game);
     drop(auth);
     println!(
-        "NATIVE_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 rollback=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1"
+        "NATIVE_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 rollback=1 deselected-deny=1 entry-pending-deny=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1"
     );
 }
