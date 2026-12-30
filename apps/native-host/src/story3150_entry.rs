@@ -1144,6 +1144,37 @@ pub(super) fn first_slice_active(runtime: &RoomRuntime) -> bool {
         && matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
 }
 
+/// After actual C7/C4 the original source clears the active room fields,
+/// but retains SirocoChainQuest and ActiveDungeonRoute as inert metadata.
+/// This is only the post-commit C34 owner-HUD scope, never entry/combat
+/// authority and never a reason to rewrite the retained source runtime.
+pub(super) fn handin_progress_town_scope(runtime: &RoomRuntime) -> Result<bool, StoreError> {
+    if runtime.phase != "Town"
+        || runtime.dungeon_id != 0
+        || runtime.map_id != 0
+        || runtime.room != 0
+        || runtime.kills != 0
+        || runtime.op43_count != 0
+        || runtime.op31_sent
+        || runtime.room_load
+        || runtime.settlement_started
+        || runtime.pending_room.is_some()
+        || !runtime.loaded_rooms.is_empty()
+        || !runtime.killed_by_map.is_empty()
+        || !runtime.room_kills.is_empty()
+        || !runtime.picked_drops.is_empty()
+        || !runtime.accepted_quests.is_empty()
+    {
+        return Ok(false);
+    }
+    match runtime.siroco_chain_quest {
+        0 => Ok(runtime.active_dungeon_route.is_none()),
+        3150 => Ok(runtime.active_dungeon_route.as_ref()
+            == Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)),
+        _ => Ok(false),
+    }
+}
+
 pub(super) fn downstream_blocked(opcode: u16) -> bool {
     matches!(
         opcode,
@@ -1154,6 +1185,41 @@ pub(super) fn downstream_blocked(opcode: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handin_progress_only_on_inactive_own_town_after_reselect() {
+        let mut runtime = RoomRuntime {
+            phase: "Town".into(),
+            ..Default::default()
+        };
+        assert!(handin_progress_town_scope(&runtime).unwrap());
+        runtime.siroco_chain_quest = 3150;
+        runtime.active_dungeon_route = Some(serde_json::to_value(layout().unwrap()).unwrap());
+        // Source explicitly retains the old route and published flag
+        // across C7/C4; neither is new live authority.
+        runtime.settlement_published = true;
+        assert!(handin_progress_town_scope(&runtime).unwrap());
+        for phase in ["Dungeon", "DungeonSelect", "CharacterList"] {
+            let mut wrong = runtime.clone();
+            wrong.phase = phase.into();
+            assert!(!handin_progress_town_scope(&wrong).unwrap());
+        }
+        let mut wrong = runtime.clone();
+        wrong.dungeon_id = 8;
+        assert!(!handin_progress_town_scope(&wrong).unwrap());
+        wrong = runtime.clone();
+        wrong.pending_room = Some([0, 0, 76171]);
+        assert!(!handin_progress_town_scope(&wrong).unwrap());
+        wrong = runtime.clone();
+        wrong.accepted_quests = vec![3150];
+        assert!(!handin_progress_town_scope(&wrong).unwrap());
+        wrong = runtime.clone();
+        wrong.siroco_chain_quest = 3149;
+        assert!(!handin_progress_town_scope(&wrong).unwrap());
+        wrong = runtime.clone();
+        wrong.active_dungeon_route = Some(json!({"quest":3150}));
+        assert!(!handin_progress_town_scope(&wrong).unwrap());
+    }
 
     #[test]
     fn downstream_scope_excludes_every_unrelated_quest_operation() {

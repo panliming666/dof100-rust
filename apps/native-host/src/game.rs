@@ -1949,6 +1949,16 @@ fn sole_ordinary_hero_owner(
     {
         return None;
     }
+    sole_bound_adventure_owner(session, services, snapshot)
+}
+
+// Only registry identity and same-account peer isolation are shared by the
+// two read-side suffixes. Their route-specific scope remains separate.
+fn sole_bound_adventure_owner(
+    session: &Session,
+    services: &Services,
+    snapshot: Option<&crate::store::NativeAccountSnapshot>,
+) -> Option<crate::online_delivery::OwnerBinding> {
     let row = session.selected.as_ref()?;
     let binding = session.endpoint.binding().ok()??;
     if session.account.as_deref() != Some(row.account_id.as_str())
@@ -10815,9 +10825,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         // run a mutable generic adventure suffix here.
                         if let Some(before) = story3150_before
                             && current
-                            && sole_ordinary_hero_owner(&session, services, Some(&saved.snapshot))
-                                .is_some()
+                            && session.arad_region == 0
+                            && session.arad_refresh_at == 0
+                            && crate::story3150_entry::handin_progress_town_scope(
+                                &session.room_runtime,
+                            )
+                            .map_err(db)?
+                            && sole_bound_adventure_owner(
+                                &session,
+                                services,
+                                Some(&saved.snapshot),
+                            )
+                            .is_some()
                             && let Some(row) = session.selected.as_ref()
+                            && saved.snapshot.characters.iter().any(|physical| physical == row)
                             && let Some(mut cache) = session.endpoint.adventure().map_err(db)?
                         {
                             let at = (now / 1000) as i64;
