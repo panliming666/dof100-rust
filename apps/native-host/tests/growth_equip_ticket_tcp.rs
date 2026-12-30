@@ -105,6 +105,22 @@ fn run_equipment_ticket_tcp(data: Value) {
     barrier(&mut stream, false, true);
     check_physical(&mut sql, &data["AfterRoster"]);
     eprintln!("GROWTH_EQUIP_TCP_SETUP selection");
+    // Replay the original send-time clock, rather than the earlier HTTP clock.
+    // The real level-100 C4 creates this mail; all persisted document bytes below
+    // still compare exactly, including both CreatedAt and ExpiresAt.
+    let entry_documents = snapshot(&data["AfterEntry"]);
+    let mailbox = entry_documents["Documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .find_map(|v| v.strip_prefix("auction-mailbox:"))
+        .unwrap();
+    let (_, payload) = mailbox.split_once(':').unwrap();
+    let mailbox: Value = serde_json::from_str(payload).unwrap();
+    let entry_seconds = mailbox["Mails"][0]["CreatedAt"].as_u64().unwrap();
+    assert!(entry_seconds >= now / 1000 && entry_seconds - now / 1000 < 60);
+    clock.0.store(entry_seconds * 1000, Ordering::SeqCst);
     client(&mut stream, 4, &[0, 0]);
     barrier(&mut stream, true, true);
     check_physical(&mut sql, &data["AfterEntry"]);
