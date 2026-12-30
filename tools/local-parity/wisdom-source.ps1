@@ -193,7 +193,7 @@ try {
             RequirePass $life.Output '^NATIVE_FD72_WISDOM_LIFE_TCP_PASS families=3 commands=27 paid-entries=6 full-life-frames=true coin-delta=true repeat-zero-write=true\r?$'
         }elseif($LifeFlow){
             $life=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_life_sql','--locked','--offline','actual_fd72_wisdom_life_original_sql','--','--ignored','--exact','--nocapture') 'native-life-sql'
-            RequirePass $life.Output '^NATIVE_FD72_WISDOM_LIFE_SQL_PASS families=3 commands=27 saves=2 full-frames=true full-state=true canonical-coins=true\r?$'
+            RequirePass $life.Output $(if($LifePublication){'^NATIVE_FD72_WISDOM_LIFE_IO_PASS families=5 commands=19 caught32=true committed-prefix=true full-frames=true full-state=true\r?$'}elseif($LifeFaults){'^NATIVE_FD72_WISDOM_LIFE_FAULT_PASS families=3 commands=15 raw-cas=true real-rollback=true retry-once=true\r?$'}else{'^NATIVE_FD72_WISDOM_LIFE_SQL_PASS families=3 commands=27 saves=2 full-frames=true full-state=true canonical-coins=true\r?$'})
         }elseif($InventoryBoundary -and $Settlement){
             $settle=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_settlement_sql','--locked','--offline','actual_fd72_wisdom_settlement_sql_and_original_failures','--','--ignored','--exact','--nocapture') 'native-inventory-settlement'
             RequirePass $settle.Output '^NATIVE_FD72_WISDOM_SETTLEMENT_SQL_PASS cases=6 full-frames=true full-sql=true original-failures=true host=false\r?$'

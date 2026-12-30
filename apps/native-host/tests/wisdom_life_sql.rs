@@ -30,8 +30,10 @@ fn actual_fd72_wisdom_life_original_sql() {
         "fd72e69992bcdf9cf46257469944832420df8a28"
     );
     assert_eq!(source["LifeFlow"], true);
+    let io_mode = source["LifePublication"] == true;
+    let fault_mode = source["LifeFaults"] == true;
     let families = source["WisdomFlow"]["Families"].as_array().unwrap();
-    assert_eq!(families.len(), 3);
+    assert_eq!(families.len(), if io_mode { 5 } else { 3 });
     let database = std::env::var("RUST_WISDOM_DATABASE").unwrap();
     assert!(
         database
@@ -77,6 +79,30 @@ fn actual_fd72_wisdom_life_original_sql() {
             seed(&mut sql, &case["Before"]);
             let selected = row(&case["Row"]);
             let snapshot = store.account_snapshot(&selected.account_id).unwrap();
+            let fault = family["LifeFault"]
+                .as_u64()
+                .filter(|_| case["Name"] == "life-store-fault");
+            if let Some(index @ 0..=1) = fault {
+                let trigger = if index == 0 {
+                    format!(
+                        "BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated wisdom life role'; END IF; END",
+                        selected.id
+                    )
+                } else {
+                    "AFTER UPDATE ON cn100_world FOR EACH ROW BEGIN IF NEW.revision<>OLD.revision THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated wisdom life world'; END IF; END".to_owned()
+                };
+                sql.query_drop(format!("CREATE TRIGGER wisdom_life_fault {trigger}"))
+                    .unwrap();
+            }
+            if fault == Some(2) {
+                assert_eq!(case["RawMatchesCurrent"], false);
+                assert!(
+                    !dof100_native_host::ordinary3_card_session::selected_matches_current(
+                        &snapshot, &selected
+                    )
+                    .unwrap()
+                );
+            }
             let state = State {
                 snapshot,
                 selected,
@@ -93,6 +119,11 @@ fn actual_fd72_wisdom_life_original_sql() {
                 true,
                 case["Now"].as_i64().unwrap(),
                 |publication| {
+                    if case["Name"] == "life-publication"
+                        && delivered as u64 >= family["LifeStop"].as_u64().unwrap()
+                    {
+                        return Err(dof100_native_host::store::StoreError::Unavailable);
+                    }
                     let expected = &expected[delivered];
                     let frame = decode(&expected["Frame"]);
                     let packet = publication.packet;
@@ -127,14 +158,21 @@ fn actual_fd72_wisdom_life_original_sql() {
                     Ok(())
                 },
             );
-            assert!(
-                result.error.is_none(),
+            if fault.is_some_and(|f| f < 2) {
+                sql.query_drop("DROP TRIGGER wisdom_life_fault").unwrap();
+            }
+            assert_eq!(
+                result.error.is_some(),
+                !case["Error"].is_null(),
                 "case={} native={:?}",
                 case["Name"],
                 result.error
             );
-            assert!(!result.transport_failed);
-            assert!(!result.caught_save);
+            assert_eq!(
+                result.transport_failed,
+                case["RuntimeAfter"]["TransportFailed"].as_bool().unwrap()
+            );
+            assert_eq!(result.caught_save, fault.is_some_and(|f| f < 2));
             assert_eq!(delivered, expected.len());
             assert_eq!(result.state.selected, row(&case["SelectedAfter"]));
             runtime_equal(&result.state.runtime, &case["RuntimeAfter"]);
@@ -149,6 +187,20 @@ fn actual_fd72_wisdom_life_original_sql() {
             saves += usize::from(result.saved);
             commands += 1;
         }
+    }
+    if io_mode {
+        assert_eq!((commands, saves, notifications), (19, 4, 6));
+        println!(
+            "NATIVE_FD72_WISDOM_LIFE_IO_PASS families=5 commands=19 caught32=true committed-prefix=true full-frames=true full-state=true"
+        );
+        return;
+    }
+    if fault_mode {
+        assert_eq!((commands, saves, notifications), (15, 2, 5));
+        println!(
+            "NATIVE_FD72_WISDOM_LIFE_FAULT_PASS families=3 commands=15 raw-cas=true real-rollback=true retry-once=true"
+        );
+        return;
     }
     assert_eq!((commands, saves, notifications), (27, 2, 8));
     println!(
