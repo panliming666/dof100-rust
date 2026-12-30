@@ -170,7 +170,7 @@ pub(super) fn movement(
     now: u64,
 ) -> io::Result<bool> {
     let inside = is_inside(session);
-    if !inside && !(opcode == 36 && target(body) == Some(8)) {
+    if !(inside || opcode == 36 && target(body) == Some(8)) {
         if matches!(session.guild_hall_trip, Some(Trip::Prechecked(_))) {
             session.guild_hall_trip = None;
         }
