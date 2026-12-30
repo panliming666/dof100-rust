@@ -1,7 +1,7 @@
 name: Original fd72 current own Panda cancellation
 on:
   push:
-    branches: ['feat/prd-a084-panda-cancel-source-20261230']
+    branches: ['draft/prd-a084-panda-cancel-source-20261230']
     paths:
       - 'tools/csharp-panda-cancel-oracle/**'
       - '.github/workflows/rust-source-a084-panda-cancel.yml'
