@@ -100,6 +100,9 @@ fn actual_fd72_equipment_slot_ticket_boundaries_and_publication() {
             sanctuary_week: -1,
         };
         let fail_at = case["FailAt"].as_u64().map(|n| n as usize);
+        let adventure = outcome.prepared.as_ref().map(|saved| {
+            NativeAdventureProfile::from_snapshot(&saved.snapshot, now / 1000).unwrap()
+        });
         let mut frames = Vec::new();
         let published = growth_equip_ticket::publish(
             outcome,
@@ -107,8 +110,8 @@ fn actual_fd72_equipment_slot_ticket_boundaries_and_publication() {
                 Ok(ActorContext {
                     region: 99,
                     channel: 14,
-                    adventure_name: "",
-                    adventure_level: 1,
+                    adventure_name: &adventure.as_ref().unwrap().name,
+                    adventure_level: adventure.as_ref().unwrap().level,
                     has_room: true,
                     black_diamond: false,
                     skill_contract: false,
