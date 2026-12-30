@@ -159,7 +159,7 @@ try
         var next=State(Actor(after,id))["inventory"]!.AsArray().Where(i=>i![1]!.GetValue<long>()!=Item).Select(i=>i!.DeepClone()).ToArray();
         Need(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(old),JsonSerializer.SerializeToNode(next)),"other owned bag items unchanged");
     }
-    int amount=0;uint envelopeId=0;
+    int amount=0;uint envelopeId=0;byte[] inviteNotice=[],inviteResult=[];
     try
     {
         Need(!game.Activities.Read().MasterEnabled,"ordinary source activities off");
@@ -190,12 +190,13 @@ try
             var expectedInvitation=GuildApplicationPackets.Invitation(View(),Row().Name);
             var invite=await Command(sender,false,"invite",151,invitation,0);
             Need(Ack(invite,151)[16]==1,"actual original invitation");
-            var notice=await Until(member.GetStream(),0,147);
+            var notice=await Until(member.GetStream(),0,147);inviteNotice=notice;
             Need(notice.AsSpan(16).SequenceEqual(expectedInvitation),"actual current recipient invitation notice");
             // Only ordinary source invitation acceptance and GuildLogin first daily contribution can write here.
             var beforeJoin=Snapshot();
             var joined=await Command(member,true,"join",152,[1],2);
             Need(Ack(joined,152)[16]==1&&joined.Any(f=>Key(f,0,58)),"actual original invitation acceptance and guild entry");
+            inviteResult=await Until(sender.GetStream(),0,148);Need(inviteResult.AsSpan(16).SequenceEqual(GuildApplicationPackets.InvitationResult(true,Row(true).Name)),"actual original invitation result");
             var afterJoin=Snapshot();OtherRows(beforeJoin,afterJoin,recipientId);SameActorExcept(beforeJoin,afterJoin,recipientId);
             var bg=Globals(beforeJoin);var ag=Globals(afterJoin);bg.Remove("Guilds");ag.Remove("Guilds");Need(JsonNode.DeepEquals(bg,ag),"join no other globals");
             var joinedView=View(true);
@@ -253,7 +254,7 @@ try
         }
         Need(amount>0&&envelopeId==1&&CharStore.GetCera(Row(true))==amount&&CharStore.GetCera(Row())==0&&View(true).Group.Extension.Envelopes.Single().Takes.Length==1,"one genuine own recipient claim");
         using var outputFile=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-        JsonSerializer.Serialize(outputFile,new{Schema=1,SourceCommit=Pin,RustCommit=rust,Scope="original-paid-envelope-one-own-recipient",ActualSourceTcp=true,ActualInvitation=true,ControlledPayerWallet=Price,Owner=owner,Recipient=recipient,BeforeAuth=beforeAuth,Product,Item,Price,Shares,Total,Amount=amount,Cases=cases,Final=Snapshot(),Complete=true});
+        JsonSerializer.Serialize(outputFile,new{Schema=1,SourceCommit=Pin,RustCommit=rust,Scope="original-paid-envelope-one-own-recipient",ActualSourceTcp=true,ActualInvitation=true,ControlledPayerWallet=Price,Owner=owner,Recipient=recipient,InvitationNotice=inviteNotice,InvitationResult=inviteResult,BeforeAuth=beforeAuth,Product,Item,Price,Shares,Total,Amount=amount,Cases=cases,Final=Snapshot(),Complete=true});
         Console.WriteLine("CSHARP_FD72_GUILD_ENVELOPE_CLAIM_PASS paid=5000 joined=1 held-debit=1 shares=5 locked=4000 claim=1 rng-observed=1 rollback=1 repeat=1 reselect=1");
     }
     finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
