@@ -4,7 +4,7 @@
 use crate::festival::NativeFestivalCatalog;
 use serde_json::Value;
 
-/// Future dedicated source default-only read projection, never a gameplay
+/// Dedicated source default-only read projection, never a gameplay
 /// activity or generic visibility bit. Explicit local profile only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ElfSongDefaultProfile {

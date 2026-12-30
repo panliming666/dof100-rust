@@ -1,7 +1,7 @@
-//! Detached A115 current-owner default ElfSong lobby only.
+//! A115 current-owner default ElfSong lobby only.
 //! Actual successful closed C4/ready then same-day active Added pulse.
 //! No generic event visibility, no difficulty/entry/run/research/reward,
-//! no persisted Song.At(day), no new store/query or runtime registration.
+//! no persisted Song.At(day) or new store/query.
 use super::{Services, Session};
 use crate::{
     activity_control::ActivitySnapshot,
@@ -27,7 +27,7 @@ impl Profile {
         &self.live == view
     }
 }
-/// Future dedicated typed default panel-only field; actual existing local
+/// Dedicated typed default panel-only field; actual existing local
 /// config must match raw and complete validated live generation.
 pub(super) fn capture_profile(services: &Services) -> Option<Profile> {
     let live = services.journey_schedule.refresh().ok()?;
