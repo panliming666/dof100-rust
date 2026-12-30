@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
 // Original source only: actual generated current ordinary owner normal
 // pixel entry, one canonical free permitted placement and one actual held
@@ -17,7 +18,8 @@ const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_PIXEL_FREE_PRODUCT_CHECK:"+stage);throw new InvalidOperationException("Original Pixel free product invariant: "+stage);}}
 bool defaultRefusals=args.Length==2&&args[1]=="--default-refusals";
-Need((args.Length==1||defaultRefusals)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool freePlacementOnly=args.Length==2&&args[1]=="--free-placement-only";
+Need((args.Length==1||defaultRefusals||freePlacementOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -27,6 +29,17 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("pixel-free-product-source-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(freePlacementOnly){
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    string rawTemp=Env("RUNNER_TEMP"),temp=Path.GetFullPath(rawTemp);
+    var folder=new DirectoryInfo(dir);
+    Need(Path.IsPathFullyQualified(args[0])&&args[0]==dir&&Path.IsPathFullyQualified(rawTemp)&&rawTemp==temp&&Directory.Exists(temp)&&
+         new DirectoryInfo(temp).LinkTarget==null&&folder.Parent?.FullName==temp&&folder.LinkTarget==null&&
+         Regex.IsMatch(folder.Name,"^pixel-free-product-source-[a-zA-Z0-9]{6}$")&&
+         File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),
+         "exact private free placement receipt directory");
+}
+var freePlacementCases=new List<object>();
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -53,6 +66,17 @@ var gameLoop=game.RunAsync(listener,stop.Token);
 var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Private)!.GetValue(game)!;
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
 static bool Key(byte[] f,byte c,ushort op)=>f[0]==c&&Op(f)==op;
+// Actual original frames only; private bounded digest, never source state.
+void RecordFreePlacement(string phase,byte[][] frames,params (byte Class,ushort Opcode)[] expected){
+    if(!freePlacementOnly)return;
+    var selected=frames.Where(f=>Key(f,0,1940)||Key(f,1,681)).ToArray();
+    Need(selected.Length==expected.Length&&selected.All(f=>f[15]==0)&&
+        selected.Zip(expected).All(p=>Key(p.First,p.Second.Class,p.Second.Opcode)),"exact free placement phase frames");
+    Need(!frames.Any(f=>Key(f,0,1941)),"no free placement visitor payload");
+    if(phase is "entry" or "placement" or "duplicate")
+        Need(!frames.Any(f=>f[0]==0&&Op(f) is 13 or 14 or 53 or 99),"no free placement action asset payload");
+    freePlacementCases.Add(new{Phase=phase,Frames=selected.Select(f=>new{Kind=f[0],Op=Op(f),Length=f.Length-16,Sha256=Convert.ToHexString(SHA256.HashData(f.AsSpan(16))).ToLowerInvariant()}).ToArray()});
+}
 void Same(JsonNode before,JsonNode after)=>Need(JsonNode.DeepEquals(before,after),"read-only panel durable state");
 GameSession Current(){
     Need(online.Count==1&&online.TryGetValue(role.Id,out _),"only one original generated online owner");
@@ -87,6 +111,10 @@ async Task SelectAndReady(Peer peer,string stage,bool enabled=false, int pixelSt
     var panels=select.Concat(ready).Where(f=>Key(f,0,1940)).ToArray();
     if(enabled)Need(panels.Length>=1&&panels.All(f=>f.AsSpan(16).SequenceEqual(PixelView(pixelStage))),"actual original selected owner's canonical Pixel view");
     else Need(panels.Length==0,"closed pixel view absent");
+    if(freePlacementOnly&&enabled&&pixelStage==2){
+        RecordFreePlacement("fresh-select",select,(0,1940));
+        RecordFreePlacement("fresh-ready",ready);
+    }
     Same(before,Capture());
 }
 int ActualDay(){
@@ -182,6 +210,7 @@ async Task<byte[]> Enter(Peer peer,int day){
     sourceAuction["Festivals"]![owner]=expected.DeepClone();
     Need(JsonNode.DeepEquals(sourceAuction,actual),"whole original auction state unchanged except own canonical entry");
     var reread=await ReadExactSource("ReadSide03Async",actor,PixelEvent);Need(JsonNode.DeepEquals(reread,expected),"exact actual source visible own persisted entry");
+    RecordFreePlacement("entry",frames,(0,1940),(1,681));
     Same(after,Capture());
     return panels[0][16..];
 }
@@ -244,6 +273,7 @@ async Task<byte[]> ActualAction(Peer peer,int day,string label,byte[] body,JsonN
     original["Festivals"]![owner]=expectedBook.DeepClone();
     Need(actual["Mails"]!.AsArray().Count==0&&actual["Festivals"]!.AsObject().Count==1&&JsonNode.DeepEquals(original,actual),"exact complete original document only intended own change");
     Need(JsonNode.DeepEquals(expectedBook,await ReadExactSource("ReadSide03Async",actor,PixelEvent)),"actual original persisted own state");
+    if(label=="actual-free-build")RecordFreePlacement("placement",frames,(0,1940),(1,681));
     Same(after,Capture());
     return panels[0][16..];
 }
@@ -252,6 +282,7 @@ async Task Deny(Peer peer,string label,byte[] body){
     var actor=Current();var before=Capture();
     var frames=await peer.Exchange(681,body);RequireAck(frames,body,false);
     Need(!frames.Any(f=>Key(f,0,1940))&&ReferenceEquals(Current(),actor),"denied original action no town update");
+    if(label=="duplicate-build-denied")RecordFreePlacement("duplicate",frames,(1,681));
     Same(before,Capture());
 }
 async Task<byte[]> Build(Peer peer,int day,byte[] actualVisible){
@@ -368,8 +399,43 @@ async Task DefaultRefusalMode()
     Need(online.Count==0&&ActualDay()==day,"actual normal retirement same service day");
     Console.WriteLine("CSHARP_PIXEL_DEFAULT_REFUSALS_PASS real_auth=2 original_entry=1 occupied_build_denied=2 missing_shop_denied=2 exact_own_doc_commits=1 all_refusal_no_write=4 no_build_product_visitor_asset_reward=1");
 }
+// A092 positive source-only refinement: prior #594 fresh reselect was
+// after real production at Version3, not freshly placed Version2 alone.
+async Task FreePlacementOnlyMode(){
+    int day=ActualDay();JsonNode? retained=null;
+    using(var peer=await Authenticate("closed-auth")){
+        await SelectAndReady(peer,"closed-entry");await Pulse(peer,"closed-pulse",false,false);
+        Configure(true);await Pulse(peer,"enabled-prior-view",true,true);
+        long start=Environment.TickCount64;var wall=DateTimeOffset.UtcNow;
+        byte[] entered=await Enter(peer,day);
+        byte[] built=await Build(peer,day,entered); // actual original placement plus duplicate denial
+        Need(built.SequenceEqual(PixelView(2)),"actual original free-only view before reselect");
+        Need(Environment.TickCount64-start<8000&&(DateTimeOffset.UtcNow-wall).TotalMilliseconds is >=0 and <8000,"real before visitor due");
+        retained=Capture();await Exit(peer);Same(retained,Capture());
+    }
+    using(var fresh=await Authenticate("fresh-enabled-auth")){
+        await SelectAndReady(fresh,"fresh-free-only-entry",enabled:true,pixelStage:2);
+        Same(retained!,Capture());
+        var book=await ReadExactSource("ReadSide03Async",Current(),PixelEvent);
+        Need(book["Town601"]!["Version"]!.GetValue<long>()==2&&
+            book["Town601"]!["Homes"]!.AsArray().Count==8&&
+            book["Town601"]!["Homes"]!.AsArray().Any(h=>h!["Id"]!.GetValue<int>()==Shop&&h["X"]!.GetValue<int>()==BuildX&&h["Y"]!.GetValue<int>()==BuildY&&h["Level"]!.GetValue<int>()==1)&&
+            book["Town601"]!["Bag"]!.AsObject().Count==1&&book["Town601"]!["Bag"]!["10"]!.GetValue<int>()==10&&book["Pixel"]!["PixelCoins"]!.GetValue<int>()==500&&
+            book["Pixel"]!["Revision"]!.GetValue<long>()==2&&book["Town601"]!["Roster"]!.AsObject().Count==0&&book["Town601"]!["NextTrip"]!.GetValue<long>()==0&&ActualDay()==day,
+            "actual exact original placed-only persistent source view, no production");
+        Same(retained!,Capture());Configure(false);await Pulse(fresh,"closed-again-pulse",false,true);
+        var end=Capture();await Exit(fresh);Same(end,Capture());
+    }
+    Need(online.Count==0&&ActualDay()==day&&freePlacementCases.Count==5,"actual source free-only retirement and receipt cases");
+    byte[] receipt=JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Day=day,ActualOwnCases=5,NoPhysicalImport=true,Cases=freePlacementCases});
+    Need(receipt.Length>0&&receipt.Length<=8192,"bounded private free placement digest only");
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    using(var f=new FileStream(Path.Combine(dir,"free-placement-receipt.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))f.Write(receipt);
+    Console.WriteLine("CSHARP_PIXEL_FREE_PLACEMENT_ONLY_PASS real_auth=2 original_entry=1 free_shop=1 duplicate_build_denied=1 own_doc_commits=2 fresh_version2_readonly=1 no_product_visitor_asset_reward=1");
+}
 try{
     if(defaultRefusals){await DefaultRefusalMode();return;}
+    if(freePlacementOnly){await FreePlacementOnlyMode();return;}
     int day=ActualDay();JsonNode? retained=null;
     using(var peer=await Authenticate("closed-auth")){
         await SelectAndReady(peer,"closed-entry");await Pulse(peer,"closed-pulse",false,false);
