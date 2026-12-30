@@ -10831,14 +10831,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &session.room_runtime,
                             )
                             .map_err(db)?
-                            && sole_bound_adventure_owner(
-                                &session,
-                                services,
-                                Some(&saved.snapshot),
-                            )
-                            .is_some()
+                            && sole_bound_adventure_owner(&session, services, Some(&saved.snapshot))
+                                .is_some()
                             && let Some(row) = session.selected.as_ref()
-                            && saved.snapshot.characters.iter().any(|physical| physical == row)
+                            && saved
+                                .snapshot
+                                .characters
+                                .iter()
+                                .any(|physical| physical == row)
                             && let Some(mut cache) = session.endpoint.adventure().map_err(db)?
                         {
                             let at = (now / 1000) as i64;
