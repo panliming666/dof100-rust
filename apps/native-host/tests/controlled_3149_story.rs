@@ -228,6 +228,30 @@ fn actual_source_controlled_3150_terminal_recovery() {
     controlled_3149_story(true, true, true, true);
 }
 
+#[test]
+#[ignore = "actual fd72 current own 3151 acceptance/reselection after real isolated 3150 hand-in; no 3151 entry"]
+fn actual_source_controlled_3151_accept_reselect() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(
+            std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
+                .expect("private actual source 3151 acceptance fixture"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let acceptance = &source["Next3150"]["Settlement"]["NextAcceptance"];
+    assert!(
+        acceptance["Quest"] == 3151
+            && acceptance["PredecessorDenied"] == 1
+            && acceptance["ActualAccept"] == 1
+            && acceptance["RepeatZero"] == 1
+            && acceptance["Reselect"] == 1
+            && acceptance["ExactPhysical"] == true
+            && acceptance["NoEntry"] == true
+    );
+    controlled_3149_story(true, true, true, true);
+}
+
 fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool, one_event: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
@@ -2563,6 +2587,31 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
         controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
         assert!(snapshot(sql) == after);
     }
+    // This actual pre-hand-in C31 is observed only in the new source mode.
+    // The selected role is still the same current 3150-ready role.
+    let next_acceptance = &settlement["NextAcceptance"];
+    let observe_3151 = next_acceptance.is_object();
+    let mut next_request = controlled_quest(31);
+    next_request[2..4].copy_from_slice(&3151u16.to_le_bytes());
+    if observe_3151 {
+        assert!(
+            !ready_recovery && !pending_recovery
+                && next_acceptance["PredecessorDenied"] == 1
+                && next_acceptance["NoEntry"] == true
+        );
+        println!("NATIVE_CONTROLLED_3151_CASE prerequisite-denied");
+        let rejected = client.exchange(31, &next_request);
+        controlled_reply(&rejected, 31, false);
+        assert!(
+            rejected.iter().filter(|f| f[0] == 1 && op(f) == 31).count() == 1
+                && rejected
+                    .iter()
+                    .any(|f| f[0] == 1 && op(f) == 31 && f[15] == 0 && f[16..] == [0, 20, 0])
+                && !controlled_notice(&rejected, 561)
+                && !controlled_notice(&rejected, 21)
+                && snapshot(sql) == after
+        );
+    }
     println!("NATIVE_CONTROLLED_3150_TERMINAL_CASE hand-in");
     let mut request = controlled_quest(34);
     request[2..4].copy_from_slice(&3150u16.to_le_bytes());
@@ -2655,6 +2704,59 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
             .unwrap()
             .contains(&3151)
     );
+    if observe_3151 {
+        println!("NATIVE_CONTROLLED_3151_CASE actual-accept");
+        let accepted_frames = client.exchange(31, &next_request);
+        controlled_reply(&accepted_frames, 31, true);
+        let accepted_physical = snapshot(sql);
+        let accepted = story_role(&accepted_physical);
+        let mut expected = actual.clone();
+        expected["accepted_quests"] = json!([3151]);
+        let mut identity = done.clone();
+        identity.state_json = accepted.state_json.clone();
+        assert!(
+            accepted.state().unwrap() == expected
+                && identity == accepted
+                && controlled_revision(&accepted_physical) == controlled_revision(&physical) + 1
+        );
+        controlled_unchanged_other(&physical, &accepted_physical);
+        println!("NATIVE_CONTROLLED_3151_CASE repeat-accept");
+        let repeated = client.exchange(31, &next_request);
+        controlled_reply(&repeated, 31, true);
+        assert!(snapshot(sql) == accepted_physical);
+        println!("NATIVE_CONTROLLED_3151_CASE reselect-list");
+        assert!(
+            client
+                .exchange(7, &[])
+                .iter()
+                .any(|f| f[0] == 1 && op(f) == 7)
+                && snapshot(sql) == accepted_physical
+        );
+        println!("NATIVE_CONTROLLED_3151_CASE reselect-role");
+        let reselected = client.exchange(4, &[0, 0]);
+        controlled_reply(&reselected, 4, true);
+        assert!(snapshot(sql) == accepted_physical);
+        // Preserve current source packet order as a strict comparison.
+        // No historical frame normalization or runtime change in this probe.
+        require_order(
+            "3151-accept",
+            &accepted_frames,
+            &next_acceptance["AcceptOps"],
+        );
+        require_order(
+            "3151-repeat-accept",
+            &repeated,
+            &next_acceptance["RepeatOps"],
+        );
+        require_order(
+            "3151-reselect",
+            &reselected,
+            &next_acceptance["ReselectOps"],
+        );
+        println!(
+            "NATIVE_CONTROLLED_3151_ACCEPT_PASS prerequisite-denied=1 prior3150=1 accepted=1 repeat-zero=1 reselect=1 exact-physical=1 no-entry=1"
+        );
+    }
     if ready_recovery {
         println!(
             "NATIVE_CONTROLLED_3150_READY_RECOVERY_PASS actual-terminal=1 reselect=1 handin=1 no-current-card=1 repeat-zero=1 next3151=1"
