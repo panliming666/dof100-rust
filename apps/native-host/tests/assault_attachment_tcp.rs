@@ -36,14 +36,30 @@ impl Client {
         assert_eq!(&client.frame()[..3], &[1, 1, 0]);
         client
     }
+    // Test-only fixed failure class. No identity, raw bytes or OS detail.
+    fn read_frame_part(&mut self, part: &str, bytes: &mut [u8]) {
+        if let Err(error) = self.stream.read_exact(bytes) {
+            let kind = match error.kind() {
+                std::io::ErrorKind::UnexpectedEof => "eof",
+                std::io::ErrorKind::TimedOut => "timeout",
+                std::io::ErrorKind::WouldBlock => "would-block",
+                std::io::ErrorKind::ConnectionReset => "reset",
+                std::io::ErrorKind::ConnectionAborted => "aborted",
+                std::io::ErrorKind::BrokenPipe => "broken-pipe",
+                _ => "other",
+            };
+            println!("A026_NATIVE_IO:{part}:{kind}");
+            panic!("native frame read failed");
+        }
+    }
     fn frame(&mut self) -> Vec<u8> {
         let mut head = [0; 16];
-        self.stream.read_exact(&mut head).unwrap();
+        self.read_frame_part("header", &mut head);
         let len = u32::from_le_bytes(head[3..7].try_into().unwrap()) as usize;
         assert!((16..=1_048_576).contains(&len));
         let mut f = vec![0; len];
         f[..16].copy_from_slice(&head);
-        self.stream.read_exact(&mut f[16..]).unwrap();
+        self.read_frame_part("body", &mut f[16..]);
         if f[15] == 0 {
             assert_eq!(dof100_wire::checksum(&f[11..]).to_le_bytes(), f[7..11]);
         }
@@ -714,6 +730,7 @@ fn actual_native_own_assault_attachment_once() {
             .status,
             200
         );
+        println!("A026_NATIVE_STAGE:auth-greeting");
         let mut client = Client::connect(address);
         client.send(585, &[&[0; 8][..], mac.as_bytes()].concat());
         let mut login = (owner.len() as u32).to_le_bytes().to_vec();
@@ -724,8 +741,10 @@ fn actual_native_own_assault_attachment_once() {
         login.extend(0u32.to_le_bytes());
         login.extend(512u32.to_le_bytes());
         login.extend([0; 512 + 12 + 2]);
+        println!("A026_NATIVE_STAGE:auth-login");
         let frames = client.exchange(1, &login);
         assert!(frames.iter().any(|f| f[0] == 1 && op(f) == 1 && f[16] == 1));
+        println!("A026_NATIVE_STAGE:auth-roster");
         let roster = client.exchange(8, &[]);
         assert!(roster.iter().any(|f| f[0] == 0 && op(f) == 2));
         client
@@ -740,7 +759,9 @@ fn actual_native_own_assault_attachment_once() {
     let original_day = day();
     assert_eq!(original_day, receipt.service_day);
     let selected = |client: &mut Client, slot: u16, expected: Option<u8>| {
+        println!("A026_NATIVE_STAGE:selection");
         let mut frames = client.select(slot);
+        println!("A026_NATIVE_STAGE:selection-ready");
         frames.extend(client.ready());
         assert!(frames.iter().any(|f| f[0] == 0
             && op(f) == 23
@@ -750,15 +771,18 @@ fn actual_native_own_assault_attachment_once() {
             && f[22] == 1));
         panel(&frames, expected);
     };
+    println!("A026_NATIVE_STAGE:first-auth");
     let mut first = join();
     selected(&mut first, 0, None);
     let closed = capture(&mut sql);
     configure(&control, true);
+    println!("A026_NATIVE_STAGE:active-ready");
     panel(&first.ready(), Some(0));
     assert!(closed == capture(&mut sql));
     // Genuine existing A027 actual native path, not imported mail or seeded
     // entitlement. This is the only source of the later native proof.
     let gift_start = now_s();
+    println!("A026_NATIVE_STAGE:earned-gift");
     let earned_frames = first.exchange(1405, &[]);
     let gift_end = now_s();
     let keys = earned_frames
@@ -806,6 +830,7 @@ fn actual_native_own_assault_attachment_once() {
     assert_eq!(row.name, name.decoded());
     let own_name = name.raw();
     let start = now_s();
+    println!("A026_NATIVE_STAGE:visible-mail");
     let opened = first.exchange(96, &[]);
     let end = now_s();
     exact_source_case(
@@ -822,6 +847,7 @@ fn actual_native_own_assault_attachment_once() {
     );
     assert!(earned == capture(&mut sql));
     let start = now_s();
+    println!("A026_NATIVE_STAGE:wrong-claim");
     let wrong = first.exchange(95, &mail_request(1002));
     let end = now_s();
     exact_source_case(
@@ -842,12 +868,14 @@ fn actual_native_own_assault_attachment_once() {
     // failure and source header persistence has a separate prior role prefix.
     // Do not claim source partial-error parity from this atomic native check.
     sql.query_drop(format!("CREATE TRIGGER assault_attachment_role_fault AFTER UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated own attachment rollback'; END IF; END",row.id)).unwrap();
+    println!("A026_NATIVE_STAGE:role-fault");
     let denied = first.exchange(95, &mail_request(1001));
     sql.query_drop("DROP TRIGGER assault_attachment_role_fault")
         .unwrap();
     no_credit(&denied);
     assert!(earned == capture(&mut sql));
     sql.query_drop("CREATE TRIGGER assault_attachment_doc_fault AFTER UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated own attachment rollback'; END IF; END").unwrap();
+    println!("A026_NATIVE_STAGE:doc-fault");
     let denied = first.exchange(95, &mail_request(1001));
     sql.query_drop("DROP TRIGGER assault_attachment_doc_fault")
         .unwrap();
@@ -855,6 +883,7 @@ fn actual_native_own_assault_attachment_once() {
     assert!(earned == capture(&mut sql));
 
     let start = now_s();
+    println!("A026_NATIVE_STAGE:actual-claim");
     let actual = first.exchange(95, &mail_request(1001));
     let end = now_s();
     let held = capture(&mut sql);
@@ -917,6 +946,7 @@ fn actual_native_own_assault_attachment_once() {
         },
     );
     let start = now_s();
+    println!("A026_NATIVE_STAGE:same-repeat");
     let repeated = first.exchange(95, &mail_request(1001));
     let end = now_s();
     exact_source_case(
@@ -932,13 +962,16 @@ fn actual_native_own_assault_attachment_once() {
         },
     );
     assert!(held == capture(&mut sql));
+    println!("A026_NATIVE_STAGE:first-exit");
     exit(&mut first);
     drop(first);
+    println!("A026_NATIVE_STAGE:sibling-auth");
     let mut other = join();
     selected(&mut other, 1, Some(1));
     let other_before = capture(&mut sql);
     assert!(durable(&other_before) == durable(&held));
     held_attachment_survives(&held, &other_before);
+    println!("A026_NATIVE_STAGE:sibling-visible");
     let other_visible = other.exchange(96, &[]);
     let other_page = other_visible
         .iter()
@@ -946,16 +979,20 @@ fn actual_native_own_assault_attachment_once() {
         .map(|f| decoded(f))
         .unwrap();
     assert_eq!(other_page, [0, 0, 0, 0, 0, 0]);
+    println!("A026_NATIVE_STAGE:sibling-refusal");
     no_credit(&other.exchange(95, &mail_request(1001)));
     assert!(other_before == capture(&mut sql));
+    println!("A026_NATIVE_STAGE:sibling-exit");
     exit(&mut other);
     drop(other);
+    println!("A026_NATIVE_STAGE:fresh-auth");
     let mut fresh = join();
     selected(&mut fresh, 0, Some(1));
     let fresh_before = capture(&mut sql);
     assert!(durable(&fresh_before) == durable(&held));
     held_attachment_survives(&held, &fresh_before);
     let start = now_s();
+    println!("A026_NATIVE_STAGE:fresh-repeat");
     let repeated = fresh.exchange(95, &mail_request(1001));
     let end = now_s();
     exact_source_case(
@@ -972,6 +1009,7 @@ fn actual_native_own_assault_attachment_once() {
     );
     assert!(fresh_before == capture(&mut sql));
     assert_eq!(day(), original_day);
+    println!("A026_NATIVE_STAGE:fresh-exit");
     exit(&mut fresh);
     drop(fresh);
     game.stop();
