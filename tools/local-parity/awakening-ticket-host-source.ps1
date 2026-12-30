@@ -42,7 +42,7 @@ try {
     $script:RepoRoot = FullPath $RepoRoot; $ToolRoot = FullPath $ToolRoot; $CSharpRepo = FullPath $CSharpRepo
     $program = [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-awakening-ticket-oracle/Program.cs'))
     $program += [IO.File]::ReadAllText((Join-Path $script:RepoRoot 'tools/csharp-awakening-ticket-oracle/Host.cs'))
-    if (-not $program.Contains($SourcePin) -or -not $program.Contains($sourceMarker)) {Fail 'changed-source-contract'}
+    if (-not $program.Contains($SourcePin) -or -not $program.Contains('CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9')) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
         Write-Host "LOCAL_AWAKENING_TICKET_PLAN suite=$Suite source=$SourcePin expected-marker=$sourceMarker"
         Write-Host 'LOCAL_GROWTH_EQUIP_HOST_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
