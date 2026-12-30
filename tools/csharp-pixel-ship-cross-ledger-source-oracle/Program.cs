@@ -439,7 +439,9 @@ async Task<byte[]> ShipClaimOnce(Peer peer,int day,byte[] priorPanel){
     var expectedTasks=expectedPanel.AsSpan(0,0x44).ToArray().Concat(expectedPanel.AsSpan(0x4d0,0x890-0x4d0).ToArray()).ToArray();
     var result=frames.Where(f=>Key(f,0,99)||Key(f,0,488)||Key(f,1,680)||f[0]==0&&Op(f) is >=2072 and <=2076).ToArray();
     var ack=new byte[45];ack[0]=1;ShipClaimRequest().CopyTo(ack,1);
-    Need(result.Length==5&&Key(result[0],0,99)&&result[0][15]==0&&result[0].AsSpan(16).SequenceEqual(new byte[]{1,0})&&
+    // Original AlarmMailboxAsync counts all current unexpired unread own mail.
+    // Both the retained Pixel letter and this new Ship letter are unread.
+    Need(result.Length==5&&Key(result[0],0,99)&&result[0][15]==0&&result[0].AsSpan(16).SequenceEqual(new byte[]{2,0})&&
         Key(result[1],0,488)&&Key(result[2],0,488)&&result[1][15]==0&&result[2][15]==0&&
         result[1].Length>=21&&result[1].Length==result[2].Length&&result[1][16]==2&&result[2][16]==3&&
         result[1].AsSpan(17).SequenceEqual(result[2].AsSpan(17))&&
