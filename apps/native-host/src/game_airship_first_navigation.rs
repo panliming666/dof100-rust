@@ -5,6 +5,9 @@ use super::*;
 use crate::airship_first_fleet::navigation as expected;
 use crate::store::KnownNavigation;
 
+#[path = "game_airship_manual_transit.rs"]
+pub(in crate::game::airship_first_fleet_delivery) mod manual_transit;
+
 #[derive(Clone, Copy)]
 enum Stage {
     Formed,

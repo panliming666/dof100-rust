@@ -9,6 +9,9 @@
 
 use super::*;
 
+#[path = "airship_manual_transit.rs"]
+pub(crate) mod manual_transit;
+
 const DEPART: [i32; 2] = [2557, 13];
 const MOVE: [i32; 4] = [2557, 21, 12, 7];
 const DOCK: [i32; 5] = [2557, 16, 301, 12, 7];

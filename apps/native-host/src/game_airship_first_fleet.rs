@@ -436,7 +436,7 @@ pub(super) fn publish_selection(
     if selected.captured.profile != initial || initial.kind != Kind::Active {
         return Ok(());
     }
-    let Some(prior) = selected.captured.prior else {
+    let Some(prior) = selected.captured.prior.as_ref() else {
         return Ok(());
     };
     state.active_seen = true;
@@ -479,6 +479,13 @@ pub(super) fn publish_selection(
         // remains mandatory. Separate exact formed-only same-day read.
         drop(headers);
         drop(shared);
+        // A114 fresh same-day manual departure readback only. No active
+        // verification, Added marker or current-session navigation proof.
+        if navigation_delivery::manual_transit::publish_manual_transit_readonly(
+            writer, session, services, &identity, &initial, &selected,
+        )? {
+            return Ok(());
+        }
         if let Some(formed) =
             formation_proposal::prepare_formed_display(session, services, &identity, &initial, true)
         {
