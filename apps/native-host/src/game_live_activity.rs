@@ -46,6 +46,15 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .world_tree_portal
         .observe_profile(portal_profile.as_ref());
+    let jar_quote_profile =
+        if view.schedule.jar_shop_default_read_only || view.schedule.jar_shop_default_closed {
+            super::jar_quote_delivery::capture_profile(services).filter(|p| p.matches_view(&view))
+        } else {
+            None
+        };
+    session
+        .jar_quote
+        .observe_profile(jar_quote_profile.as_ref());
     let miang_profile = if view.schedule.miang_refusal_profile
         != crate::miang_no_input_refusal::MiangRefusalProfile::Unsupported
     {
@@ -643,7 +652,11 @@ pub(super) fn publish_jar_shop_default(
     let owner = row.account_id.clone();
     let schedule = services.journey_schedule.current();
     if schedule.jar_shop_default_closed {
+        let observation = super::jar_quote_delivery::before_panel(session, services);
         session.live_activity.jar_shop_observe_closed(id);
+        let mut quote = std::mem::take(&mut session.jar_quote);
+        super::jar_quote_delivery::after_closed_ready(&mut quote, observation, session, services);
+        session.jar_quote = quote;
         return Ok(());
     }
     if !schedule.jar_shop_default_read_only {
@@ -677,6 +690,7 @@ pub(super) fn publish_jar_shop_default(
     {
         return Ok(());
     }
+    let observation = super::jar_quote_delivery::before_panel(session, services);
     writer.write_packet(
         MessageKey {
             class: 0,
@@ -688,6 +702,9 @@ pub(super) fn publish_jar_shop_default(
     session
         .live_activity
         .jar_shop_published(id, day, schedule.revision);
+    let mut quote = std::mem::take(&mut session.jar_quote);
+    super::jar_quote_delivery::after_panel(&mut quote, observation, &body, session, services);
+    session.jar_quote = quote;
     Ok(())
 }
 

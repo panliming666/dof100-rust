@@ -124,6 +124,7 @@ pub mod item_options_source_read;
 pub mod jar_contract;
 mod jar_progress_panel;
 mod jar_shop_display;
+mod jar_shop_quote_refusal;
 mod jewel_default_panel;
 mod jewel_wrong_town_refusal;
 pub mod journey;
