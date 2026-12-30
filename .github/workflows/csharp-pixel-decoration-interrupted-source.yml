@@ -1,7 +1,7 @@
 name: Original paid Pixel decoration interrupted placement and fresh removal
 on:
   push:
-    branches: ['hold/prd-a100-pixel-decoration-interrupted-source']
+    branches: ['draft/prd-a100-pixel-decoration-interrupted-source-20261230']
     paths:
       - 'tools/csharp-pixel-decoration-source-oracle/**'
       - '.github/workflows/csharp-pixel-decoration-interrupted-source.yml'
