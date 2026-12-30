@@ -1,7 +1,7 @@
 name: Original Assault gift cross-role daily receipt
 on:
   push:
-    branches: ['feat/prd-a027-assault-cross-role-source-20261230']
+    branches: ['hold/prd-a027-assault-cross-role-source-20261230']
     paths:
       - 'tools/csharp-assault-cross-role-oracle/**'
       - '.github/workflows/csharp-assault-cross-role-source.yml'
