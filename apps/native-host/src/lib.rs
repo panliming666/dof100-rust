@@ -120,6 +120,7 @@ pub mod golden_growth_capsule;
 mod growth_gate_denial;
 pub mod guild;
 pub mod guild_packets;
+mod honey_first_claim;
 mod inherit_ordinary;
 pub(crate) mod instant_emotes;
 pub mod inventory;

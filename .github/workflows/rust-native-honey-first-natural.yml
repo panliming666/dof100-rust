@@ -1,0 +1,180 @@
+name: Native isolated natural first HoneyTime daily claim
+on:
+  push:
+    branches: ['hold/prd-a040-honey-first-native-20261230']
+    paths:
+      - 'apps/native-host/src/honey_first_claim.rs'
+      - 'apps/native-host/src/store/honey_first.rs'
+      - 'apps/native-host/src/game_honey_first.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/tests/honey_first_natural_tcp.rs'
+      - '.github/workflows/rust-native-honey-first-natural.yml'
+permissions:
+  contents: read
+concurrency:
+  group: honey-first-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+jobs:
+  native-honey-first-natural:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify native head and run only exact affected preflight (no timer)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          git diff --check
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml -- --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test honey_first_natural_tcp --locked --offline -- -D warnings
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/a040-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          run_unit() {
+            local full="$1"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 > "$private/unit.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|honey_first_claim\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              echo 'phase=honey-first-pure pass=0 fail=1'; exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/unit.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/unit.log"
+          }
+          run_unit honey_first_claim::tests::source_interval_bounds_and_no_stale_or_offline_proof
+          run_unit honey_first_claim::tests::pure_first_slot_transition_exact_panel_and_duplicate_from_static_vectors
+          # Run only the exact real fixture name constructor, which also
+          # compiles this single native integration target before the timer.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test honey_first_natural_tcp --locked --offline native_honey_first_fixture_name_preflight -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|honey_first_natural_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=honey-first-name-preflight pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test native_honey_first_fixture_name_preflight ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'A040_PREFLIGHT_PASS exact_pure=2 real_name_constructor=1 no_sql=true no_timer=true'
+      - name: Actual native current own first natural 30-minute online claim only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          # Real service-day boundary China 06:00 = UTC 22:00. No injected day
+          # or clock; conservative 55-minute guard before SQL and actual run.
+          natural_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < 3300 )); then
+              echo 'phase=natural-window pass=0 fail=1'; return 1
+            fi
+          }
+          natural_window
+          label="honey-first-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/honey-first-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A040_NATIVE_DATABASE="dnf100_a040_native_$suffix"
+          export A040_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A040_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A040_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A040_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$A040_NATIVE_DATABASE" "$A040_NATIVE_OWNER" "$A040_NATIVE_PASSWORD" "$A040_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$native_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$native_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A040_NATIVE_DATABASE" "$A040_NATIVE_DATABASE" "$db_user"
+          } | sql > "$native_private/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD
+          # Existing original #600 actual natural run52699131202 already passed
+          # source fd72e69992bcdf9cf46257469944832420df8a28, merged fde83a8.
+          # It predates optional digest receipt. Never recreate/import a prior
+          # proof; this native-only test earns its own actual fresh elapsed.
+          unset A040_SOURCE_RECEIPT A040_SOURCE_RECEIPT_RUST_COMMIT A040_SOURCE_RECEIPT_DAY A040_SOURCE_RECEIPT_SHA256
+          natural_window
+          # This held workflow may be activated only by the separately approved
+          # explicit one-shot root ref transition after lawful live integration.
+          export A040_REAL_TIMER_APPROVED=approved
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test honey_first_natural_tcp --locked --offline actual_native_honey_natural_first_tier -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(honey_first_natural_tcp|honey_first_claim|honey_first)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            echo 'Native own real HoneyTime first tier failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_HONEY_FIRST_NATURAL_PASS source_prior_run=52699131202 actual_auth=2 real_minimum_minutes=30 own_first_mail=1 item=490021322 count=1 rollback=1 early_denied=1 higher_denied=1 duplicate=2 no_other_asset=true'
+          grep -Eq "^(test actual_native_honey_natural_first_tier \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="honey-first-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
