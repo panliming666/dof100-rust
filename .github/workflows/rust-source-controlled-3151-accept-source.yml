@@ -2,7 +2,7 @@ name: Source controlled 3151 original acceptance and reselection
 
 on:
   push:
-    branches: ['feat/prd-controlled-3151-accept-source']
+    branches: ['draft/prd-controlled-3151-accept-source']
     paths:
       - 'tools/csharp-natural-3145-preflight/**'
       - 'apps/native-host/tests/support/story3150-static-room-directory.json'
