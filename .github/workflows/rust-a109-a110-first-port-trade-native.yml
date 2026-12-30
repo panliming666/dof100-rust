@@ -1,7 +1,7 @@
 name: Native isolated own first port buy and fresh sale source parity
 on:
   push:
-    branches: ['hold/prd-a109-a110-native-first-port-trade']
+    branches: ['draft/prd-a109-a110-native-first-port-trade']
     paths:
       - 'apps/native-host/src/game_airship_formation.rs'
       - 'apps/native-host/src/store/airship_formation_evidence.rs'
