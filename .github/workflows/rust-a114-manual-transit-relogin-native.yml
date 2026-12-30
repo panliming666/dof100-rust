@@ -1,7 +1,7 @@
 name: Native isolated own manual transit relogin source parity
 on:
   push:
-    branches: ['draft/prd-a114-native-manual-transit-relogin']
+    branches: ['hold/prd-a114-native-manual-transit-relogin']
     paths:
       - 'apps/native-host/src/airship_first_navigation.rs'
       - 'apps/native-host/src/game_airship_first_navigation.rs'
