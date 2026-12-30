@@ -118,6 +118,37 @@ fn actual_fd72_closed_battle_pass_entry_tcp() {
         );
         assert_eq!(publications, 0);
         check_physical(&mut sql, &case["Before"]);
+        seed(&mut sql, &case["AfterRoster"]);
+        let mut service_state = strict.state;
+        service_state.snapshot = store.account_snapshot(&owner).unwrap();
+        let fresh = service_state
+            .snapshot
+            .characters
+            .iter()
+            .find(|r| r.id == target.id)
+            .unwrap();
+        let fresh_requested =
+            RequestedRoster::from_physical(&service_state.snapshot, fresh).unwrap();
+        let service = dof100_native_host::selection_session::execute_retained_closed_pass_requested(
+            &store,
+            service_state,
+            &context,
+            &fresh_requested,
+            None,
+            || (case["EntryMillis"].as_u64().unwrap() / 1000) as i64,
+            |_, _| Ok(()),
+        );
+        assert!(
+            service.completed,
+            "closed pass service failure: {:?}",
+            service.failure
+        );
+        same_row(
+            service.state.selected.as_ref().unwrap(),
+            &row(&case["Selected"]),
+        );
+        check_physical(&mut sql, &case["After"]);
+        seed(&mut sql, &case["Before"]);
         let now = case["NowMillis"].as_u64().unwrap();
         let clock = Arc::new(Clock(AtomicU64::new(now)));
         let pending = Arc::new(PendingLogins::default());
