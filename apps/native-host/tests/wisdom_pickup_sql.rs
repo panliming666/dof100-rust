@@ -301,8 +301,8 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
             assert_eq!(
                 result.close_transport,
                 !case["Error"].is_null(),
-                "original normal/fault C43 transport boundary case={}",
-                case["Name"]
+                "original normal/fault C43 transport boundary case={} failure={:?}",
+                case["Name"],result.failure
             );
             assert_eq!(
                 delivered,
