@@ -1,7 +1,7 @@
 name: Native isolated own growth prior-zero prerequisite
 on:
   push:
-    branches: ['draft/prd-a032-prior-zero-prerequisite-native-20261230']
+    branches: ['hold/prd-a032-prior-zero-prerequisite-native-20261230']
     paths:
       - 'apps/native-host/tests/growth_roster_prior_zero_prerequisite_tcp.rs'
       - '.github/workflows/rust-native-growth-prior-zero-prerequisite.yml'
