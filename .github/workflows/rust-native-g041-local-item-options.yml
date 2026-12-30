@@ -1,0 +1,140 @@
+name: Original and native fixed public static item options local read
+on:
+  push:
+    branches: ['hold/prd-g041-native-local-item-options-20261230']
+    paths:
+      - 'tools/csharp-item-options-source-oracle/**'
+      - '.github/workflows/rust-native-g041-local-item-options.yml'
+      - 'apps/native-host/src/item_options_source_read.rs'
+      - 'apps/native-host/src/main.rs'
+      - 'apps/native-host/src/lib.rs'
+permissions:
+  contents: read
+concurrency:
+  group: g041-native-item-options-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  source-native-static-item-options:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      RUST_COMMIT: ${{ github.sha }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile exact local static CLI only
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/item_options_source_read.rs apps/native-host/src/lib.rs apps/native-host/src/main.rs
+          private_log="$(mktemp "$RUNNER_TEMP/g041-native-build-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 build --manifest-path apps/native-host/Cargo.toml --offline --locked --bin dof100-native-host > "$private_log" 2>&1; then
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?src/(item_options_source_read|main|lib)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_log" | head -12 || true
+            exit 1
+          fi
+      - name: Original static callback and exact native local CLI, no actor or database
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          unset CN100_MYSQL_CONNECTION
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          48d769848bf84d4e9fb0680161d28036d52ed5d1 CharStore.GmTools.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          8e7b6bd04b4fb751b7eb116276b9d17953d064cc EquipmentMetadata.cs
+          92734eb0c0187bc4fc62ca05dbca5252f5edd2ae wear-sale.json.gz
+          232d3b002d535c121039b42a251a81a2069b78b1 equipment-meta.json.gz
+          f05a2150b5c08ad833c47d259a7f7a784ac17829 medal-daphne.json
+          a31087ba38b5d2a05c56394229adecc69ed2d09f CharStore.MedalDaphne.cs
+          39e7f2b87c326bf19d7b9e8cdf71d8c7962cfb08 ModCatalog.cs
+          e0916ed72d44dc7a85c616514237e9dbe4743c48 GiftCatalog.cs
+          6efd417a711d8fe198f70443bfc681e7b66d75be equipment-kinds.json.gz
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          BLOBS
+          private="$(mktemp -d "$RUNNER_TEMP/g041-item-options-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          run() {
+            local stage="$1"; shift
+            if ! "$@" > "$private/$stage.log" 2>&1; then
+              grep -Eo 'error CS[0-9]{4}|Original static item options: [A-Za-z ]{1,70}' "$private/$stage.log" | head -8 || true
+              printf 'G041_STATIC_SOURCE_FAIL stage=%s\n' "$stage"
+              exit 1
+            fi
+          }
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/$prefix"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" > "$private/NuGet.Config"
+          props=("-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" '-p:NuGetAudit=false' '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          run original-build dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "${props[@]}"
+          project=tools/csharp-item-options-source-oracle/Oracle.csproj
+          oracle_props=("-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "${props[@]}")
+          run oracle-build dotnet build "$project" --nologo "${oracle_props[@]}"
+          run original-read dotnet run --project "$project" --no-build --no-restore "${oracle_props[@]}" -- "$private/source.json"
+          marker='CSHARP_G041_ITEM_OPTIONS_PASS fixed_valid_items=15 exact_static_options=true no_db=true no_actor=true no_mutation=true'
+          grep -Fxq "$marker" "$private/original-read.log"
+          python3 - "$private/source.json" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          e=json.loads(Path(sys.argv[1]).read_text())
+          assert e["SourceCommit"]==os.environ["SOURCE_COMMIT"] and e["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert e["Scope"]=="original-static-item-options-fixed-public-metadata"
+          assert e["NoDatabase"] is True and e["NoActor"] is True and e["NoMutation"] is True
+          expected=[(101011020,11),(100160672,12),(100060745,13),(100210696,14),(100110732,15),(100260712,16),(2681077,17),(100345233,18),(100353394,19),(100390321,20),(100301117,21),(100312827,22),(100322706,23),(100380017,32),(10193,13)]
+          assert [(r["itemId"],r["slot"]) for r in e["Options"]]==expected
+          for r in e["Options"]:
+              assert set(r)=={"itemId","canEdit","slot","maxLevel","attributes"}
+              assert r["canEdit"] is (11<=r["slot"]<=23 and r["slot"]!=17)
+              assert r["maxLevel"]==31 and r["attributes"]==["强化","力量","智力","体力","精神"]
+          PY
+          echo "$marker"
+          mkdir "$private/native-empty"
+          export G041_NATIVE_BIN="$GITHUB_WORKSPACE/apps/native-host/target/debug/dof100-native-host"
+          python3 - "$private/source.json" "$private/native-empty" <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          source=json.loads(Path(sys.argv[1]).read_text())
+          empty=Path(sys.argv[2])
+          binary=os.environ["G041_NATIVE_BIN"]
+          assert Path(binary).is_file()
+          env={k:v for k,v in os.environ.items() if not k.startswith("DNF100_") and k not in {"CN100_MYSQL_CONNECTION","MYSQL_PWD","MYSQL_ROOT_PASSWORD"}}
+          env["HOME"]=str(empty)
+          for expected in source["Options"]:
+              p=subprocess.run([binary,"--item-options",str(expected["itemId"])],cwd=empty,env=env,capture_output=True,text=True,timeout=15)
+              assert p.returncode==0 and not p.stderr and json.loads(p.stdout)==expected
+          for args in [
+              ["--item-options"],["--item-options","0"],["--item-options","1"],
+              ["--item-options","10194"],["--item-options","100060746"],["--item-options","-1"],
+              ["--item-options","4294967295"],["--item-options","0101011020"],
+              ["--item-options","101011020","extra"],["--item-options","not-an-item"],
+          ]:
+              p=subprocess.run([binary,*args],cwd=empty,env=env,capture_output=True,text=True,timeout=15)
+              assert p.returncode!=0 and not p.stdout
+          help=subprocess.run([binary,"--help"],cwd=empty,env=env,capture_output=True,text=True,timeout=15)
+          assert help.returncode==0 and "canEdit is source catalogue metadata, not native edit capability" in help.stdout
+          assert not list(empty.iterdir())
+          PY
+          echo 'G041_NATIVE_LOCAL_ITEM_OPTIONS_PASS original_static=15 native_exact=15 unknown_extra_refused=10 no_db=true no_actor=true no_runtime_state=true no_authority=true'

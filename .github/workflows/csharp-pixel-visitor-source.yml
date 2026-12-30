@@ -1,0 +1,144 @@
+name: Original owned Pixel visitor actual timer and fresh isolation
+on:
+  push:
+    branches: ['feat/prd-a094-pixel-visitor-source-draft']
+    paths:
+      - 'tools/csharp-pixel-visitor-source-oracle/**'
+      - '.github/workflows/csharp-pixel-visitor-source.yml'
+permissions:
+  contents: read
+concurrency:
+  group: pixel-visitor-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-pixel-visitor-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          49ae1c0eb202782d53af1b915be63b5c1d5cf615 Activities03/GameServer.PixelTown.cs
+          dfa0854365e2c78e86d8c7f703b321ddc0b8c78c Activities03/GameServer.PixelView03.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          212811d32e14204227625f76cadda2375f905804 Activities03/GameServer.PixelExpedition03.cs
+          3ba19c8ead248a85f191dc1da3f69569f6d22321 Activities03/GameServer.PixelCustomers03.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          0a5c71035d4340701855f28001c46f865c32e720 AuctionSettlement.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          028c5615ec2dbee1f4f948f75f17030525da482e Activities03/PixelGoods03.Pvf.cs
+          BLOBS
+          git diff --check
+      - name: Actual original own visitor timer and fresh isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="pixel-visitor-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/pixel-visitor-source-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="${cid:-$label}"
+            local observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              if ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'
+                status=1
+              fi
+            elif [[ -n "$observed" || -n "$cid" ]]; then
+              status=1
+            fi
+            if ! rm -rf -- "$private_dir"; then status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_pixel_visitor_source_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-pixel-visitor-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_PIXEL_VISITOR_STAGE:(closed-auth|closed-entry|closed-pulse|operator-enable|enabled-prior-view|actual-entry|early-no-visitor|real-timer-wait|actual-first-visitor|immediate-repeat-no-visitor|fresh-enabled-auth|fresh-enabled-entry|fresh-real-timer-wait|fresh-no-orphan-visitor|operator-close|closed-again-pulse)' "$private_dir/source.log" | tail -8 || true
+            grep -Ex 'CSHARP_PIXEL_VISITOR_CHECK:[A-Za-z0-9 -]{1,120}' "$private_dir/source.log" | tail -1 || true
+            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            echo 'Original own Pixel visitor timer failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_PIXEL_VISITOR_PASS real_auth=2 source_entry=1 early_absent=1 real_timer_wait=2 source_visitor=1 immediate_repeat_absent=1 fresh_orphan_absent=1 visitor_no_write=4 no_trade_asset_reward=1' "$private_dir/source.log"
+          echo 'CSHARP_PIXEL_VISITOR_PASS real_auth=2 source_entry=1 early_absent=1 real_timer_wait=2 source_visitor=1 immediate_repeat_absent=1 fresh_orphan_absent=1 visitor_no_write=4 no_trade_asset_reward=1'
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="pixel-visitor-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --filter "name=^/$label$" --filter "label=dof100-audit=$label" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ "$found" == *$'\n'* ]] ||
+             [[ "$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi

@@ -568,6 +568,9 @@ struct Session {
     journey_shown: Option<crate::journey::JourneyView>,
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     live_activity: crate::live_activity_schedule::ActivitySession,
+    // Delivery marker from a genuinely completed staged C4, not an
+    // activity entry permission. Consumed before this dispatch ends.
+    destiny_default_selection: Option<u16>,
     journey_sample: Option<(u16, i64, i64)>,
     title_stay: Option<TownTitleStay>,
     arad_refresh_at: i64,
@@ -3271,6 +3274,14 @@ fn try_staged_selection(
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
         session.completion_projection_character = None;
+        if services
+            .journey_schedule
+            .current()
+            .destiny_default_read_only
+            && session.room_runtime.phase == "Town"
+        {
+            session.destiny_default_selection = session.selected.as_ref().map(|row| row.id);
+        }
         if services.journey_schedule.current().enabled {
             drop(auction);
             journey_login(session, services, now)?;
@@ -5499,6 +5510,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         journey_shown: None,
         weekly_clock: None,
         live_activity: crate::live_activity_schedule::ActivitySession::default(),
+        destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
         arad_refresh_at: 0,
@@ -5588,6 +5600,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 )?;
                 growth_equip_ticket_delivery::post(&mut writer, &mut session, services)?;
                 sync_peer_binding(&mut session, services)?;
+                if post.opcode == 4 {
+                    live_activity_delivery::publish_destiny_default(
+                        &mut writer,
+                        &mut session,
+                        services,
+                    )?;
+                }
                 sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
             }
@@ -9423,6 +9442,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     publish_roster(&mut writer, &mut session, services, now)?;
                 }
                 4 => {
+                    session.destiny_default_selection = None;
                     let Some(account) = session.account.as_deref() else {
                         send(&mut writer, 1, 4, &[0, 1, 0])?;
                         retry(&mut writer, &mut session)?;
