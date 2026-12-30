@@ -95,6 +95,6 @@ internal static class NativeAwakeningTicketHost
    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=owner,LoginPassword=secret,Mac=mac}));
    Console.WriteLine($"CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9 cases={cases.Count} saves={cases.Count} frames={total} negatives={cases.Count*3} repeats={cases.Count} first-prerequisites={prerequisiteCount} original-entry=true");
   }
-  catch(Exception error){Console.Error.WriteLine($"AWAKENING_TICKET_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");Environment.ExitCode=1;}
+  catch(Exception error){Console.Error.WriteLine($"AWAKENING_TICKET_HOST_FAIL checkpoint={checkpoint} type={error.GetBaseException().GetType().Name}");foreach(var frame in new System.Diagnostics.StackTrace(error.GetBaseException(),true).GetFrames().Take(5)){var method=frame.GetMethod();Console.Error.WriteLine($"AWAKENING_TICKET_HOST_STACK method={method?.DeclaringType?.FullName}.{method?.Name} line={frame.GetFileLineNumber()}");}Environment.ExitCode=1;}
  }
 }
