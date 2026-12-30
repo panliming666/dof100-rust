@@ -247,6 +247,16 @@ fn external(store: &NativeMysqlStore, owner: &str, step: &Value) {
 #[test]
 #[ignore = "actual c1 fd72 three-box account cargo moves through full login/C4/TCP; isolated supervisor MySQL and source runner"]
 fn actual_fd72_account_cargo_three_boxes_native_tcp() {
+    source_account_cargo_native_tcp(false);
+}
+
+#[test]
+#[ignore = "actual selected owner count mismatch: original same-owner paid warehouse prefix and exact native response order; isolated MySQL/TCP"]
+fn actual_fd72_account_cargo_count_resync_native_tcp() {
+    source_account_cargo_native_tcp(true);
+}
+
+fn source_account_cargo_native_tcp(count_resync_only: bool) {
     let raw =
         std::fs::read(std::env::var("CSHARP_ACCOUNT_BOXES_FD72_SOURCE_JSON").unwrap()).unwrap();
     assert!(raw.len() <= 67_108_864);
@@ -255,10 +265,21 @@ fn actual_fd72_account_cargo_three_boxes_native_tcp() {
         source["SourceCommit"],
         "fd72e69992bcdf9cf46257469944832420df8a28"
     );
-    assert_eq!(source["Cases"].as_array().unwrap().len(), 60);
+    assert_eq!(
+        source["Cases"].as_array().unwrap().len(),
+        if count_resync_only { 0 } else { 60 }
+    );
     let fixture = &source["Network"];
     let cases = fixture["Cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 12);
+    assert_eq!(cases.len(), if count_resync_only { 4 } else { 12 });
+    if count_resync_only {
+        assert!(cases.iter().map(|c| c["Name"].as_str().unwrap()).eq([
+            "deposit-first",
+            "repeat-deposit",
+            "withdraw-first",
+            "count-resync"
+        ]));
+    }
     let owner = std::env::var("RUST_ACCOUNT_BOXES_FD72_ACCOUNT").unwrap() + "_tcp";
     assert_eq!(fixture["Owner"], owner);
     let database = std::env::var("RUST_ACCOUNT_BOXES_FD72_DATABASE").unwrap();
@@ -398,10 +419,33 @@ fn actual_fd72_account_cargo_three_boxes_native_tcp() {
             assert_ne!(case["SelectedFixedRevision"], case["CurrentFixedRevision"]);
             assert_eq!(case["ExternalSteps"].as_array().unwrap().len(), 2);
         }
+        let is_count_resync = count_resync_only && case["Name"] == "count-resync";
+        if is_count_resync {
+            assert_eq!(case["Success"], false);
+            assert_eq!(case["Resync"], true);
+            assert_eq!(case["RawMatchesCurrent"], true);
+            assert!(case["SelectedFixedRevision"] == case["CurrentFixedRevision"]);
+            assert!(case["Before"] == case["After"]);
+            assert_eq!(case["Frames"].as_array().unwrap().len(), 3);
+            assert_eq!(current.account_id, owner);
+        }
         client(&mut stream, 19, &bytes(&case["Body"]));
-        for expected in case["Frames"].as_array().unwrap() {
+        for (index, expected) in case["Frames"].as_array().unwrap().iter().enumerate() {
             let expected = bytes(expected);
             let actual = frame(&mut stream).unwrap();
+            if is_count_resync {
+                // Ordered wire headers and first payload field, independently
+                // of the oracle's complete frame equality assertions below.
+                let (class, opcode, first_body) = [(1, 19, 0), (0, 13, 0), (0, 13, 12)][index];
+                assert_eq!(
+                    (
+                        actual[0],
+                        u16::from_le_bytes(actual[1..3].try_into().unwrap()),
+                        actual[16]
+                    ),
+                    (class, opcode, first_body)
+                );
+            }
             assert_eq!(
                 &actual[..7],
                 &expected[..7],
@@ -446,8 +490,15 @@ fn actual_fd72_account_cargo_three_boxes_native_tcp() {
     drop(stream);
     server.stop();
     checkpoint(&mut sql, &fixture["AfterClose"]);
-    assert_eq!((success, refusals), (7, 5));
-    println!(
-        "RUST_ACCOUNT_BOXES_FD72_TCP_PASS commands=12 success=7 rejected=5 frames={total_frames}"
-    );
+    if count_resync_only {
+        assert_eq!((success, refusals, total_frames), (3, 1, 12));
+        println!(
+            "RUST_ACCOUNT_CARGO_COUNT_RESYNC_PASS commands=4 setup=3 rejected=1 ordered=3 no_write=1"
+        );
+    } else {
+        assert_eq!((success, refusals), (7, 5));
+        println!(
+            "RUST_ACCOUNT_BOXES_FD72_TCP_PASS commands=12 success=7 rejected=5 frames={total_frames}"
+        );
+    }
 }

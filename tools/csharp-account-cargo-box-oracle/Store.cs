@@ -8,7 +8,7 @@ using MySqlConnector;
 internal static class NativeAccountCargoBoxSource
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-    internal static async Task Read(string output)
+    internal static async Task Read(string output,bool countResyncOnly=false)
     {
         string Required(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Explicit isolated environment required");
         bool Hex(string value,string prefix,int count)=>value.StartsWith(prefix)&&value.Length==prefix.Length+count&&value[prefix.Length..].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -18,6 +18,13 @@ internal static class NativeAccountCargoBoxSource
         var metadata=NativeAccountCargoBoxMetadata.Read();output=Path.GetFullPath(output);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         var config=new AppConfig();CharStore.InitializeMySql(config);var log=new FileLog(Path.Combine(Path.GetDirectoryName(output)!,"source-log"));
         string world=Path.Combine(Path.GetDirectoryName(output)!,"source-world");var store=new CharStore(config,log,world);
+        if(countResyncOnly)
+        {
+            if(store.Counts()!=(0,0))throw new InvalidOperationException("Fresh source count-resync schema required");
+            var resyncNetwork=await NativeAccountCargoBoxNetwork.Read(config,store,log,connection,owner,password,mac,countResyncOnly:true);
+            File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=NativeAccountCargoBoxMetadata.Source,Owner=owner,Metadata=metadata,Cases=Array.Empty<object>(),Network=resyncNetwork}));
+            return;
+        }
         if(store.Counts()!=(0,0)||!store.CreateAccount(owner,password)||!store.CreateAccount(owner+"_peer",password))throw new InvalidOperationException("Fresh source accounts required");
         var main=store.CreateCharacter(owner,"箱仓主角",0,0,0)??throw new InvalidOperationException("Unique main required");
         var sibling=store.CreateCharacter(owner,"箱仓副角",0,1,0)??throw new InvalidOperationException("Unique sibling required");
