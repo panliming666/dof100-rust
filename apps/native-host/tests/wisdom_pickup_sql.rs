@@ -6,6 +6,23 @@ use dof100_native_host::{
     ordinary3_session::{OrdinaryCommandContext, OrdinarySessionState},
     wisdom_pillar::dispatch,
 };
+fn selected_equal(
+    actual: &CharacterRecord,
+    snapshot: &dof100_native_host::store::NativeAccountSnapshot,
+    expected: &Value,
+    boundary: bool,
+) {
+    let expected = row(expected);
+    assert_eq!(actual, &expected);
+    if !boundary {
+        return;
+    }
+    assert!(
+        dof100_native_host::ordinary3_card_session::selected_matches_current(snapshot, actual)
+            .unwrap(),
+        "returned native logical encoding remains an exact current byte fence"
+    );
+}
 
 #[test]
 #[ignore = "actual paid pillar drops, original full C43 and independent receipt/Journey storage"]
@@ -21,6 +38,7 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
     let families = source["WisdomFlow"]["Families"].as_array().unwrap();
     let fault_mode = source["PickupFaults"] == true;
     let io_mode = source["PickupPublication"] == true;
+    let boundary = source["InventoryBoundary"] == true;
     assert_eq!(
         families.len(),
         if fault_mode {
@@ -76,6 +94,39 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
             seed(&mut sql, &case["Before"]);
             let selected = row(&case["Row"]);
             let snapshot = store.account_snapshot(&selected.account_id).unwrap();
+            if boundary {
+                assert_eq!(
+                    case["RawMatchesCurrent"], true,
+                    "original positive view remains a current Source byte fence"
+                );
+                let physical = snapshot
+                    .characters
+                    .iter()
+                    .find(|r| r.id == selected.id)
+                    .unwrap();
+                let native = dof100_native_host::selection_switch::source_selected_runtime(
+                    &snapshot, physical,
+                )
+                .unwrap();
+                assert_eq!(
+                    native, selected,
+                    "original fixture keeps the exact positive logical source encoding and full header"
+                );
+                assert!(
+                    selected.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r[0] == 363 && r[1] == 3033 && r[2] == 23)
+                );
+                assert!(
+                    !physical.state().unwrap()["inventory"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r[1] == 3033)
+                );
+            }
             let runtime = wisdom_runtime::read(&case["RuntimeBefore"]);
             let body = decode(&case["Body"]);
             let expected = case["Published"].as_array().unwrap();
@@ -205,9 +256,11 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
                             &expected["State"]["Sql"],
                             "original per-publication pickup SQL",
                         );
-                        assert_eq!(
-                            publication.state.character,
-                            row(&expected["State"]["Selected"])
+                        selected_equal(
+                            &publication.state.character,
+                            &publication.state.snapshot,
+                            &expected["State"]["Selected"],
+                            boundary,
                         );
                         wisdom_runtime::compare(
                             &publication.state.runtime,
@@ -239,15 +292,21 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
             assert_eq!(
                 result.close_transport,
                 !case["Error"].is_null(),
-                "original normal/fault C43 transport boundary case={}",
-                case["Name"]
+                "original normal/fault C43 transport boundary case={} failure={:?}",
+                case["Name"],
+                result.failure
             );
             assert_eq!(
                 delivered,
                 expected.len(),
                 "all original full C43 publications"
             );
-            assert_eq!(result.state.character, row(&case["SelectedAfter"]));
+            selected_equal(
+                &result.state.character,
+                &result.state.snapshot,
+                &case["SelectedAfter"],
+                boundary,
+            );
             wisdom_runtime::compare(&result.state.runtime, &case["RuntimeAfter"]);
             compare(
                 &mut sql,
@@ -280,7 +339,12 @@ fn actual_fd72_wisdom_pickup_full_source_sql() {
         })
         .sum::<usize>();
     assert_eq!(count, original_count);
-    if fault_mode {
+    if boundary {
+        assert_eq!((count, saved, stale), (4, 1, 0));
+        println!(
+            "NATIVE_FD72_WISDOM_INVENTORY_BOUNDARY_PASS cases=4 positive-pool=true full-materials=true exact-native-cas=true"
+        );
+    } else if fault_mode {
         assert_eq!((count, saved, stale), (6, 2, 0));
         println!(
             "NATIVE_FD72_WISDOM_PICKUP_FAULT_PASS cases=6 full-state=true full-frames=true raw-cas=true retry=true"
