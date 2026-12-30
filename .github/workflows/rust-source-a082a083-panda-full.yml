@@ -1,7 +1,7 @@
 name: Original fd72 actual full six-pair Panda completion
 on:
   push:
-    branches: ['feat/prd-a082a083-panda-full-source-20261230']
+    branches: ['draft/prd-a082a083-panda-full-source-20261230']
     paths:
       - 'tools/csharp-panda-full-oracle/**'
       - '.github/workflows/rust-source-a082a083-panda-full.yml'
