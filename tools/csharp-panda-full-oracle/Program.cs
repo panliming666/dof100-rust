@@ -264,18 +264,6 @@ try
         JsonSerializer.Serialize(outputFile,new{Schema=1,SourceCommit=Pin,RustCommit=rust,Scope="original-own-panda-six-visible-pairs-paid-once",ActualSourceTcp=true,CurrentRealSourceDay=true,OriginalVisibleRevealOnly=true,ActualLiveMatching=true,GeneratedOwnRoleOnly=true,Cases=cases,Reentry=resumed,Complete=true});
         Console.WriteLine("CSHARP_FD72_PANDA_FULL_PASS actual-start=1 visible-pairs=6 completed-paid=1 own-mails=2 panda-coins=3 bamboo-coins=3 unclaimed=true duplicate-final=1 finish=1 duplicate-finish=1 fresh-repeat=1 zero-wallet-bag=true");
     }
-    finally{Sql("DROP TRIGGER a082a083_reward_fault");}
-        await Observe(active,"reward-completion",finish,true,3);
-        await Observe(active,"duplicate-completion",finish,false,3);
-        var ended=Snapshot();Need(Panda(ended)!["Day"]!.GetValue<int>()==day&&Day(DateTimeOffset.UtcNow)==day,"same actual source day");await Close(active);
-        stage="relogin";var fresh=await Join();var resumed=Snapshot();
-        Need(JsonNode.DeepEquals(ended,resumed),"source paid mail and completed round unchanged on reselect");
-        await Observe(fresh,"fresh-repeat",finish,false,3);await Close(fresh);
-        Need(cases.Count==6,"exact source action evidence");
-        using var outputFile=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-        JsonSerializer.Serialize(outputFile,new{Schema=1,SourceCommit=Pin,RustCommit=rust,Scope="original-own-panda-one-earned-unclaimed-mail-only",ActualSourceTcp=true,CurrentRealSourceDay=true,OriginalVisibleRevealOnly=true,ActualFullElapsedTimeout=true,GeneratedOwnRoleOnly=true,Cases=cases,Reentry=resumed,Complete=true});
-        Console.WriteLine("CSHARP_FD72_PANDA_FULL_PASS actual-start=1 visible-pair=1 natural-timeout=1 rollback=1 own-mail=1 coin=1 unclaimed=true duplicate=1 fresh-repeat=1 zero-wallet-bag=true");
-    }
     finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 }
 catch(Exception failure){Console.Error.WriteLine("Source A082A083 stage: "+stage);Console.Error.WriteLine("Source exception type: "+failure.GetBaseException().GetType().Name);Environment.ExitCode=1;}
