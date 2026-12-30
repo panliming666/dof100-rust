@@ -1,0 +1,148 @@
+name: Original fd72 current-owner free-duel room creation
+on:
+  push:
+    branches: ['draft/prd-f104-free-duel-source-20261230']
+    paths:
+      - 'tools/csharp-free-duel-create-oracle/**'
+      - '.github/workflows/rust-source-f104-free-duel.yml'
+permissions:
+  contents: read
+concurrency:
+  group: f104-duel-source-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  original-free-duel-create:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      RUST_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Original actual owner free-duel room creation only
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          55ad9cbd48a6bd42fb78a49aff12ec7864ab3486 ChannelTable.cs
+          d0fc67319d0f489bcc7179b99991a00f07a9d307 CharStore.MySql.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          7964a2850557793aa50727a535f622140218822a FreeDuel.cs
+          b8a595983ad92b90a6532dc9bc055d47282e3dcc GameServer.FreeDuel.cs
+          852464088339a58b00feb823141ee630e0eefe3f GameServer.OculusLobby.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          BLOBS
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="f104-duel-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/f104-duel-source-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? target="${cid:-$label}" observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || status=1
+            elif [[ -n "$observed" || -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            trap - EXIT
+            exit "$status"
+          }
+          trap cleanup EXIT
+          fail() { printf 'F104_FREE_DUEL_SOURCE_FAIL stage=%s\n' "$1"; exit 1; }
+          run() {
+            local stage="$1"; shift
+            if ! "$@" >"$private/$stage.log" 2>&1; then
+              grep -Eo 'error CS[0-9]{4}|Source exception type: [A-Za-z0-9]+' "$private/$stage.log" | sort -u | head -6 || true
+              grep -Ex 'Source F104 stage: (preflight|ordinary-selection|ordinary-deny|type8-selection|type8-deny|free-selection|invalid-map|create|duplicate|relogin|fresh-create)' "$private/$stage.log" | tail -1 || true
+              grep -Ex 'Source F104 check: [A-Za-z0-9 -]{1,120}' "$private/$stage.log" | tail -1 || true
+              fail "$stage"
+            fi
+          }
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/$prefix"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" >"$private/NuGet.Config"
+          props=("-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" '-p:NuGetAudit=false' '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          run original-build dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "${props[@]}"
+          project=tools/csharp-free-duel-create-oracle/Oracle.csproj
+          oracle_props=("-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "${props[@]}")
+          run oracle-build dotnet build "$project" --nologo "${oracle_props[@]}"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          user="cn100_f104_$(openssl rand -hex 6)"
+          export F104_OWNER="f104_$(openssl rand -hex 6)"
+          export F104_PASSWORD="$(openssl rand -hex 24)"
+          export F104_MAC="$(openssl rand -hex 6)"
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          [[ "$suffix" =~ ^[0-9]{23}$ ]]
+          database="dnf100_f104_duel_source_$suffix"
+          for value in "$MYSQL_ROOT_PASSWORD" "$password" "$user" "$database" "$F104_OWNER" "$F104_PASSWORD" "$F104_MAC"; do echo "::add-mask::$value"; done
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1 || fail mysql-start
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$user" "$password"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$user"; } | sql >"$private/setup.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$database;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export F104_SOURCE_RECEIPT="$private/source.json"
+          run original-flow dotnet run --project "$project" --no-build --no-restore "${oracle_props[@]}" -- "$F104_SOURCE_RECEIPT"
+          marker='CSHARP_FD72_FREE_DUEL_CREATE_PASS channels=22/8/13 creates=2 emitted-lists=2 invalid=1 duplicate=1 zero-writes=6 disconnect=2 battle=false'
+          grep -Fxq "$marker" "$private/original-flow.log" || fail marker
+          test -s "$F104_SOURCE_RECEIPT"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          raw = Path(os.environ['F104_SOURCE_RECEIPT']).read_bytes()
+          for key in ('MYSQL_ROOT_PASSWORD','F104_PASSWORD'):
+              if os.environ[key].encode() in raw: raise SystemExit('Unexpected plaintext fixture credential')
+          evidence = json.loads(raw)
+          assert evidence['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert evidence['RustCommit'] == os.environ['RUST_COMMIT']
+          assert evidence['Scope'] == 'original-current-owner-free-duel-create-only'
+          assert evidence['ActualSourceTcp'] is True
+          assert evidence['GeneratedOwnRoleOnly'] is True
+          assert evidence['Channels'] == [22,8,13]
+          assert evidence['Complete'] is True
+          assert len(evidence['RoomIds']) == 2 and len(set(evidence['RoomIds'])) == 2
+          cases = evidence['Cases']
+          assert [c['Label'] for c in cases] == ['ordinary-deny','type8-deny','invalid-map','create','duplicate','fresh-create']
+          assert all(c['NoWrite'] is True for c in cases)
+          PY
+          echo "$marker"
+      - name: Recover only this run's disposable MySQL
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="f104-duel-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)"
+          if [[ "$observed" == "/$label $label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          elif [[ -n "$observed" ]]; then
+            exit 1
+          fi
