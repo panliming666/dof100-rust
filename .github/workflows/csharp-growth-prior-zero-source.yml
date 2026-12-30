@@ -1,7 +1,7 @@
 name: Original A032 legal prior closed C4 own zero designation
 on:
   push:
-    branches: ['draft/prd-a032-prior-own-zero-source-20261230']
+    branches: ['hold/prd-a032-prior-own-zero-source-20261230']
     paths:
       - 'tools/csharp-growth-prior-zero-oracle/**'
       - '.github/workflows/csharp-growth-prior-zero-source.yml'
