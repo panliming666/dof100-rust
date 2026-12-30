@@ -1,7 +1,7 @@
 name: Native first-chance Panda full isolated lifecycle
 on:
   push:
-    branches: ['feat/prd-panda-lifecycle-native-20261230']
+    branches: ['draft/prd-panda-lifecycle-native-20261230']
     paths:
       - 'tools/csharp-panda-claim-oracle/**'
       - 'apps/native-host/src/panda_match.rs'
