@@ -2443,6 +2443,15 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
             pool["Items"].as_array().unwrap().iter().any(|v| v == item)
                 && pool["Items"].as_array().unwrap().iter().any(|v| v == paid)
         );
+        use sha2::{Digest, Sha256};
+        assert!(
+            settlement["PreClearLevel"] == current.level
+                && settlement["CardPoolSha256"]
+                    == format!(
+                        "{:x}",
+                        Sha256::digest(serde_json::to_vec(&pool["Items"]).unwrap())
+                    )
+        );
         let total = current.effective_experience().unwrap() + u64::from(clear_xp);
         let level = dof100_domain::native_level_progression::level_for_experience(total);
         let projected =

@@ -1033,7 +1033,12 @@ where
     C: FnMut() -> i64,
 {
     let stage = SelectionServiceStage::Story3150CardRecovery;
-    if !selected(result)?.state_json.contains("pending_story_cards") {
+    if selected(result)?
+        .state()
+        .map_err(|e| fault(stage, e))?
+        .get("pending_story_cards")
+        .is_none()
+    {
         return Ok(());
     }
     let row = physical_selected(result)?;

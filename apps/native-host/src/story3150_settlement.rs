@@ -222,6 +222,12 @@ pub(super) fn plan46(
         cards.round = Some(OrdinaryCardRound::solo(row.id, draw));
     }
     let draw = frozen_draw(&cards, row, false)?;
+    if !crate::ordinary3_settlement::current_level_card_item(row.level, draw.free)?
+        || !crate::ordinary3_settlement::current_level_card_item(row.level, draw.paid)?
+        || !(u32::from(row.level) * 170..=u32::from(row.level) * 230).contains(&draw.gold)
+    {
+        return Err(invalid());
+    }
     let total = row
         .effective_experience()?
         .checked_add(u64::from(award.experience))
@@ -623,6 +629,143 @@ pub(super) fn prepare_exit(
     Ok(step)
 }
 
+/// Bound the pre-clear experience by the actual admitted route. Its first
+/// real event occurs below Lv17 and only 26 registered enemies may die;
+/// one Lv14 actor and 25 Lv15 actors use the original double ordinary XP.
+fn max_preclear_experience() -> Result<u64, StoreError> {
+    let maximum = |monster| -> Result<u64, StoreError> {
+        let mut value = 0u64;
+        for level in 13..70 {
+            value = value.max(
+                u64::from(crate::tutorial_combat::monster_experience(
+                    monster, level, 0,
+                )?)
+                .saturating_mul(2)
+                .min(u64::from(u32::MAX)),
+            );
+        }
+        Ok(value)
+    };
+    let entry = dof100_domain::native_level_progression::experience_for_level(17)
+        .map_err(|_| invalid())?
+        .checked_sub(1)
+        .ok_or_else(invalid)?;
+    let ordinary = maximum(15)?.checked_mul(25).ok_or_else(invalid)?;
+    let overlay = maximum(14)?;
+    entry
+        .checked_add(ordinary)
+        .and_then(|v| v.checked_add(overlay))
+        .ok_or_else(invalid)
+}
+
+/// Invert only the original current-route legacy reward-grade C46 award.
+/// The source group has levels 1..40. This is a read-only compatibility
+/// proof of the persisted post-clear Exp/Level, not a rewritten role.
+fn preclear_candidates(row: &CharacterRecord) -> Result<Vec<(u8, u8, u64)>, StoreError> {
+    let state = row.state()?;
+    let post = row.effective_experience()?;
+    if row.job != 9
+        || !(13..70).contains(&row.level)
+        || state["exp"].as_u64() != Some(post)
+        || state["level"].as_u64() != Some(u64::from(row.level))
+        || dof100_domain::native_level_progression::level_for_experience(post) != row.level
+    {
+        return Ok(vec![]);
+    }
+    let maximum = max_preclear_experience()?;
+    let mut result = Vec::new();
+    for adventure in 1..=40u8 {
+        let award = clear_experience_for_dungeon(
+            8,
+            row.level,
+            0,
+            i32::from(adventure),
+            crate::ordinary3_settlement::ClearBoosts {
+                reward_grade: true,
+                ..Default::default()
+            },
+        )?;
+        let Some(prior) = post.checked_sub(u64::from(award.experience)) else {
+            continue;
+        };
+        let level = dof100_domain::native_level_progression::level_for_experience(prior);
+        if award.experience > 0 && prior <= maximum && (13..=row.level).contains(&level) {
+            result.push((level, adventure, prior));
+        }
+    }
+    Ok(result)
+}
+
+fn draw_matches_level(
+    level: u8,
+    pending: crate::story3150_archive::PendingStory3150,
+) -> Result<bool, StoreError> {
+    Ok(
+        crate::ordinary3_settlement::current_level_card_item(level, pending.item)?
+            && (u32::from(level) * 170..=u32::from(level) * 230).contains(&pending.gold),
+    )
+}
+
+/// The current persisted account gives the same original team level for
+/// exactly its inferred pre-clear physical Exp. Do not infer authority from
+/// an arbitrary old known item or a different owner's roster. No candidate
+/// is saved; only the pure team-balance calculation sees the cloned Exp.
+fn inferred_preclear_level(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<Option<u8>, StoreError> {
+    if snapshot.account.id != row.account_id
+        || snapshot
+            .characters
+            .iter()
+            .any(|r| r.account_id != row.account_id)
+        || snapshot
+            .characters
+            .iter()
+            .filter(|r| r.id == row.id)
+            .count()
+            != 1
+        || !snapshot.characters.iter().any(|r| r == row)
+    {
+        return Ok(None);
+    }
+    let mut proven = BTreeSet::new();
+    for (level, adventure, prior) in preclear_candidates(row)? {
+        let mut before = row.clone();
+        before.level = level;
+        let mut state = row.state()?;
+        state["level"] = json!(level);
+        state["exp"] = json!(prior);
+        before.state_json = state.to_string();
+        let mut roster = snapshot.characters.clone();
+        let index = roster.iter().position(|r| r == row).ok_or_else(invalid)?;
+        roster[index] = before;
+        if crate::adventure::team_level(crate::adventure::team_balance(
+            &snapshot.globals,
+            &row.account_id,
+            &roster,
+        )?) == adventure
+        {
+            proven.insert((level, adventure, prior));
+        }
+    }
+    if proven.len() != 1 {
+        return Ok(None);
+    }
+    Ok(proven.first().map(|&(level, _, _)| level))
+}
+
+fn current_pending_level_proven(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    pending: crate::story3150_archive::PendingStory3150,
+) -> Result<bool, StoreError> {
+    let Some(level) = inferred_preclear_level(snapshot, row)? else {
+        return Ok(false);
+    };
+    draw_matches_level(level, pending)
+}
+
 /// The only persisted card recovery admitted here is the source-observed
 /// current 3150 reservation, with its exact canonical older five-card archive.
 /// Ordinary card item validity is read-only; no generic reservation opens.
@@ -632,7 +775,15 @@ pub(super) fn valid_pending_card_archive(row: &CharacterRecord) -> Result<bool, 
     else {
         return Ok(false);
     };
-    allowed_card(pending.item)
+    if !allowed_card(pending.item)? {
+        return Ok(false);
+    }
+    for (level, _, _) in preclear_candidates(row)? {
+        if draw_matches_level(level, pending)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) struct RecoveryPlan {
@@ -661,8 +812,10 @@ pub(super) fn plan_pending_recovery(
     else {
         return Ok(None);
     };
-    if !allowed_card(pending.item)? {
-        return Err(invalid());
+    if !allowed_card(pending.item)? || !current_pending_level_proven(snapshot, row, pending)? {
+        // Keep the physical pending reservation and permit town selection.
+        // This exact current-route recovery has no generic legacy fallback.
+        return Ok(None);
     }
     let before_projection = crate::inventory::runtime_row(snapshot, row, now)?;
     let before = crate::tutorial_flags::inventory(&before_projection.state()?, now);
@@ -746,6 +899,7 @@ pub(super) fn verify_pending_recovered(
         return Ok(false);
     };
     Ok(allowed_card(pending.item)?
+        && current_pending_level_proven(before, row, pending)?
         && exact_saved(
             before,
             row,
@@ -760,4 +914,133 @@ pub(super) fn verify_pending_recovered(
             row.level,
             pending,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn current_pending_card_requires_unique_original_preclear_level_and_pair() {
+        let mut prior = CharacterRecord {
+            id: 1,
+            account_id: "detached-owner".into(),
+            slot: 0,
+            name: "detached".into(),
+            level: 14,
+            job: 9,
+            state_json: "{}".into(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let prior_exp = dof100_domain::native_level_progression::experience_for_level(14).unwrap();
+        prior.state_json = json!({"level":14,"exp":prior_exp}).to_string();
+        let account = crate::store::AccountRecord {
+            id: prior.account_id.clone(),
+            created: 1,
+            password_hash: None,
+            other: Default::default(),
+        };
+        let mut snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({}),
+            account,
+            characters: vec![prior.clone()],
+        };
+        let adventure = crate::adventure::team_level(
+            crate::adventure::team_balance(
+                &snapshot.globals,
+                &prior.account_id,
+                &snapshot.characters,
+            )
+            .unwrap(),
+        );
+        let award = clear_experience_for_dungeon(
+            8,
+            prior.level,
+            0,
+            i32::from(adventure),
+            crate::ordinary3_settlement::ClearBoosts {
+                reward_grade: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let post = prior_exp + u64::from(award.experience);
+        let mut row = prior.clone();
+        row.level = dof100_domain::native_level_progression::level_for_experience(post);
+        let source = crate::ordinary3_settlement::metadata().unwrap();
+        let pool = source["CardPools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["Level"] == prior.level)
+            .unwrap();
+        let item = u32::try_from(pool["Items"][0].as_u64().unwrap()).unwrap();
+        let gold = u32::from(prior.level) * 170;
+        row.state_json=json!({
+            "level":row.level,"exp":post,"tutorial_finished":true,"accepted_quests":[3150],
+            "completed_quests":[3145,4873,3157,3054,3146,3147,3148,4875,3149],
+            "wisdom_map_ready":{"3150":true},"npc_quest_ready":{},"story_clear_entry":60,
+            "dungeon_reward_receipts":{"card:10":true,"card:20":true,"pickup:20:1":true,"card:30":true,"pickup:30:2":true,"card:40":true,"pickup:40:3":true,"card:50":true,"pickup:50:1":true},
+            "pending_story_cards":{"card:60":{"item":item,"gold":gold}}
+        }).to_string();
+        snapshot.characters = vec![row.clone()];
+        let pending = crate::story3150_archive::pending_recovery_observed(
+            &row.state().unwrap(),
+            row.job,
+            row.level,
+        )
+        .unwrap();
+        assert_eq!(inferred_preclear_level(&snapshot, &row).unwrap(), Some(14));
+        assert!(
+            valid_pending_card_archive(&row).unwrap()
+                && current_pending_level_proven(&snapshot, &row, pending).unwrap()
+        );
+        let high_pool = source["CardPools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["Level"] == 70)
+            .unwrap();
+        let high = high_pool["Items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|v| {
+                let id = u32::try_from(v.as_u64()?).ok()?;
+                (!crate::ordinary3_settlement::current_level_card_item(prior.level, id).ok()?)
+                    .then_some(id)
+            })
+            .unwrap();
+        assert!(allowed_card(high).unwrap());
+        for bad in [
+            crate::story3150_archive::PendingStory3150 {
+                item: high,
+                ..pending
+            },
+            crate::story3150_archive::PendingStory3150 {
+                gold: 23000,
+                ..pending
+            },
+        ] {
+            assert!(!current_pending_level_proven(&snapshot, &row, bad).unwrap());
+            let mut invalid_row = row.clone();
+            let mut state = row.state().unwrap();
+            state["pending_story_cards"]["card:60"] = json!({"item":bad.item,"gold":bad.gold});
+            invalid_row.state_json = state.to_string();
+            assert!(!valid_pending_card_archive(&invalid_row).unwrap());
+        }
+        let mut invalid_row = row.clone();
+        let mut state = row.state().unwrap();
+        state["pending_story_cards"]["card:60"]["slot"] = json!(9);
+        invalid_row.state_json = state.to_string();
+        assert!(!valid_pending_card_archive(&invalid_row).unwrap());
+        state = row.state().unwrap();
+        state["exp"] = json!(0);
+        invalid_row.state_json = state.to_string();
+        assert!(!valid_pending_card_archive(&invalid_row).unwrap());
+        let mut wrong_owner = snapshot.clone();
+        wrong_owner.account.id = "another-owner".into();
+        assert!(!current_pending_level_proven(&wrong_owner, &row, pending).unwrap());
+    }
 }

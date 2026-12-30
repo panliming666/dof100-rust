@@ -1334,6 +1334,20 @@ internal static class Controlled3149Story
         // Definite assignment is through the original frozen dictionary, not
         // a generated reward. The actual source round was created by C46.
         cardItem=round.Rewards[0];cardGold=round.Gold[0];
+        // Original fd72 current draw provider: read the actual static source
+        // CardGear (never call Card again) and the exact original exclusions.
+        static bool ExcludedCurrentCard(long item)=>item is 100270550
+            or 10194 or 27250 or 2312900 or 100341597 or 104010553 or 108020301 or 108020302 or 114000155
+            or (>=100330668 and <=100330677) or (>=100330827 and <=100330836)
+            or (>=100330848 and <=100330854) or 100331081 or 100331082
+            or (>=100331091 and <=100331100);
+        var cardGear=(Lazy<DungeonRewards.Gear[]>)typeof(DungeonRewards).GetField("CardGear",SP)!.GetValue(null)!;
+        var eligibleCards=cardGear.Value.Where(item=>item.Level<=cleared.Level&&!ExcludedCurrentCard(item.Id)).ToArray();
+        Require(eligibleCards.Length>0);
+        int cardTop=eligibleCards.Max(item=>item.Level);
+        var currentPool=eligibleCards.Where(item=>item.Level>=cardTop-5).Select(item=>checked((uint)item.Id)).ToArray();
+        Require(currentPool.Contains(cardItem)&&currentPool.Contains(round.PaidRewards[0]));
+        string currentPoolHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(currentPool))).ToLowerInvariant();
         var pending=settledState["pending_story_cards"]!.AsObject();
         Require(pending.Count==1&&JsonNode.DeepEquals(pending[key],new JsonObject{["item"]=cardItem,["gold"]=checked((int)cardGold)})
             && settledState["story_clear_entry"]?.GetValue<long>()==ticks
@@ -1470,7 +1484,7 @@ internal static class Controlled3149Story
             && CharStore.GetAcceptedQuests(final).Count==0&&QuestCatalog.RequirementsMet(final,3151)
             && QuestCatalog.CharacterEligible(final,3151)&&QuestCatalog.CanAccept(final,3151,game.Activities)
             && QuestCatalog.Available(final,game.Activities).Contains(3151u)&&!CharStore.GetCompletedQuests(final).Contains(3151u));
-        return new {ActualTerminal=1,Settled=1,Card=1,Returned=1,ReadyReselect=1,HandIn=1,RepeatZero=2,NextAvailable=3151,RecoveredOnSelect=recoverOnSelect,
+        return new {ActualTerminal=1,Settled=1,Card=1,Returned=1,ReadyReselect=1,HandIn=1,RepeatZero=2,NextAvailable=3151,RecoveredOnSelect=recoverOnSelect,PreClearLevel=cleared.Level,CardPoolSha256=currentPoolHash,
             NoGroundPickup=true,NoPaidCardClaim=true,ExactSettlementProjection=true,ExactCardProjection=true,ExactHandInProjection=true,
             ClearBasis=basis,ClearExperience=expectedClear,QuestExperience=handTotal-CharStore.GetExp(handBefore),RewardCount=reward.Items.Count,
             FreeCardWireExact=true,PlayResultBodyLength=Body(settleFrames,34).Length,
