@@ -34,7 +34,7 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
-pub(crate) use airship_first_fleet_delivery::{FormationWrite, NavigationWrite};
+pub(crate) use airship_first_fleet_delivery::{FormationWrite, NavigationWrite, TradeWrite};
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -8062,6 +8062,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                // A109/A110 only exact first current source item1 buy and one fresh slot0 sale.
+                681 if packet.key.class == 1
+                    && airship_first_fleet_delivery::trade_exact_request(&packet.body)
+                    && {
+                        let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                        let result = airship_first_fleet_delivery::try_first_trade(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut fleet,
+                            &packet.body,
+                        );
+                        session.airship_first_fleet = fleet;
+                        result?
+                    } => {}
                 // A106/A108 only three source current-session first navigation choices.
                 681 if packet.key.class == 1
                     && airship_first_fleet_delivery::navigation_exact_request(&packet.body)
@@ -10072,6 +10087,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut forest = std::mem::take(&mut session.forest_first_display);
                     forest.observe_authenticated(&session);
                     session.forest_first_display = forest;
+                    if packet.key.class == 1 {
+                        let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                        fleet.observe_authenticated_for_trade(&session);
+                        session.airship_first_fleet = fleet;
+                    }
                     if session.list_due.is_some() {
                         session.list_due = None;
                         publish_roster(&mut writer, &mut session, services, now)?;
@@ -10237,7 +10257,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let honey_profile = honey_first_delivery::capture_profile(services);
                     let flower_profile = flower_default_delivery::capture_profile(services);
                     let airship_profile = airship_first_fleet_delivery::capture_selection(
-                        &session, services, &selected,
+                        &session,
+                        services,
+                        &selected,
+                        packet.key.class == 1 && packet.body == [0, 0],
                     );
                     let wood_profile = jar_free_wood_delivery::capture_profile(services);
                     if try_staged_selection(
@@ -13394,6 +13417,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &session,
                         services,
                         &mut fleet,
+                        packet.key.class == 1 && packet.body == [0; 16],
                     );
                     session.airship_first_fleet = fleet;
                     result?;

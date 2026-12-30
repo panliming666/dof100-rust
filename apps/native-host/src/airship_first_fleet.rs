@@ -7,6 +7,8 @@
 pub(crate) mod formation;
 #[path = "airship_first_navigation.rs"]
 pub(crate) mod navigation;
+#[path = "airship_first_trade.rs"]
+pub(crate) mod trade;
 
 use crate::{
     festival::NativeFestivalCatalog,
