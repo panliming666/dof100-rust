@@ -650,12 +650,7 @@ pub(crate) fn retained_closed_ledger(value: &Value, owner: &str) -> Result<(), S
         .flatten()
     {
         let row = row.as_ref().ok_or(StoreError::InvalidRecord)?;
-        if row.count < 0
-            || !catalog()?
-                .missions
-                .iter()
-                .any(|mission| mission.id == row.id)
-        {
+        if row.count < 0 || row.id <= 0 {
             return Err(StoreError::InvalidRecord);
         }
     }
