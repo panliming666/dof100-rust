@@ -5,7 +5,7 @@ mod runtime_lock;
 use dof100_native_host::{
     activity_control::{ActivityControl, ActivityEntry},
     auth::{AuthService, PendingLogins},
-    auth_http::{AuthHttpServer, SystemHostClock},
+    auth_http::{AuthHttpServer, HostClock, SystemHostClock},
     game::{NativeGameConfig, NativeGameServer},
     journey_schedule::JourneySchedule,
     store::{NativeMysqlConfig, NativeMysqlStore, StoreError},
@@ -13,7 +13,7 @@ use dof100_native_host::{
 use std::{
     env,
     error::Error,
-    io::Read,
+    io::{IsTerminal, Read},
     net::{Ipv4Addr, SocketAddr, TcpListener},
     sync::Arc,
 };
@@ -103,6 +103,70 @@ fn local_initialize_database() -> Result<(), Box<dyn Error>> {
         "Native database initialization: ok (explicit local empty schema; no service started)"
     );
     Ok(())
+}
+
+/// Explicit ordinary local creation only. The legacy source operator's
+/// credential replacement is deliberately not ported. The existing ordinary
+/// registration service owns validation, password hashing, duplicate refusal
+/// and the atomic creation; no listener, authentication grant or reset.
+fn local_create_account(account: &str) -> Result<(), Box<dyn Error>> {
+    const INVALID: &str = "native account creation: invalid ordinary account or password input";
+    const UNAVAILABLE: &str = "native account creation: selected local database unavailable";
+    const DUPLICATE: &str = "native account creation: account already exists; unchanged";
+    // The supported ordinary registration password is at most 64 UTF-16 code
+    // units. 256 bytes bounds UTF-8, including one final LF/CRLF. Never accept
+    // credentials from process arguments or an echoing terminal.
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err(INVALID.into());
+    }
+    let mut input = Vec::with_capacity(257);
+    stdin
+        .lock()
+        .take(257)
+        .read_to_end(&mut input)
+        .map_err(|_| INVALID)?;
+    if input.len() > 256 {
+        return Err(INVALID.into());
+    }
+    if input.last() == Some(&b'\n') {
+        input.pop();
+        if input.last() == Some(&b'\r') {
+            input.pop();
+        }
+    }
+    let password = std::str::from_utf8(&input).map_err(|_| INVALID)?;
+    if password.contains(['\r', '\n']) {
+        return Err(INVALID.into());
+    }
+    let request =
+        serde_json::to_vec(&serde_json::json!({"account": account, "password": password}))
+            .map_err(|_| INVALID)?;
+    // Invalid input fails before accessing the configured database. Use the
+    // exact existing ordinary registration validator, not a weaker CLI rule.
+    dof100_native_host::auth::parse_credentials(&request).map_err(|_| INVALID)?;
+    let config = local_database_config().map_err(|_| UNAVAILABLE)?;
+    // Existing optional private lock guard; no discovery or other process
+    // intervention. Store::open never initializes a missing schema.
+    let _runtime_lock = runtime_lock::acquire_configured()
+        .map_err(|_| "native account creation: configured local runtime unavailable")?;
+    let store = Arc::new(NativeMysqlStore::open(config).map_err(|_| UNAVAILABLE)?);
+    let auth = AuthService::new(store, Arc::new(PendingLogins::default()));
+    let now = SystemHostClock.unix_millis().map_err(|_| UNAVAILABLE)?;
+    let now = i64::try_from(now / 1000).map_err(|_| UNAVAILABLE)?;
+    match auth.register(&request, now) {
+        Ok(reply) if reply.status == 200 => {
+            println!("Native account creation: ok (new ordinary account)");
+            Ok(())
+        }
+        Ok(reply) if reply.status == 409 => Err(DUPLICATE.into()),
+        Ok(reply) if reply.status == 400 => Err(INVALID.into()),
+        // A lost database commit acknowledgement is not safely retryable.
+        Err(StoreError::CommitOutcomeUnknown) => {
+            Err("native account creation: commit outcome unknown; inspect before retry".into())
+        }
+        _ => Err(UNAVAILABLE.into()),
+    }
 }
 
 fn local_operating_profile_read() -> Result<(), Box<dyn Error>> {
@@ -256,9 +320,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!(
             "Local managed start | stop (Linux, existing private DNF100_RUNTIME_DIR; no forced termination)."
         );
+        println!(
+            "Local create-account <account> (new ordinary account only; password via redirected stdin, not arguments)."
+        );
         return Ok(());
     }
     match args.as_slice() {
+        [command, account] if command == "create-account" => {
+            return local_create_account(account);
+        }
         [command] if command == "start" => {
             #[cfg(target_os = "linux")]
             {
