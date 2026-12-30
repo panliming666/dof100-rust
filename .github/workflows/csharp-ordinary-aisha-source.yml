@@ -1,7 +1,7 @@
 name: Original ordinary Aisha local owner guidance focused
 on:
   push:
-    branches: ['feat/prd-ordinary-aisha-source']
+    branches: ['draft/prd-ordinary-aisha-source']
     paths:
       - 'tools/csharp-ordinary-aisha-source-oracle/**'
       - '.github/workflows/csharp-ordinary-aisha-source.yml'
@@ -15,7 +15,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   source-only:
-    if: github.ref == 'refs/heads/feat/prd-ordinary-aisha-source'
+    if: github.ref == 'refs/heads/draft/prd-ordinary-aisha-source'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
