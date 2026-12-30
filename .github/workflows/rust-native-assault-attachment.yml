@@ -1,7 +1,7 @@
 name: Original and native isolated current-owner earned Assault attachment
 on:
   push:
-    branches: ['feat/prd-a026-assault-attachment-native-20261230']
+    branches: ['draft/prd-a026-assault-attachment-native-20261230']
     paths:
       - 'tools/csharp-assault-held-gift-oracle/**'
       - 'apps/native-host/src/assault_attachment_evidence.rs'
