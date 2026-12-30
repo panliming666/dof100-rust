@@ -1,7 +1,7 @@
 name: Original read-only GoldenDust panel on actual ordinary Town entry
 on:
   push:
-    branches: ['feat/prd-a060-gold-dust-panel-source-20261230']
+    branches: ['hold/prd-a060-gold-dust-panel-source-20261230']
     paths:
       - 'tools/csharp-gold-dust-panel-source-oracle/**'
       - '.github/workflows/csharp-gold-dust-panel-source.yml'
