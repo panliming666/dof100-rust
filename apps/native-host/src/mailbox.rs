@@ -329,6 +329,8 @@ fn prepare_mail_inner(
                     row, raw_owner, &festival, now,
                 ) && !crate::airship_first_fleet::trade::exact_trade_archive(
                     row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::navigation::manual_transit::exact_manual_transit_archive(
+                    row, raw_owner, &festival, now,
                 ) {
                     return Err(invalid());
                 }
