@@ -1,7 +1,7 @@
 name: Original genuine first WorldTree login fact and same-day owner dedup
 on:
   push:
-    branches: ['feat/prd-a122-world-tree-login-source-20261230']
+    branches: ['hold/prd-a122-world-tree-login-source-20261230']
     paths:
       - 'tools/csharp-world-tree-login-source-oracle/**'
       - '.github/workflows/csharp-world-tree-login-source.yml'
