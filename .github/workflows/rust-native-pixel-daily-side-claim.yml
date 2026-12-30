@@ -1,0 +1,195 @@
+name: Native isolated own first earned Pixel daily claim
+on:
+  push:
+    branches: ['hold/prd-a144-pixel-daily-claim-native-20261230']
+    paths:
+      - 'apps/native-host/src/pixel_daily_side_claim.rs'
+      - 'apps/native-host/src/game_pixel_daily_claim.rs'
+      - 'apps/native-host/src/store/pixel_daily_claim.rs'
+      - 'apps/native-host/src/game_pixel_entry.rs'
+      - 'apps/native-host/src/pixel_entry.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_live_activity.rs'
+      - 'apps/native-host/src/mailbox.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/tests/pixel_daily_side_claim_tcp.rs'
+      - '.github/workflows/rust-native-pixel-daily-side-claim.yml'
+permissions:
+  contents: read
+concurrency:
+  group: pixel-daily-side-claim-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A144_SOURCE_ACTUAL_HEAD: 737efaff2cd1977c4bc84d42e896f5100072ecfd
+  A144_SOURCE_ACTUAL_RUN: '52749090252'
+  A144_SOURCE_ACTUAL_JOB: '163261209940'
+jobs:
+  native-pixel-daily-side-claim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify native head, prior source evidence and exact affected preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
+          test "$A144_SOURCE_ACTUAL_HEAD" = 737efaff2cd1977c4bc84d42e896f5100072ecfd
+          test "$A144_SOURCE_ACTUAL_RUN" = 52749090252
+          test "$A144_SOURCE_ACTUAL_JOB" = 163261209940
+          # Actual independent original source #666 already verified/merged.
+          # Pin its exact tested source oracle, project and workflow bytes in
+          # the current native ancestry; never rerun or import its outcome.
+          test "$(git rev-parse HEAD:tools/csharp-pixel-town-entry-source-oracle/Program.cs)" = ee914a0182717ff722385566a92f695fec61c24c
+          test "$(git rev-parse HEAD:tools/csharp-pixel-town-entry-source-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-a144-pixel-side-claim-source.yml)" = 2aeca5f2fe4c755fca31dc258d7163204802d8bb
+          git diff --check
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml -- --check
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test pixel_daily_side_claim_tcp --locked --offline -- -D warnings
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/a144-preflight-XXXXXX")"
+          cleanup_preflight() { local status=$?; trap - EXIT; rm -rf -- "$private" || status=1; exit "$status"; }
+          trap cleanup_preflight EXIT
+          run_unit() {
+            local full="$1"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 > "$private/unit.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|pixel_daily_side_claim\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              echo 'phase=pixel-daily-claim-pure pass=0 fail=1'; exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/unit.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/unit.log"
+          }
+          run_unit pixel_daily_side_claim::tests::exact_first_daily_side_request_only
+          run_unit pixel_daily_side_claim::tests::exact_claimed_archive_read_only_whole_owner_image
+          # Only the real fixture name constructor; no SQL or actual claim.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_daily_side_claim_tcp --locked --offline native_pixel_daily_side_claim_fixture_name_preflight -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|pixel_daily_side_claim_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=pixel-daily-claim-name-preflight pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test native_pixel_daily_side_claim_fixture_name_preflight ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'A144_PREFLIGHT_PASS exact_pure=2 real_name_constructor=1 no_sql=true no_claim=true'
+      - name: Actual native current own first earned Pixel daily claim only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          # Actual service-day boundary UTC 22:00, no simulated clock/day.
+          # Conservative ten-minute real window before SQL and actual test.
+          same_day_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < 600 )); then
+              echo 'phase=same-day-window pass=0 fail=1'; return 1
+            fi
+          }
+          same_day_window
+          label="pixel-daily-side-claim-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/pixel-daily-side-claim-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A144_NATIVE_DATABASE="dnf100_a144_side_claim_$suffix"
+          export A144_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A144_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A144_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A144_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$A144_NATIVE_DATABASE" "$A144_NATIVE_OWNER" "$A144_NATIVE_PASSWORD" "$A144_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$native_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$native_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A144_NATIVE_DATABASE" "$A144_NATIVE_DATABASE" "$db_user"
+          } | sql > "$native_private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$A144_NATIVE_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          # Historical source test is metadata/pinned code only; native
+          # performs an independent genuine own A091 entry and fixed daily
+          # claim, never importing a historical item, account or state.
+          same_day_window
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_daily_side_claim_tcp --locked --offline actual_native_own_pixel_daily_side_claim -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(pixel_daily_side_claim_tcp|pixel_daily_side_claim|game_pixel_daily_claim)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            echo 'Native own real first Pixel daily claim failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A144_PIXEL_DAILY_SIDE_CLAIM_PASS original_source_run=52749090252 actual_auth=2 actual_entry=1 daily_claim=1 exact_own_unclaimed_mail=1 source_virtual_coin_delta=500 duplicate_or_unqualified_denial=6 exact_no_extra_physical=true no_attachment_collection=true'
+          grep -Eq "^(test actual_native_own_pixel_daily_side_claim \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A144_NATIVE_OWNER A144_NATIVE_PASSWORD A144_NATIVE_MAC password
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="pixel-daily-side-claim-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi

@@ -26,6 +26,7 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
             None
         };
     super::pixel_entry_delivery::observe_profile(&mut session.pixel_entry, pixel_profile.as_ref());
+    super::pixel_entry_delivery::observe_daily_owner(session, services);
     let jewel_profile = if view.schedule.jewel_refusal_profile
         != crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported
     {
