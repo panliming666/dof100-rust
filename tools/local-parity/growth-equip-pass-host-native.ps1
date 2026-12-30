@@ -10,6 +10,9 @@ param(
     [string]$SourceFixture,
     [string]$SourceFixtureSha256,
     [string]$TargetDir='D:/dnf/rust-parity-audit/local-env/target-unique-avatar',
+    [string]$LoginProof,
+    [string]$LoginProofSha256,
+    [switch]$IncludeTcp,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -120,6 +123,18 @@ try {
     $result=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','growth_equip_pass_host_transaction','--locked','--offline','actual_fd72_slot_ticket_managed_pass_post_dispatch','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-sql' -ExtraEnvironment $envs
     RequirePass $result.Output '^test result: ok\. 1 passed; 0 failed;'
     RequirePass $result.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
+    if ($IncludeTcp) {
+        if (-not $LoginProof -or $LoginProofSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $LoginProof -Algorithm SHA256).Hash.ToLowerInvariant() -cne $LoginProofSha256) {Fail 'source-proof-hash'}
+        $proof=Get-Content -LiteralPath $LoginProof -Raw | ConvertFrom-Json
+        if ($proof.Account -cne 'growth_ticket' -or $proof.LoginPassword -cnotmatch '^[a-f0-9]{32}$' -or $proof.Mac -cnotmatch '^[a-f0-9]{12}$') {Fail 'source-proof-shape'}
+        $script:Secrets.Add($proof.LoginPassword);$script:Secrets.Add($proof.Mac)
+        $envs.RUST_PROTECTION_AUTHORITY_LOGIN_PASSWORD=$proof.LoginPassword
+        $envs.RUST_PROTECTION_AUTHORITY_MAC=$proof.Mac
+        $tcp=InvokePrivate (Join-Path $bin 'cargo.exe') @('test','--manifest-path','apps/native-host/Cargo.toml','--test','growth_equip_pass_host_tcp','--locked','--offline','actual_fd72_slot_ticket_managed_pass_native_tcp','--','--ignored','--exact','--nocapture','--test-threads=1') 'native-tcp' -ExtraEnvironment $envs
+        RequirePass $tcp.Output '^test result: ok\. 1 passed; 0 failed;'
+        $marker='NATIVE_FD72_GROWTH_EQUIP_PASS_HOST_TCP_PASS cases=2 saves=2 frames=25 repeats=2 managed-after-entry=true'
+        RequirePass $tcp.Output ('^'+[regex]::Escape($marker)+'\r?$');Write-Host $marker
+    }
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}

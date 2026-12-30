@@ -23,6 +23,7 @@ fn actual_fd72_equipment_slot_ticket_native_tcp() {
     );
 }
 fn run_equipment_ticket_tcp(data: Value) {
+    let pass_flow = data["PassFlow"] == true;
     let cases = data["Cases"].as_array().unwrap();
     let owner = row(&cases[0]["SelectedBefore"]).account_id;
     let name = std::env::var("RUST_GROWTH_EQUIP_DATABASE").unwrap();
@@ -77,7 +78,8 @@ fn run_equipment_ticket_tcp(data: Value) {
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let server = NativeGameServer::start_with_clock_and_arad_entropy(
+    let activity = pass_flow.then(TicketActivityFile::new);
+    let server = NativeGameServer::start_with_clock_and_activity_file_and_arad_entropy(
         listener,
         store.clone(),
         pending,
@@ -87,6 +89,7 @@ fn run_equipment_ticket_tcp(data: Value) {
             roster_slots: 50,
         },
         clock.clone(),
+        activity.as_ref().map(|file| file.path.clone()),
         Arc::new(observed_arad::ObservedArad::new(&owner, &data["EntryEntropy"]).unwrap()),
     )
     .unwrap();
@@ -124,13 +127,23 @@ fn run_equipment_ticket_tcp(data: Value) {
     client(&mut stream, 4, &[0, 0]);
     barrier(&mut stream, true, true);
     check_physical(&mut sql, &data["AfterEntry"]);
+    if let Some(file) = activity.as_ref() {
+        assert!(
+            data["ActivityAfterEntry"]["MasterEnabled"]
+                .as_bool()
+                .unwrap()
+        );
+        // Replay the original managed policy change after the real C4, without
+        // changing a character, entitlement, mission row or cached authority.
+        std::fs::write(&file.path, data["ActivityAfterEntry"].to_string()).unwrap();
+    }
     for (index, case) in cases.iter().enumerate() {
         eprintln!("GROWTH_EQUIP_TCP_CASE index={index}");
         clock
             .0
             .store(case["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
         check_physical(&mut sql, &case["BeforeArchive"]);
-        if index != 0 {
+        if index != 0 && !pass_flow {
             let snapshot = store.account_snapshot(&owner).unwrap();
             store
                 .save_native_character_no_cera_delta_stage(&snapshot, &row(&case["Archive"]))
@@ -161,4 +174,30 @@ fn run_equipment_ticket_tcp(data: Value) {
     drop(stream);
     server.stop();
     check_physical(&mut sql, &data["AfterClose"]);
+}
+
+struct TicketActivityFile {
+    path: std::path::PathBuf,
+}
+impl TicketActivityFile {
+    fn new() -> Self {
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "dof100-growth-ticket-activity-{}-{suffix}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        Self {
+            path: directory.join("activities.json"),
+        }
+    }
+}
+impl Drop for TicketActivityFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(self.path.parent().unwrap());
+    }
 }
