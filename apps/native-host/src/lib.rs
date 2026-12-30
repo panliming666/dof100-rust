@@ -265,6 +265,7 @@ pub mod story3149_pickup_catalog;
 mod story3149_ready;
 pub mod story3149_room;
 mod story3149_settlement;
+mod story3150_entry;
 pub mod switch_commands;
 mod texture_ordinary;
 pub(crate) mod town_beast;

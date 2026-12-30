@@ -598,8 +598,12 @@ internal static class Controlled3149Story
             var expectedReturn=State(loaded);
             expectedReturn["town_rest_seconds"]=600;
             Require(JsonNode.DeepEquals(State(returned),expectedReturn));
+            // Same-run exact response order for the ordinary fixture;
+            // identifiers only, no raw packet bodies or private state.
+            int[][] PacketKeys(byte[][] frames)=>frames.Select(f=>new[]{(int)f[0],(int)Opcode(f)}).ToArray();
             firstReturn=new {FirstLoadZero=1,IncompleteReturn=1,RestSeconds=600,NoReward=true,
-                ReturnRevisionDelta=1,PaidFatiguePreserved=true};
+                ReturnRevisionDelta=1,PaidFatiguePreserved=true,
+                LoadOps=PacketKeys(loadedFrames),ReturnOps=PacketKeys(returnedFrames)};
         }
         // Existing original C7 leaves the current selection without reward;
         // C4 restores this same physical row with its original paid fatigue.
