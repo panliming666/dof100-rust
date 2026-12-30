@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "20a57f3cc7647732115098e4d4a532fb805a822c",
+  "rust_dev": "81f124498889ecf79cdf149549256e157a53a6ff",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit. F188 exact current owner ordinary first-floor start, stop, failure and exit/disconnect cleanup, actual original/native TCP/SQL; no win, rewards or next floor. F073 genuine original own founder, 60k ordinary donation and 3k fixed Lv1 facility contract actual native TCP/SQL, no other facility/member rights. F185 actual native first held paid-duplicate capsule C1802 and isolated original/native service milestone; other grades/levels and full card pending. F159 #481 expands same leaf to ordinary 3150 first entry/zero-enemy first room and incomplete return/roster/reselect only, no downstream combat/settlement/reward.",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit. F188 exact current owner ordinary first-floor start, stop, failure and exit/disconnect cleanup, actual original/native TCP/SQL; no win, rewards or next floor. F073 genuine original own founder, 60k ordinary donation and 3k fixed Lv1 facility contract actual native TCP/SQL, no other facility/member rights. F185 actual native first held paid-duplicate capsule C1802 and isolated original/native service milestone; other grades/levels and full card pending. F159 #481 expands same leaf to ordinary 3150 first entry/zero-enemy first room and incomplete return/roster/reselect only, no downstream combat/settlement/reward. F074 actual original store/native ordinary own founder initial 1004 common crystal production and before-due cancellation, 10k paid guild balance/no refund, actual rollback/replay/reselect; no timer, crystal, reward, other benefits or permission. R014 #489 target-only metadata actual native ordinary C1409 is existing fd72 differential scope, not a 613 leaf; #490 source-only adjacent3150 is no additional native leaf.",
   "additional_merged_prs": [
     371,
     372,
@@ -99,13 +99,16 @@
     485,
     486,
     478,
-    481
+    481,
+    489,
+    490,
+    491
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 202,
-    "open": 342,
+    "narrow_evidence": 203,
+    "open": 341,
     "component_or_static": 50,
     "card_evidence": 16,
     "historical_failure": 3
@@ -423,6 +426,17 @@
       "run": 52672438510,
       "job": 163006689989,
       "scope": "Original intro award and actual paid duplicate recruitment produces one held capsule; same-owner native warm Town C1802 first grade-one mercenary one-capsule upgrade exp0→50000, packet N1880/N1882/N1883/ACK1802, one SQL world write, bad length and replay zero writes. Separate original/native service SQL first milestone with rollback. Other grades/levels/capsules, broad milestone TCP and full card not proved."
+    },
+    {
+      "id": "F-074",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 491,
+      "head": "0af738caae276534bf26471bbaf8eb10c2d52edb",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "run": 52673810647,
+      "job": 163011156899,
+      "scope": "Exact original store transaction and source packet builders, native owner TCP/SQL actual founder/create/donation/contract then common 1004 crystal work start (10k guild funds) and before-due cancellation (no refund). Existing source13+19 cases, rollback/replay and reselect; no actual completion or crystal/item award, other benefits/permissions not proved."
     }
   ],
   "requirements": [
@@ -720,7 +734,7 @@
     },
     {
       "id": "F-074",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-075",
@@ -2985,6 +2999,15 @@
       "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
       "head": "64dfb6a9edb7578bade403b3f1e189185e44014e",
       "scope": "Nine awakening tickets C507 actions119/122; Root SQL/TCP18 cases254frames54negative18repeat18selection; old17 regression34/340; normaljob0branch1level100 only, othercareers/50/75 pending; legacy-null Source failure not Native evidence"
+    },
+    {
+      "requirement": "R014",
+      "pr": 489,
+      "head": "dbf24b7e106e23832ea900ab4250ba78974fc3c6",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "run": 52673726253,
+      "job": 163010883631,
+      "scope": "Exact job target matrix source static and native ordinary C1409 held level55 metadata-only target selection, no charge/equipment/material/wallet changes, actual scoped native SQL/TCP/relogin. Existing fd72 differential, not one of 613 original leaves; no added count."
     }
   ]
 }
