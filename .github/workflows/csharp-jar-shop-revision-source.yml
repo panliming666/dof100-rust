@@ -1,7 +1,7 @@
 name: Original read-only jar shop same-owner configuration revision refresh
 on:
   push:
-    branches: ['feat/prd-a071-jar-shop-revision-source-20261230']
+    branches: ['hold/prd-a071-jar-shop-revision-source-20261230']
     paths:
       - 'tools/csharp-jar-shop-panel-source-oracle/**'
       - '.github/workflows/csharp-jar-shop-revision-source.yml'
