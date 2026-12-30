@@ -30,6 +30,8 @@ mod rename;
 mod role_delete;
 pub(crate) use role_delete::DeleteRequest;
 mod pixel_entry;
+mod pixel_held_product;
+mod pixel_product_preview;
 mod role_order;
 mod roles;
 mod selection;

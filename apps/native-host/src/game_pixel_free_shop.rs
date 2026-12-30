@@ -3,6 +3,10 @@
 //! Future child of game_pixel_dispatch, not registered. No new storage
 //! method, writer authority, other construction, production, reward or
 //! visitor. All actual source/current owner proof remains opaque.
+#[path = "game_pixel_held_product.rs"]
+pub(in crate::game::pixel_entry_delivery) mod product_commit;
+pub(crate) use product_commit::{ProductCommitProposal, ProductFingerprint, ProductSqlPrior};
+
 use super::*;
 use crate::pixel_entry::free_shop as core_shop;
 

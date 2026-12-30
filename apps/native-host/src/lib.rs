@@ -328,6 +328,7 @@ pub mod worn_inventory;
 
 mod pixel_default_refusal;
 mod pixel_entry;
+mod pixel_free_shop_model;
 pub(crate) mod sale;
 pub(crate) mod temporary_relic_sale;
 pub mod weekly_attendance;
