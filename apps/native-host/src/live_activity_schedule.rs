@@ -172,6 +172,8 @@ pub struct ActivitySession {
     seen_generation: Option<u64>,
     weekly_seen: bool,
     weekly_pending: bool,
+    // This transient marker never affects eligibility or receipts.
+    assault_gift_shown: Option<(u16, i32)>,
     last_display: Option<Vec<u8>>,
 }
 impl ActivitySession {
@@ -188,6 +190,9 @@ impl ActivitySession {
             self.weekly_pending = false;
         }
         self.weekly_seen = view.schedule.weekly_enabled;
+        if !view.schedule.assault_gift_read_only {
+            self.clear_assault_gift();
+        }
         changed
     }
     pub fn weekly_pending(&self) -> bool {
@@ -195,6 +200,16 @@ impl ActivitySession {
     }
     pub fn weekly_published(&mut self) {
         self.weekly_pending = false;
+    }
+    pub(crate) fn assault_gift_pending(&self, role: u16, day: i32) -> bool {
+        self.assault_gift_shown
+            .is_none_or(|(shown_role, shown_day)| shown_role != role || day > shown_day)
+    }
+    pub(crate) fn assault_gift_published(&mut self, role: u16, day: i32) {
+        self.assault_gift_shown = Some((role, day));
+    }
+    pub(crate) fn clear_assault_gift(&mut self) {
+        self.assault_gift_shown = None;
     }
     pub fn display_changed(&self, body: &[u8]) -> bool {
         self.last_display.as_deref() != Some(body)

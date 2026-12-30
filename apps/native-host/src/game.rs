@@ -972,6 +972,7 @@ fn complete_entry_quest_sync(
             }
         }
         classic_jar_delivery::remind(writer, session, services)?;
+        live_activity_delivery::publish_assault_gift(writer, session, services, now)?;
     }
     Ok(())
 }
@@ -7468,6 +7469,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .lock()
                             .map_err(|_| io::Error::other("online session lock"))?
                             .retain(|_, owner| *owner != peer);
+                        session.live_activity.clear_assault_gift();
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -12191,6 +12193,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.live_activity.weekly_published();
                     }
                     journey_rollover(&mut writer, &mut session, services, now)?;
+                    live_activity_delivery::publish_assault_gift(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        now,
+                    )?;
                 }
                 7 if session.account.is_some() => {
                     remember_public_town(&mut session, services, now)?;
@@ -12203,6 +12211,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.rename_replay = None;
                     session.purify_ready_at.clear();
                     session.ordinary_recovery_ready.clear();
+                    session.live_activity.clear_assault_gift();
                     session.selected = None;
                     session.selected_resume_view = None;
                     session
