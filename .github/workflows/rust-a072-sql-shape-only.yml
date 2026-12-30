@@ -1,7 +1,7 @@
 name: A072 isolated SQL numeric type classification only
 on:
   push:
-    branches: ['hold/prd-a072-sql-shape-only-20261230']
+    branches: ['draft/prd-a072-sql-shape-only-20261230']
     paths:
       - 'apps/native-host/tests/a072_bot_pool_type_only.rs'
       - '.github/workflows/rust-a072-sql-shape-only.yml'
