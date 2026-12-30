@@ -1,7 +1,7 @@
 name: Original and native isolated own growth gate denial
 on:
   push:
-    branches: ['hold/prd-a154-native-growth-gate-denial']
+    branches: ['draft/prd-a154-native-growth-gate-denial']
     paths:
       - 'tools/csharp-growth-gate-denial-source-oracle/**'
       - 'apps/native-host/**'
