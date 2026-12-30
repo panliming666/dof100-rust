@@ -34,7 +34,7 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
-pub(crate) use airship_first_fleet_delivery::FormationWrite;
+pub(crate) use airship_first_fleet_delivery::{FormationWrite, NavigationWrite};
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -7991,6 +7991,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                // A106/A108 only three source current-session first navigation choices.
+                681 if packet.key.class == 1
+                    && airship_first_fleet_delivery::navigation_exact_request(&packet.body)
+                    && {
+                        let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                        let result = airship_first_fleet_delivery::try_navigation(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut fleet,
+                            &packet.body,
+                        );
+                        session.airship_first_fleet = fleet;
+                        result?
+                    } => {}
                 // A104 only the four proven first formation choices on
                 // an actual current A103 published-and-ready own fleet.
                 681 if packet.key.class == 1
