@@ -62,6 +62,8 @@ mod guild_application_delivery;
 mod guild_creation_delivery;
 #[path = "game_guild_hall.rs"]
 mod guild_hall_delivery;
+#[path = "game_honey_first.rs"]
+mod honey_first_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
 #[path = "game_jar_quote_refusal.rs"]
@@ -607,6 +609,7 @@ struct Session {
     jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
     jar_quote: jar_quote_delivery::State,
+    honey_first: honey_first_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -2944,7 +2947,7 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same eight optional source observation profiles.
+// Private tuple alias for the same nine optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
@@ -2954,6 +2957,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<knight_history_delivery::Profile>,
     &'a Option<elf_song_default_delivery::Profile>,
     &'a Option<epic_choice_refusal_delivery::Profile>,
+    &'a Option<honey_first_delivery::Profile>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -2976,6 +2980,7 @@ fn try_staged_selection(
         knight_profile,
         elf_song_profile,
         epic_choice_profile,
+        honey_profile,
     ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3395,6 +3400,9 @@ fn try_staged_selection(
                 .world_tree_portal
                 .completed_selection(row.id, portal_profile.as_ref().cloned());
             session.jar_quote.retire();
+            session
+                .honey_first
+                .completed_selection(row.id, honey_profile.as_ref().cloned());
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -5659,6 +5667,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
         jar_quote: Default::default(),
+        honey_first: Default::default(),
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5750,6 +5759,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 growth_equip_ticket_delivery::post(&mut writer, &mut session, services)?;
                 sync_peer_binding(&mut session, services)?;
                 if post.opcode == 4 {
+                    let mut honey = std::mem::take(&mut session.honey_first);
+                    honey_first_delivery::publish_selection(&session, services, &mut honey);
+                    session.honey_first = honey;
                     let mut portal = std::mem::take(&mut session.world_tree_portal);
                     world_tree_portal_delivery::publish_selection(&session, services, &mut portal);
                     session.world_tree_portal = portal;
@@ -5800,6 +5812,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.pixel_entry = pixel;
                     result?;
                 }
+                let mut honey = std::mem::take(&mut session.honey_first);
+                honey_first_delivery::observe_current_owner(&session, services, &mut honey);
+                session.honey_first = honey;
                 sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
             }
@@ -5816,6 +5831,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 live_activity_delivery::refresh(&mut session, services)?;
                 poll_town_door(&mut writer, &mut session, services, now)?;
                 sync_peer_binding(&mut session, services)?;
+                let mut honey = std::mem::take(&mut session.honey_first);
+                honey_first_delivery::observe_current_owner(&session, services, &mut honey);
+                session.honey_first = honey;
                 sync_town_presence(&session, services, 0, &[], now, false)?;
             }
             let wait = crate::town_movement::held_wait_millis(
@@ -7699,6 +7717,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &packet.body,
                     )? => {}
+                // A040 isolated first-tier current-owner real elapsed only.
+                680 if crate::honey_first_claim::exact_request(&packet.body) && {
+                    let mut honey = std::mem::take(&mut session.honey_first);
+                    let result = honey_first_delivery::try_request(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut honey,
+                        &packet.body,
+                    );
+                    session.honey_first = honey;
+                    result?
+                } => {}
                 // fd72 HoneyTime: only the trusted default-closed ordinary
                 // current-owner refusal, before any time/book/claim service.
                 680 if crate::activity_routes::is_honey_time_request(
@@ -7938,6 +7969,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.world_tree_portal.retire();
                         session.jar_quote.retire();
                         session.jewel_refusal.retire();
+                        session.honey_first.retire();
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -9919,6 +9951,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let elf_song_profile = elf_song_default_delivery::capture_profile(services);
                     let jewel_profile = jewel_refusal_delivery::capture_profile(services);
                     let portal_profile = world_tree_portal_delivery::capture_profile(services);
+                    let honey_profile = honey_first_delivery::capture_profile(services);
                     if try_staged_selection(
                         &mut writer,
                         &mut session,
@@ -9935,6 +9968,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &knight_profile,
                             &elf_song_profile,
                             &epic_choice_profile,
+                            &honey_profile,
                         ),
                     )? {
                         continue;
@@ -10052,6 +10086,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .world_tree_portal
                             .completed_selection(row.id, portal_profile);
                         session.jar_quote.retire();
+                        session
+                            .honey_first
+                            .completed_selection(row.id, honey_profile);
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -12997,6 +13034,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     );
                     session.elf_song_default = song;
                     result?;
+                    let mut honey = std::mem::take(&mut session.honey_first);
+                    let result =
+                        honey_first_delivery::observe_ready(&session, services, &mut honey);
+                    session.honey_first = honey;
+                    result?;
                 }
                 7 if session.account.is_some() => {
                     session.assault_attachment.clear();
@@ -13025,6 +13067,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.world_tree_portal.retire();
                     session.jar_quote.retire();
                     session.jewel_refusal.retire();
+                    session.honey_first.retire();
                     panda_delivery::clear_selection(&mut session);
                     session.selected = None;
                     session.selected_resume_view = None;
@@ -15585,6 +15628,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    session.honey_first.retire();
     let invitation_cleanup = guild_application_delivery::clear_invites(services, &session);
     let _ = live_activity_delivery::refresh(&mut session, services);
     let _ = services
