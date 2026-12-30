@@ -1,7 +1,7 @@
 name: Original and native isolated current owner world tree portal visibility
 on:
   push:
-    branches: ['hold/prd-a136-native-world-tree-portal']
+    branches: ['draft/prd-a136-world-tree-portal-live']
     paths:
       - 'tools/csharp-world-tree-portal-source-oracle/**'
       - 'apps/native-host/src/game.rs'
