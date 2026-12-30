@@ -7,9 +7,14 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FreshRoot;
 using MySqlConnector;
-const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+const string RegionPin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
+const string FirstFloorPin="fd72e69992bcdf9cf46257469944832420df8a28";
 string rust=Environment.GetEnvironmentVariable("RUST_COMMIT")??"";
-if(args.Length!=1||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
+bool firstFloor=args.Length==2&&args[1]=="--first-floor";
+// The historical region proof remains pinned to 68. The opt-in lifecycle
+// uses the complete current source so unrelated archive fields are not normalized.
+string Pin=firstFloor?FirstFloorPin:RegionPin;
+if((args.Length!=1&&!firstFloor)||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=Pin||!Regex.IsMatch(rust,"^[0-9a-f]{40}$"))throw new InvalidDataException("Pinned source and native commits required");
 string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??throw new InvalidDataException("Dedicated database required");
 var options=new MySqlConnectionStringBuilder(connection);
 string dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")??"";
@@ -138,9 +143,187 @@ void Policy(string name,ushort opcode,byte[] body){
     // The actual source session stays in its previously selected legal region.
     steps.Add(new{Label="viewer",Name=name,Opcode=opcode,Body=body,Now=Now(),NativeOnly=true,Success=false,Region=1});
 }
+// First-floor source lifecycle observation only. All commands go through
+// the original loopback listener using the same actual source-created role
+// and previously obtained introduction. No private store edits, clock shim,
+// grant, fabricated active run, pass activation or successful clear report.
+byte[] FirstFloorStart(){
+    byte[] body=new byte[68];
+    BitConverter.GetBytes(1).CopyTo(body,0); // region
+    BitConverter.GetBytes(1).CopyTo(body,4); // original normal first floor
+    BitConverter.GetBytes(1u).CopyTo(body,20); // original member server/region
+    BitConverter.GetBytes((uint)first.Id).CopyTo(body,24);
+    return body;
+}
+AradAccount ReadAradState(object snapshot)=>JsonSerializer.Deserialize<AradAccount>(
+    Globals(snapshot)["AdventureAccounts"]![viewer]!["AradState"]!.GetValue<string>())??
+    throw new InvalidDataException("Original Arad state");
+void AssertOwnedRun(AradAccount account){
+    if(account.ActivePlayer!=first.Id||account.FirstAdventure!=1||account.Campaign.Runs.Count!=1||
+        account.Campaign.Runs[0] is not {Dungeon:1,EndsAt:0,Monster:0,Ready:false} run||
+        run.Seats.Length!=4||run.Seats[0].Character!=(uint)first.Id||
+        run.Seats[0].Mercenary!=0||run.Seats[0].Region!=1||run.Seats.Skip(1).Any(s=>!s.Empty)||
+        account.Current is not {Index:0,Name:""} preset||!preset.Seats.SequenceEqual(run.Seats))
+        throw new InvalidDataException("Original current owner and normal first-floor run");
+}
+void AssertNoRun(AradAccount account){
+    if(account.ActivePlayer!=0||account.Campaign.Runs.Count!=0)
+        throw new InvalidDataException("Original run remained after boundary");
+}
+void AssertAradOnly(object before,object after,bool changed){
+    JsonNode a=JsonSerializer.SerializeToNode(before)!,b=JsonSerializer.SerializeToNode(after)!;
+    var aw=Globals(before);var bw=Globals(after);
+    aw["AdventureAccounts"]![viewer]!["AradState"]=bw["AdventureAccounts"]![viewer]!["AradState"]!.DeepClone();
+    if(!JsonNode.DeepEquals(aw,bw)||!JsonNode.DeepEquals(a["Accounts"],b["Accounts"])||
+        !JsonNode.DeepEquals(a["Characters"],b["Characters"])||!JsonNode.DeepEquals(a["Documents"],b["Documents"])||
+        b["Revision"]!.GetValue<long>()-a["Revision"]!.GetValue<long>()!=(changed?1:0))
+        throw new InvalidDataException("Original first-floor operation changed unrelated physical state");
+}
+void AssertBoundaryClear(object before,object after){
+    var a=ReadAradState(before);AssertOwnedRun(a);
+    // MarkAradConnection removes the ordinary run without resetting the
+    // selected party, first-adventure flag or earned roster. This fixture
+    // runs on the same original source day/week without expedition timers.
+    a.Campaign.Runs.Clear();a.ActivePlayer=0;
+    var expected=JsonSerializer.SerializeToNode(a);
+    var actual=JsonSerializer.SerializeToNode(ReadAradState(after));
+    if(!JsonNode.DeepEquals(expected,actual))
+        throw new InvalidDataException("Original connection cleanup Arad state mismatch");
+    var ba=Globals(before)["AdventureAccounts"]![viewer]!.DeepClone();
+    var aa=Globals(after)["AdventureAccounts"]![viewer]!.DeepClone();
+    ba["AradState"]=aa["AradState"]!.DeepClone();
+    if(!JsonNode.DeepEquals(ba,aa))
+        throw new InvalidDataException("Original connection cleanup changed account currency/reward");
+}
+async Task<object> WaitRetired(){
+    for(int i=0;i<250;i++){
+        if(!game.IsOnline(first.Id)){
+            var after=Capture();var a=ReadAradState(after);
+            if(a.ActivePlayer==0&&a.Campaign.Runs.Count==0)return after;
+        }
+        await Task.Delay(20);
+    }
+    throw new InvalidDataException("Original owner transport boundary did not clear run");
+}
+async Task<NativeClient> OpenFirstFloor(string label){
+    var c=await Open(0,label);
+    await Setup(c,label,4,[0,0]);await Setup(c,label,1715,new byte[16]);
+    await Case(c,label,"first-floor-region",1800,[1],1);
+    return c;
+}
+async Task BeginFirstFloor(NativeClient c,string label,string name){
+    var before=Capture();var old=ReadAradState(before);AssertNoRun(old);
+    if(!old.TutorialGift||old.Campaign.RestUntil.Count!=0)
+        throw new InvalidDataException("Original warm introduction and no expedition");
+    var hero=old.Roster.Heroes.Single(u=>u.Id==first.Id&&u.Grade==5);
+    var actor=AradRoster.Template(hero)??throw new InvalidDataException("Original own hero actor");
+    int[] traits=old.Campaign.DailyAttributes[1];
+    byte[] body=FirstFloorStart();long at=Now();
+    var frames=(await c.Exchange(1793,body)).Where(f=>Key(f,1,1793)||f[0]==0&&Op(f) is 1879 or 1883).ToArray();
+    long end=Now();var after=Capture();var next=ReadAradState(after);AssertOwnedRun(next);
+    if(frames.Length!=3||!Key(frames[0],0,1879)||!Key(frames[1],0,1883)||
+        !Key(frames[2],1,1793)||!frames[2].AsSpan(16).SequenceEqual(new byte[]{1}))
+        throw new InvalidDataException("Original first-floor start publication");
+    var run=next.Campaign.Runs.Single();
+    int matches=traits.Count(t=>actor.Attributes.Contains(t));
+    if(run.StartedAt<at/1000||run.StartedAt>end/1000||run.LastAt!=run.StartedAt||
+        run.Day!=old.Campaign.Day||run.Week!=old.Campaign.Week||
+        run.Power!=hero.Power||run.Matches!=matches||run.MatchedMembers!=(matches>0?1:0)||
+        !run.Attributes.SequenceEqual(traits)||run.Buffs.Count!=0||run.Score!=0||run.Rank!=0||run.OnlineSeconds!=0)
+        throw new InvalidDataException("Original first-floor runtime fields");
+    // Verify exact expected mutation rather than trusting source packet alone.
+    old.Campaign.Runs.Add(run);old.Campaign.SessionCoins=0;old.Campaign.LastCleared=0;
+    old.Current=new(0,"",run.Seats);old.FirstAdventure=1;old.ActivePlayer=first.Id;
+    if(!JsonNode.DeepEquals(JsonSerializer.SerializeToNode(old),JsonSerializer.SerializeToNode(next)))
+        throw new InvalidDataException("Original start changed other Arad state");
+    AssertAradOnly(before,after,true);
+    steps.Add(new{Label=label,Name=name,Opcode=1793,Body=body,Now=at,End=end,Frames=frames,Before=before,After=after,Success=true});
+}
+async Task RejectRepeatedStart(NativeClient c,string label){
+    var before=Capture();AssertOwnedRun(ReadAradState(before));long at=Now();
+    byte[] body=FirstFloorStart();
+    var frames=(await c.Exchange(1793,body)).Where(f=>Key(f,1,1793)||f[0]==0&&Op(f) is 1879 or 1883).ToArray();
+    var after=Capture();
+    if(frames.Length!=1||!Key(frames[0],1,1793)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,1,0})||
+        JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))
+        throw new InvalidDataException("Original repeated active first-floor start");
+    steps.Add(new{Label=label,Name="duplicate-start",Opcode=1793,Body=body,Now=at,Frames=frames,Before=before,After=after,Success=false});
+}
+async Task EndFirstFloor(NativeClient c,string label,string name,int result,bool success=true){
+    var before=Capture();var old=ReadAradState(before);
+    if(success)AssertOwnedRun(old);else AssertNoRun(old);
+    byte[] body=BitConverter.GetBytes(result);long at=Now();
+    var frames=(await c.Exchange(1794,body)).Where(f=>Key(f,1,1794)||f[0]==0&&Op(f) is 1880 or 1882 or 1881).ToArray();
+    long end=Now();var after=Capture();
+    if(success){
+        if(frames.Length!=4||!Key(frames[0],0,1880)||!Key(frames[1],0,1882)||!Key(frames[2],0,1881)||
+            !Key(frames[3],1,1794)||frames[3].Length!=35)
+            throw new InvalidDataException("Original stop/defeat publication");
+        var run=old.Campaign.Runs.Single();var ack=frames[3].AsSpan(16).ToArray();
+        int elapsed=BitConverter.ToInt32(ack,3);
+        if(!ack.AsSpan(0,3).SequenceEqual(new byte[]{1,0,0})||
+            elapsed<Math.Max(0,at/1000-run.StartedAt)||elapsed>end/1000-run.StartedAt||
+            !ack.AsSpan(7).SequenceEqual(new byte[12]))
+            throw new InvalidDataException("Original non-winning zero reward ACK");
+        AssertBoundaryClear(before,after);
+        AssertAradOnly(before,after,true);
+    }else{
+        if(frames.Length!=1||!Key(frames[0],1,1794)||!frames[0].AsSpan(16).SequenceEqual(new byte[]{0,1,0}))
+            throw new InvalidDataException("Original stopped run duplicate");
+        AssertAradOnly(before,after,false);
+        if(JsonSerializer.Serialize(before)!=JsonSerializer.Serialize(after))
+            throw new InvalidDataException("Original rejected stop mutated state");
+    }
+    steps.Add(new{Label=label,Name=name,Opcode=1794,Body=body,Now=at,End=end,Frames=frames,Before=before,After=after,Success=success});
+}
+async Task RunFirstFloor(object initial){
+    // Original real C3/C7/EOF transitions, then actual reconnects. No test
+    // directly sets AradState or uses a source private storage action.
+    using(var active=await OpenFirstFloor("play")){
+        await BeginFirstFloor(active,"play","normal-start");
+        await RejectRepeatedStart(active,"play");
+        await EndFirstFloor(active,"play","normal-stop",2);
+        await EndFirstFloor(active,"play","duplicate-stop",2,false);
+        await BeginFirstFloor(active,"play","defeat-start");
+        await EndFirstFloor(active,"play","normal-defeat",0);
+        await BeginFirstFloor(active,"play","roster-start");
+        var before=Capture();long at=Now();
+        var roster=await active.Exchange(7,[]);
+        if(!roster.Any(f=>Key(f,1,7)&&f[16]==1))throw new InvalidDataException("Original C7 return");
+        var after=await WaitRetired();AssertBoundaryClear(before,after);
+        steps.Add(new{Label="play",Name="roster-cancel",Opcode=7,Body=Array.Empty<byte>(),Now=at,Frames=roster.Where(f=>Key(f,1,7)).ToArray(),Before=before,After=after,Boundary=true});
+        await Setup(active,"play",4,[0,0]);await Setup(active,"play",1715,new byte[16]);
+        AssertNoRun(ReadAradState(Capture()));
+        await Case(active,"play","first-floor-region",1800,[1],1);
+        await BeginFirstFloor(active,"play","clean-exit-start");
+        before=Capture();at=Now();await Exit(active);after=await WaitRetired();AssertBoundaryClear(before,after);
+        steps.Add(new{Label="play",Name="clean-exit-cancel",Opcode=3,Body=new byte[]{0},Now=at,Before=before,After=after,Boundary=true});
+    }
+    using(var reconnect=await OpenFirstFloor("after-clean")){
+        AssertNoRun(ReadAradState(Capture()));
+        await BeginFirstFloor(reconnect,"after-clean","transport-exit-start");
+        var before=Capture();long at=Now();reconnect.Dispose();
+        var after=await WaitRetired();AssertBoundaryClear(before,after);
+        steps.Add(new{Label="after-clean",Name="transport-exit-cancel",Opcode=0,Body=Array.Empty<byte>(),Now=at,Before=before,After=after,Boundary=true});
+    }
+    using(var fresh=await OpenFirstFloor("after-transport")){
+        AssertNoRun(ReadAradState(Capture()));
+        await BeginFirstFloor(fresh,"after-transport","reconnect-start");
+        await EndFirstFloor(fresh,"after-transport","reconnect-stop",2);
+        await Exit(fresh);
+    }
+    AssertNoRun(ReadAradState(Capture()));
+    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+        SourceCommit=Pin,RustCommit=rust,Initial=initial,Settings=settings,Entries=entries,Steps=steps,
+        GiftObtained=true,FirstFloor=true,Complete=true
+    }));
+    Console.WriteLine("CSHARP_ARAD_FIRST_FLOOR_PASS source-start-stop-defeat=true C7=true C3=true transport=true reconnect=true rewards=false");
+}
+
 try{
     using(var prepared=await Open(0,"prepare")){await AcquireOriginalGift(prepared);await Exit(prepared);}
     entries.Clear();var initial=Capture();
+    if(firstFloor){await RunFirstFloor(initial);return;}
     using var v=await Open(0,"viewer");
     await Setup(v,"viewer",4,[0,0]);await Setup(v,"viewer",1715,new byte[16]);
     await Case(v,"viewer","initial-owner",1395,BitConverter.GetBytes((ushort)first.Id),0);
