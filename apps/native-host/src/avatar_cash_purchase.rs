@@ -2,6 +2,8 @@
 //! Source fd72: CashShopCatalog, AvatarOptionRules, PlanPurchaseItem and
 //! ordinary homogeneous CashCart. Durable writes use the existing owner,
 //! selected-row CAS and account Cera debit transaction only.
+pub(crate) mod grade_one;
+
 use crate::{
     selection_session::{RequestedRoster, fixed_view_revision},
     selection_switch::{commit_projection, source_selected_physical},
