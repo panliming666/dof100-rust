@@ -1001,7 +1001,7 @@ internal static class Controlled3149Story
                                             && !CharStore.WisdomReady(terminalOldRole,Next)&&terminalOldRole.Level<70);
                                         phase("controlled-3150-terminal-provider");
                                         var terminalProvider=ObserveEventProvider(game,terminalOldLive,terminalOldRole,
-                                            terminalActor.Item1,terminalActor.Item2,terminalActor.Item3,terminalActor.Item4,wholeCell:true,finalCells:true);
+                                            terminalActor.Item1,terminalActor.Item2,terminalActor.Item3,terminalActor.Item4,wholeCell:true,finalCells:true,providerPhase:phase);
                                         uint terminalBasis=checked(Packets.MonsterKillExp(terminalActor.Item3,terminalOldRole.Level,1.0,terminalOldLive.DungeonDifficulty)*2);
                                         uint terminalXp=store.GrowthContractExp(terminalOldRole,terminalBasis,quest:false);
                                         var terminalPriorPhysical=capture();
@@ -1218,11 +1218,13 @@ internal static class Controlled3149Story
     // no random draws, new drops, gameplay effects, or base route fallback.
     sealed record EventProvider(HashSet<long> Items,int GoldBase,int GoldRange,object Facts);
     static EventProvider ObserveEventProvider(GameServer game,GameSession live,CharRow row,
-        ushort actor,uint code,byte level,byte wireType,bool wholeCell=false,bool middleCells=false,bool finalCells=false)
+        ushort actor,uint code,byte level,byte wireType,bool wholeCell=false,bool middleCells=false,bool finalCells=false,Action<string>? providerPhase=null)
     {
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         const BindingFlags InstancePrivate=BindingFlags.Instance|BindingFlags.NonPublic;
         bool terminalBoss=finalCells&&live.MapId==76176;
+        void ProviderPhase(string step)=>providerPhase?.Invoke("controlled-3150-terminal-provider-"+(terminalBoss?"boss":code==12?"book":"pure")+"-"+step);
+        ProviderPhase("identity");
         Require(live.DungeonId==8&&(finalCells?live.MapId is 76175 or 76176:middleCells?live.MapId is 76173 or 76174:live.MapId==76172)
             && live.SirocoChainQuest==3150&&live.Phase=="Dungeon"&&live.PartyId==0&&live.DungeonDifficulty==0
             && (wholeCell?row.Level<70:row.Level<17)
@@ -1235,11 +1237,14 @@ internal static class Controlled3149Story
         // The original C39 also calls BrokenJarDrop03, RollDust and
         // EnemyGround's optional MOD coins. Prove these providers disabled
         // before the event, not merely absent from one random outcome.
+        ProviderPhase("modifiers");
         Require(!game.Activities.Read().MasterEnabled
             && (ModCatalog.Data.Coins is not {} coins || coins.Values.All(coin=>coin.DropPerTenThousand<=0)));
+        ProviderPhase("grade-jewel");
         Require((bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[live])!
             && (int)typeof(GameServer).GetMethod("StoryDropGrade",StaticPrivate)!.Invoke(null,[live.MapId,actor,code,wireType])! == (terminalBoss?3:0)
             && !(bool)typeof(GameServer).GetMethod("EligibleJewelPouch",InstancePrivate)!.Invoke(game,[live])!);
+        ProviderPhase("extra-zero");
         var type=typeof(DungeonRewards);
         var independent=(System.Collections.IDictionary)type.GetField("IndependentByMonster",StaticPrivate)!.GetValue(null)!;
         var books=(System.Collections.IDictionary)type.GetField("StoryBookSources",StaticPrivate)!.GetValue(null)!;
@@ -1250,6 +1255,7 @@ internal static class Controlled3149Story
         // generated loot once, never invoke a second RNG draw to force a drop.
         var extraItems=new HashSet<long>();
         int bookSourceCount=0,independentSourceCount=0;
+        ProviderPhase("book-source");
         bool bookExpected=finalCells&&(code is 12 or 62523);
         if(bookExpected)
         {
@@ -1260,11 +1266,13 @@ internal static class Controlled3149Story
                 && (int)sourceBook.GetType().GetProperty("Pool")!.GetValue(sourceBook)! == 0
                 && !(bool)type.GetMethod("BookScenery",StaticPrivate)!.Invoke(null,[live.MapId,code])!
                 && !(bool)type.GetMethod("NonCombatSlot",StaticPrivate)!.Invoke(null,[live.MapId,code])!);
+            ProviderPhase("book-pool");
             var pools=(Array)type.GetField("StoryBookPools",StaticPrivate)!.GetValue(null)!;
             var pool=pools.GetValue(0)!;
             Require((int)pool.GetType().GetField("Item1")!.GetValue(pool)! == 100000);
             var choices=(Array)pool.GetType().GetField("Item2")!.GetValue(pool)!;
             Require(choices.Length==8);
+            ProviderPhase("book-choices");
             foreach(var choice in choices)
             {
                 long item=(long)choice!.GetType().GetProperty("Item")!.GetValue(choice)!;
@@ -1274,6 +1282,7 @@ internal static class Controlled3149Story
             Require(extraItems.Count==8);bookSourceCount=1;
         }
         else Require(!books.Contains((false,code)));
+        ProviderPhase("independent");
         if(terminalBoss)
         {
             var rows=(Array)independent[code]!;
@@ -1284,15 +1293,18 @@ internal static class Controlled3149Story
                 && !(bool)type.GetMethod("NonCombatSlot",StaticPrivate)!.Invoke(null,[live.MapId,code])!
                 && extraItems.Add(3604));
             independentSourceCount=1;
+            ProviderPhase("growth-seeds");
             Require((int)typeof(GameServer).GetMethod("OriginalGrowthDrop",StaticPrivate)!.Invoke(null,[live])! == 0
                 && (int)typeof(GameServer).GetMethod("MetroQuestSeeds",StaticPrivate)!.Invoke(null,[live])! == 0);
         }
         else Require(!independent.Contains(code));
         // AppendIndependentMaterials has its own disjoint original code
         // list; the exact ordinary placements here never qualify.
+        ProviderPhase("quest-zero");
         Require((finalCells?(code is 4 or 7 or 12 or 62523):middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))
             && QuestCollectionDrops.Get(3150)==null&&EpicQuests.GetHunt(3150)==null);
 
+        ProviderPhase("pure-table");
         using var raw=type.Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;
         using var gzip=new System.IO.Compression.GZipStream(raw,System.IO.Compression.CompressionMode.Decompress);
         using var doc=JsonDocument.Parse(gzip);
@@ -1320,6 +1332,7 @@ internal static class Controlled3149Story
         Require(JsonNode.DeepEquals(frozen["Rules"],JsonSerializer.SerializeToNode(rules))
             && JsonNode.DeepEquals(frozen["StackWeights"],JsonSerializer.SerializeToNode(weights))
             && JsonNode.DeepEquals(frozen["WorldMaterials"],JsonSerializer.SerializeToNode(materials)));
+        ProviderPhase("item-metadata");
         var frozenItems=frozen["Items"]!.AsArray().ToDictionary(n=>n!["Item"]!.GetValue<long>());
         Require(ids.All(id=>frozenItems.TryGetValue(id,out var node)
             && node!["Durability"]!.GetValue<int>()==RepairCatalog.MaxDurability(checked((int)id))));
