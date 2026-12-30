@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "21115df477fde87f6294bcf874125d29966eb895",
+  "rust_dev": "6069b4e26bfd78466e440da47e6b1ef8f226fbb9",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit. F188 exact current owner ordinary first-floor start, stop, failure and exit/disconnect cleanup, actual original/native TCP/SQL; no win, rewards or next floor. F073 genuine original own founder, 60k ordinary donation and 3k fixed Lv1 facility contract actual native TCP/SQL, no other facility/member rights. F185 actual native first held paid-duplicate capsule C1802 and isolated original/native service milestone; other grades/levels and full card pending. F159 #481 expands same leaf to ordinary 3150 first entry/zero-enemy first room and incomplete return/roster/reselect only, no downstream combat/settlement/reward. F074 actual original store/native ordinary own founder initial 1004 common crystal production and before-due cancellation, 10k paid guild balance/no refund, actual rollback/replay/reselect; no timer, crystal, reward, other benefits or permission. R014 #489 target-only metadata actual native ordinary C1409 is existing fd72 differential scope, not a 613 leaf; #490 source-only adjacent3150 is no additional native leaf. F115 actual ordinary recipe2600074 crafts two held kept potion2600020, native C44 one consumed with cooldown354+1200000 and title6579 counter+1, no title award/all potion effect. #492 stable same-owner deposit rejection resync (F127), #499 actual ordinary paid recruit C1801 (F184), #498 ordinary controlled3150 adjacent second room safe incomplete return (F159) are existing narrow leaf extensions only. F082 actual genuine same-owner weekly contribution, original-compatible explicit service week claim #510, real native owner guild hall round-trip zero write #514, and actual original/native five fixed paid product exchanges #517, 300 coins to zero/product5 isolated SQL; no live C17 weekly claim/C21 paid shop or natural runtime week evidence; all remaining variants and full leaf pending.",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit. F188 exact current owner ordinary first-floor start, stop, failure and exit/disconnect cleanup, actual original/native TCP/SQL; no win, rewards or next floor. F073 genuine original own founder, 60k ordinary donation and 3k fixed Lv1 facility contract actual native TCP/SQL, no other facility/member rights. F185 actual native first held paid-duplicate capsule C1802 and isolated original/native service milestone; other grades/levels and full card pending. F159 #481 expands same leaf to ordinary 3150 first entry/zero-enemy first room and incomplete return/roster/reselect only, no downstream combat/settlement/reward. F074 actual original store/native ordinary own founder initial 1004 common crystal production and before-due cancellation, 10k paid guild balance/no refund, actual rollback/replay/reselect; no timer, crystal, reward, other benefits or permission. R014 #489 target-only metadata actual native ordinary C1409 is existing fd72 differential scope, not a 613 leaf; #490 source-only adjacent3150 is no additional native leaf. F115 actual ordinary recipe2600074 crafts two held kept potion2600020, native C44 one consumed with cooldown354+1200000 and title6579 counter+1, no title award/all potion effect. #492 stable same-owner deposit rejection resync (F127), #499 actual ordinary paid recruit C1801 (F184), #498 ordinary controlled3150 adjacent second room safe incomplete return (F159) are existing narrow leaf extensions only. F082 actual genuine same-owner weekly contribution, original-compatible explicit service week claim #510, real native owner guild hall round-trip zero write #514, and actual original/native five fixed paid product exchanges #517, 300 coins to zero/product5 isolated SQL; no live C17 weekly claim/C21 paid shop or natural runtime week evidence; all remaining variants and full leaf pending. F005 actual original/native isolated current-owner ordinary authenticated local reconnect test, existing authorization one-use/normal exit/stale denial and no-write/reauth, no auth or permission change, not cross-instance/full channel/UDP or F049/F055.",
   "additional_merged_prs": [
     371,
     372,
@@ -111,13 +111,15 @@
     499,
     510,
     514,
-    517
+    517,
+    519,
+    524
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 205,
-    "open": 340,
+    "narrow_evidence": 206,
+    "open": 339,
     "component_or_static": 49,
     "card_evidence": 16,
     "historical_failure": 3
@@ -468,6 +470,17 @@
       "run": 52678820604,
       "job": 163027652516,
       "scope": "Five actual source/native fixed product490001533 purchases, price60 each, payment from actual isolated service claim300 (source-compatible explicit test week), 300→0 and five products; stale/replay/wrong/depleted/SQL rollback no extra write. No actual live C17/C21, natural runtime week or complete card."
+    },
+    {
+      "id": "F-005",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 524,
+      "head": "bab44f938220b4c896c34c80e2713b60bf3e33cc",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "run": 52680409016,
+      "job": 163032857703,
+      "scope": "Original and native actual same-owner ordinary isolated authenticated local reconnect, existing appropriate prior authorization one use, normal exit missing authorization, real expiry denial, three true authentications, no extra durable writes and rightful current owner remains online on rejection; fresh auth recovers. Test-only, no security/permission changes, not broad channels or UDP."
     }
   ],
   "requirements": [
@@ -489,7 +502,7 @@
     },
     {
       "id": "F-005",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-006",
