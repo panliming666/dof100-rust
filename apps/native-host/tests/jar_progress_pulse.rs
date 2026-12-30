@@ -292,7 +292,7 @@ fn actual_native_own_jar_progress_ready_pulse_read_only() {
     .unwrap();
     let name = dof100_domain::native_encoded_name::NativeEncodedRoleName::from_decoded(
         profile,
-        "袖珍罐进度见证",
+        "袖珍罐见证",
     )
     .unwrap();
     let row = store
