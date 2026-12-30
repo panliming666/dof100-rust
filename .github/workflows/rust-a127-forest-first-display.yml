@@ -1,7 +1,7 @@
 name: Native isolated own Forest first paired visibility display
 on:
   push:
-    branches: ['draft/prd-a127-forest-first-display-native-20261230']
+    branches: ['hold/prd-a127-native-first-display']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_live_activity.rs'

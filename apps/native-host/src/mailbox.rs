@@ -325,6 +325,8 @@ fn prepare_mail_inner(
                     row, raw_owner, &festival, now,
                 ) && !crate::airship_first_fleet::formation::exact_formed_archive(
                     row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::navigation::exact_docked_archive(
+                    row, raw_owner, &festival, now,
                 ) {
                     return Err(invalid());
                 }
