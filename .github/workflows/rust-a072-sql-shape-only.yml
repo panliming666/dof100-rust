@@ -1,7 +1,7 @@
 name: A072 isolated corrected source numeric shape validation only
 on:
   push:
-    branches: ['hold/prd-a072-sql-shape-only-20261230']
+    branches: ['draft/prd-a072-sql-shape-only-20261230']
     paths:
       - 'apps/native-host/tests/a072_sql_shape_only.rs'
       - '.github/workflows/rust-a072-sql-shape-only.yml'
