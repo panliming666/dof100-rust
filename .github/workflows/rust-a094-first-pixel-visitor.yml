@@ -1,0 +1,171 @@
+name: Native isolated current owner first natural Pixel visitor
+on:
+  push:
+    branches: ['hold/prd-a094-first-pixel-visitor']
+    paths:
+      - 'apps/native-host/src/game_pixel_entry.rs'
+      - 'apps/native-host/src/pixel_market_observed.rs'
+      - 'apps/native-host/tests/pixel_visitor_lifecycle_tcp.rs'
+      - '.github/workflows/rust-a094-first-pixel-visitor.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a094-first-pixel-visitor-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  native-first-natural-pixel-visitor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - name: Verify fixed original source table and ordinary clock without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          028c5615ec2dbee1f4f948f75f17030525da482e Activities03/PixelGoods03.Pvf.cs
+          3ba19c8ead248a85f191dc1da3f69569f6d22321 Activities03/GameServer.PixelCustomers03.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          BLOBS
+          # Original actual first visitor: PR589 / run52695322544 / job163081610749.
+          # This workflow tests native only; no source host, fixture import or RNG replay.
+          git diff --check
+      - name: Exact current native visitor and existing affected A091 guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a094-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A094 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game_pixel_entry.rs apps/native-host/src/pixel_market_observed.rs apps/native-host/tests/pixel_visitor_lifecycle_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A094 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test pixel_visitor_lifecycle_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|pixel_market_observed|pixel_visitor_lifecycle_tcp)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A094 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          for full in game::pixel_entry_delivery::first_market::tests::fixed_default_source_table_is_finite_and_weighted game::pixel_entry_delivery::tests::observed_close_reopen_never_clears_unverified_visitor_due; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|pixel_market_observed)\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+              echo 'A094 exact source table/current due guard failed (private log withheld)'
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+            echo "A094 guard $full pass=1"
+          done
+          target=native_pixel_visitor_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_visitor_lifecycle_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A094 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A094 actual fixture name pass=1'
+      - name: Actual native current owner first visitor and fresh no-orphan, one disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a094-first-pixel-visitor-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/pixel-visitor-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "/$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export RUST_AUTH_TEST_USER="audit_$(openssl rand -hex 6)" RUST_AUTH_TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A094_LIVE_DATABASE="dnf100_a094_live_$suffix" A094_LIVE_OWNER="fixture_$(openssl rand -hex 6)" A094_LIVE_PASSWORD="$(openssl rand -hex 24)" A094_LIVE_MAC="$(openssl rand -hex 6)" A094_LIVE_PRIVATE="$private"
+          for value in "$root_password" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD" "$A094_LIVE_DATABASE" "$A094_LIVE_OWNER" "$A094_LIVE_PASSWORD" "$A094_LIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A094_LIVE_DATABASE" "$A094_LIVE_DATABASE" "$RUST_AUTH_TEST_USER"
+          } | sql >"$private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$RUST_AUTH_TEST_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$RUST_AUTH_TEST_USER" --database="$A094_LIVE_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          target=actual_native_own_natural_pixel_visitor_only
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_visitor_lifecycle_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|pixel_market_observed|pixel_visitor_lifecycle_tcp)\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+            echo 'A094 actual own first visitor failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A094_NATURAL_VISITOR_PASS actual_auth=2 entry_once=1 early_absent=1 real_waits=2 first_visitor=1 immediate_repeat_absent=1 fresh_no_orphan=1 visitor_no_write=4 source_profile_ranges=true no_trade_asset_reward=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a094-first-pixel-visitor-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A094 exact isolated cleanup failed'
+            exit 1
+          fi
