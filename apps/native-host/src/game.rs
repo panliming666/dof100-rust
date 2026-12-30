@@ -8213,8 +8213,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &mut pixel,
                         &packet.body,
-                            packet.key.class == 1,
-                        );
+                        packet.key.class == 1,
+                    );
                     session.pixel_entry = pixel;
                     result?;
                 }

@@ -1,0 +1,270 @@
+name: Native exact own Pixel same-live manual recall and repeated active recovery
+on:
+  push:
+    branches: ['hold/prd-a096-pixel-manual-recall-native-20261230']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_pixel_entry.rs'
+      - 'apps/native-host/src/game_pixel_dispatch.rs'
+      - 'apps/native-host/src/game_pixel_manual_recall.rs'
+      - 'apps/native-host/src/pixel_entry.rs'
+      - 'apps/native-host/src/pixel_manual_recall_model.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/store/pixel_manual_recall_evidence.rs'
+      - 'apps/native-host/tests/pixel_entry_source_receipt.rs'
+      - '.github/workflows/rust-a096-pixel-manual-recall-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a096-pixel-manual-recall-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  native-own-pixel-manual-recall-pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f190b9a6ea86febd19f56c9c2f0f37a2fcf08e26
+          path: .a096-live-source-proof
+          sparse-checkout: |
+            tools/csharp-pixel-dispatch-return-source-oracle/Program.cs
+            tools/csharp-pixel-dispatch-return-source-oracle/Oracle.csproj
+            .github/workflows/csharp-pixel-dispatch-return-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f4690ea7f6d66eb1932922feafb1cdd4a3590075
+          path: .a096-interrupt-source-proof
+          sparse-checkout: |
+            tools/csharp-pixel-dispatch-return-source-oracle/Program.cs
+            tools/csharp-pixel-dispatch-return-source-oracle/Oracle.csproj
+            .github/workflows/csharp-a096-pixel-repeat-relogin-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify fixed original source table and ordinary clock without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          49ae1c0eb202782d53af1b915be63b5c1d5cf615 Activities03/GameServer.PixelTown.cs
+          dfa0854365e2c78e86d8c7f703b321ddc0b8c78c Activities03/GameServer.PixelView03.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          212811d32e14204227625f76cadda2375f905804 Activities03/GameServer.PixelExpedition03.cs
+          3ba19c8ead248a85f191dc1da3f69569f6d22321 Activities03/GameServer.PixelCustomers03.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          0a5c71035d4340701855f28001c46f865c32e720 AuctionSettlement.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          1ac77d1846d738065287867019f7e218a9286715 Activities03/GameServer.PixelDecoration03.cs
+          7c58154b39a4673ed7b85aa92e5a615ce841569f Activities03/GameServer.PixelEquipment03.cs
+          028c5615ec2dbee1f4f948f75f17030525da482e Activities03/PixelGoods03.Pvf.cs
+          BLOBS
+          # Exact actual source #603 same-live and #681 repeated active relogin.
+          # Historical source code/workflow pins only; no source execution or import.
+          test "$(git -C .a096-live-source-proof rev-parse HEAD)" = f190b9a6ea86febd19f56c9c2f0f37a2fcf08e26
+          test "$(git -C .a096-live-source-proof rev-parse 'HEAD:tools/csharp-pixel-dispatch-return-source-oracle/Program.cs')" = 742feef451a2440cc9112f1f9db473a69afbab9d
+          test "$(git -C .a096-live-source-proof rev-parse 'HEAD:tools/csharp-pixel-dispatch-return-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a096-live-source-proof rev-parse 'HEAD:.github/workflows/csharp-pixel-dispatch-return-source.yml')" = a58f2c0a31fb8b44cbca6426d868f6bd17da4638
+          test "$(git -C .a096-interrupt-source-proof rev-parse HEAD)" = f4690ea7f6d66eb1932922feafb1cdd4a3590075
+          test "$(git -C .a096-interrupt-source-proof rev-parse 'HEAD:tools/csharp-pixel-dispatch-return-source-oracle/Program.cs')" = 908aa16b4046a651c0e25533ef24d4d1ec933d76
+          test "$(git -C .a096-interrupt-source-proof rev-parse 'HEAD:tools/csharp-pixel-dispatch-return-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a096-interrupt-source-proof rev-parse 'HEAD:.github/workflows/csharp-a096-pixel-repeat-relogin-source.yml')" = 5e7f9c1b8eccd50743dd696596f213caad531746
+          git diff --check
+      - name: Exact changed-file native format, strict and pure recall shape tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a096-recall-preflight-XXXXXX")"
+          cleanup_preflight() { local status=$?; trap - EXIT; rm -rf -- "$private" || status=1; exit "$status"; }
+          trap cleanup_preflight EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A096 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_pixel_entry.rs apps/native-host/src/game_pixel_dispatch.rs apps/native-host/src/game_pixel_manual_recall.rs apps/native-host/src/pixel_entry.rs apps/native-host/src/pixel_manual_recall_model.rs apps/native-host/src/store.rs apps/native-host/src/store/pixel_manual_recall_evidence.rs apps/native-host/tests/pixel_entry_source_receipt.rs >"$private/fmt.log" 2>&1; then
+            echo 'A096 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test pixel_entry_source_receipt --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game|game_pixel_entry|game_pixel_manual_recall|pixel_entry|pixel_manual_recall_model|pixel_entry_source_receipt)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A096 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          for full in pixel_entry::manual_recall::tests::manual_recall_exact_source_versions_and_no_extra_fact pixel_entry::manual_recall::tests::wrong_owner_day_role_action_or_extra_state_never_predicted pixel_entry::manual_recall::tests::interrupted_repeated_trip_exact_projected_read_and_next_entry game::pixel_entry_delivery::dispatch_delivery::manual_recall_delivery::compile_links::private_recall_types_link_without_minting_authority; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|game_pixel_manual_recall|pixel_entry|pixel_manual_recall_model)\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+              echo 'A096 exact source recall image guard failed (private log withheld)'
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+            echo "A096 guard $full pass=1"
+          done
+          target=native_pixel_entry_service_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A096 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A096 actual fixture name pass=1'
+      - name: Actual two independent native owned recall cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a096-pixel-manual-recall-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          logs="$(mktemp -d "$RUNNER_TEMP/a096-recall-logs-XXXXXX")"
+          live_private=''
+          recovery_private=''
+          cid=''
+          cleanup() {
+            local status=$? found observed
+            trap - EXIT
+            set +e
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -z "$found" ]]; then
+              [[ -z "$cid" ]] || status=1
+            elif [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$cid" || "$found" == "$cid" ) ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+              docker rm -fv "$found" >/dev/null 2>&1 || status=1
+            else
+              status=1
+            fi
+            if [[ -n "$live_private" ]]; then rm -rf -- "$live_private" || status=1; fi
+            if [[ -n "$recovery_private" ]]; then rm -rf -- "$recovery_private" || status=1; fi
+            rm -rf -- "$logs" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          live_private="$(mktemp -d "$RUNNER_TEMP/pixel-recall-native-XXXXXX")"
+          recovery_private="$(mktemp -d "$RUNNER_TEMP/pixel-interrupt-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          live_user="audit_$(openssl rand -hex 6)"
+          live_sql_password="$(openssl rand -hex 24)"
+          live_owner="fixture_$(openssl rand -hex 6)"
+          live_game_password="$(openssl rand -hex 24)"
+          live_mac="$(openssl rand -hex 6)"
+          recovery_user="audit_$(openssl rand -hex 6)"
+          recovery_sql_password="$(openssl rand -hex 24)"
+          recovery_owner="fixture_$(openssl rand -hex 6)"
+          recovery_game_password="$(openssl rand -hex 24)"
+          recovery_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          live_db="dnf100_a096_live_$suffix"
+          recovery_db="dnf100_a096_interrupt_$suffix"
+          [[ "$live_user" != "$recovery_user" && "$live_sql_password" != "$recovery_sql_password" &&
+             "$live_owner" != "$recovery_owner" && "$live_game_password" != "$recovery_game_password" &&
+             "$live_mac" != "$recovery_mac" && "$live_db" != "$recovery_db" ]]
+          for value in "$root_password" "$live_user" "$live_sql_password" "$live_owner" "$live_game_password" "$live_mac" "$live_db" "$recovery_user" "$recovery_sql_password" "$recovery_owner" "$recovery_game_password" "$recovery_mac" "$recovery_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$logs/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$logs/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$live_user" "$live_sql_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$live_db" "$live_db" "$live_user"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$recovery_user" "$recovery_sql_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$recovery_db" "$recovery_db" "$recovery_user"
+          } | sql >"$logs/setup.log" 2>&1
+          owns_schema() {
+            docker exec -e "MYSQL_PWD=$2" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$1" --database="$3" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          }
+          owns_schema "$live_user" "$live_sql_password" "$live_db"
+          owns_schema "$recovery_user" "$recovery_sql_password" "$recovery_db"
+          if owns_schema "$live_user" "$live_sql_password" "$recovery_db" || owns_schema "$recovery_user" "$recovery_sql_password" "$live_db"; then
+            echo 'A096 isolated per-schema grant boundary failed'
+            exit 1
+          fi
+          unset MYSQL_ROOT_PASSWORD root_password
+          run_one() {
+            local target="$1" marker="$2" log="$3"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline "$target" -- --exact --ignored --nocapture >"$log" 2>&1; then
+              grep -oE 'NATIVE_A096_RECALL_STAGE:(actual-dispatch|same-route-repeat|manual-recall|duplicate-recall-denied|fresh-retained)' "$log" | tail -8 || true
+              grep -oE 'error\[E[0-9]{4}\]|(game|game_pixel_entry|game_pixel_manual_recall|pixel_entry|pixel_manual_recall_model|pixel_entry_source_receipt)\.rs:[0-9]{1,5}' "$log" | sort -u | head -8 || true
+              echo "A096 exact native $target failed (private log withheld)"
+              return 1
+            fi
+            if ! grep -Eq "^(test $target \.\.\. )?$marker$" "$log" ||
+               ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$log"; then
+              echo "A096 exact native $target marker mismatch (private log withheld)"
+              return 1
+            fi
+            echo "$marker"
+          }
+          result=0
+          export RUST_AUTH_TEST_USER="$live_user" RUST_AUTH_TEST_PASSWORD="$live_sql_password"
+          export A096_LIVE_DATABASE="$live_db" A096_LIVE_OWNER="$live_owner" A096_LIVE_PASSWORD="$live_game_password" A096_LIVE_MAC="$live_mac" A096_LIVE_PRIVATE="$live_private"
+          export A096_SOURCE_ACTUAL_HEAD=f190b9a6ea86febd19f56c9c2f0f37a2fcf08e26 A096_SOURCE_ACTUAL_RUN=52700949877 A096_SOURCE_ACTUAL_JOB=163099948325
+          if ! run_one actual_live::actual_native_own_pixel_same_live_manual_recall 'NATIVE_A096_MANUAL_RECALL_PASS actual_auth=2 entry_once=1 dispatch_once=1 same_route_no_fact_repeat=1 manual_recall=1 duplicate_recall_denied=1 exact_own_doc_commits=4 fresh_no_orphan=1 no_visitor_battle_asset_reward=true' "$live_private/native.log"; then result=1; fi
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A096_LIVE_DATABASE A096_LIVE_OWNER A096_LIVE_PASSWORD A096_LIVE_MAC A096_LIVE_PRIVATE
+          unset live_user live_sql_password live_owner live_game_password live_mac
+          export RUST_AUTH_TEST_USER="$recovery_user" RUST_AUTH_TEST_PASSWORD="$recovery_sql_password"
+          export A096_LIVE_DATABASE="$recovery_db" A096_LIVE_OWNER="$recovery_owner" A096_LIVE_PASSWORD="$recovery_game_password" A096_LIVE_MAC="$recovery_mac" A096_LIVE_PRIVATE="$recovery_private"
+          export A096_SOURCE_ACTUAL_HEAD=f4690ea7f6d66eb1932922feafb1cdd4a3590075 A096_SOURCE_ACTUAL_RUN=52758621064 A096_SOURCE_ACTUAL_JOB=163293358342
+          if ! run_one actual_live::actual_native_own_pixel_repeated_trip_interruption 'NATIVE_A096_REPEATED_ACTIVE_RELOGIN_PASS source_prior_run=52758621064 actual_auth=3 entry_once=1 dispatch_once=1 same_route_repeat=1 active_v3_exit_no_write=1 fresh_projected_return=1 fresh_durable_v3_active=1 projected_return_denied=1 actual_next_entry_v4=1 duplicate_return_denied=1 fresh_v4_retained=1 exact_own_doc_commits=4 no_visitor_battle_asset_reward=true' "$recovery_private/native.log"; then result=1; fi
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A096_LIVE_DATABASE A096_LIVE_OWNER A096_LIVE_PASSWORD A096_LIVE_MAC A096_LIVE_PRIVATE A096_SOURCE_ACTUAL_HEAD A096_SOURCE_ACTUAL_RUN A096_SOURCE_ACTUAL_JOB
+          exit "$result"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a096-pixel-manual-recall-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A096 exact isolated cleanup failed'
+            exit 1
+          fi
