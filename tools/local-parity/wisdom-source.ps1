@@ -188,7 +188,10 @@ try {
         if($TargetDirectory){$script:Environment.CARGO_TARGET_DIR=FullPath $TargetDirectory}
         $script:Environment.CSHARP_WISDOM_FLOW_JSON=Join-Path $script:LogRoot 'source.json'
         $cargo=Join-Path $bin 'cargo.exe'
-        if($LifeFlow -and -not $Tcp){
+        if($LifeFlow -and $Tcp){
+            $life=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_life_tcp','--locked','--offline','actual_fd72_wisdom_life_paid_reentry_tcp','--','--ignored','--exact','--nocapture') 'native-life-tcp'
+            RequirePass $life.Output '^NATIVE_FD72_WISDOM_LIFE_TCP_PASS families=3 commands=27 paid-entries=6 full-life-frames=true coin-delta=true repeat-zero-write=true\r?$'
+        }elseif($LifeFlow){
             $life=InvokePrivate $cargo @('test','--manifest-path','apps/native-host/Cargo.toml','--test','wisdom_life_sql','--locked','--offline','actual_fd72_wisdom_life_original_sql','--','--ignored','--exact','--nocapture') 'native-life-sql'
             RequirePass $life.Output '^NATIVE_FD72_WISDOM_LIFE_SQL_PASS families=3 commands=27 saves=2 full-frames=true full-state=true canonical-coins=true\r?$'
         }elseif($InventoryBoundary -and $Settlement){
