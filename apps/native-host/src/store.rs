@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 
 mod adventure_name;
 mod arad;
+mod assault_gift;
 #[cfg(target_os = "linux")]
 mod backup;
 mod entry;

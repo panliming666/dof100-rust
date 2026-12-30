@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_assault_gift.rs"]
+mod assault_gift_delivery;
 #[path = "game_awakening_ticket.rs"]
 mod awakening_ticket_delivery;
 #[path = "game_classic_jar.rs"]
@@ -7417,6 +7419,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                     })?;
                 }
+                // Only the exact isolated active owner gift scope is consumed.
+                // Outside it keep the original closed arm and all other C680
+                // routes verbatim; the wrapper never claims an attachment.
+                1405 | 680
+                    if (packet.key.opcode == 1405
+                        || packet.body.get(..4) == Some(&320u32.to_le_bytes()))
+                        && assault_gift_delivery::try_claim(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            packet.key.opcode,
+                            &packet.body,
+                        )? => {}
                 // The original closed event 320 replies without entering
                 // any gift/receipt service. Only its two exact ordinary forms
                 // are scoped here; an open, invalid or unknown operator file
