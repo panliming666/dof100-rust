@@ -2,8 +2,12 @@
 //! exact shared current-session lifecycle and source profile scope.
 //! Source fd72 #584/#619 actual: canonical entry, same-day repeat, read-only
 //! fresh projection. No visitor, active roster, reward, or other operation.
+#[path = "pixel_entry_decoration.rs"]
+pub(crate) mod decoration;
 #[path = "pixel_entry_dispatch.rs"]
 pub(crate) mod dispatch;
+#[path = "pixel_entry_free_shop.rs"]
+pub(crate) mod free_shop;
 
 use crate::{
     festival::NativeFestivalCatalog,

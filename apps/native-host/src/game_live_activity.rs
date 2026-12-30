@@ -101,6 +101,13 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .elf_song_default
         .observe_profile(elf_song_profile.as_ref());
+    if session.flower_default.tracking() {
+        let flower_profile = super::flower_default_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .flower_default
+            .observe_profile(flower_profile.as_ref());
+    }
     if session.live_activity.observe(&view) {
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.

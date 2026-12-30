@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_PIXEL_TOWN_ENTRY_CHECK:"+stage);throw new InvalidOperationException("Original Pixel town entry invariant: "+stage);}}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool sideClaimOnly=args.Length==2&&args[1]=="--daily-side-claim";
+Need((args.Length==1||sideClaimOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -32,6 +33,17 @@ bool phaseProof=Environment.GetEnvironmentVariable("CSHARP_PIXEL_ENTRY_PHASE_PRO
 bool thirdRepeat=Environment.GetEnvironmentVariable("CSHARP_PIXEL_ENTRY_THIRD_REPEAT")=="1";
 Need(!phaseProof||receiptPath is not null,"phase proof requires same-run private receipt");
 Need(!thirdRepeat||phaseProof,"third actual entry requires phase proof and same-run receipt");
+if(sideClaimOnly){
+    Need(!phaseProof&&!thirdRepeat&&receiptPath is null,"separate original side claim mode, no old receipt export");
+    Need(OperatingSystem.IsLinux(),"private source side claim requires Linux");
+    string temp=Env("RUNNER_TEMP");
+    Need(Path.IsPathFullyQualified(temp)&&temp==Path.GetFullPath(temp)&&Directory.Exists(temp)&&
+         Path.IsPathFullyQualified(args[0])&&args[0]==dir&&Path.GetDirectoryName(dir)==temp&&
+         Regex.IsMatch(Path.GetFileName(dir),"^pixel-town-entry-[A-Za-z0-9]{6}$")&&
+         (File.GetAttributes(temp)&FileAttributes.ReparsePoint)==0&&(File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0&&
+         File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),
+         "exact private generated source directory");
+}
 int expectedEntries=thirdRepeat?3:2;
 string? priorPanelHex=null;
 string[]? freshPanelHex=null;
@@ -125,7 +137,7 @@ byte[] PixelActiveVisibility(){
     foreach(ushort id in new ushort[]{414,462,482,601,2449}){Wire.PutU16(data,id);data.Add(1);data.AddRange(new byte[12]);}
     data.Add(0);return data.ToArray();
 }
-byte[] PixelView(bool entered){
+byte[] PixelView(bool entered,bool claimed=false){
     var homes=FestivalRules.PixelBuildings;
     Need(homes.Length==7&&FestivalRules.PixelGold==500&&FestivalRules.PixelMaxFatigue==156,"original default town metadata");
     var people=FestivalRules.PixelPeople;
@@ -141,16 +153,17 @@ byte[] PixelView(bool entered){
     for(int i=0;i<unlocked.Length;i++){int p=0xe24+80*i;Put(p,unlocked[i]);Put(p+4,1);Put(p+12,156);Put(p+32,1000);}
     Put(0x1324,1);Put(0x1328,10);Put(0x132c,10);
     if(entered){Put(0x343c,1);for(int i=0;i<3;i++)Put(0x345c+8*i,1);}
+    if(claimed){Need(entered,"claim panel requires real entry");Put(8,1000);Put(0x3440,1);}
     return data;
 }
-async Task Pulse(Peer peer,string stage,bool visible,bool changed,bool entered=false){
+async Task Pulse(Peer peer,string stage,bool visible,bool changed,bool entered=false,bool claimed=false){
     Console.WriteLine("CSHARP_PIXEL_TOWN_ENTRY_STAGE:"+stage);
     var actor=Current();Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"already ready current actor");
     var before=Capture();var frames=await peer.Exchange(1715,new byte[16]);
     Need(frames.Any(f=>Key(f,1,1715)&&f[16]==1),"actual source current pulse");
     Need(ReferenceEquals(Current(),actor)&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"same ready actor");
     var panels=frames.Where(f=>Key(f,0,1940)).ToArray();
-    if(visible)Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(PixelView(entered)),"exact original owner window prior or persisted entry");
+    if(visible)Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(PixelView(entered,claimed)),"exact original owner window prior or persisted entry");
     else Need(panels.Length==0,"no absent or duplicate pixel window");
     Need(frames.Any(f=>Key(f,0,108))==changed,"actual source visibility change");
     if(phaseProof&&visible){
@@ -257,9 +270,131 @@ void Configure(bool enabled){
     Need(day==DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber&&day>0,"actual original wall-clock FestivalDay");
     Need(game.Activities.Enabled(PixelEvent)==enabled,"original operator visibility only");
     Need(game.Activities.VisibleEventIds().Contains(PixelEvent)==enabled,"original event visibility");
+    if(sideClaimOnly)Need(actual.StartUtc==null&&actual.EndUtc==null&&updated.Events.Any(e=>e.Id==2403&&!e.Enabled)&&updated.Events.All(e=>e.Enabled==(enabled&&e.Id==PixelEvent)),"exact isolated source side claim activity");
     Same(before,Capture());
 }
+
+// A144: actual first own daily Pixel entry fact only, never seeded progress,
+// never a user/third-party claim, never mail attachment collection or trade.
+byte[] DailyClaimRequest(){
+    byte[] body=new byte[12];
+    BinaryPrimitives.WriteUInt32LittleEndian(body,PixelEvent);
+    BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4),2);
+    return body;
+}
+byte[] SideFeedback(string message,byte kind){
+    var raw=Encoding.GetEncoding(54936).GetBytes(message);
+    return [kind,..BitConverter.GetBytes(raw.Length),..raw];
+}
+void OwnReadyDay(int day){
+    var actor=Current();
+    Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&actor.Town==38&&actor.Area==1&&ActualDay()==day,"actual ordinary own ready role/day");
+}
+void ReadOnlyClaimShape(byte[][] frames,bool active,bool entered,bool claimed){
+    var actual=frames.Where(f=>Key(f,1,680)||Key(f,0,1940)||Key(f,0,488)||Key(f,0,99)).ToArray();
+    var ack=new byte[]{0,19,0,0x59,2,0,0};
+    string message=active?"像素勇士大创造 · 请核对进度与已领标记，达标未领时可重试。":"像素勇士大创造 · 活动未开启。";
+    Need(actual.Length==(active?4:3)&&actual.All(f=>f[15]==0)&&Key(actual[0],1,680)&&actual[0].AsSpan(16).SequenceEqual(ack),"exact original side claim denial ACK");
+    int at=1;
+    if(active){Need(Key(actual[at],0,1940)&&actual[at].AsSpan(16).SequenceEqual(PixelView(entered,claimed)),"exact source unchanged current claimed or unqualified panel");at++;}
+    Need(Key(actual[at],0,488)&&actual[at].AsSpan(16).SequenceEqual(SideFeedback(message,2))&&
+        Key(actual[at+1],0,488)&&actual[at+1].AsSpan(16).SequenceEqual(SideFeedback(message,3)),"exact source current own denial feedback");
+    Need(!frames.Any(f=>Key(f,0,13)||Key(f,0,14)||Key(f,0,53)||Key(f,0,99)),"no asset/mail output on denial");
+}
+async Task SideClaimRefusal(Peer peer,int day,string stage,bool active,bool entered,bool claimed){
+    Console.WriteLine("CSHARP_A144_PIXEL_SIDE_CLAIM_STAGE:"+stage);
+    OwnReadyDay(day);
+    Need(game.Activities.VisibleEventIds().Contains(PixelEvent)==active,"source actual event visibility");
+    var before=Capture();
+    var frames=await peer.Exchange(680,DailyClaimRequest());
+    ReadOnlyClaimShape(frames,active,entered,claimed);
+    OwnReadyDay(day);Same(before,Capture());
+}
+async Task SideClaimOnce(Peer peer,int day){
+    Console.WriteLine("CSHARP_A144_PIXEL_SIDE_CLAIM_STAGE:actual-daily-earned-claim");
+    OwnReadyDay(day);
+    var rule=FestivalRules.SideQuests.Single(q=>q.Event==601&&q.Daily&&q.Id==0);
+    Need(rule.Kind=="game connect"&&rule.Goal==1&&rule.City==0&&rule.Item==490020712&&rule.Count==40&&rule.Gold==500,"exact original daily login side reward catalogue");
+    var before=Capture();var doc=Doc(before)??throw new InvalidOperationException("No actual original entry receipt");
+    var prior=Payload(doc);var book=prior["Festivals"]![owner]!;
+    Need(prior["Festivals"]!.AsObject().Count==1&&prior["Mails"]!.AsArray().Count==0&&
+         book["Town601"]!["Version"]!.GetValue<long>()==1&&book["Pixel"]!["LastConnect"]!.GetValue<int>()==day&&
+         book["Pixel"]!["Day"]!.GetValue<int>()==day&&book["Pixel"]!["Revision"]!.GetValue<long>()==1&&
+         book["Pixel"]!["Today"]!["0"]!.GetValue<int>()==1&&book["Pixel"]!["DailyClaims"]!.GetValue<ulong>()==0&&
+         book["Pixel"]!["OnceClaims"]!.GetValue<ulong>()==0&&book["Pixel"]!["PixelCoins"]!.GetValue<int>()==500,
+         "actual own earned unclaimed daily entry fact, no other progress");
+    var start=DateTimeOffset.UtcNow;
+    var frames=await peer.Exchange(680,DailyClaimRequest());
+    var end=DateTimeOffset.UtcNow;
+    OwnReadyDay(day);var after=Capture();NoOtherPhysical(before,after);
+    var saved=Doc(after)??throw new InvalidOperationException("Original claim document missing");
+    Need(saved["Revision"]!.GetValue<long>()==doc["Revision"]!.GetValue<long>()+1,"one source claim document commit");
+    var actual=Payload(saved);
+    long next=prior["NextId"]!.GetValue<long>();
+    var mails=actual["Mails"]!.AsArray();
+    Need(mails.Count==1&&actual["NextId"]!.GetValue<long>()==next+1,"one actual own unclaimed source letter");
+    var mail=mails[0]!;
+    Need(mail["Id"]!.GetValue<long>()==next&&mail["ToCharId"]!.GetValue<int>()==role.Id&&
+        mail["ToAccount"]!.GetValue<string>()==owner&&mail["Sender"]!.GetValue<string>()=="像素勇士大创造"&&
+        mail["Title"]!.GetValue<string>()=="像素勇士大创造"&&mail["Body"]!.GetValue<string>()=="像素勇士大创造任务奖励已送达。"&&
+        mail["Gold"]!.GetValue<long>()==0&&mail["Cera"]!.GetValue<long>()==0&&
+        !mail["Read"]!.GetValue<bool>()&&!mail["Claimed"]!.GetValue<bool>()&&!mail["GoldClaimed"]!.GetValue<bool>()&&!mail["Saved"]!.GetValue<bool>()&&mail["OnlineProof"] is null,"exact actual current own unclaimed source reward only");
+    Need(mail.AsObject().Select(x=>x.Key).OrderBy(x=>x).SequenceEqual(
+        new[]{"Id","ToCharId","ToAccount","Sender","Title","Body","Gold","Cera","Items","CreatedAt","ExpiresAt","Read","Claimed","GoldClaimed","Saved"}.OrderBy(x=>x)),"exact original reward letter fields");
+    long created=mail["CreatedAt"]!.GetValue<long>(),baseExpiry=mail["ExpiresAt"]!.GetValue<long>()-30*86400;
+    Need(created>=start.ToUnixTimeSeconds()&&created<=end.ToUnixTimeSeconds()&&baseExpiry>=created&&baseExpiry<=end.ToUnixTimeSeconds(),"actual original reward mail dates");
+    Need(mail["Items"]!.AsArray().Count==1,"one actual source own attachment");
+    var item=mail["Items"]![0]!;
+    Need(item["ItemId"]!.GetValue<long>()==rule.Item&&item["Count"]!.GetValue<long>()==rule.Count&&
+        !item["Claimed"]!.GetValue<bool>()&&item["RawItem"] is null&&item["Transfer"] is null&&item["GmGear"] is null&&
+        item.AsObject().Select(x=>x.Key).OrderBy(x=>x).SequenceEqual(new[]{"RawItem","Transfer","ItemId","Count","Claimed"}.OrderBy(x=>x)),"exact unclaimed source attachment fields");
+    // Compare whole durable document, not just reward amount; use the
+    // observed source mail only after all actual source fields checked above.
+    book["Pixel"]!["DailyClaims"]=1UL;book["Pixel"]!["PixelCoins"]=1000;book["Pixel"]!["Revision"]=2L;
+    prior["Mails"]!.AsArray().Add(mail.DeepClone());prior["NextId"]=next+1;
+    Need(JsonNode.DeepEquals(prior,actual),"whole original document differs only earned daily claim bit, virtual Pixel coins and exact own mail");
+    var reread=await ReadExactSource("ReadSide03Async",Current(),PixelEvent);
+    Need(JsonNode.DeepEquals(reread,book),"actual source retained claimed view");Same(after,Capture());
+    var result=frames.Where(f=>Key(f,0,99)||Key(f,0,488)||Key(f,0,1940)||Key(f,1,680)).ToArray();
+    var ack=new byte[45];ack[0]=1;DailyClaimRequest().CopyTo(ack,1);
+    string title=$"像素勇士大创造 · 复古像素碎片 ×40 已寄到「{role.Name}」邮箱";
+    Need(result.Length==6&&result.All(f=>f[15]==0)&&Key(result[0],0,99)&&result[0].AsSpan(16).SequenceEqual(new byte[]{1,0})&&
+        Key(result[1],0,488)&&result[1].AsSpan(16).SequenceEqual(SideFeedback(title,2))&&
+        Key(result[2],0,488)&&result[2].AsSpan(16).SequenceEqual(SideFeedback(title,3))&&
+        Key(result[3],0,1940)&&result[3].AsSpan(16).SequenceEqual(PixelView(true,true))&&
+        Key(result[4],1,680)&&result[4].AsSpan(16).SequenceEqual(ack)&&
+        Key(result[5],0,488)&&result[5].AsSpan(16).SequenceEqual(SideFeedback("像素勇士大创造 · 像素城镇金币 +500，已存入城镇。",2)),
+        "exact original actual own source reward notification, claimed panel, ACK and virtual-coin feedback");
+    Need(!frames.Any(f=>Key(f,0,13)||Key(f,0,14)||Key(f,0,53)),"no bag or player wallet output");
+}
+async Task RunSideClaim(){
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    Configure(false);int day=ActualDay();JsonNode final;
+    using(var peer=await Authenticate("closed-auth")){
+        await SelectAndReady(peer,"closed-entry");
+        await SideClaimRefusal(peer,day,"closed-before-entry",false,false,false);
+        Configure(true);await Pulse(peer,"enabled-prior-view",true,true);
+        await SideClaimRefusal(peer,day,"active-before-entry",true,false,false);
+        await Enter(peer,day,0);await SideClaimOnce(peer,day);
+        final=Capture();
+        await SideClaimRefusal(peer,day,"active-duplicate",true,true,true);
+        Configure(false);await Pulse(peer,"closed-again-pulse",false,true);
+        await SideClaimRefusal(peer,day,"closed-after-claim",false,true,true);
+        await Exit(peer);Same(final,Capture());
+    }
+    using(var fresh=await Authenticate("fresh-closed-auth")){
+        await SelectAndReady(fresh,"fresh-closed-entry");Same(final,Capture());
+        await SideClaimRefusal(fresh,day,"fresh-closed-duplicate",false,true,true);
+        Configure(true);await Pulse(fresh,"reopened-claimed-pulse",true,true,true,true);
+        await SideClaimRefusal(fresh,day,"fresh-active-duplicate",true,true,true);
+        Configure(false);await Exit(fresh);Same(final,Capture());
+    }
+    Need(online.Count==0&&ActualDay()==day,"actual generated owner retired same day");
+    Console.WriteLine("CSHARP_A144_PIXEL_SIDE_CLAIM_PASS actual_auth=2 actual_entry=1 daily_claim=1 duplicate_or_unqualified_denial=6 own_unclaimed_mail=1 source_virtual_coin_delta=500 no_other_physical_or_mail_attachment_claim=true");
+}
+
 try{
+    if(sideClaimOnly){await RunSideClaim();return;}
     int day=ActualDay();
     using(var peer=await Authenticate("closed-auth")){
         await SelectAndReady(peer,"closed-entry");
