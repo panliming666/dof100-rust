@@ -1,7 +1,7 @@
 name: Original own Airship first paid current-port rumor
 on:
   push:
-    branches: ['hold/prd-a111-airship-rumor-source']
+    branches: ['draft/prd-a111-airship-rumor-source-20261230']
     paths:
       - 'tools/csharp-airship-rumor-source-oracle/**'
       - '.github/workflows/csharp-airship-rumor-source.yml'
