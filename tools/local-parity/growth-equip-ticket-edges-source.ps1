@@ -9,6 +9,7 @@ param(
     [string]$DotnetExe = 'C:/Program Files/dotnet/dotnet.exe',
     [string]$OriginalAssembly,
     [string]$OriginalAssemblySha256,
+    [switch]$PrecedeManagedPass,
     [switch]$Execute,
     [switch]$Plan
 )
@@ -90,9 +91,10 @@ try {
     Write-Host "LOCAL_HOST_BEGIN suite=$Suite"
     $suffix=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')+([Security.Cryptography.RandomNumberGenerator]::GetInt32(100000,1000000)).ToString()
     $sourceDb="dnf100_${prefix}_source_$suffix"
+    $passDb="dnf100_${prefix}_source_$($suffix.Substring(0,22))$(([int]::Parse($suffix.Substring(22))+1)%10)"
     $password=RandomHex 24; $loginSecret=RandomHex 16; $auditUser="cn100_audit_$(RandomHex 6)"; $mac=RandomHex 6
     $script:Secrets.Add($password);$script:Secrets.Add($loginSecret);$script:Secrets.Add($mac)
-    $resource=[pscustomobject]@{Databases=@($sourceDb);CreatedSchemas=[Collections.Generic.List[string]]::new();CreatedUser=$false;User=$auditUser}
+    $resource=[pscustomobject]@{Databases=$(if($PrecedeManagedPass){@($sourceDb,$passDb)}else{@($sourceDb)});CreatedSchemas=[Collections.Generic.List[string]]::new();CreatedUser=$false;User=$auditUser}
     $script:Owned.Add($resource)
     $ownershipFile=Join-Path $script:LogRoot 'owned-resources.json'
     foreach ($database in $resource.Databases) {
@@ -120,9 +122,16 @@ try {
     }
     $null=InvokePrivate $script:Dotnet (@('restore',$project,'--disable-parallel','--configfile',$script:NugetConfig,'--packages',$script:Environment.NUGET_PACKAGES)+$properties) 'source-restore' -ExtraEnvironment $fixtureEnvironment
     $null=InvokePrivate $script:Dotnet (@('build',$project,'--no-restore','--nologo')+$properties) 'source-build' -ExtraEnvironment $fixtureEnvironment
+    if($PrecedeManagedPass){
+        $passEnvironment=$fixtureEnvironment.Clone();$passEnvironment.CN100_MYSQL_CONNECTION=$passEnvironment.CN100_MYSQL_CONNECTION.Replace("Database=$sourceDb;","Database=$passDb;")
+        $passResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--pass-host',(Join-Path $script:LogRoot 'preceding-pass.json'))) 'preceding-pass' -ExtraEnvironment $passEnvironment
+        RequirePass $passResult.Output '^CSHARP_FD72_GROWTH_EQUIP_PASS_HOST_PASS cases=2 saves=2 repeats=2 opcodes=44,507 managed-after-entry=true\r?$'
+        Write-Host 'FIXTURE_PRECEDING_PASS_COMPLETED same-parent=true separate-schema=true'
+    }
     $sourceResult=InvokePrivate $script:Dotnet (@('run','--project',$project,'--no-build','--no-restore')+$properties+@('--','--edges',$fixture)) 'source' -ExtraEnvironment $fixtureEnvironment
     if ($sourceLock) {$sourceLock.Dispose();$sourceLock=$null}
     RequirePass $sourceResult.Output ('^'+[regex]::Escape($sourceMarker)+'\r?$');Write-Host $sourceMarker
+    foreach($line in ($sourceResult.Output -split "`n")){if($line -match '^FIXTURE_ACTIVITY_PRECONDITION master=[01] pass=[01]\r?$'){Write-Host $line.Trim()}}
     foreach ($pair in @(@('repo',$script:RepoRoot),@('source',$CSharpRepo))) {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
