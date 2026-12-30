@@ -1,7 +1,7 @@
 name: Original owned Pixel repeated active trip interruption and next lawful entry
 on:
   push:
-    branches: ['hold/prd-a096-pixel-repeat-relogin-source']
+    branches: ['draft/prd-a096-pixel-repeat-relogin-source']
     paths:
       - 'tools/csharp-pixel-dispatch-return-source-oracle/**'
       - '.github/workflows/csharp-a096-pixel-repeat-relogin-source.yml'
