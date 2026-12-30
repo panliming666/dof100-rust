@@ -29,7 +29,7 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>, compressed: bool) -> EntryPacke
         compressed,
     }
 }
-fn grow(row: &CharacterRecord) -> Result<u8, StoreError> {
+pub(crate) fn grow(row: &CharacterRecord) -> Result<u8, StoreError> {
     let state = row.state()?;
     let mut grow = state.get("grow_type").map_or(Ok(0), |value| {
         value
@@ -51,7 +51,7 @@ fn ack(quest: u32) -> Vec<u8> {
 }
 // GetSkills is a dictionary (last duplicate wins). ACK34 casts the original
 // int fields unchecked; its count alone is a checked byte conversion.
-fn awakening_ack(
+pub(crate) fn awakening_ack(
     row: &CharacterRecord,
     quest: u32,
     stage: u8,

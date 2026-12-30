@@ -2185,7 +2185,8 @@ impl NativeMysqlStore {
         let changed = globals != snapshot.globals || character != *expected || mailbox_changed;
         if changed {
             if mailbox_changed {
-                let payload = mailbox.as_ref().ok_or_else(invalid)?.to_string();
+                let payload =
+                    crate::source_state_json::state(mailbox.as_ref().ok_or_else(invalid)?)?;
                 match stored_mailbox.as_ref() {
                     Some((revision,_)) => {
                         tx.exec_drop("UPDATE cn100_documents SET revision=:next,payload=:payload WHERE document_key='auction-mailbox' AND revision=:old",

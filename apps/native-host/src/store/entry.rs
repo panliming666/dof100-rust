@@ -240,7 +240,8 @@ impl NativeMysqlStore {
         if changed {
             let next = revision.checked_add(1).ok_or_else(invalid)?;
             if mailbox_changed {
-                let payload = mail.document.as_ref().ok_or_else(invalid)?.to_string();
+                let payload =
+                    crate::source_state_json::state(mail.document.as_ref().ok_or_else(invalid)?)?;
                 match stored_mailbox.as_ref() {
                     Some((revision,_)) => {
                         tx.exec_drop("UPDATE cn100_documents SET revision=:next,payload=:payload WHERE document_key='auction-mailbox' AND revision=:old",params!{"next"=>revision.checked_add(1).ok_or_else(invalid)?,"payload"=>&payload,"old"=>revision}).map_err(|_|StoreError::Unavailable)?;

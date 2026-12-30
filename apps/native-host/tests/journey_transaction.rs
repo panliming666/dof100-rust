@@ -27,7 +27,8 @@ fn config() -> NativeMysqlConfig {
     NativeMysqlConfig::local(
         "127.0.0.1:33360".parse().unwrap(),
         &database(),
-        "cn100_audit",
+        &std::env::var("RUST_PROTECTION_AUTHORITY_SQL_USER")
+            .unwrap_or_else(|_| "cn100_audit".into()),
         std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap(),
     )
     .unwrap()
@@ -39,7 +40,10 @@ fn sql() -> Conn {
             .tcp_port(33360)
             .prefer_socket(false)
             .db_name(Some(database()))
-            .user(Some("cn100_audit"))
+            .user(Some(
+                std::env::var("RUST_PROTECTION_AUTHORITY_SQL_USER")
+                    .unwrap_or_else(|_| "cn100_audit".into()),
+            ))
             .pass(Some(std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap())),
     )
     .unwrap()
