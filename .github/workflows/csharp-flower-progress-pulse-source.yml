@@ -1,7 +1,7 @@
 name: Original read-only Flower progress pulse on already-ready ordinary owner
 on:
   push:
-    branches: ['feat/prd-a055-flower-pulse-source']
+    branches: ['feat/prd-a055-flower-pulse-source-draft']
     paths:
       - 'tools/csharp-flower-progress-pulse-source-oracle/**'
       - '.github/workflows/csharp-flower-progress-pulse-source.yml'
