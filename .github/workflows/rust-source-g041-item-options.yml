@@ -1,0 +1,93 @@
+name: Original fixed public static item options
+on:
+  push:
+    branches: ['feat/prd-g041-item-options-source-20261230']
+    paths:
+      - 'tools/csharp-item-options-source-oracle/**'
+      - '.github/workflows/rust-source-g041-item-options.yml'
+permissions:
+  contents: read
+concurrency:
+  group: g041-item-options-source-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  original-static-item-options:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      RUST_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Original static item options direct callback, no actor or database
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          unset CN100_MYSQL_CONNECTION
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          48d769848bf84d4e9fb0680161d28036d52ed5d1 CharStore.GmTools.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          8e7b6bd04b4fb751b7eb116276b9d17953d064cc EquipmentMetadata.cs
+          92734eb0c0187bc4fc62ca05dbca5252f5edd2ae wear-sale.json.gz
+          232d3b002d535c121039b42a251a81a2069b78b1 equipment-meta.json.gz
+          f05a2150b5c08ad833c47d259a7f7a784ac17829 medal-daphne.json
+          a31087ba38b5d2a05c56394229adecc69ed2d09f CharStore.MedalDaphne.cs
+          39e7f2b87c326bf19d7b9e8cdf71d8c7962cfb08 ModCatalog.cs
+          e0916ed72d44dc7a85c616514237e9dbe4743c48 GiftCatalog.cs
+          6efd417a711d8fe198f70443bfc681e7b66d75be equipment-kinds.json.gz
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          BLOBS
+          private="$(mktemp -d "$RUNNER_TEMP/g041-item-options-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          run() {
+            local stage="$1"; shift
+            if ! "$@" > "$private/$stage.log" 2>&1; then
+              grep -Eo 'error CS[0-9]{4}|Original static item options: [A-Za-z ]{1,70}' "$private/$stage.log" | head -8 || true
+              printf 'G041_STATIC_SOURCE_FAIL stage=%s\n' "$stage"
+              exit 1
+            fi
+          }
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/$prefix"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" > "$private/NuGet.Config"
+          props=("-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" '-p:NuGetAudit=false' '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          run original-build dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "${props[@]}"
+          project=tools/csharp-item-options-source-oracle/Oracle.csproj
+          oracle_props=("-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "${props[@]}")
+          run oracle-build dotnet build "$project" --nologo "${oracle_props[@]}"
+          run original-read dotnet run --project "$project" --no-build --no-restore "${oracle_props[@]}" -- "$private/source.json"
+          marker='CSHARP_G041_ITEM_OPTIONS_PASS fixed_valid_items=15 exact_static_options=true no_db=true no_actor=true no_mutation=true'
+          grep -Fxq "$marker" "$private/original-read.log"
+          python3 - "$private/source.json" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          e=json.loads(Path(sys.argv[1]).read_text())
+          assert e["SourceCommit"]==os.environ["SOURCE_COMMIT"] and e["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert e["Scope"]=="original-static-item-options-fixed-public-metadata"
+          assert e["NoDatabase"] is True and e["NoActor"] is True and e["NoMutation"] is True
+          expected=[(101011020,11),(100160672,12),(100060745,13),(100210696,14),(100110732,15),(100260712,16),(2681077,17),(100345233,18),(100353394,19),(100390321,20),(100301117,21),(100312827,22),(100322706,23),(100380017,32),(10193,13)]
+          assert [(r["itemId"],r["slot"]) for r in e["Options"]]==expected
+          for r in e["Options"]:
+              assert set(r)=={"itemId","canEdit","slot","maxLevel","attributes"}
+              assert r["canEdit"] is (11<=r["slot"]<=23 and r["slot"]!=17)
+              assert r["maxLevel"]==31 and r["attributes"]==["强化","力量","智力","体力","精神"]
+          PY
+          echo "$marker"
