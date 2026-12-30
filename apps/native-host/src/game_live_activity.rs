@@ -75,6 +75,13 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .knight_history
         .observe_profile(knight_profile.as_ref());
+    if session.epic_choice_refusal.tracking() {
+        let epic_profile = super::epic_choice_refusal_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .epic_choice_refusal
+            .observe_profile(epic_profile.as_ref());
+    }
     let elf_song_profile = if view.schedule.elf_song_default_profile
         != crate::elf_song_default_display::ElfSongDefaultProfile::Unsupported
     {

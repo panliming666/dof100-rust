@@ -9,6 +9,7 @@ mod assault_gift;
 #[cfg(target_os = "linux")]
 mod backup;
 mod entry;
+pub(crate) mod epic_choice_refusal;
 mod growth_gate_denial;
 mod jar_quote;
 pub(crate) use jar_quote::JarQuoteOwnerView;
