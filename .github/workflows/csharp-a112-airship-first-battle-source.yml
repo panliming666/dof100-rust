@@ -1,0 +1,153 @@
+name: Original own Airship first ordinary same-region battle
+on:
+  push:
+    branches: ['hold/prd-a112-first-battle-source']
+    paths:
+      - 'tools/csharp-a112-airship-first-battle-source-oracle/**'
+      - '.github/workflows/csharp-a112-airship-first-battle-source.yml'
+permissions:
+  contents: read
+concurrency:
+  group: airship-first-battle-source-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-airship-first-battle-source-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          0bdc9dd1232bec888ed5f0d0b4e4ba3ee534d0db Activities03/GameServer.SkyView03.cs
+          4c60629268b386ff99380ea1a3f96590f693b020 Activities03/GameServer.SkyChanges03.cs
+          edb18ddee5da0a156ac672a8a4c6eb8a862430b9 Activities03/GameServer.SkyRoutes03.cs
+          cae7ecafa4e077773d33fa6124696fac6fe3a3d9 Activities03/GameServer.FestivalAirship.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          f92d25f2c3446b7d86027ef52ee2c18399ff3b59 Activities03/AirMap.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          20cd0f7d0f561f58f21f558f1825a69ecac18ff8 Activities03/GameServer.SkyTrade03.cs
+          3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
+          668d79cc33dc8ce9303bf41692a6371e844f4d4b GameServer.Transport.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          d0fc67319d0f489bcc7179b99991a00f07a9d307 CharStore.MySql.cs
+          9bc57eae9132814e32496e8cdc7f33689de53f0b CharStore.Adventure.cs
+          BLOBS
+          git diff --check
+      - name: Actual original own first same-region ordinary battle and fresh retention
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="airship-first-battle-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/airship-first-battle-source-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local found observed
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -z "$found" ]]; then
+              [[ -z "$cid" ]] || status=1
+            elif [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$cid" || "$found" == "$cid" ) ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+              docker rm -fv "$found" >/dev/null 2>&1 || status=1
+            else
+              status=1
+            fi
+            rm -rf -- "$private_dir" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_a112_first_battle_source_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$source_db" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-a112-airship-first-battle-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_A112_FIRST_BATTLE_STAGE:(closed-auth|closed-entry|operator-enable|first-fleet-auth|first-fleet-entry|actual-owned-formation|actual-first-owned-departure|actual-current-enemy-move|actual-first-ordinary-battle|same-day-repeat|same-day-fresh-auth|same-day-fresh-entry|operator-close|final-close-pulse)' "$private_dir/source.log" | tail -8 || true
+            grep -Ex 'CSHARP_A112_FIRST_BATTLE_CHECK:[A-Za-z0-9 /+_-]{1,120}' "$private_dir/source.log" | tail -1 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            echo 'Original own Airship first ordinary same-region battle failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_A112_FIRST_BATTLE_PASS real_auth=3 original_first_fleet=1 actual_owned_formation=1 actual_first_departure=1 actual_same_region_move=1 source_enemy108=1 actual_battle_win=1 endurance13_to10=1 silver1000_to1250=1 exact_map_mission_ack=1 collected_repeat_zero=1 fresh_retained=1 own_doc_commits=5 no_other_assets_or_route=true' "$private_dir/source.log"
+          echo 'CSHARP_A112_FIRST_BATTLE_PASS real_auth=3 original_first_fleet=1 actual_owned_formation=1 actual_first_departure=1 actual_same_region_move=1 source_enemy108=1 actual_battle_win=1 endurance13_to10=1 silver1000_to1250=1 exact_map_mission_ack=1 collected_repeat_zero=1 fresh_retained=1 own_doc_commits=5 no_other_assets_or_route=true'
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="airship-first-battle-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi
