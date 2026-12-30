@@ -13,7 +13,10 @@ use dof100_domain::native_encoded_name::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 #[path = "mailbox_commands/mail_record.rs"]
 pub mod mail_record;
@@ -1436,7 +1439,15 @@ pub fn claim_mail_supported(
 ) -> Result<Option<MailClaim>, StoreError> {
     let mut shared = None;
     let mut pending = BTreeSet::new();
-    claim_mail_inner(store, selected, body, now, &mut shared, &mut pending, false)
+    claim_mail_inner(
+        store,
+        selected,
+        body,
+        now,
+        &mut shared,
+        &mut pending,
+        ClaimMode::Detached,
+    )
 }
 /// Shared-cache service; the game dispatcher supplies its current authorized actor.
 /// Public for isolated Source/SQL parity callers; it exposes no network route.
@@ -1448,7 +1459,39 @@ pub fn claim_mail_shared(
     shared: &mut Option<JourneyDocument>,
     pending: &mut BTreeSet<(u16, String)>,
 ) -> Result<Option<MailClaim>, StoreError> {
-    claim_mail_inner(store, selected, body, now, shared, pending, true)
+    claim_mail_inner(store, selected, body, now, shared, pending, ClaimMode::Live)
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaimMode {
+    Detached,
+    Live,
+    PandaCurrent,
+}
+pub(crate) fn claim_mail_current_panda(
+    store: &NativeMysqlStore,
+    selected: Option<&CharacterRecord>,
+    body: &[u8],
+    now: i64,
+    shared: &mut Option<JourneyDocument>,
+    pending: &mut BTreeSet<(u16, String)>,
+    current: bool,
+) -> Result<Option<MailClaim>, StoreError> {
+    claim_mail_inner(
+        store,
+        selected,
+        body,
+        now,
+        shared,
+        pending,
+        if current {
+            ClaimMode::PandaCurrent
+        } else {
+            ClaimMode::Live
+        },
+    )
+}
+fn panda_item(mail: &Value, i: usize) -> bool {
+    matches!(number(&items(mail)[i], "ItemId"), 490026238 | 490026239)
 }
 fn claim_mail_inner(
     store: &NativeMysqlStore,
@@ -1457,8 +1500,9 @@ fn claim_mail_inner(
     now: i64,
     shared: &mut Option<JourneyDocument>,
     pending: &mut BTreeSet<(u16, String)>,
-    live: bool,
+    mode: ClaimMode,
 ) -> Result<Option<MailClaim>, StoreError> {
+    let live = mode != ClaimMode::Detached;
     let fail = || {
         Some(MailClaim {
             coin_credited: false,
@@ -1504,6 +1548,45 @@ fn claim_mail_inner(
     let mut doc = previous.document.clone().unwrap_or_else(default_document);
     let mails = doc["Mails"].as_array_mut().ok_or_else(invalid)?;
     let repaired = align(mails, &snapshot, &row, now)?;
+    // Dedicated Panda batches use only exact current source-owned visible
+    // attachment IDs. Whole-letter and mixed material/bag paths stay closed.
+    let panda_batch = claims.iter().any(|id| {
+        find_claim(mails, *id, &row, now).is_some_and(|(at, index)| {
+            selected_attachments(&mails[at], index)
+                .iter()
+                .any(|i| panda_item(&mails[at], *i))
+        })
+    });
+    let panda_durable = if panda_batch {
+        if mode != ClaimMode::PandaCurrent
+            || repaired > 0
+            || !pending.is_empty()
+            || snapshot.characters.len() != 1
+        {
+            return Ok(fail());
+        }
+        let durable = store.load_journey_document()?;
+        if durable != previous {
+            return Ok(fail());
+        }
+        for id in &claims {
+            if let Some((at, index)) = find_claim(mails, *id, &row, now) {
+                if index != Some(0)
+                    || selected_wallet(&mails[at], index)
+                    || selected_attachments(&mails[at], index) != [0]
+                    || crate::panda_match::PandaAttachment::from_document(
+                        &snapshot, &row, &durable, *id, now,
+                    )
+                    .is_none()
+                {
+                    return Ok(fail());
+                }
+            }
+        }
+        Some(durable)
+    } else {
+        None
+    };
     // Establish the whole batch's support before the first independent grant;
     // unknown IDs are normal stale entries, but unsupported live claims are not
     // represented by a misleading success/partial result.
@@ -1511,7 +1594,8 @@ fn claim_mail_inner(
         if let Some((at, index)) = find_claim(mails, *id_, &row, now) {
             let m = &mails[at];
             if selected_attachments(m, index).into_iter().any(|i| {
-                !(allowed_plain_attachment(m, i)
+                !(panda_durable.is_some()
+                    || allowed_plain_attachment(m, i)
                     || (string(m, "ToAccount") == row.account_id
                         && (raw_stone(m, i).is_some() || plain_pet_food(m, i) || plain_gear(m, i))))
             }) {
@@ -1533,6 +1617,7 @@ fn claim_mail_inner(
     let mut row = row;
     let mut claimed = Vec::new();
     let mut coin_total = 0i64;
+    let mut panda_totals = BTreeMap::<i64, i64>::new();
     let mut raw_stones_received = 0i64;
     let mut pet_food_received = false;
     let mut deferred = Vec::new();
@@ -1550,7 +1635,24 @@ fn claim_mail_inner(
             stale += 1;
             continue;
         }
-        let candidate = match mail_candidate(&snapshot, &row, m, &indices, take_wallet, now)? {
+        let panda_proof = if let Some(durable) = panda_durable.as_ref() {
+            crate::panda_match::PandaAttachment::from_document(&snapshot, &row, durable, claim, now)
+        } else {
+            None
+        };
+        if panda_durable.is_some() && panda_proof.is_none() {
+            deferred.push(issue("邮件状态有变化，请重新打开邮箱"));
+            continue;
+        }
+        let planned = if let Some(proof) = panda_proof.as_ref() {
+            match proof.receipt_candidate(&snapshot, now) {
+                Ok(next) => Ok(next),
+                Err(_) => Err(issue("到账记录需要核对，未重复入账")),
+            }
+        } else {
+            mail_candidate(&snapshot, &row, m, &indices, take_wallet, now)?
+        };
+        let candidate = match planned {
             Ok(c) => c,
             Err(reason) => {
                 deferred.push(reason);
@@ -1581,7 +1683,9 @@ fn claim_mail_inner(
         } else {
             0
         };
-        let committed = if coin > 0 {
+        let committed = if let Some(proof) = panda_proof.as_ref() {
+            store.save_mail_panda_coin_stage(&snapshot, &candidate, proof, now)
+        } else if coin > 0 {
             store.save_mail_danjin_coin_stage(&snapshot, &candidate, coin, now)
         } else {
             store.save_mail_wallet_stage(
@@ -1593,7 +1697,14 @@ fn claim_mail_inner(
         let saved = match committed {
             Ok(saved) => {
                 coin_total += coin;
+                if let Some(proof) = panda_proof.as_ref() {
+                    let (item, count) = proof.material();
+                    *panda_totals.entry(item).or_default() += count;
+                }
                 saved
+            }
+            Err(StoreError::CommitOutcomeUnknown) if panda_proof.is_some() => {
+                return Err(StoreError::CommitOutcomeUnknown);
             }
             Err(_) => {
                 deferred.push(if coin > 0 {
@@ -1768,7 +1879,7 @@ fn claim_mail_inner(
         cera.extend((balance(&after, "cera") as u32).to_le_bytes());
         cera.extend([0; 8]);
         out.push(packet(0, 53, cera));
-        if coin_total > 0 {
+        if coin_total > 0 || !panda_totals.is_empty() {
             let profile = crate::adventure::NativeAdventureProfile::from_snapshot(&snapshot, now)?;
             let progress = crate::adventure_session::AdventureProgress::read(&snapshot, now)?;
             out.push(packet(
@@ -1789,6 +1900,14 @@ fn claim_mail_inner(
         }
         if coin_total > 0 {
             lines.push(format!("土罐的特制金币 ×{coin_total} 已存入冒险团共用材料"));
+        }
+        for (item, count) in &panda_totals {
+            let label = if *item == 490026238 {
+                "熊猫硬币"
+            } else {
+                "竹子硬币"
+            };
+            lines.push(format!("{label} ×{count} 已存入冒险团共用材料"));
         }
         if raw_stones_received > 0 {
             lines.push(format!(
@@ -1816,7 +1935,7 @@ fn claim_mail_inner(
         }
     }
     Ok(Some(MailClaim {
-        coin_credited: coin_total > 0,
+        coin_credited: coin_total > 0 || !panda_totals.is_empty(),
         prepared,
         packets: out,
     }))

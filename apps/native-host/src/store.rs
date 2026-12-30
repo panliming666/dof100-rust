@@ -12,6 +12,7 @@ mod journey;
 mod local_gold_trade;
 mod native_options;
 mod ordinary3;
+mod panda;
 mod rename;
 mod role_delete;
 pub(crate) use role_delete::DeleteRequest;

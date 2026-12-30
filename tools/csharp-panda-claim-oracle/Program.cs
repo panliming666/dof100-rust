@@ -40,6 +40,7 @@ try
     string Scalar(string command){using var q=new MySqlCommand(command,sql);return Convert.ToString(q.ExecuteScalar())!;}
     JsonElement[] Rows(string command){using var q=new MySqlCommand(command,sql);using var r=q.ExecuteReader();var result=new List<JsonElement>();while(r.Read())result.Add(JsonSerializer.Deserialize<JsonElement>(r.GetString(0)));return result.ToArray();}
     JsonNode Snapshot()=>JsonSerializer.SerializeToNode(new{Accounts=Rows("SELECT snapshot_json FROM cn100_accounts ORDER BY ordinal_value,account_id"),Characters=Rows("SELECT snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id"),Revision=long.Parse(Scalar("SELECT revision FROM cn100_world WHERE singleton=1")),Globals=JsonSerializer.Deserialize<JsonElement>(Scalar("SELECT globals_json FROM cn100_world WHERE singleton=1")),Documents=Rows("SELECT JSON_OBJECT('Key',document_key,'Revision',revision,'Payload',CAST(payload AS JSON)) FROM cn100_documents ORDER BY document_key")})!;
+    var beforeAuth=Snapshot();var entryViews=new List<byte[]>();
     AuthPending pending=new();var auth=new AuthHttpHost(store,log,pending);using var stop=new CancellationTokenSource();var authLoop=auth.RunAsync(stop.Token);
     var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
     ushort seq=0;
@@ -82,7 +83,7 @@ try
         var login=new List<byte>();var name=Encoding.ASCII.GetBytes(owner);Wire.PutU32(login,(uint)name.Length);login.AddRange(name);login.Add(0);Wire.PutU32(login,0);login.Add(0);Wire.PutU32(login,0);Wire.PutU32(login,512);login.AddRange(new byte[512+12+2]);
         await stream.WriteAsync(Packet(1,login.ToArray()));var accepted=await Frame(stream);Need(Key(accepted,1,1)&&accepted[16]==1,"source C1");
         var selection=await Barrier(stream,4,[0,0],2);Need(selection.Any(f=>Key(f,1,4)&&f[16]==1)&&selection.Any(f=>Key(f,0,707))&&selection.Any(f=>Key(f,0,1763)),"actual source C4");
-        var ready=await TownBarrier(stream,1715,new byte[16]);Need(ready.Any(f=>Key(f,1,1715)&&f.AsSpan(16).SequenceEqual(new byte[]{1,0,0,0,0})),"actual source live heartbeat");Owner();return client;
+        var ready=await TownBarrier(stream,1715,new byte[16]);entryViews.AddRange(selection.Concat(ready).Where(f=>Key(f,0,108)||Key(f,0,2166)));Need(ready.Any(f=>Key(f,1,1715)&&f.AsSpan(16).SequenceEqual(new byte[]{1,0,0,0,0})),"actual source live heartbeat");Owner();return client;
     }
     async Task Exit(TcpClient client)
     {
@@ -299,6 +300,11 @@ try
         stage="enabled-selection";var active=await Join();var pre=Snapshot();var prior=Panda(pre)??throw new InvalidDataException("Original entering day progress absent");
         int day=Day(DateTimeOffset.UtcNow);
         Need(prior["Day"]!.GetValue<int>()==day&&!prior["Spent"]!.GetValue<bool>()&&prior["Round"]==null&&prior["Score"]!.GetValue<int>()==0&&prior["Proper"]!.GetValue<int>()==0&&!prior["Reset"]!.GetValue<bool>(),"actual source fresh daily chance");
+        stage="same-active-revision";var unchanged=Snapshot();var previousConfig=game.Activities.Read();
+        var revised=game.Activities.Update(previousConfig.Revision,true,previousConfig.Events);
+        Need(revised.Revision==previousConfig.Revision+1&&revised.MasterEnabled&&revised.Events.SequenceEqual(previousConfig.Events),"actual original same active revision only");
+        var revisionFrames=await TownBarrier(active.GetStream(),1715,new byte[16]);
+        Need(AckBody(revisionFrames,1715).SequenceEqual(new byte[]{1,0,0,0,0})&&!revisionFrames.Any(f=>Key(f,0,2166)||Key(f,0,108))&&JsonNode.DeepEquals(unchanged,Snapshot()),"original same active revision no repeat panel or physical save");
         var startFrames=await Observe(active,"actual-start",start,true,1);
         var reveal=startFrames.Single(f=>Key(f,0,2166))[16..];
         long began=Panda(Snapshot())!["Round"]!["Began"]!.GetValue<long>();
@@ -351,7 +357,7 @@ try
         Need(AckBody(freshDuplicate,95).SequenceEqual(ClaimAck([]))&&JsonNode.DeepEquals(claimed,Snapshot())&&!freshDuplicate.Any(f=>Key(f,0,53)),"source old attachments still cannot recredit");VisibleMailbox(freshDuplicate,0);Alarm(freshDuplicate,0);
         await Close(fresh);Need(cases.Count==9,"exact actual genuine earned prior chain");
         using var outputFile=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-        JsonSerializer.Serialize(outputFile,new{Schema=1,SourceCommit=Pin,RustCommit=rust,Scope="original-own-earned-panda-bamboo-mail-claim-only",ActualSourceTcp=true,CurrentRealSourceDay=true,OriginalVisibleRevealOnly=true,ActualLiveMatching=true,GeneratedOwnRoleOnly=true,Cases=cases,Mailbox=new{Opened=opened,Wrong=wrong,Granted=granted,Duplicate=duplicate,FreshOpen=freshOpen,FreshDuplicate=freshDuplicate,Before=earned,After=claimed,Reentry=resumed,VisibleRows=visibleRows.Select(v=>new{v.Claim,v.Mail,v.Item,v.Count}).ToArray()},Complete=true});
+        JsonSerializer.Serialize(outputFile,new{Schema=1,SourceCommit=Pin,RustCommit=rust,Scope="original-own-earned-panda-bamboo-mail-claim-only",Owner=owner,BeforeAuth=beforeAuth,EntryViews=entryViews,SameActiveRevision=revisionFrames,ActualSourceTcp=true,CurrentRealSourceDay=true,OriginalVisibleRevealOnly=true,ActualLiveMatching=true,GeneratedOwnRoleOnly=true,Cases=cases,Mailbox=new{Opened=opened,Wrong=wrong,Granted=granted,Duplicate=duplicate,FreshOpen=freshOpen,FreshDuplicate=freshDuplicate,Before=earned,After=claimed,Reentry=resumed,VisibleRows=visibleRows.Select(v=>new{v.Claim,v.Mail,v.Item,v.Count}).ToArray()},Complete=true});
         Console.WriteLine("CSHARP_FD72_PANDA_CLAIM_PASS genuine-start=1 visible-pairs=6 earned-mails=2 own-visible-claims=2 panda=3 bamboo=3 receipts=2 wrong=1 duplicate=1 fresh-duplicate=1 zero-wallet-bag=true");
     }
     finally{auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}

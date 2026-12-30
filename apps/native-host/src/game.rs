@@ -64,6 +64,8 @@ mod nested_selection_gift_delivery;
 mod ordinary_horn_delivery;
 #[path = "ordinary_quality_window.rs"]
 mod ordinary_quality_window;
+#[path = "game_panda.rs"]
+mod panda_delivery;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 #[path = "game_random_gift.rs"]
@@ -568,6 +570,7 @@ struct Session {
     journey_shown: Option<crate::journey::JourneyView>,
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     live_activity: crate::live_activity_schedule::ActivitySession,
+    panda: panda_delivery::State,
     weekly_mission_lifecycle: crate::weekly_mission_default_lifecycle::WeeklyDefaultLifecycle,
     weekly_mission_selection: Option<(u16, crate::journey_schedule::JourneySchedule)>,
     // Delivery marker from a genuinely completed staged C4, not an
@@ -3274,6 +3277,7 @@ fn try_staged_selection(
             .map_or(StoreError::Unavailable, |failure| failure.error)));
     }
     if result.completed {
+        panda_delivery::clear_selection(session);
         session.channel_reconnect = false;
         session.selected = result
             .state
@@ -5551,6 +5555,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         journey_shown: None,
         weekly_clock: None,
         live_activity: crate::live_activity_schedule::ActivitySession::default(),
+        panda: panda_delivery::State::default(),
         weekly_mission_lifecycle: Default::default(),
         weekly_mission_selection: None,
         destiny_default_selection: None,
@@ -7544,6 +7549,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 {
                     journey_claim(&mut writer, &mut session, services, &packet.body, now)?;
                 }
+                681 if packet.body.get(..4) == Some(&2637u32.to_le_bytes()) => {
+                    panda_delivery::publish_or_action(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        now,
+                        Some(&packet.body),
+                    )?;
+                }
                 681 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),
@@ -7777,13 +7791,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .pending_mail_headers
                         .lock()
                         .map_err(|_| io::Error::other("mail header cache"))?;
-                    if let Some(result) = crate::mailbox_commands::claim_mail_shared(
+                    let panda_owner = panda_delivery::current_owner(&session, services)?;
+                    if let Some(result) = crate::mailbox_commands::claim_mail_current_panda(
                         &services.store,
                         session.selected.as_ref(),
                         &packet.body,
                         (now / 1000) as i64,
                         &mut auction,
                         &mut headers,
+                        panda_owner,
                     )
                     .map_err(db)?
                     {
@@ -9606,6 +9622,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     session.selected = Some(prepared.character);
+                    panda_delivery::clear_selection(&mut session);
                     if let Some(row) = session.selected.as_ref() {
                         session.weekly_mission_selection =
                             Some((row.id, jar_progress_selection_schedule.clone()));
@@ -12399,6 +12416,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             "Town" | "Dungeon" | "DungeonSelect"
                         );
                     if activity_current {
+                        panda_delivery::publish_or_action(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            now,
+                            None,
+                        )?;
+                    }
+                    if activity_current && !panda_delivery::shown(&session) {
                         live_activity_delivery::publish_changed(
                             &mut writer,
                             &mut session,
@@ -12462,6 +12488,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.live_activity.clear_jar_progress();
                     session.weekly_mission_lifecycle.clear();
                     session.weekly_mission_selection = None;
+                    panda_delivery::clear_selection(&mut session);
                     session.selected = None;
                     session.selected_resume_view = None;
                     session

@@ -181,6 +181,7 @@ pub mod title_bead;
 pub use pet_artifact_moves::{
     ExistingOrdinaryPetArtifactFame, observe_existing_ordinary_artifact_fame,
 };
+mod panda_match;
 pub mod pet_bead;
 mod pet_feed;
 mod pet_food_moves;

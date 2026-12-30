@@ -330,6 +330,23 @@ fn prepare_mail_inner(
             crate::classic_jar::readable_batch(raw)?;
             support["LastClassic"] = catalog.normalize_account(None)?["LastClassic"].clone();
         }
+        // The exact first-chance Panda archive is independent of Grave
+        // recovery. Preserve its stored value; never normalize or activate it
+        // here. The owner still needs actual supported game/claim gates.
+        if let Some(raw) = saved_festival.and_then(|saved| saved.get("Panda03")) {
+            let defaults = catalog.normalize_account(None)?;
+            if raw != &defaults["Panda03"] {
+                if row.level != 1
+                    || row.job != 0
+                    || row.state()?.get("grow_type").map_or(Some(0), Value::as_u64) != Some(0)
+                    || !crate::panda_match::archive(raw, Some(row.id))
+                    || festival.get("Panda03") != Some(raw)
+                {
+                    return Err(invalid());
+                }
+                support["Panda03"] = defaults["Panda03"].clone();
+            }
+        }
         // Retain the prior unsupported-activity gate for every other field.
         catalog.require_supported(&support)?;
     }

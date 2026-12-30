@@ -1,0 +1,213 @@
+name: Native first-chance Panda full isolated lifecycle
+on:
+  push:
+    branches: ['draft/prd-panda-lifecycle-native-20261230']
+    paths:
+      - 'tools/csharp-panda-claim-oracle/**'
+      - 'apps/native-host/src/panda_match.rs'
+      - 'apps/native-host/src/store/panda.rs'
+      - 'apps/native-host/src/store/selection.rs'
+      - 'apps/native-host/src/mailbox_commands.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/festival.rs'
+      - 'apps/native-host/src/mailbox.rs'
+      - 'apps/native-host/src/game_panda.rs'
+      - 'apps/native-host/src/journey_schedule.rs'
+      - 'apps/native-host/src/live_activity_schedule.rs'
+      - 'apps/native-host/src/game_live_activity.rs'
+      - 'apps/native-host/tests/panda_lifecycle.rs'
+      - '.github/workflows/rust-native-panda-lifecycle.yml'
+permissions:
+  contents: read
+concurrency:
+  group: panda-native-full-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  original-native-panda-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      RUST_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Original and native actual complete own Panda lifecycle
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          0d647e097fc82d80938a349659112fe85f985b71 Activities03/GameServer.MayProgress.cs
+          fa4328fbb89cfc8f16e3d10d6d3e320928a09bac Activities03/GameServer.PandaMatch.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          0a5c71035d4340701855f28001c46f865c32e720 AuctionSettlement.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          cfaf87bc90c904a722b1583b17e8a8d68cd4dbcf GameServer.FestivalRoutes.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          b37a3cf3d66c6dd4010b708a6ddad915bc7b5031 Activities03/GameServer.RewardMail03.cs
+          3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
+          d18534efa38d89ebe7ca805b22ef761b6bd084eb GameServer.FestivalReceipts.cs
+          a02f49b558d3e88a5a5a04b91c5daeabe48d63e9 AdventureOffers.cs
+          9bc57eae9132814e32496e8cdc7f33689de53f0b CharStore.Adventure.cs
+          ff372ddf4cde3a9c748c4bdb9aa696ff047b1918 CharStore.BagReceipts.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          a473c56e45371d54286421ee8d2382356568a996 FestivalMaterials.cs
+          f4602c3235c095c9bfbf403729af6dbd4a286306 GameServer.Adventure.cs
+          7715ab19c48b2afd09674552670b3743920fe76e GameServer.Mailbox.cs
+          BLOBS
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="panda-native-full-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/panda-native-full-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? target="${cid:-$label}" observed
+            observed="$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)"
+            if [[ "$observed" == "/$label $label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || status=1
+            elif [[ -n "$observed" || -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            trap - EXIT
+            exit "$status"
+          }
+          trap cleanup EXIT
+          fail() { printf 'PCLAIM_PANDA_SOURCE_FAIL stage=%s\n' "$1"; exit 1; }
+          run() {
+            local stage="$1"; shift
+            if ! "$@" >"$private/$stage.log" 2>&1; then
+              grep -Eo 'error CS[0-9]{4}|Source exception type: [A-Za-z0-9]+' "$private/$stage.log" | sort -u | head -6 || true
+              grep -Ex 'Source PCLAIM stage: (preflight|isolated-config|enabled-selection|actual-start|actual-reveal|pair-[1-6]|duplicate-final|finish|mail-open|wrong-attachment|actual-claim|duplicate-claim|relogin|fresh-open|fresh-duplicate)' "$private/$stage.log" | tail -1 || true
+              grep -Ex 'Source PCLAIM check: [A-Za-z0-9 -]{1,120}' "$private/$stage.log" | tail -1 || true
+              if [[ "$stage" == rust-format ]]; then
+                grep -oE 'apps/native-host/(src|tests)/[A-Za-z0-9_/-]+\.rs:[0-9]{1,7}' "$private/$stage.log" | sort -u | head -12 || true
+              fi
+              fail "$stage"
+            fi
+          }
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/$prefix"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" >"$private/NuGet.Config"
+          props=("-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" '-p:NuGetAudit=false' '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          run original-build dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "${props[@]}"
+          project=tools/csharp-panda-claim-oracle/Oracle.csproj
+          oracle_props=("-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "${props[@]}")
+          run oracle-build dotnet build "$project" --nologo "${oracle_props[@]}"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          user="cn100_pclaim_$(openssl rand -hex 6)"
+          export PCLAIM_OWNER="pclaim_$(openssl rand -hex 6)"
+          export PCLAIM_PASSWORD="$(openssl rand -hex 24)"
+          export PCLAIM_MAC="$(openssl rand -hex 6)"
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          [[ "$suffix" =~ ^[0-9]{23}$ ]]
+          database="dnf100_pclaim_panda_source_$suffix"
+          for value in "$MYSQL_ROOT_PASSWORD" "$password" "$user" "$database" "$PCLAIM_OWNER" "$PCLAIM_PASSWORD" "$PCLAIM_MAC"; do echo "::add-mask::$value"; done
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1 || fail mysql-start
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$user" "$password"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$user"; } | sql >"$private/setup.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$database;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export PCLAIM_SOURCE_RECEIPT="$private/source.json"
+          export PCLAIM_SQL_USER="$user"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          run original-flow dotnet run --project "$project" --no-build --no-restore "${oracle_props[@]}" -- "$PCLAIM_SOURCE_RECEIPT"
+          marker='CSHARP_FD72_PANDA_CLAIM_PASS genuine-start=1 visible-pairs=6 earned-mails=2 own-visible-claims=2 panda=3 bamboo=3 receipts=2 wrong=1 duplicate=1 fresh-duplicate=1 zero-wallet-bag=true'
+          grep -Fxq "$marker" "$private/original-flow.log" || fail marker
+          test -s "$PCLAIM_SOURCE_RECEIPT"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          raw = Path(os.environ['PCLAIM_SOURCE_RECEIPT']).read_bytes()
+          for key in ('MYSQL_ROOT_PASSWORD','PCLAIM_PASSWORD'):
+              if os.environ[key].encode() in raw: raise SystemExit('Unexpected plaintext fixture credential')
+          evidence = json.loads(raw)
+          assert evidence['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert evidence['BeforeAuth']['Documents'] == []
+          assert evidence['RustCommit'] == os.environ['RUST_COMMIT']
+          assert evidence['Scope'] == 'original-own-earned-panda-bamboo-mail-claim-only'
+          assert evidence['ActualSourceTcp'] is True
+          assert evidence['GeneratedOwnRoleOnly'] is True
+          assert evidence['CurrentRealSourceDay'] is True
+          assert evidence['OriginalVisibleRevealOnly'] is True
+          assert evidence['ActualLiveMatching'] is True
+          assert evidence['Complete'] is True
+          cases=evidence['Cases']
+          assert [c['Label'] for c in cases] == ['actual-start','pair-1','pair-2','pair-3','pair-4','pair-5','pair-6','duplicate-final','finish']
+          assert [c['Success'] for c in cases] == [True,True,True,True,True,True,True,False,True]
+          assert all(c['Opcode'] == 681 for c in cases)
+          mail=evidence['Mailbox']
+          assert sorted((r['Item'],r['Count']) for r in mail['VisibleRows']) == [(490026238,3),(490026239,3)]
+          assert mail['After']['Revision']-mail['Before']['Revision'] == 2
+          assert mail['After'] == mail['Reentry']
+          PY
+          echo "$marker"
+          # Exact local Rust host regression only. Source generated PriorAuth
+          # rows are sole input; each real native mode starts from fresh schema.
+          run rust-toolchain rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          run rust-format cargo +1.88.0 fmt --manifest-path apps/native-host/Cargo.toml -- --check
+          run rust-strict cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --test panda_lifecycle -- -D warnings
+          run rust-compile cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test panda_lifecycle --no-run
+          run rust-panda-core cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib panda_match::tests
+          grep -Eq '^test result: ok\. 5 passed; 0 failed;' "$private/rust-panda-core.log" || fail rust-panda-core-count
+          run rust-panda-profile cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib journey_schedule::panda_isolated_profile_tests::panda_requires_explicit_disabled_implicit_golden_dust -- --exact
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$private/rust-panda-profile.log" || fail rust-panda-profile-count
+          run rust-panda-current-day cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib game::panda_delivery::tests::panda_same_command_profile_and_panel_day_are_current -- --exact
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$private/rust-panda-current-day.log" || fail rust-panda-current-day-count
+          run rust-fixture-name cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test panda_lifecycle actual_fixture_name_encoding -- --exact
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$private/rust-fixture-name.log" || fail rust-fixture-name-count
+          for mode in full timeout-one timeout-zero cancel abandon; do
+            suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+            [[ "$suffix" =~ ^[0-9]{23}$ ]]
+            export PANDA_NATIVE_DATABASE="dnf100_panda_rust_$suffix"
+            export PANDA_NATIVE_ACTIVITY_FILE="$private/activity-$mode.json"
+            export PANDA_MODE="$mode"
+            echo "::add-mask::$PANDA_NATIVE_DATABASE"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$PANDA_NATIVE_DATABASE" "$PANDA_NATIVE_DATABASE" "$user" | sql >"$private/native-setup-$mode.log" 2>&1
+            run "native-$mode" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test panda_lifecycle actual_native_panda_lifecycle -- --ignored --exact --nocapture
+            native_marker="NATIVE_PANDA_LIFECYCLE_PASS mode=$mode actual-owner=true actual-clock=true complete=true no-other-assets=true"
+            grep -Fxq "$native_marker" "$private/native-$mode.log" || fail "native-marker-$mode"
+            echo "$native_marker"
+          done
+      - name: Recover only this run's disposable MySQL
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="panda-native-full-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ "$found" == *$'\n'* ]] ||
+             [[ "$(docker inspect --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            exit 1
+          fi
