@@ -68,6 +68,56 @@ fn actual_fd72_closed_battle_pass_entry_tcp() {
         let mut bad = input.clone();
         bad.globals["BattlePass"][&owner]["AccountId"] = serde_json::json!("foreign");
         assert!(dof100_native_host::town_entry::retained_closed_pass_account(&bad).is_err());
+        // Existing execution entry points remain strict. Only the explicit
+        // host policy below may admit this retained, disabled-account ledger.
+        let all = input.characters.clone();
+        let guild = dof100_native_host::guild::GuildRuntime::default();
+        let target = all
+            .iter()
+            .find(|r| r.id == row(&case["Selected"]).id)
+            .unwrap();
+        let requested = RequestedRoster::from_physical(&input, target).unwrap();
+        let context = dof100_native_host::selection_session::SelectionContext {
+            target: target.id,
+            legacy_room: true,
+            black_diamond: false,
+            account_options_due: true,
+            channel_reconnect: false,
+            room_type: 128,
+            all_characters: &all,
+            guild_runtime: &guild,
+        };
+        let state = dof100_native_host::selection_session::SelectionSessionState {
+            snapshot: input.clone(),
+            selected: None,
+            runtime: Default::default(),
+            adventure: None,
+            auction: None,
+            guild_circles: serde_json::json!({}),
+            scene_guild: 0,
+            scene_circle: 0,
+            arad_refresh_at: 0,
+            entry_quest_sync_pending: false,
+        };
+        let mut publications = 0;
+        let strict = dof100_native_host::selection_session::execute_requested(
+            &store,
+            state,
+            &context,
+            &requested,
+            || (case["EntryMillis"].as_u64().unwrap() / 1000) as i64,
+            |_, _| {
+                publications += 1;
+                Ok(())
+            },
+        );
+        assert!(!strict.completed && strict.close_transport);
+        assert_eq!(
+            strict.failure.unwrap().error,
+            dof100_native_host::store::StoreError::InvalidRecord
+        );
+        assert_eq!(publications, 0);
+        check_physical(&mut sql, &case["Before"]);
         let now = case["NowMillis"].as_u64().unwrap();
         let clock = Arc::new(Clock(AtomicU64::new(now)));
         let pending = Arc::new(PendingLogins::default());
