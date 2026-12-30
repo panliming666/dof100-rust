@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "50fa86dd0aa0315f0328571d7a5c29270068f6fa",
+  "rust_dev": "236f3abe3e7aa4852fa0074b54a6ede2bfcef89a",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only.",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance.",
   "additional_merged_prs": [
     371,
     372,
@@ -69,14 +69,20 @@
     449,
     451,
     452,
-    453
+    453,
+    455,
+    456,
+    457,
+    458,
+    459,
+    461
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 196,
+    "narrow_evidence": 197,
     "open": 345,
-    "component_or_static": 53,
+    "component_or_static": 52,
     "card_evidence": 16,
     "historical_failure": 3
   },
@@ -293,6 +299,21 @@
       "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
       "evidence_kind": "local_detached_component",
       "scope": "Pixel601 read-only side mission definitions and day projection; no live activity, claims or event2557."
+    },
+    {
+      "id": "F-142",
+      "from": "component_or_static",
+      "to": "narrow_evidence",
+      "pr": 461,
+      "head": "dbd8e5e973a7793b4cde0e15bdbdb4a6a9c0b7e6",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52663127498
+      ],
+      "jobs": [
+        162976157635
+      ],
+      "scope": "single fixed ordinary warm Town paid permanent avatar SKU120002; actual isolated service SQL debit/rollback/owner/hidden stale, full planner packet shape; other SKUs/mixed cold and TCP remain open."
     }
   ],
   "requirements": [
@@ -862,7 +883,7 @@
     },
     {
       "id": "F-142",
-      "category": "component_or_static"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-143",
