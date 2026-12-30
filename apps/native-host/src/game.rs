@@ -1387,6 +1387,153 @@ fn story3147_current_town_owner(session: &Session, services: &Services) -> io::R
             .is_some_and(|endpoint| Arc::ptr_eq(endpoint, &session.endpoint)))
 }
 
+/// Actual current owner only. The global command gate is held by each caller
+/// (C3 handoff, C7 or end-of-connection). Source cancels an ordinary visit at
+/// the active player's unregister, or when the final owner session leaves.
+/// No persisted ordinary result, reward or invented connection is produced.
+fn retire_first_floor_owner(
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if !story3147_current_town_owner(session, services)? {
+        return Ok(());
+    }
+    let Some(selected) = session.selected.as_ref() else {
+        return Ok(());
+    };
+    let snapshot = services
+        .store
+        .account_snapshot(&selected.account_id)
+        .map_err(db)?;
+    let Some(active) = crate::adventure_day::pending_first_floor_owner(&snapshot) else {
+        return Ok(());
+    };
+    let last_owner = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        snapshot
+            .characters
+            .iter()
+            .all(|row| online.get(&row.id).is_none_or(|p| *p == session.peer))
+    };
+    if active != selected.id && !last_owner {
+        return Ok(());
+    }
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == selected.id && r.account_id == selected.account_id)
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let plan = crate::adventure_day::prepare_first_floor_connection_cleanup(
+        &snapshot,
+        physical,
+        (now / 1000) as i64,
+        false,
+    )
+    .map_err(db)?
+    .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    // Source MarkAradConnection is one account save. A failed write does not
+    // grant or mark the run settled. A subsequent real first C4 can recover
+    // a retained visit after its normal admission checks.
+    let saved = services
+        .store
+        .save_ordinary3_adventure(&snapshot, physical, &plan.globals)
+        .map_err(db)?;
+    session.adopt_roster_snapshot(&saved.snapshot);
+    session.owner_snapshot = Some(saved.snapshot);
+    Ok(())
+}
+
+/// The actual native source owner path for one ordinary Arad floor. Shared
+/// account peers, unrelated regions and any clear report stay unsupported.
+fn first_floor_command(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    opcode: u16,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    if session.arad_region != 1
+        || !session.room_runtime.backpack_init_sent
+        || session.entry_quest_pending
+        || session.arad_refresh_at != 0
+        || !story3147_current_town_owner(session, services)?
+    {
+        return send(writer, 1, opcode, &[0, 1, 0]);
+    }
+    let (Some(row), Some(cache)) = (
+        session.selected.as_ref(),
+        session.endpoint.adventure().map_err(db)?,
+    ) else {
+        return send(writer, 1, opcode, &[0, 1, 0]);
+    };
+    let snapshot = services
+        .store
+        .account_snapshot(&row.account_id)
+        .map_err(db)?;
+    let solitary = {
+        let online = services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?;
+        snapshot
+            .characters
+            .iter()
+            .all(|r| online.get(&r.id).is_none_or(|p| *p == session.peer))
+    };
+    if !solitary {
+        return send(writer, 1, opcode, &[0, 1, 0]);
+    }
+    let scope = crate::adventure_day::FirstFloorScope {
+        row,
+        cache: &cache,
+        runtime: &session.room_runtime,
+        region: session.arad_region,
+        now: (now / 1000) as i64,
+        activity_file: services.activity_file.as_deref(),
+    };
+    let plan = match opcode {
+        1793 => crate::adventure_day::prepare_first_floor_start(&snapshot, &scope, body),
+        1794 => crate::adventure_day::prepare_first_floor_stop(&snapshot, &scope, body),
+        _ => return send(writer, 1, opcode, &[0, 1, 0]),
+    }
+    .map_err(db)?;
+    let Some(plan) = plan else {
+        return send(writer, 1, opcode, &[0, 1, 0]);
+    };
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|p| p.id == row.id && p.account_id == row.account_id)
+        .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    let saved = match services
+        .store
+        .save_ordinary3_adventure(&snapshot, physical, &plan.globals)
+    {
+        Ok(saved) => saved,
+        Err(StoreError::RevisionConflict) => return send(writer, 1, opcode, &[0, 1, 0]),
+        Err(error) => return Err(db(error)),
+    };
+    session.adopt_roster_snapshot(&saved.snapshot);
+    session.owner_snapshot = Some(saved.snapshot);
+    // No material, level, challenge or coin change in this scoped path.
+    // Keep the existing warm owner AdventureSession cache intact.
+    crate::town_title::publish(&plan.packets, |packet| {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )
+    })
+}
+
 // The C19 hero suffix is deliberately limited to one currently registered
 // ordinary owner, with no other bound same-account peer. The source's shared
 // owner notifications and non-default regions are outside this narrow path.
@@ -2365,14 +2512,23 @@ fn try_staged_selection(
         .account
         .as_deref()
         .ok_or_else(|| io::Error::other("selection owner"))?;
-    let (snapshot, all_characters) = services
+    let (mut snapshot, all_characters) = services
         .store
         .account_snapshot_with_all_characters(account)
         .map_err(db)?;
+    let retained_first_floor = crate::adventure_day::pending_first_floor_owner(&snapshot).is_some();
     let Some(requested) = session.roster_authority.get(&target).cloned() else {
+        if retained_first_floor {
+            send(writer, 1, 4, &[0, 20, 0])?;
+            return Ok(true);
+        }
         return Ok(false);
     };
     if requested.row.account_id != account {
+        if retained_first_floor {
+            send(writer, 1, 4, &[0, 20, 0])?;
+            return Ok(true);
+        }
         return Ok(false);
     }
     let Some(row) = snapshot
@@ -2381,13 +2537,17 @@ fn try_staged_selection(
         .find(|row| row.id == target)
         .cloned()
     else {
+        if retained_first_floor {
+            send(writer, 1, 4, &[0, 20, 0])?;
+            return Ok(true);
+        }
         return Ok(false);
     };
     let current_requested =
         crate::selection_session::RequestedRoster::from_physical(&snapshot, &row).map_err(db)?;
     let authority_current = requested.fixed_revision == current_requested.fixed_revision
         && requested.row.state_json == current_requested.row.state_json;
-    let (old_ids, guild_runtime) = {
+    let (old_ids, guild_runtime, other_account_online) = {
         let online = services
             .online
             .lock()
@@ -2413,13 +2573,49 @@ fn try_staged_selection(
                     .collect(),
                 circles: session.guild_circles.clone(),
             },
+            snapshot
+                .characters
+                .iter()
+                .any(|r| online.get(&r.id).is_some_and(|p| *p != session.peer)),
         )
+    };
+    // First real account/role admission after an interrupted ordinary visit.
+    // Simulate its source connection cleanup *before* admission and commit
+    // only after every existing staged admission check passes. Never use an
+    // invalid target, stale cached authority or another online peer to clear
+    // an active visit, and never fall back to a legacy active-run admission.
+    let recovery_before = if retained_first_floor {
+        if !authority_current
+            || requested.row != current_requested.row
+            || other_account_online
+            || !old_ids.is_empty()
+            || session.selected.is_some()
+        {
+            send(writer, 1, 4, &[0, 20, 0])?;
+            return Ok(true);
+        }
+        let Some(plan) = crate::adventure_day::prepare_first_floor_connection_cleanup(
+            &snapshot,
+            &row,
+            (now / 1000) as i64,
+            true,
+        )
+        .map_err(db)?
+        else {
+            send(writer, 1, 4, &[0, 20, 0])?;
+            return Ok(true);
+        };
+        let before = snapshot.clone();
+        snapshot.globals = plan.globals;
+        Some(before)
+    } else {
+        None
     };
     let mut auction = services
         .auction
         .lock()
         .map_err(|_| io::Error::other("shared auction cache"))?;
-    let state = SelectionSessionState {
+    let mut state = SelectionSessionState {
         snapshot,
         selected: session.selected.clone(),
         runtime: session.room_runtime.clone(),
@@ -2461,7 +2657,28 @@ fn try_staged_selection(
         || crate::selection_session::validate_admission(&state, &row, &context, (now / 1000) as i64)
             .is_err()
     {
+        if recovery_before.is_some() {
+            send(writer, 1, 4, &[0, 20, 0])?;
+            return Ok(true);
+        }
         return Ok(false);
+    }
+    if let Some(before) = recovery_before {
+        let saved =
+            match services
+                .store
+                .save_ordinary3_adventure(&before, &row, &state.snapshot.globals)
+            {
+                Ok(saved) => saved,
+                Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                    send(writer, 1, 4, &[0, 20, 0])?;
+                    return Ok(true);
+                }
+                Err(error) => return Err(db(error)),
+            };
+        state.snapshot = saved.snapshot;
+        session.adopt_roster_snapshot(&state.snapshot);
+        session.owner_snapshot = Some(state.snapshot.clone());
     }
     let entropy = services
         .arad_entropy
@@ -5703,6 +5920,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 1800, &[0, 1, 0])?;
                     }
                 }
+                1793 | 1794 => {
+                    first_floor_command(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 1801 => {
                     // Single ordinary ticket recruit, under the existing warm
                     // owner, solitary current-account and default-region gate.
@@ -6614,6 +6841,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         remember_public_town(&mut session, services, now)?;
                         let old_ids = registered_rest_ids(&session, services)?;
                         leave_rest_ids(&mut session, services, &old_ids)?;
+                        retire_first_floor_owner(&mut session, services, now)?;
                         services
                             .online
                             .lock()
@@ -10996,6 +11224,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 7 if session.account.is_some() => {
                     remember_public_town(&mut session, services, now)?;
                     journey_time(&mut session, services, now, true, true)?;
+                    retire_first_floor_owner(&mut session, services, now)?;
                     session.battle_pass_view = None;
                     session.growth_ticket_post = None;
                     let old_ids = registered_rest_ids(&session, services)?;
@@ -13327,6 +13556,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .and_then(|now| remember_public_town(&mut session, services, now));
     let cleanup = registered_rest_ids(&session, services)
         .and_then(|ids| leave_rest_ids(&mut session, services, &ids));
+    let first_floor_cleanup = services
+        .clock
+        .unix_millis()
+        .and_then(|now| retire_first_floor_owner(&mut session, services, now));
     let previous_friend_presence = session.friend_presence;
     ownership.retire();
     let friend_refresh = services.clock.unix_millis().and_then(|now| {
@@ -13339,6 +13572,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
     result
         .and(remembered)
         .and(cleanup)
+        .and(first_floor_cleanup)
         .and(friend_refresh)
         .and(invitation_cleanup)
         .and(presence)
