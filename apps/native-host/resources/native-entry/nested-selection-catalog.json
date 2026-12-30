@@ -1,0 +1,78 @@
+{
+  "Schema": 1,
+  "SourceCommit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "AssemblySha256": "05146a9e9e767a53fef809ceb43fafd24a27571b5d8a7da7b7d789a6decf98df",
+  "SourceSha256": "ba6c88fc9845aa220833c88e4badade7c7356cbed2c773fc9b1cdefe2785987b",
+  "Boxes": [
+    {
+      "Box": 10304375,
+      "AutoOpenSeal": false,
+      "Type": "`[booster selection]` 0",
+      "Minimum": "85",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Options": [
+        {
+          "Category": 0,
+          "Color": 0,
+          "Item": 100312095,
+          "Count": 1,
+          "Declared": "equipment",
+          "Rarity": 4,
+          "Durability": 0,
+          "VoucherDays": 0
+        },
+        {
+          "Category": 0,
+          "Color": 0,
+          "Item": 100300212,
+          "Count": 1,
+          "Declared": "equipment",
+          "Rarity": 4,
+          "Durability": 0,
+          "VoucherDays": 0
+        },
+        {
+          "Category": 0,
+          "Color": 0,
+          "Item": 100321954,
+          "Count": 1,
+          "Declared": "equipment",
+          "Rarity": 4,
+          "Durability": 0,
+          "VoucherDays": 0
+        }
+      ]
+    },
+    {
+      "Box": 10304376,
+      "AutoOpenSeal": false,
+      "Type": "`[booster selection]` 0",
+      "Minimum": "85",
+      "Maximum": "",
+      "SelectionCount": "1",
+      "Options": [
+        {
+          "Category": 0,
+          "Color": 0,
+          "Item": 100343175,
+          "Count": 1,
+          "Declared": "equipment",
+          "Rarity": 4,
+          "Durability": 0,
+          "VoucherDays": 0
+        },
+        {
+          "Category": 0,
+          "Color": 0,
+          "Item": 100352106,
+          "Count": 1,
+          "Declared": "equipment",
+          "Rarity": 4,
+          "Durability": 0,
+          "VoucherDays": 0
+        }
+      ]
+    }
+  ]
+}
