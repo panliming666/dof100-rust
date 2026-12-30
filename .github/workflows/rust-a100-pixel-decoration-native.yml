@@ -1,7 +1,7 @@
 name: Native exact own Pixel decoration same-session and recovery
 on:
   push:
-    branches: ['hold/prd-a100-pixel-decoration-native']
+    branches: ['draft/prd-a100-pixel-decoration-native-20261230']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_pixel_entry.rs'
