@@ -10,7 +10,9 @@ pub(crate) mod decoration_delivery;
 mod default_refusal_delivery;
 #[path = "game_pixel_dispatch.rs"]
 pub(crate) mod dispatch_delivery;
-pub(crate) use dispatch_delivery::{ProductCommitProposal, ProductFingerprint, ProductSqlPrior};
+pub(crate) use dispatch_delivery::{
+    ProductCommitProposal, ProductFingerprint, ProductSqlPrior, TripWrite,
+};
 #[path = "pixel_market_observed.rs"]
 mod first_market;
 
@@ -137,6 +139,12 @@ pub(super) struct State {
     fresh_auth: Option<dispatch_delivery::FreshConnection>,
     first_dispatch: Option<dispatch_delivery::FirstEntry>,
     fresh_shown: Option<dispatch_delivery::FreshShown>,
+    manual_entry_tick: Option<i64>,
+    manual_fresh_auth: bool,
+    manual_selection_attempt: bool,
+    manual_fresh_selection: bool,
+    manual_live: Option<dispatch_delivery::manual_recall_delivery::PublishedLiveTrip>,
+    manual_fresh: Option<dispatch_delivery::manual_recall_delivery::FreshTripShown>,
     // Only actual known free placement plus published source N1940/ACK.
     placed_live: Option<dispatch_delivery::free_shop::PlacedLive>,
     product_account:
@@ -154,6 +162,8 @@ impl State {
         let mut first_market = std::mem::take(&mut self.first_market);
         first_market.clear_confirmed_view();
         let fresh_auth = self.fresh_auth.take();
+        let manual_fresh_selection =
+            self.manual_fresh_auth && self.manual_selection_attempt && fresh_auth.is_some();
         let auth_observed = self.auth_observed;
         let mut default_refusal = std::mem::take(&mut self.default_refusal);
         let default_refusal_selection = default_refusal.completed_selection();
@@ -165,6 +175,7 @@ impl State {
         self.first_market = first_market;
         self.auth_observed = auth_observed;
         self.fresh_auth = fresh_auth;
+        self.manual_fresh_selection = manual_fresh_selection;
         self.decoration = decoration;
         self.market_selection = Some(id);
         self.pending = captured.map(|p| (id, p));
@@ -234,6 +245,23 @@ impl State {
             self.fresh_shown = None;
         }
         if self
+            .manual_live
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.manual_live = None;
+        }
+        if self
+            .manual_fresh
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.manual_fresh = None;
+        }
+        if self.first_dispatch.is_none() && self.manual_live.is_none() {
+            self.manual_entry_tick = None;
+        }
+        if self
             .pending
             .as_ref()
             .is_some_and(|(_, p)| profile != Some(p))
@@ -283,13 +311,31 @@ pub(super) fn observe_profile(state: &mut State, observed: Option<&ExactProfile>
 
 // Actual successful C1 after existing one-use login and ACK. Repeated C1,
 // C4 or C7 can never mint a new fresh connection marker.
-pub(super) fn observe_authenticated(session: &Session, state: &mut State) {
+pub(super) fn observe_authenticated(session: &Session, state: &mut State, manual_exact_auth: bool) {
     if !state.auth_observed {
         state.auth_observed = true;
         state.fresh_auth = dispatch_delivery::capture_new_auth(session);
+        state.manual_fresh_auth = manual_exact_auth && state.fresh_auth.is_some();
         state.default_refusal.authenticated(session);
         state.decoration.observe_authenticated(session);
     }
+}
+pub(super) fn observe_manual_selection_attempt(state: &mut State, exact: bool) {
+    state.manual_selection_attempt = exact;
+}
+pub(super) fn manual_recall_exact_request(body: &[u8]) -> bool {
+    dispatch_delivery::manual_recall_delivery::exact_action(body)
+}
+pub(super) fn try_manual_recall(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    dispatch_delivery::manual_recall_delivery::try_manual_recall(
+        writer, session, services, state, body,
+    )
 }
 pub(super) fn apply_dispatch(
     writer: &mut SharedWriter,
@@ -297,8 +343,16 @@ pub(super) fn apply_dispatch(
     services: &Services,
     state: &mut State,
     request: &[u8],
+    manual_exact_dispatch: bool,
 ) -> io::Result<()> {
-    dispatch_delivery::apply_dispatch(writer, session, services, state, request)
+    dispatch_delivery::apply_dispatch(
+        writer,
+        session,
+        services,
+        state,
+        request,
+        manual_exact_dispatch,
+    )
 }
 
 pub(super) fn try_decoration(
@@ -635,6 +689,7 @@ pub(crate) fn exact_current_archive(
             .is_some_and(|day| {
                 pixel_entry::exact_entered_archive(raw, day)
                     || pixel_entry::dispatch::exact_relogin_archive(raw, day, row.id)
+                    || pixel_entry::manual_recall::exact_trip_archive(raw, day, row.id)
                     || pixel_entry::decoration::exact_reselect_image(raw, day)
                     || pixel_entry::free_shop::exact_placed_archive(raw, day)
                     || crate::pixel_free_shop_model::exact_product_archive(raw, day)
@@ -743,6 +798,8 @@ pub(super) fn publish_selection(
 ) -> io::Result<()> {
     let actual_completed = state.market_selection.is_some();
     observe_market_selection(session, services, state);
+    let manual_fresh_selection =
+        actual_completed && std::mem::take(&mut state.manual_fresh_selection);
     let fresh_auth = if actual_completed {
         state.fresh_auth.take()
     } else {
@@ -821,6 +878,18 @@ pub(super) fn publish_selection(
     {
         state.active_selection = Some(identity);
         return Ok(());
+    }
+    // A096 exact fresh repeated-active V3 or retained returned V4 only.
+    // Borrow the actual one-use fresh marker before the existing A095 path.
+    if manual_fresh_selection && let Some(fresh) = fresh_auth.as_ref() {
+        let (handled, shown) = dispatch_delivery::manual_recall_delivery::publish_fresh_trip(
+            writer, session, services, state, fresh, id, &initial,
+        )?;
+        if handled {
+            state.active_selection = Some(identity);
+            state.manual_fresh = shown;
+            return Ok(());
+        }
     }
     // Active trip archive can only create next-entry proof from a genuine
     // fresh auth/first C4 read publication. Same-connection reselect never
@@ -929,6 +998,7 @@ pub(super) fn publish_ready(
     session: &mut Session,
     services: &Services,
     state: &mut State,
+    manual_exact_ready: bool,
 ) -> io::Result<bool> {
     let Some(initial) = profile(services)? else {
         state.observe(None);
@@ -1021,6 +1091,13 @@ pub(super) fn publish_ready(
             && !dispatch_delivery::observe_actual_ready(shown, session, services).unwrap_or(false)
         {
             state.fresh_shown = None;
+        }
+        // Only actual existing C1715-ready can confirm the separate A096
+        // fresh V3 read-only projection. Returned4 never becomes ready.
+        if let Some(mut shown) = state.manual_fresh.take() {
+            if manual_exact_ready && shown.observe_actual_ready(session, services, state) {
+                state.manual_fresh = Some(shown);
+            }
         }
         // This existing actual C1715 ready path alone may confirm the
         // source-verified fresh read-only default refusal observation.
@@ -1263,10 +1340,15 @@ pub(super) fn apply_entry(
     services: &Services,
     state: &mut State,
     body: &[u8],
+    manual_exact_entry: bool,
 ) -> io::Result<()> {
     if dispatch_delivery::apply_projected_entry(writer, session, services, state, body)? {
         return Ok(());
     }
+    let entry_tick = manual_exact_entry
+        .then(|| services.clock.monotonic_millis().ok())
+        .flatten()
+        .filter(|tick| *tick >= 0);
     let outcome = commit_current_entry(session, services, state, body)?;
     let packets = match outcome {
         EntryOutcome::Silent => return Ok(()),
@@ -1329,6 +1411,7 @@ pub(super) fn apply_entry(
                 )?;
             }
             state.first_dispatch = dispatch_delivery::remember_published_first_entry(&committed);
+            state.manual_entry_tick = state.first_dispatch.as_ref().and(entry_tick);
             let mut decoration = std::mem::take(&mut state.decoration);
             let result =
                 decoration_delivery::remember_published_first(&mut decoration, state, &committed);
