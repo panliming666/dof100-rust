@@ -219,9 +219,10 @@ jobs:
           grep -q '^test result: ok. 1 passed; 0 failed;' "$raw/guards.log"
           phase=native-boarding
           if ! cargo +1.88.0 test --offline --locked --manifest-path apps/native-host/Cargo.toml --test mia_boarding_tcp source_mia_boarding_native -- --ignored --exact --nocapture --test-threads=1 > "$raw/native.log" 2>&1; then
-            grep -E '^MIA_STAGE:(partial|accept|movement|meet|hand)$|^MIA_SECOND_STAGE:(preview|invalid|stale|rollback|actual|repeat)$|^MIA_BOARD_STAGE:(invalid|rollback|board44|immediate|fresh-boundary|board507|stale)$' "$raw/native.log" | tail -n 3 || true
+            grep -E '^MIA_STAGE:(partial|accept|movement|meet|hand)$|^MIA_SECOND_STAGE:(preview|invalid|stale|rollback|actual|repeat)$|^MIA_BOARD_STAGE:(invalid|rollback|board44|immediate|normal-exit-ack|fresh-boundary|fresh-ready|fresh-role-match|fresh-denial-ack|fresh-denial-frame|board507|stale)$' "$raw/native.log" | tail -n 3 || true
+            grep -E '^MIA_BOARD_FRESH_DIFF:(last_public_town|airship_used_at_ms|quest_airship_used|inventory|completed_quests|accepted_quests|quest_progress|quest_flags|gold|exp|exp_total|faction_choice|grow_type|hp|mp|fatigue|fatigue_day|rest|fatigue_rest|title_progress|title_tasks|quest_instant_clear|skill_switch|bag_exp|bag_expansion|quickbar|last_login|premium|cera|npc_quest_ready|quest_completed_steps|quest_counts|other-fixed-category)$' "$raw/native.log" | head -n 8 || true
             grep -E '^MIA_FRAME:[01]:(14|23|24|44|507|488|33|34|37|561|342|21|1422)$' "$raw/native.log" | tail -n 3 || true
-            grep -Eo '(apps/native-host/)?(src/game_mia_boarding|src/game|src/manual_past_skip|tests/mia_boarding_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 8 || true
+            grep -Eo '(apps/native-host/)?(src/game_mia_boarding|src/game|src/manual_past_skip|tests/mia_boarding_tcp|tests/mia_faction_native_tcp|tests/manual_past_skip_tcp|tests/arad_box_shop_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$raw/native.log" | tail -n 8 || true
             exit 1
           fi
           grep -q '^test result: ok. 1 passed; 0 failed;' "$raw/native.log"

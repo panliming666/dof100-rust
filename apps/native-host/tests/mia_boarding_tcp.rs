@@ -468,16 +468,77 @@ fn source_mia_boarding_native() {
     assert!(snapshot(&mut sql) == first_saved);
     client.send(3, &[0]);
     assert_eq!(client.frame()[..3], [1, 3, 0]);
+    eprintln!("MIA_BOARD_STAGE:normal-exit-ack");
+    // Source Exit waits for the real ordinary C3 close before fresh auth.
+    let mut eof = [0u8; 1];
+    assert_eq!(client.stream.read(&mut eof).unwrap(), 0);
     drop(client);
 
     eprintln!("MIA_BOARD_STAGE:fresh-boundary");
     clock.0.store(first_stamp + 2999, Ordering::SeqCst);
     let mut client = skip_connect(auth_address, address);
+    eprintln!("MIA_BOARD_STAGE:fresh-ready");
     let fresh = snapshot(&mut sql);
+    let actual = faction_state(&fresh);
+    let expected = role(&board507["Before"]).state().unwrap();
+    if actual != expected {
+        // Public source key names only, never values, row content or identity.
+        let permitted = [
+            "last_public_town",
+            "airship_used_at_ms",
+            "quest_airship_used",
+            "inventory",
+            "completed_quests",
+            "accepted_quests",
+            "quest_progress",
+            "quest_flags",
+            "gold",
+            "exp",
+            "exp_total",
+            "faction_choice",
+            "grow_type",
+            "hp",
+            "mp",
+            "fatigue",
+            "fatigue_day",
+            "rest",
+            "fatigue_rest",
+            "title_progress",
+            "title_tasks",
+            "quest_instant_clear",
+            "skill_switch",
+            "bag_exp",
+            "bag_expansion",
+            "quickbar",
+            "last_login",
+            "premium",
+            "cera",
+            "npc_quest_ready",
+            "quest_completed_steps",
+            "quest_counts",
+        ];
+        for key in permitted {
+            if actual.get(key) != expected.get(key) {
+                eprintln!("MIA_BOARD_FRESH_DIFF:{key}");
+            }
+        }
+        if actual
+            .as_object()
+            .unwrap()
+            .keys()
+            .chain(expected.as_object().unwrap().keys())
+            .any(|key| !permitted.contains(&key.as_str()) && actual.get(key) != expected.get(key))
+        {
+            eprintln!("MIA_BOARD_FRESH_DIFF:other-fixed-category");
+        }
+    }
     source_role_matches(&fresh, board507, "Before");
+    eprintln!("MIA_BOARD_STAGE:fresh-role-match");
     let denied = client.exchange(507, &body507);
     ack(&denied, 507, false);
+    eprintln!("MIA_BOARD_STAGE:fresh-denial-ack");
     compare_scoped_frames(&denied, repeat, &board_keys);
+    eprintln!("MIA_BOARD_STAGE:fresh-denial-frame");
     assert_no_scene(&denied);
     assert!(snapshot(&mut sql) == fresh);
     eprintln!("MIA_BOARD_STAGE:board507");
