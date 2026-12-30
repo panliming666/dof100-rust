@@ -50,6 +50,8 @@ mod growth_equip_ticket_delivery;
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
 mod guild_creation_delivery;
+#[path = "game_guild_hall.rs"]
+mod guild_hall_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
 #[path = "game_live_activity.rs"]
@@ -572,6 +574,7 @@ struct Session {
     guild_circles: Value,
     guild_creation: crate::guild::create::Intent,
     guild_grade_receipts: guild_application_delivery::GradeReceipts,
+    guild_hall_trip: Option<guild_hall_delivery::Trip>,
     room_runtime: crate::room_loading::RoomRuntime,
     scene_guild: u32,
     scene_circle: u32,
@@ -5473,6 +5476,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         guild_circles: Value::Null,
         guild_creation: crate::guild::create::Intent::default(),
         guild_grade_receipts: guild_application_delivery::GradeReceipts::new()?,
+        guild_hall_trip: None,
         room_runtime: crate::room_loading::RoomRuntime {
             phase: "Connected".to_owned(),
             ..Default::default()
@@ -5705,6 +5709,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
                 session.guild_creation.clear();
+                // A rejected roster/selection operation while inside must
+                // not strand the real owner. Binding generation still fences
+                // a successful role switch; normal C4 returns to Seria.
+                if matches!(
+                    session.guild_hall_trip,
+                    Some(guild_hall_delivery::Trip::Prechecked(_))
+                ) {
+                    session.guild_hall_trip = None;
+                }
             }
             if run_career_preview(
                 &mut writer,
@@ -8951,23 +8964,31 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 462 => aura_travel(&mut writer, &mut session, services, &packet.body, now)?,
                 745 => {
-                    let owner = current_town_owner(&session, services)?;
-                    crate::town_movement::precheck_area(
-                        session.selected.as_ref(),
-                        owner,
-                        &mut session.room_runtime,
+                    if !guild_hall_delivery::precheck(
+                        &mut writer,
+                        &mut session,
+                        services,
                         &packet.body,
-                        |response| {
-                            writer.write_packet(
-                                MessageKey {
-                                    class: response.class,
-                                    opcode: response.opcode,
-                                },
-                                &response.body,
-                                response.compressed,
-                            )
-                        },
-                    )?;
+                        now,
+                    )? {
+                        let owner = current_town_owner(&session, services)?;
+                        crate::town_movement::precheck_area(
+                            session.selected.as_ref(),
+                            owner,
+                            &mut session.room_runtime,
+                            &packet.body,
+                            |response| {
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: response.class,
+                                        opcode: response.opcode,
+                                    },
+                                    &response.body,
+                                    response.compressed,
+                                )
+                            },
+                        )?;
+                    }
                 }
                 132 => {
                     let owner = current_town_owner(&session, services)?;
@@ -8988,42 +9009,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 35 | 36 | 623 | 15 => {
-                    let view = session.room_runtime.movement_view();
-                    let current_owner = current_town_owner(&session, services)?;
-                    let context = crate::town_movement::TownMovementContext {
-                        current_owner,
-                        now: (now / 1000) as i64,
-                        tick: services.clock.monotonic_millis()?,
-                        runtime: &view,
-                    };
-                    // C15 needs the fresh snapshot; movement itself does not.
-                    let snapshot = if packet.key.opcode == 15 {
-                        session
-                            .selected
-                            .as_ref()
-                            .map(|row| services.store.account_snapshot(&row.account_id))
-                            .transpose()
-                            .map_err(db)?
-                    } else {
-                        None
-                    };
-                    let plan = crate::town_movement::plan_with_resume(
-                        snapshot.as_ref(),
-                        session.selected.as_ref(),
-                        packet.key.opcode,
-                        &packet.body,
-                        &context,
-                        town_resume_authority(services),
-                    )
-                    .map_err(db)?;
-                    publish_town_movement(
+                    if !guild_hall_delivery::movement(
                         &mut writer,
                         &mut session,
                         services,
-                        plan,
-                        current_owner,
+                        packet.key.opcode,
+                        &packet.body,
                         now,
-                    )?;
+                    )? {
+                        let view = session.room_runtime.movement_view();
+                        let current_owner = current_town_owner(&session, services)?;
+                        let context = crate::town_movement::TownMovementContext {
+                            current_owner,
+                            now: (now / 1000) as i64,
+                            tick: services.clock.monotonic_millis()?,
+                            runtime: &view,
+                        };
+                        // C15 needs the fresh snapshot; movement itself does not.
+                        let snapshot = if packet.key.opcode == 15 {
+                            session
+                                .selected
+                                .as_ref()
+                                .map(|row| services.store.account_snapshot(&row.account_id))
+                                .transpose()
+                                .map_err(db)?
+                        } else {
+                            None
+                        };
+                        let plan = crate::town_movement::plan_with_resume(
+                            snapshot.as_ref(),
+                            session.selected.as_ref(),
+                            packet.key.opcode,
+                            &packet.body,
+                            &context,
+                            town_resume_authority(services),
+                        )
+                        .map_err(db)?;
+                        publish_town_movement(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            plan,
+                            current_owner,
+                            now,
+                        )?;
+                    }
                 }
                 585 => {
                     if session.account.is_some() || session.rejected {

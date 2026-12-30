@@ -1298,3 +1298,261 @@ fn check_earned_preset_case(
         assert_eq!(after, before);
     }
 }
+
+// Controlled import of the complete real paid duplicate/capsule receipt to
+// both runtimes. Original source C1802 and native C1802 are compared on the
+// same earned state; the original source did not independently draw those
+// particular six duplicates, and no RNG, stock or permission is altered.
+#[test]
+#[ignore = "actual fd72 source and native owned first milestone from genuine paid duplicate receipt; isolated SQL/TCP"]
+fn source_arad_milestone_route() {
+    use dof100_native_host::arad_state::AradAccountState;
+    let service: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("RUST_ARAD_MILESTONE_ROUTE_EVIDENCE").unwrap()).unwrap(),
+    )
+    .unwrap();
+    let original: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("CSHARP_ARAD_MILESTONE_ROUTE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        service["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    assert_eq!(original["SourceCommit"], service["SourceCommit"]);
+    assert_eq!(service["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    assert_eq!(original["RustCommit"], service["RustCommit"]);
+    assert_eq!(service["Complete"], true);
+    assert_eq!(original["Complete"], true);
+    assert_eq!(original["ControlledImportedEarnedState"], true);
+    assert_eq!(service["PaidDraws"], 7);
+    assert_eq!(service["EarnedCapsules"], 6);
+    assert_eq!(service["EarlierUsedCapsules"], 1);
+    let owner = service["Owner"].as_str().unwrap();
+    assert_eq!(original["Owner"], owner);
+    assert_eq!(owner, std::env::var("CN100_TEST_GAME_OWNER").unwrap());
+    let request: Vec<u8> = serde_json::from_value(service["Body"].clone()).unwrap();
+    assert_eq!(request.len(), 13);
+    assert_eq!(request[0], 0);
+    assert_eq!(&request[1..5], &0u32.to_le_bytes());
+    assert_eq!(&request[9..13], &5u32.to_le_bytes());
+    let world =
+        |snap: &Value| serde_json::from_str::<Value>(snap["Globals"].as_str().unwrap()).unwrap();
+    let before_world = world(&service["Before"]);
+    let after_world = world(&service["After"]);
+    let before_data = &before_world["AdventureAccounts"][owner];
+    let after_data = &after_world["AdventureAccounts"][owner];
+    let before_arad = AradAccountState::read_native(before_data["AradState"].as_str()).unwrap();
+    let after_arad = AradAccountState::read_native(after_data["AradState"].as_str()).unwrap();
+    assert!(before_arad.tutorial_gift && before_arad.recruited);
+    assert_eq!(before_arad.roster.mercenaries.len(), 1);
+    assert_eq!(after_arad.roster.mercenaries.len(), 1);
+    assert_eq!(before_arad.roster.capsules, 5);
+    assert_eq!(after_arad.roster.capsules, 0);
+    let before_unit = &before_arad.roster.mercenaries[0];
+    let after_unit = &after_arad.roster.mercenaries[0];
+    assert_eq!(
+        before_unit.id,
+        i32::try_from(u32::from_le_bytes(request[5..9].try_into().unwrap())).unwrap()
+    );
+    assert_eq!(
+        (before_unit.grade, before_unit.exp, before_unit.reward_level),
+        (1, 50_000, 0)
+    );
+    assert_eq!(after_unit.id, before_unit.id);
+    assert_eq!(
+        (after_unit.grade, after_unit.exp, after_unit.reward_level),
+        (1, 300_000, 10)
+    );
+    assert_eq!(before_data["Materials"]["Ticket"], 3);
+    assert_eq!(after_data["Materials"], before_data["Materials"]);
+    assert_eq!(
+        after_data["Coins"].as_i64().unwrap() - before_data["Coins"].as_i64().unwrap(),
+        50
+    );
+    let same_state = |actual: &Value, expected: &Value| {
+        assert_eq!(world(actual), world(expected));
+        for field in ["Accounts", "Characters", "Documents"] {
+            assert_eq!(actual[field], expected[field]);
+        }
+    };
+    let cases = original["Cases"].as_array().unwrap();
+    assert!(cases.iter().map(|c| c["Label"].as_str().unwrap()).eq([
+        "bad-length",
+        "milestone",
+        "replay",
+        "fresh-replay"
+    ]));
+    same_state(&cases[1]["Before"], &service["Before"]);
+    same_state(&cases[1]["After"], &service["After"]);
+    let packets = service["Packets"].as_array().unwrap();
+    let source_frames = cases[1]["Frames"].as_array().unwrap();
+    assert_eq!(packets.len(), source_frames.len());
+    for (packet, frame) in packets.iter().zip(source_frames) {
+        let frame = decode(frame);
+        let body: Vec<u8> = serde_json::from_value(packet["Body"].clone()).unwrap();
+        assert_eq!(u64::from(frame[0]), packet["Class"].as_u64().unwrap());
+        assert_eq!(u64::from(op(&frame)), packet["Opcode"].as_u64().unwrap());
+        assert_eq!(packet["Compressed"], false);
+        assert_eq!(frame[15], 0);
+        assert_eq!(&frame[16..], body);
+    }
+    let database = std::env::var("RUST_ARAD_MILESTONE_ROUTE_DATABASE").unwrap();
+    assert!(
+        database
+            .strip_prefix("dnf100_arad_milestone_route_rust_")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let db_user = std::env::var("RUST_AUTH_TEST_USER").unwrap();
+    let config = || {
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            &db_user,
+            password.clone(),
+        )
+        .unwrap()
+    };
+    drop(NativeMysqlStore::initialize_empty(config()).unwrap());
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(database.clone()))
+            .user(Some(db_user.clone()))
+            .pass(Some(password.clone())),
+    )
+    .unwrap();
+    seed(&mut sql, &json!({"Initial": &service["Before"]}));
+    let clock = Arc::new(Clock(AtomicU64::new(0)));
+    for (label, start, end) in [("first", 0, 3), ("fresh", 3, 4)] {
+        eprintln!("ARAD_MILESTONE_ROUTE_STAGE:entry-{label}");
+        let store = Arc::new(NativeMysqlStore::open(config()).unwrap());
+        let login = original["Entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["Label"] == label)
+            .unwrap();
+        let entered = original["Entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["Label"] == format!("{label}-entry"))
+            .unwrap();
+        clock
+            .0
+            .store(login["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let pending = Arc::new(PendingLogins::default());
+        let auth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_address = auth_listener.local_addr().unwrap();
+        let auth = AuthHttpServer::start_with_clock(
+            auth_listener,
+            Arc::new(AuthService::new(store.clone(), pending.clone())),
+            clock.clone(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock(
+            listener,
+            store,
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            clock.clone(),
+        )
+        .unwrap();
+        let mut client = arad_connect(auth_address, address, owner, login);
+        clock
+            .0
+            .store(entered["Now"].as_u64().unwrap(), Ordering::SeqCst);
+        let selection = arad_barrier(&mut client, 4, &[0, 0], 2);
+        assert!(selection.iter().any(|f| f[..3] == [1, 4, 0] && f[16] == 1));
+        arad_barrier(&mut client, 1715, &[0; 16], 1);
+        let overview = arad_barrier(&mut client, 1395, &0u16.to_le_bytes(), 1);
+        if label == "fresh" {
+            // Both source-confirmed committed member and status are returned
+            // by normal owner re-selection, not a detached seeded projection.
+            let source_fresh = original["FreshOverview"].as_array().unwrap();
+            for opcode in [1880, 1882, 1883] {
+                let expected = source_fresh
+                    .iter()
+                    .find(|f| {
+                        let f = decode(f);
+                        (f[0], op(&f)) == (0, opcode)
+                    })
+                    .unwrap();
+                let actual = overview
+                    .iter()
+                    .find(|f| (f[0], op(f)) == (0, opcode))
+                    .unwrap();
+                compare_frame(actual, expected);
+            }
+        }
+        same_state(&snapshot(&mut sql), &cases[start]["Before"]);
+        for case in &cases[start..end] {
+            let marker = match case["Label"].as_str().unwrap() {
+                "bad-length" => "bad-length",
+                "milestone" => "milestone",
+                "replay" => "replay",
+                "fresh-replay" => "fresh-replay",
+                _ => panic!("unexpected milestone case"),
+            };
+            eprintln!("ARAD_MILESTONE_ROUTE_STAGE:{marker}");
+            clock
+                .0
+                .store(case["Now"].as_u64().unwrap(), Ordering::SeqCst);
+            let body = decode(&case["Body"]);
+            assert_eq!(
+                body,
+                if marker == "bad-length" {
+                    &request[..12]
+                } else {
+                    &request[..]
+                }
+            );
+            assert_eq!(case["Success"], marker == "milestone");
+            let before = snapshot(&mut sql);
+            same_state(&before, &case["Before"]);
+            let mut frames = arad_barrier(&mut client, 1802, &body, 1);
+            assert_eq!(frames.pop().unwrap()[..3], [0, 146, 1]);
+            compare_list(&frames, &case["Frames"], marker);
+            let after = snapshot(&mut sql);
+            same_state(&after, &case["After"]);
+            let writes = after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap();
+            assert_eq!(writes, if marker == "milestone" { 1 } else { 0 });
+            if marker != "milestone" {
+                assert_eq!(after, before);
+                assert_eq!(frames.len(), 1);
+                assert_eq!((frames[0][0], op(&frames[0])), (1, 1802));
+                assert_eq!(&frames[0][16..], &[0, 1, 0]);
+            } else {
+                let expected_order: Vec<_> = packets
+                    .iter()
+                    .map(|p| (p["Class"].as_u64().unwrap(), p["Opcode"].as_u64().unwrap()))
+                    .collect();
+                assert_eq!(
+                    frames
+                        .iter()
+                        .map(|f| (u64::from(f[0]), u64::from(op(f))))
+                        .collect::<Vec<_>>(),
+                    expected_order
+                );
+            }
+        }
+        client.send(3, &[0]);
+        assert_eq!(client.frame()[..3], [1, 3, 0]);
+        drop(client);
+        drop(game);
+        drop(auth);
+    }
+    println!(
+        "NATIVE_ARAD_MILESTONE_ROUTE_PASS imported=1 capsules=5 exp=300000 reward=50 writes=1 rejected=3 fresh-reselect=true"
+    );
+}

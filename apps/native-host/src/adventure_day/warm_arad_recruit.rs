@@ -1127,6 +1127,19 @@ mod tests {
                 (0, 488)
             ]
         );
+        let milestone_path = std::env::var_os("RUST_ARAD_MILESTONE_ROUTE_EVIDENCE");
+        let milestone_packets = milestone_path.as_ref().map(|_| {
+            result
+                .packets
+                .iter()
+                .map(|p| {
+                    json!({
+                        "Class": p.class, "Opcode": p.opcode, "Body": &p.body,
+                        "Compressed": p.compressed,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
         let (leveled, leveled_cache) = result.saved.unwrap();
         let final_data = snapshot_data(&leveled);
         let state = AradAccountState::read_native(final_data["AradState"].as_str()).unwrap();
@@ -1176,6 +1189,38 @@ mod tests {
             assert_eq!(
                 path.file_name().and_then(|s| s.to_str()),
                 Some("native-upgrade-route.json")
+            );
+            let intro_path = std::path::PathBuf::from(
+                std::env::var_os("RUST_ARAD_INTRO_REWARD_EVIDENCE").unwrap(),
+            );
+            assert_eq!(
+                std::fs::canonicalize(path.parent().unwrap()).unwrap(),
+                std::fs::canonicalize(intro_path.parent().unwrap()).unwrap()
+            );
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .unwrap();
+            std::io::Write::write_all(&mut file, &serde_json::to_vec(&receipt).unwrap()).unwrap();
+        }
+        if let (Some(path), Some(packets)) = (milestone_path, milestone_packets) {
+            // This exact genuine paid chain uses seven source-legal paid
+            // draws, one initial capsule use, and five further held capsules.
+            // The controlled source consumer imports this entire unedited
+            // before-state, rather than inventing a stock or source RNG draw.
+            let receipt = json!({
+                "SourceCommit": source["SourceCommit"],
+                "RustCommit": source["RustCommit"],
+                "Complete": true, "Owner": owner, "Now": source_case["Now"],
+                "PaidDraws": 7, "EarnedCapsules": 6, "EarlierUsedCapsules": 1,
+                "Body": five, "Before": &physical_milestone, "After": &physical_final,
+                "Packets": packets,
+            });
+            let path = std::path::PathBuf::from(path);
+            assert_eq!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("native-milestone-route.json")
             );
             let intro_path = std::path::PathBuf::from(
                 std::env::var_os("RUST_ARAD_INTRO_REWARD_EVIDENCE").unwrap(),

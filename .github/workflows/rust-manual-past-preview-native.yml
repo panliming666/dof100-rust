@@ -1,7 +1,7 @@
 name: Original and native manual past preview focused
 on:
   push:
-    branches: ['feat/prd-manual-past-preview-native']
+    branches: ['feat/prd-manual-past-preview-native-draft']
     paths:
       - 'tools/csharp-mia-faction-prereq-oracle/**'
       - 'apps/native-host/src/manual_past_preview.rs'
@@ -24,7 +24,7 @@ env:
   SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
 jobs:
   focused:
-    if: github.ref == 'refs/heads/feat/prd-manual-past-preview-native'
+    if: github.ref == 'refs/heads/feat/prd-manual-past-preview-native-draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
