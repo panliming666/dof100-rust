@@ -1,7 +1,7 @@
 name: Original read-only WorldTree panel on already-ready owned Town heartbeat
 on:
   push:
-    branches: ['feat/prd-a122-world-tree-panel-source-20261230']
+    branches: ['hold/prd-a122-world-tree-panel-source-20261230']
     paths:
       - 'tools/csharp-world-tree-panel-source-oracle/**'
       - '.github/workflows/csharp-world-tree-panel-source.yml'
