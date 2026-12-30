@@ -10920,6 +10920,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                1762 => {
+                    guild_application_delivery::first_contract(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 1774 => {
                     guild_application_delivery::circle(
                         &mut writer,
@@ -11034,6 +11043,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &mut session,
                         services,
                         command,
+                        now,
+                    )?;
+                }
+                17 if session.room_runtime.phase == "Town"
+                    && current_town_owner(&session, services)?
+                    && crate::guild::application::first_contract_donation_chat(&packet.body)
+                        .map_err(db)?
+                        .is_some() =>
+                {
+                    let amount =
+                        crate::guild::application::first_contract_donation_chat(&packet.body)
+                            .map_err(db)?
+                            .expect("checked ordinary guild donation command");
+                    guild_application_delivery::first_contract_donation(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        amount,
                         now,
                     )?;
                 }
