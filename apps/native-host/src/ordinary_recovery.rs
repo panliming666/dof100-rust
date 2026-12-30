@@ -103,10 +103,21 @@ pub(crate) fn seria_plain(item: u32) -> bool {
         && dof100_domain::native_regular_potion_metadata::potion_source_declaration(item).is_none()
 }
 
+// Exact original NPC5/shop5 ordinary held items. Source-only #473
+// actually purchased and used all twelve, with no timer, title or other
+// effect. The ordinary 6011 and other missing declarations stay excluded.
+pub(crate) fn level_gold_plain(item: u32) -> bool {
+    matches!(
+        item,
+        6001 | 6002 | 6003 | 6004 | 6005 | 6006 | 6007 | 6008 | 6009 | 6010 | 6012 | 6013
+    ) && dof100_domain::native_regular_potion_metadata::potion_source_declaration(item).is_none()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UseRule {
     Timed { minimum_level: u8, group: i64 },
     SeriaPlain,
+    LevelGoldPlain,
 }
 fn use_rule(item: u32) -> Option<UseRule> {
     if let Some((minimum_level, group)) = rule(item) {
@@ -115,7 +126,10 @@ fn use_rule(item: u32) -> Option<UseRule> {
             group,
         });
     }
-    seria_plain(item).then_some(UseRule::SeriaPlain)
+    if seria_plain(item) {
+        return Some(UseRule::SeriaPlain);
+    }
+    level_gold_plain(item).then_some(UseRule::LevelGoldPlain)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +139,7 @@ enum UseDeadline {
 }
 fn use_deadline(rule: UseRule, ready: &BTreeMap<i64, i64>, tick: i64) -> Option<UseDeadline> {
     match rule {
-        UseRule::SeriaPlain => Some(UseDeadline::Untimed),
+        UseRule::SeriaPlain | UseRule::LevelGoldPlain => Some(UseDeadline::Untimed),
         UseRule::Timed { group, .. } => Some(UseDeadline::Timed {
             group,
             until: next_ordinary_deadline(ready, group, tick)?,
@@ -1157,7 +1171,7 @@ mod tests {
             deadline.commit(&mut ready, || Ok(())).unwrap();
             assert_eq!(ready, existing_timers);
         }
-        for item in [0, 68, 1109, 1115, 6002, 2600020, 490008902] {
+        for item in [0, 68, 1109, 1115, 6011, 2600020, 490008902] {
             assert!(use_rule(item).is_none());
         }
         assert_eq!(
@@ -1217,6 +1231,133 @@ mod tests {
                 let state = json!({"inventory":[[slot,item,1]]});
                 let invalid = Request { slot, ..req };
                 assert!(plan(&row(1, state), invalid, now).unwrap().is_none());
+            }
+            let expanded = row(
+                1,
+                json!({"inventory_expansion_stage":1,"inventory":[[97,item,2]]}),
+            );
+            assert_eq!(
+                plan(&expanded, Request { slot: 97, ..req }, now)
+                    .unwrap()
+                    .unwrap()
+                    .1,
+                1
+            );
+            let max = row(1, json!({"inventory":[[3,item,i32::MAX]]}));
+            assert_eq!(
+                plan(&max, Request { slot: 3, ..req }, now)
+                    .unwrap()
+                    .unwrap()
+                    .1,
+                i64::from(i32::MAX) - 1
+            );
+        }
+    }
+
+    #[test]
+    fn level_gold_plain_twelve_held_items_follow_actual_untimed_source() {
+        let now = 1800000000;
+        let timers = BTreeMap::from([(0, i64::MAX), (1, i64::MAX), (2, i64::MAX), (10, i64::MAX)]);
+        for item in [
+            6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6012, 6013,
+        ] {
+            assert!(rule(item).is_none());
+            assert!(!seria_plain(item));
+            assert_eq!(use_rule(item), Some(UseRule::LevelGoldPlain));
+            let req = Request {
+                slot: 65,
+                instance: 1,
+                item,
+            };
+            let mut compact = req.slot.to_le_bytes().to_vec();
+            compact.extend(req.instance.to_le_bytes());
+            compact.extend(req.item.to_le_bytes());
+            assert!(parse(&compact).is_some());
+            let mut full = req.slot.to_le_bytes().to_vec();
+            full.push(0);
+            full.extend(req.instance.to_le_bytes());
+            full.extend(req.item.to_le_bytes());
+            full.extend([0; 4]);
+            assert!(parse(&full).is_some());
+            full[2] = 7;
+            assert!(parse(&full).is_none());
+            let state = json!({"inventory":[[65,item,2],[66,8474,1]],"gold":500,"title_actions":{"6579":8}});
+            let current = row(1, state.clone());
+            let (after, remaining) = plan(&current, req, now).unwrap().unwrap();
+            assert_eq!(remaining, 1);
+            let mut expected = state.clone();
+            expected["inventory"][0][2] = json!(1);
+            assert_eq!(after.state().unwrap(), expected);
+            let (empty, remaining) = plan(&after, req, now).unwrap().unwrap();
+            assert_eq!(remaining, 0);
+            expected["inventory"] = json!([[66, 8474, 1]]);
+            assert_eq!(empty.state().unwrap(), expected);
+            assert_eq!(current.state().unwrap(), state);
+            assert!(plan(&empty, req, now).unwrap().is_none());
+            let deadline = use_deadline(UseRule::LevelGoldPlain, &timers, i64::MAX).unwrap();
+            assert_eq!(deadline, UseDeadline::Untimed);
+            let mut ready = timers.clone();
+            assert!(matches!(
+                deadline.commit(&mut ready, || Err::<(), _>(StoreError::Unavailable)),
+                Err(StoreError::Unavailable)
+            ));
+            deadline.commit(&mut ready, || Ok(())).unwrap();
+            deadline.commit(&mut ready, || Ok(())).unwrap();
+            assert_eq!(ready, timers);
+        }
+        for item in [5999, 6000, 6011, 6014, 1152, 1194, 490008902] {
+            assert!(!level_gold_plain(item));
+            assert!(use_rule(item).is_none());
+        }
+        for item in [1106, 1112, 1108, 1114] {
+            assert_eq!(use_rule(item), Some(UseRule::SeriaPlain));
+        }
+        assert_eq!(
+            use_rule(10305900),
+            Some(UseRule::Timed {
+                minimum_level: 1,
+                group: 10
+            })
+        );
+    }
+
+    #[test]
+    fn level_gold_plain_twelve_held_items_keep_all_existing_guards() {
+        let now = 1800000000;
+        for item in [
+            6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6012, 6013,
+        ] {
+            let req = Request {
+                slot: 65,
+                instance: 1,
+                item,
+            };
+            for invalid in [
+                json!([]),
+                json!([[65, 8474, 1]]),
+                json!([[65, item, 0]]),
+                json!([[65, item, i64::from(i32::MAX) + 1]]),
+                json!([[65, item, 1], [65, item, 1]]),
+                json!([[65, item, 1, 1]]),
+            ] {
+                assert!(
+                    plan(&row(1, json!({"inventory":invalid})), req, now)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            for lock in ["equipment_lock", "inventory_locks", "sort_lock"] {
+                let mut state = json!({"inventory":[[65,item,1]]});
+                state[lock] = json!({"65":false});
+                assert!(plan(&row(1, state), req, now).unwrap().is_none());
+            }
+            for slot in [2, 9, 97, 121, 177, 233, 363] {
+                let current = row(1, json!({"inventory":[[slot,item,1]]}));
+                assert!(
+                    plan(&current, Request { slot, ..req }, now)
+                        .unwrap()
+                        .is_none()
+                );
             }
             let expanded = row(
                 1,

@@ -919,3 +919,244 @@ fn actual_source_shop_snake_use_rollback() {
     assert_eq!(documents(&mut sql), docs);
     println!("NATIVE_SNAKE_SHOP_USE_PASS paid=1000 used=1 held=999 rollback=true cooldown=true");
 }
+
+// Reuse exactly the twelve original paid NPC5/5 source SKU snapshots.
+// #473 independently confirmed all twelve original C44 operations as
+// ordinary last-copy consumption with no extra effect; this regression
+// exercises the corresponding real local Rust shop/use and SQL boundary.
+#[test]
+#[ignore = "original level gold source fixture and separate empty local SQL schema, Actions only"]
+fn actual_source_level600x_shop_use_rollback() {
+    use crate::{ordinary_recovery as recovery, terranium_sale::Context};
+    use std::collections::BTreeMap;
+
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("LEVEL_GOLD_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+    let db = std::env::var("RUST_LEVEL600X_USE_DATABASE").unwrap();
+    assert!(
+        db.strip_prefix("dnf100_level600x_use_rust_")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let store = NativeMysqlStore::initialize_empty(
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &db,
+            "cn100_audit",
+            password.clone(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(db))
+            .user(Some("cn100_audit"))
+            .pass(Some(password)),
+    )
+    .unwrap();
+    let cases = source["Cases"].as_array().unwrap();
+    let assert_denied = |outcome: &recovery::Outcome| {
+        assert!(outcome.prepared.is_none());
+        assert_eq!(outcome.packets.len(), 1);
+        assert_eq!(
+            (outcome.packets[0].class, outcome.packets[0].opcode),
+            (1, 44)
+        );
+        assert_eq!(&outcome.packets[0].body[..4], &[0, 20, 0, 0]);
+    };
+
+    for (item, price) in [
+        (6001i64, 360),
+        (6002, 100),
+        (6003, 10),
+        (6004, 60),
+        (6005, 300),
+        (6006, 80),
+        (6007, 240),
+        (6008, 570),
+        (6009, 200),
+        (6010, 340),
+        (6012, 510),
+        (6013, 720),
+    ] {
+        let name = format!("sku-5-{item}");
+        let case = cases.iter().find(|v| v["Name"] == name).unwrap();
+        assert_eq!(case["Owner"], true);
+        assert_eq!(case["Committed"], true);
+        assert_eq!(case["SaveFault"], false);
+        assert_eq!(case["Phase"], "Town");
+        let selected = row(&case["Selected"]);
+        let now = case["Now"].as_i64().unwrap();
+        assert!(
+            !crate::tutorial_flags::inventory(&selected.state().unwrap(), now)
+                .iter()
+                .any(|r| r.1 == item),
+            "no preheld source test item"
+        );
+        let runtime = crate::room_loading::RoomRuntime {
+            phase: "Town".into(),
+            town: case["Town"].as_u64().unwrap() as u32,
+            area: case["Area"].as_u64().unwrap() as u32,
+            x: case["X"].as_i64().unwrap() as i32,
+            y: case["Y"].as_i64().unwrap() as i32,
+            ..Default::default()
+        };
+        assert_eq!((runtime.town, runtime.area), (39, 4));
+        seed(&mut sql, &case["Before"]);
+        let docs = documents(&mut sql);
+        let offer = crate::level_gold_shop::execute(
+            &store,
+            &Context {
+                selected: Some(&selected),
+                owner: true,
+                runtime: &runtime,
+                window: None,
+                now,
+            },
+            &decode(&case["Body"]),
+            case["SelectedFixedRevision"].as_i64(),
+        )
+        .unwrap();
+        let purchased = offer.saved.as_ref().unwrap().character.clone();
+        let mut packets = Vec::new();
+        crate::level_gold_shop::publish(offer, now, |p| {
+            packets.push(p);
+            Ok(())
+        })
+        .unwrap();
+        compare_packets(&packets, &case["Frames"], &name);
+        compare(&mut sql, &case["After"], &name);
+        assert_eq!(documents(&mut sql), docs);
+        let state = purchased.state().unwrap();
+        assert_eq!(
+            selected.state().unwrap()["gold"].as_i64().unwrap() - state["gold"].as_i64().unwrap(),
+            price
+        );
+        let stacks: Vec<_> = crate::tutorial_flags::inventory(&state, now)
+            .into_iter()
+            .filter(|r| r.1 == item)
+            .collect();
+        assert_eq!(stacks.len(), 1);
+        assert_eq!(stacks[0].2, 1);
+        let slot = u16::try_from(stacks[0].0).unwrap();
+        let mut body = slot.to_le_bytes().to_vec();
+        body.extend(1u32.to_le_bytes());
+        body.extend(u32::try_from(item).unwrap().to_le_bytes());
+        let req = recovery::parse(&body).unwrap();
+        let context =
+            |snapshot: &crate::store::NativeAccountSnapshot, current, legal| recovery::Context {
+                current,
+                legal,
+                now,
+                tick: 100,
+                fixed_revision: crate::selection_session::fixed_view_revision(
+                    snapshot,
+                    &selected.account_id,
+                )
+                .unwrap(),
+            };
+        let original = store.account_snapshot(&selected.account_id).unwrap();
+        let before = physical(&mut sql);
+        let timers = BTreeMap::from([(0, 10000), (1, 10000), (2, 10000), (10, 10000)]);
+        let mut ready = timers.clone();
+        for (owner, legal) in [(false, true), (true, false)] {
+            let rejected = recovery::execute(
+                &store,
+                Some(&purchased),
+                req,
+                context(&original, owner, legal),
+                &mut ready,
+            )
+            .unwrap();
+            assert_denied(&rejected);
+            assert_eq!(physical(&mut sql), before);
+            assert_eq!(documents(&mut sql), docs);
+            assert_eq!(ready, timers);
+        }
+        sql.query_drop("CREATE TRIGGER level600x_use_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated original 600x consumption failure'").unwrap();
+        let fault = recovery::execute(
+            &store,
+            Some(&purchased),
+            req,
+            context(&original, true, true),
+            &mut ready,
+        );
+        sql.query_drop("DROP TRIGGER level600x_use_fault").unwrap();
+        assert_denied(&fault.unwrap());
+        assert_eq!(physical(&mut sql), before);
+        assert_eq!(documents(&mut sql), docs);
+        assert_eq!(ready, timers);
+
+        let used = recovery::execute(
+            &store,
+            Some(&purchased),
+            req,
+            context(&original, true, true),
+            &mut ready,
+        )
+        .unwrap();
+        assert_eq!(used.packets.len(), 2);
+        assert_eq!((used.packets[0].class, used.packets[0].opcode), (1, 44));
+        let mut ack = vec![1];
+        ack.extend(slot.to_le_bytes());
+        ack.push(0);
+        ack.extend(1u32.to_le_bytes());
+        ack.extend(u32::try_from(item).unwrap().to_le_bytes());
+        assert_eq!(used.packets[0].body, ack);
+        assert_eq!((used.packets[1].class, used.packets[1].opcode), (0, 14));
+        let prepared = used.prepared.unwrap();
+        assert_eq!(ready, timers);
+
+        // Independent expected last-copy removal: no other source field,
+        // account, sibling, global, wallet or document is allowed to change.
+        let mut expected = case["After"].clone();
+        expected["Revision"] = json!(original.revision + 1);
+        let raw = expected["Characters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| row(v).id == selected.id)
+            .unwrap();
+        let mut expected_row = row(raw);
+        let mut state = expected_row.state().unwrap();
+        let rows = state["inventory"].as_array_mut().unwrap();
+        let at = rows
+            .iter()
+            .position(|r| r[0] == i64::from(slot) && r[1] == item && r[2] == 1)
+            .unwrap();
+        rows.remove(at);
+        expected_row.state_json = state.to_string();
+        *raw = serde_json::to_value(expected_row).unwrap();
+        compare(&mut sql, &expected, &name);
+        assert_eq!(documents(&mut sql), docs);
+        let saved = physical(&mut sql);
+        let persisted = store.account_snapshot(&selected.account_id).unwrap();
+        assert_eq!(persisted.revision, prepared.snapshot.revision);
+        let repeat = recovery::execute(
+            &store,
+            Some(&prepared.character),
+            req,
+            context(&persisted, true, true),
+            &mut ready,
+        )
+        .unwrap();
+        assert_denied(&repeat);
+        assert_eq!(ready, timers);
+        assert_eq!(physical(&mut sql), saved);
+        assert_eq!(documents(&mut sql), docs);
+    }
+    println!(
+        "NATIVE_LEVEL600X_SHOP_USE_PASS source_skus=12 paid=12 consumed=12 rollbacks=12 denied=36 untimed=true"
+    );
+}

@@ -8,7 +8,9 @@ using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 bool observe600x=args.Length==2&&args[0]=="--ordinary-shop-600x-use";
-if(args.Length!=1&&!observe600x)throw new ArgumentException("Explicit evidence output or private observation directory");
+bool emit600xFixture=args.Length==2&&args[0]=="--ordinary-shop-600x-native-fixture";
+bool only600x=observe600x||emit600xFixture;
+if(args.Length!=1&&!only600x)throw new ArgumentException("Explicit evidence output or private observation directory");
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="68d38fbd5e2a26e6cbef6a500325a27299ddac1f"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))throw new InvalidOperationException("Pinned source and rust commits");
@@ -16,13 +18,16 @@ var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var options=new MySqlConnectionStringBuilder(connection);
 if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!="cn100_audit"||
     !Regex.IsMatch(options.Database,"^dnf100_game_source_[0-9]+$"))throw new InvalidOperationException("Dedicated source DB");
-var dir=observe600x?Path.GetFullPath(args[1]):Path.GetDirectoryName(Path.GetFullPath(args[0]))!;
-if(observe600x){
+var dir=only600x?Path.GetFullPath(args[1]):Path.GetDirectoryName(Path.GetFullPath(args[0]))!;
+if(only600x){
     // Caller creates an empty private directory under its own temporary root.
-    // No reusable fixture or raw response is exported in this observation.
+    // Observation exports only aggregate counts. The explicitly separate
+    // native-fixture mode writes the twelve exact paid purchase snapshots
+    // only into its disposable private directory, never as public output.
     var temp=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")??Path.GetTempPath());
     var relative=Path.GetRelativePath(temp,dir);
-    if(!Regex.IsMatch(relative,@"^level-gold-600x-[A-Za-z0-9]+$")||
+    string prefix=emit600xFixture?"level-gold-600x-native-":"level-gold-600x-";
+    if(!Regex.IsMatch(relative,"^"+prefix+"[A-Za-z0-9]+$")||
         !Directory.Exists(dir)||Directory.EnumerateFileSystemEntries(dir).Any())
         throw new InvalidOperationException("Dedicated private observation directory");
 }else Directory.CreateDirectory(dir);
@@ -94,17 +99,17 @@ var cap=typeof(CharStore).GetMethod("StackCapacity",BindingFlags.Static|BindingF
 // The optional observation checks only existing ordinary NPC5 shop SKUs.
 uint[] plainCandidates=[6001,6002,6003,6004,6005,6006,6007,6008,6009,6010,6012,6013];
 var observedListings=listings.Where(x=>x.Npc==5&&x.Shop==5&&x.Town==39&&x.Area==4&&plainCandidates.Contains(x.Item)).ToArray();
-if(observe600x&&(observedListings.Length!=12||!observedListings.Select(x=>x.Item).Order().SequenceEqual(plainCandidates)))
+if(only600x&&(observedListings.Length!=12||!observedListings.Select(x=>x.Item).Order().SequenceEqual(plainCandidates)))
     throw new InvalidOperationException("Exact original 600x shop candidates");
 string boosterHash="";
-if(!observe600x){
+if(!only600x){
     var defs=typeof(GiftCatalog).GetField("Definitions",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
     var giftDefs=(Dictionary<long,string>)defs.GetType().GetProperty("Value")!.GetValue(defs)!;
     boosterHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(giftDefs[10161084]))).ToLowerInvariant();
     if(boosterHash!="d35a6b3e2b09488a69c467a552dfa32853abcf5ea646044eb4b31d6e7b8ee141")throw new InvalidOperationException("Original Simona booster definition");
 }
 var catalog=new List<object>();
-foreach(var entry in observe600x?observedListings:listings){
+foreach(var entry in only600x?observedListings:listings){
     var offer=LevelShops.Find(role,entry.Town,entry.Area,entry.Npc,entry.Shop,entry.Item);
     var maximum=(long)cap.Invoke(null,[(long)entry.Item])!;
     int start=entry.Item is 10000224 or 10160931?121:65;
@@ -158,6 +163,20 @@ async Task Case(string name,byte[] body,bool ok,int level=100,uint questId=3156,
 }
 void Add(JsonObject s,int slot,long item,long amount){var inv=(JsonArray)s["inventory"]!;int at=0;while(at<inv.Count&&inv[at]![0]!.GetValue<int>()<slot)at++;inv.Insert(at,new JsonArray(slot,item,amount));}
 void Full(JsonObject s,bool quick=true){foreach(int slot in Enumerable.Range(65,32))Add(s,slot,3038,1);if(quick)foreach(int slot in Enumerable.Range(3,6))Add(s,slot,3038,1);}
+// Narrow source fixture mode for the Rust service regression. The same
+// existing Case function generates only the twelve exact original SKU
+// purchase snapshots; no C44 call, no unrelated source cases, no target
+// stack seeded. Actual original use behavior was separately observed.
+if(emit600xFixture){
+    foreach(var sku in observedListings)
+        await Case("sku-"+sku.Npc+"-"+sku.Item,Buy(sku.Item,1,sku.Shop,sku.Npc),true,town:sku.Town,area:sku.Area);
+    if(cases.Count!=12||commits!=12||sendFaults!=0)
+        throw new InvalidOperationException("Incomplete private 600x purchase fixture");
+    File.WriteAllBytes(Path.Combine(dir,"source.json"),JsonSerializer.SerializeToUtf8Bytes(
+        new{SourceCommit=source,RustCommit=rust,Catalog=catalog,Cases=cases}));
+    Console.WriteLine("CSHARP_LEVEL_GOLD_600X_FIXTURE_PASS sku=12 paid=12");
+    return;
+}
 // Actual source observation only: each tested stack is the exact one
 // purchased through the original current-owner shop from the same source
 // baseline as the existing SKU test. No source stock is granted or seeded,
