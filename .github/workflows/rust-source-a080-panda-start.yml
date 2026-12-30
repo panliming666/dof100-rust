@@ -1,7 +1,7 @@
 name: Original fd72 single own Panda board start
 on:
   push:
-    branches: ['feat/prd-a080-panda-start-source-20261230']
+    branches: ['draft/prd-a080-panda-start-source-20261230']
     paths:
       - 'tools/csharp-panda-start-oracle/**'
       - '.github/workflows/rust-source-a080-panda-start.yml'
