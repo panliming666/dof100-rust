@@ -136,7 +136,10 @@ pub(super) fn post(
         return Ok(());
     };
     let now = (services.clock.unix_millis()? / 1000) as i64;
-    if before.state_json != after.state_json {
+    if before.state_json != after.state_json
+        && crate::completion_projection::grow(&before).map_err(db)?
+            != crate::completion_projection::grow(&after).map_err(db)?
+    {
         let snapshot = services
             .store
             .account_snapshot(&after.account_id)
