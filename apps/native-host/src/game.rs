@@ -9090,6 +9090,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.owner_snapshot = Some(step.snapshot);
                         session.rest_cache = step.rest_cache;
                         for packet in step.packets {
+                            // The fixed fd72 C42 publishes N1734 followed by
+                            // the quest snapshot; only the historical town
+                            // exit publisher retains legacy N345. Keep that
+                            // publisher unchanged outside this proven route.
+                            if story3150 && packet.class == 0 && packet.opcode == 345 {
+                                continue;
+                            }
                             observe_full_rest_profile(&mut session, services, &packet)?;
                             writer.write_packet(
                                 MessageKey {
