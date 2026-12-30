@@ -1,7 +1,10 @@
-//! A091 narrow default own Pixel entry planner. Not registered until the
-//! shared current-session lifecycle and exact source-profile review approves it.
+//! A091 narrow default own Pixel entry planner. Registered for the
+//! exact shared current-session lifecycle and source profile scope.
 //! Source fd72 #584/#619 actual: canonical entry, same-day repeat, read-only
 //! fresh projection. No visitor, active roster, reward, or other operation.
+#[path = "pixel_entry_dispatch.rs"]
+pub(crate) mod dispatch;
+
 use crate::{
     festival::NativeFestivalCatalog,
     game::pixel_entry_delivery::VerifiedPixelEntry,

@@ -1132,4 +1132,527 @@ mod actual_live {
             "NATIVE_A091_LIVE_ENTRY_PASS actual_auth=2 original_phase_exact=1 native_entry=3 source_frames_exact=3 one_daily_fact=1 whole_document_only=3 invalid_c4_no_write=1 definite_fault_no_write=1 unselected_no_write=1 unobserved_close_reopen_zero=1 fresh_c4_exact=1 fresh_ready_duplicate=0 no_visitor_due_claim=true"
         );
     }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase", deny_unknown_fields)]
+    struct DispatchReceipt {
+        source_commit: String,
+        rust_commit: String,
+        service_day: i32,
+        scope: String,
+        cases: Vec<DispatchCase>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase", deny_unknown_fields)]
+    struct DispatchCase {
+        case: String,
+        frames: Vec<DispatchFrameDigest>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase", deny_unknown_fields)]
+    struct DispatchFrameDigest {
+        category: u8,
+        opcode: u16,
+        body_length: usize,
+        sha256: String,
+    }
+    const DISPATCH_STAGES: [&str; 8] = [
+        "enabled-prior-view",
+        "actual-entry",
+        "actual-dispatch",
+        "fresh-c4-projection",
+        "fresh-ready-projection",
+        "fresh-projected-return-denied",
+        "fresh-ordinary-entry",
+        "duplicate-return-denied",
+    ];
+    fn load_dispatch_receipt(day: i32) -> Option<DispatchReceipt> {
+        match std::env::var("PIXEL_ACTIVE_RELOGIN_RECEIPT") {
+            Err(std::env::VarError::NotPresent) => return None,
+            Ok(value) if value == "1" => {}
+            _ => panic!("explicit optional receipt mode required"),
+        }
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = PathBuf::from(std::env::var("RUNNER_TEMP").unwrap());
+        let private = PathBuf::from(std::env::var("A095_SOURCE_PRIVATE").unwrap());
+        assert!(
+            root.is_absolute() && private.is_absolute() && private.parent() == Some(root.as_path())
+        );
+        assert_eq!(root.canonicalize().unwrap(), root);
+        assert_eq!(private.canonicalize().unwrap(), private);
+        assert!(fs::symlink_metadata(&root).unwrap().file_type().is_dir());
+        let suffix = private
+            .file_name()
+            .and_then(|x| x.to_str())
+            .and_then(|x| x.strip_prefix("pixel-active-relogin-source-"))
+            .unwrap();
+        assert!(suffix.len() == 6 && suffix.bytes().all(|x| x.is_ascii_alphanumeric()));
+        let meta = fs::symlink_metadata(&private).unwrap();
+        assert!(meta.file_type().is_dir() && meta.permissions().mode() & 0o777 == 0o700);
+        let path = private.join("pixel-active-relogin-receipt.json");
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert!(
+            meta.file_type().is_file()
+                && meta.nlink() == 1
+                && meta.permissions().mode() & 0o777 == 0o600
+                && meta.len() <= 8192
+        );
+        let file = fs::File::open(&path).unwrap();
+        let opened = file.metadata().unwrap();
+        assert!(
+            opened.is_file()
+                && opened.nlink() == 1
+                && opened.permissions().mode() & 0o777 == 0o600
+                && (opened.dev(), opened.ino(), opened.len())
+                    == (meta.dev(), meta.ino(), meta.len())
+        );
+        assert_eq!(path.canonicalize().unwrap(), path);
+        let mut bytes = Vec::new();
+        file.take(8193).read_to_end(&mut bytes).unwrap();
+        let expected = std::env::var("A095_SOURCE_RECEIPT_SHA256").unwrap();
+        assert!(
+            bytes.len() <= 8192
+                && generated_hex(&expected, 64)
+                && format!("{:x}", Sha256::digest(&bytes)) == expected
+        );
+        let receipt: DispatchReceipt = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(receipt.source_commit, SOURCE);
+        assert_eq!(receipt.rust_commit, std::env::var("RUST_COMMIT").unwrap());
+        assert_eq!(receipt.service_day, day);
+        assert_eq!(
+            receipt.scope,
+            "A095 original first own dispatch and fresh projected return only"
+        );
+        assert_eq!(receipt.cases.len(), DISPATCH_STAGES.len());
+        for (index, (case, stage)) in receipt.cases.iter().zip(DISPATCH_STAGES).enumerate() {
+            assert_eq!(case.case, stage);
+            let shape = case
+                .frames
+                .iter()
+                .map(|f| (f.category, f.opcode, f.body_length))
+                .collect::<Vec<_>>();
+            match index {
+                0 => assert_eq!(shape, [(0, 1940, 0x34ec)]),
+                1 | 2 | 6 => assert_eq!(shape, [(0, 1940, 0x34ec), (1, 681, 45)]),
+                3 | 4 => assert!(shape.len() <= 8 && shape.iter().all(|v| *v == (0, 1940, 0x34ec))),
+                5 | 7 => assert_eq!(shape, [(1, 681, 47)]),
+                _ => unreachable!(),
+            }
+            assert!(case.frames.iter().all(|f| generated_hex(&f.sha256, 64)));
+        }
+        assert!(!receipt.cases[3].frames.is_empty() || !receipt.cases[4].frames.is_empty());
+        Some(receipt)
+    }
+    fn verify_dispatch_receipt(
+        receipt: &Option<DispatchReceipt>,
+        index: usize,
+        frames: &[Vec<u8>],
+        panels_only: bool,
+    ) {
+        let Some(receipt) = receipt else {
+            return;
+        };
+        let actual = frames
+            .iter()
+            .filter(|f| key(f, 0, 1940) || (!panels_only && key(f, 1, 681)))
+            .collect::<Vec<_>>();
+        let observed = &receipt.cases[index].frames;
+        assert_eq!(actual.len(), observed.len());
+        for (frame, source) in actual.iter().zip(observed) {
+            assert_eq!(
+                (frame[0], opcode(frame), frame.len() - 16, frame[15]),
+                (source.category, source.opcode, source.body_length, 0)
+            );
+            assert_eq!(format!("{:x}", Sha256::digest(&frame[16..])), source.sha256);
+        }
+    }
+
+    // A095 exact fixed original #612 source expected stages, previously
+    // actual run52705241345/job163114010031. These source-derived expected
+    // values are read-only assertions, never source state import or seed.
+    fn dispatch_panel(frames: &[Vec<u8>], expected: &[u8]) {
+        let hex = expected
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<String>();
+        pixel_panel(frames, Some(&hex));
+    }
+    fn dispatch_ack(frames: &[Vec<u8>], request: &[u8], ok: bool) {
+        let mut expected = vec![0; if ok { 45 } else { 47 }];
+        let at = if ok {
+            expected[0] = 1;
+            1
+        } else {
+            expected[1..3].copy_from_slice(&19u16.to_le_bytes());
+            3
+        };
+        expected[at..at + request.len()].copy_from_slice(request);
+        let acks = frames.iter().filter(|f| key(f, 1, 681)).collect::<Vec<_>>();
+        assert!(acks.len() == 1 && acks[0][15] == 0 && acks[0][16..] == expected);
+        if ok {
+            assert!(position(frames, 0, 1940) < position(frames, 1, 681));
+        }
+        assert!(
+            !frames
+                .iter()
+                .any(|f| f[0] == 0 && matches!(opcode(f), 14 | 99))
+        );
+    }
+    fn check_dispatch_document(before: &Snapshot, after: &Snapshot, expected: &Value, delta: i64) {
+        assert!(
+            before.world == after.world
+                && before.accounts == after.accounts
+                && before.roles == after.roles
+        );
+        assert!(
+            before
+                .documents
+                .iter()
+                .filter(|(k, _, _)| k != "auction-mailbox")
+                .eq(after
+                    .documents
+                    .iter()
+                    .filter(|(k, _, _)| k != "auction-mailbox"))
+        );
+        let prior = doc(before).map_or(0, |(_, revision, _)| *revision);
+        let (_, revision, raw) = doc(after).expect("actual own Pixel committed document");
+        assert_eq!(*revision, prior + delta);
+        assert!(serde_json::from_str::<Value>(raw).unwrap() == *expected);
+    }
+
+    #[test]
+    #[ignore = "future isolated generated own native TCP, fixed source #612 before/after model only"]
+    fn actual_native_own_pixel_first_dispatch_relogin_return() {
+        let env = |key| std::env::var(key).expect("generated isolated fixture required");
+        assert_eq!(env("SOURCE_COMMIT"), SOURCE);
+        assert!(generated_hex(&env("RUST_COMMIT"), 40));
+        let day = day_now();
+        let source_receipt = load_dispatch_receipt(day);
+        let database = env("A095_LIVE_DATABASE");
+        assert!(
+            database
+                .strip_prefix("dnf100_a095_live_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let user = env("RUST_AUTH_TEST_USER");
+        assert!(
+            user.strip_prefix("audit_")
+                .is_some_and(|s| generated_hex(s, 12))
+        );
+        let db_password = env("RUST_AUTH_TEST_PASSWORD");
+        let owner = env("A095_LIVE_OWNER");
+        let password = env("A095_LIVE_PASSWORD");
+        let mac = env("A095_LIVE_MAC");
+        assert!(
+            generated_hex(&db_password, 48)
+                && generated_hex(&password, 48)
+                && generated_hex(&mac, 12)
+        );
+        assert!(
+            owner
+                .strip_prefix("fixture_")
+                .is_some_and(|s| generated_hex(s, 12))
+        );
+        let private = PathBuf::from(env("A095_LIVE_PRIVATE"));
+        let root = PathBuf::from(env("RUNNER_TEMP"));
+        let suffix = private
+            .file_name()
+            .and_then(|v| v.to_str())
+            .and_then(|v| v.strip_prefix("pixel-dispatch-native-"))
+            .expect("private generated native directory");
+        assert!(
+            root.is_absolute()
+                && private.is_absolute()
+                && private.parent() == Some(root.as_path())
+                && suffix.len() == 6
+                && suffix.bytes().all(|v| v.is_ascii_alphanumeric())
+        );
+        assert!(
+            fs::symlink_metadata(&root).is_ok_and(|m| m.file_type().is_dir())
+                && fs::canonicalize(&root).is_ok_and(|p| p == root)
+                && fs::symlink_metadata(&private).is_ok_and(|m| {
+                    use std::os::unix::fs::PermissionsExt;
+                    m.file_type().is_dir() && m.permissions().mode() & 0o777 == 0o700
+                })
+                && fs::canonicalize(&private).is_ok_and(|p| p == private)
+        );
+        let activity_file = private.join("native-activities.json");
+        assert!(!activity_file.exists());
+        let control = ActivityControl::new(&activity_file);
+        configure(&control, false);
+        let store = Arc::new(
+            NativeMysqlStore::initialize_empty(
+                NativeMysqlConfig::local(
+                    "127.0.0.1:33360".parse().unwrap(),
+                    &database,
+                    &user,
+                    db_password.clone(),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database))
+                .user(Some(user))
+                .pass(Some(db_password)),
+        )
+        .unwrap();
+        let pending = Arc::new(PendingLogins::default());
+        let auth = AuthService::new(store.clone(), pending.clone());
+        let now = SystemHostClock.unix_millis().unwrap();
+        assert!(
+            auth.register(
+                &serde_json::to_vec(&json!({"account":owner,"password":password})).unwrap(),
+                (now / 1000) as i64
+            )
+            .unwrap()
+            .status
+                == 200
+        );
+        let row = store
+            .create_character(
+                &owner,
+                &service_fixture_name(),
+                2,
+                1,
+                50,
+                (now / 1000) as i64,
+            )
+            .unwrap()
+            .unwrap();
+        assert!((row.level, row.job, row.slot) == (1, 2, 0) && row.account_id == owner);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let game = NativeGameServer::start_with_clock_and_activity_file(
+            listener,
+            store,
+            pending,
+            NativeGameConfig {
+                public_address: Ipv4Addr::LOCALHOST,
+                relay_port: 20181,
+                roster_slots: 50,
+            },
+            Arc::new(SystemHostClock),
+            Some(activity_file),
+        )
+        .unwrap();
+        let join = || {
+            assert!(
+                auth.login(
+                    &serde_json::to_vec(&json!({"account":owner,"password":password,"mac":mac}))
+                        .unwrap(),
+                    SystemHostClock.unix_millis().unwrap()
+                )
+                .unwrap()
+                .status
+                    == 200
+            );
+            let mut client = Client::connect(address);
+            client.send(585, &[&[0; 8][..], mac.as_bytes()].concat());
+            let mut login = (owner.len() as u32).to_le_bytes().to_vec();
+            login.extend(owner.as_bytes());
+            login.push(0);
+            login.extend(0u32.to_le_bytes());
+            login.push(0);
+            login.extend(0u32.to_le_bytes());
+            login.extend(512u32.to_le_bytes());
+            login.extend([0; 512 + 12 + 2]);
+            assert!(
+                client
+                    .exchange(1, &login)
+                    .iter()
+                    .any(|f| key(f, 1, 1) && f[16] == 1)
+            );
+            assert!(client.exchange(8, &[]).iter().any(|f| key(f, 0, 2)));
+            client
+        };
+
+        let mut client = join();
+        pixel_panel(&client.select(), None);
+        let before_ready = capture(&mut sql);
+        pixel_panel(&client.ready(), None);
+        let baseline = capture(&mut sql);
+        assert!(
+            before_ready == baseline && baseline.accounts.len() == 1 && baseline.roles.len() == 1
+        );
+        let physical: dof100_native_host::store::CharacterRecord =
+            serde_json::from_str(&baseline.roles[0]).unwrap();
+        assert_eq!(
+            (
+                physical.id,
+                physical.account_id.as_str(),
+                physical.slot,
+                physical.level,
+                physical.job
+            ),
+            (row.id, owner.as_str(), 0, 1, 2)
+        );
+        let base = default_auction().unwrap();
+        let mut book = NativeFestivalCatalog::pinned()
+            .unwrap()
+            .normalize_account(None)
+            .unwrap();
+        assert!(book["Town601"]["Roster"].as_object().unwrap().is_empty());
+        assert_eq!(book["Town601"]["Version"], 0);
+        assert_eq!(book["Town601"]["NextTrip"], 0);
+        let initial = with_owned_book(base.clone(), &owner, book.clone()).unwrap();
+        if let Some((_, revision, raw)) = doc(&baseline) {
+            assert!(*revision > 0);
+            let current: Value = serde_json::from_str(raw).unwrap();
+            assert!(current == base || current == initial);
+        }
+        configure(&control, true);
+        let visible = client.ready();
+        let default_panel = panel(&book["Town601"], false);
+        dispatch_panel(&visible, &default_panel);
+        verify_dispatch_receipt(&source_receipt, 0, &visible, true);
+        pixel_visibility(&visible);
+        assert!(
+            position(&visible, 1, 1715) < position(&visible, 0, 108)
+                && position(&visible, 0, 108) < position(&visible, 0, 1940)
+        );
+        assert!(baseline == capture(&mut sql));
+
+        let entry = [601i32, 14, 1]
+            .into_iter()
+            .flat_map(i32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let assign = [601i32, 13, 10000, 100]
+            .into_iter()
+            .flat_map(i32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let explicit_return = [601i32, 13, 10000, 0]
+            .into_iter()
+            .flat_map(i32::to_le_bytes)
+            .collect::<Vec<_>>();
+        // No native source-backed actual entry yet: do not mint a trip.
+        no_positive(&client.exchange(681, &assign));
+        assert!(baseline == capture(&mut sql));
+
+        let first_clock = std::time::Instant::now();
+        let first = client.exchange(681, &entry);
+        let first_panel = panel(&book["Town601"], true);
+        dispatch_panel(&first, &first_panel);
+        dispatch_ack(&first, &entry, true);
+        verify_dispatch_receipt(&source_receipt, 1, &first, false);
+        book["Town601"]["Version"] = json!(1);
+        book["Pixel"]["Day"] = json!(day);
+        book["Pixel"]["Revision"] = json!(1);
+        book["Pixel"]["LastConnect"] = json!(day);
+        book["Pixel"]["PixelBossMask"] = json!(0);
+        book["Pixel"]["Today"] = json!({"0":1,"3":0});
+        book["Pixel"]["Total"] = json!({"0":1,"1":1,"2":1,"17":0});
+        let entered = capture(&mut sql);
+        check_dispatch_document(
+            &baseline,
+            &entered,
+            &with_owned_book(base.clone(), &owner, book.clone()).unwrap(),
+            1,
+        );
+
+        // Future isolated native definite transactional failure only;
+        // no source rollback body parity claimed by #612.
+        sql.query_drop("CREATE TRIGGER a095_dispatch_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pixel dispatch rollback'; END IF; END").unwrap();
+        no_positive(&client.exchange(681, &assign));
+        assert!(entered == capture(&mut sql));
+        sql.query_drop("DROP TRIGGER a095_dispatch_fault").unwrap();
+
+        // Real elapsed clock only; fail closed if slow test crosses the
+        // unverified A094 natural visitor boundary. Never reset/forge time.
+        assert!(first_clock.elapsed() < Duration::from_secs(8) && day_now() == day);
+        let assigned = client.exchange(681, &assign);
+        let mut active_panel = first_panel.clone();
+        put_i32(&mut active_panel, 0xe24 + 28, 100);
+        put_i32(&mut active_panel, 0x343c + 8, 1);
+        dispatch_panel(&assigned, &active_panel);
+        dispatch_ack(&assigned, &assign, true);
+        verify_dispatch_receipt(&source_receipt, 2, &assigned, false);
+        book["Town601"]["Version"] = json!(2);
+        book["Town601"]["NextTrip"] = json!(1);
+        let default_hero = json!({"Level":1,"Xp":0,"Energy":156,"Life":1000,"Route":0,
+            "Owner":0,"Trip":0,"SurvivorsAfterLoss":0,"RestUntil":0,
+            "Points":[0,0,0,0],"Gear":[0,0,0,0],"MaxLife":1000,"Ready":true,"RestRoom":0});
+        let mut active_hero = default_hero.clone();
+        active_hero["Owner"] = json!(row.id);
+        active_hero["Route"] = json!(100);
+        active_hero["Trip"] = json!(1);
+        book["Town601"]["Roster"]["10000"] = active_hero;
+        book["Pixel"]["Revision"] = json!(2);
+        book["Pixel"]["Today"]["1"] = json!(1);
+        let active = capture(&mut sql);
+        check_dispatch_document(
+            &entered,
+            &active,
+            &with_owned_book(base.clone(), &owner, book.clone()).unwrap(),
+            1,
+        );
+        client.exit();
+        assert!(active == capture(&mut sql));
+
+        // Actual new one-use login and C4; no imported post-state or
+        // fake cutoff. Original #612 observes a returned view without
+        // touching the physical active trip.
+        let mut fresh = join();
+        no_positive(&fresh.exchange(681, &entry));
+        assert!(active == capture(&mut sql));
+        let mut returned_panel = first_panel.clone();
+        put_i32(&mut returned_panel, 0x343c + 8, 1);
+        let select = fresh.select();
+        dispatch_panel(&select, &returned_panel);
+        verify_dispatch_receipt(&source_receipt, 3, &select, true);
+        assert!(position(&select, 1, 4) < position(&select, 0, 1940));
+        pixel_visibility(&select);
+        assert!(active == capture(&mut sql));
+        // No actual source ready yet; native cannot persist projection.
+        no_positive(&fresh.exchange(681, &entry));
+        assert!(active == capture(&mut sql));
+        let ready = fresh.ready();
+        pixel_panel(&ready, None);
+        verify_dispatch_receipt(&source_receipt, 4, &ready, true);
+        assert!(active == capture(&mut sql) && day_now() == day);
+        let deny = fresh.exchange(681, &explicit_return);
+        pixel_panel(&deny, None);
+        dispatch_ack(&deny, &explicit_return, false);
+        verify_dispatch_receipt(&source_receipt, 5, &deny, false);
+        assert!(active == capture(&mut sql));
+
+        sql.query_drop("CREATE TRIGGER a095_return_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated pixel return rollback'; END IF; END").unwrap();
+        no_positive(&fresh.exchange(681, &entry));
+        assert!(active == capture(&mut sql));
+        sql.query_drop("DROP TRIGGER a095_return_fault").unwrap();
+        let returned_clock = std::time::Instant::now();
+        let next = fresh.exchange(681, &entry);
+        dispatch_panel(&next, &returned_panel);
+        dispatch_ack(&next, &entry, true);
+        verify_dispatch_receipt(&source_receipt, 6, &next, false);
+        book["Town601"]["Version"] = json!(3);
+        book["Town601"]["Roster"]["10000"] = default_hero;
+        let returned = capture(&mut sql);
+        check_dispatch_document(
+            &active,
+            &returned,
+            &with_owned_book(base, &owner, book).unwrap(),
+            1,
+        );
+        let denied = fresh.exchange(681, &explicit_return);
+        pixel_panel(&denied, None);
+        dispatch_ack(&denied, &explicit_return, false);
+        verify_dispatch_receipt(&source_receipt, 7, &denied, false);
+        assert!(returned == capture(&mut sql));
+        assert!(returned_clock.elapsed() < Duration::from_secs(8));
+        configure(&control, false);
+        pixel_panel(&fresh.ready(), None);
+        assert!(returned == capture(&mut sql));
+        fresh.exit();
+        assert!(returned == capture(&mut sql) && day_now() == day);
+        game.stop();
+        println!(
+            "NATIVE_A095_OWN_DISPATCH_RELOGIN_PASS actual_auth=2 entry_once=1 dispatch_once=1 active_exit_no_write=1 fresh_projection_no_write=1 pre_ready_denied=1 actual_next_entry=1 persisted_returned=1 definite_fault_no_write=2 explicit_projected_return_denied=1 duplicate_return_denied=1 exact_own_doc_commits=3 no_visitor_battle_asset_reward=true"
+        );
+    }
 }

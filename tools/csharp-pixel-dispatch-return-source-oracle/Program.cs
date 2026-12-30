@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
 // Original source only: real ordinary generated current owner enters the
 // canonical Pixel window, actually dispatches one original displayed default
@@ -24,12 +25,48 @@ string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER"
 string? reloginMode=Environment.GetEnvironmentVariable("PIXEL_ACTIVE_RELOGIN_ONLY");
 Need(reloginMode is null or "1","explicit optional original relogin mode");
 bool reloginOnly=reloginMode=="1";
+string? receiptMode=Environment.GetEnvironmentVariable("PIXEL_ACTIVE_RELOGIN_RECEIPT");
+Need(receiptMode is null or "1","explicit optional private receipt");
+bool writeReceipt=receiptMode=="1";
+Need(!writeReceipt||reloginOnly,"receipt only original relogin proof");
 var options=new MySqlConnectionStringBuilder(connection);
 Need(Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")&&options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID==dbUser&&Regex.IsMatch(options.Database,reloginOnly?"^dnf100_pixel_active_relogin_source_[0-9]+$":"^dnf100_pixel_dispatch_return_source_[0-9]+$"),"isolated original MySQL");
 var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWORD");var mac=Env("CN100_TEST_GAME_MAC");
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith(reloginOnly?"pixel-active-relogin-source-":"pixel-dispatch-return-source-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(writeReceipt){
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("private receipt requires Linux");
+    string root=Env("RUNNER_TEMP");
+    Need(OperatingSystem.IsLinux()&&Path.IsPathFullyQualified(root)&&Path.GetFullPath(root)==root&&Directory.Exists(root),"original private receipt root");
+    Need(Path.IsPathFullyQualified(args[0])&&args[0]==dir&&Path.GetDirectoryName(dir)==root&&
+         Regex.IsMatch(Path.GetFileName(dir),"^pixel-active-relogin-source-[A-Za-z0-9]{6}$"),"original private direct generated directory");
+    Need((File.GetAttributes(root)&FileAttributes.ReparsePoint)==0&&(File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0&&
+         File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),"original private nonlinked dir");
+}
+var receiptCases=new List<object>();
+void RecordReceipt(string label,byte[][] frames,bool panelsOnly=false){
+    if(!writeReceipt)return;
+    var observed=frames.Where(f=>Key(f,0,1940)||(!panelsOnly&&Key(f,1,681))).ToArray();
+    receiptCases.Add(new{Case=label,Frames=observed.Select(f=>new{
+       Category=f[0],Opcode=Op(f),BodyLength=f.Length-16,
+       Sha256=Convert.ToHexString(SHA256.HashData(f.AsSpan(16))).ToLowerInvariant()
+    }).ToArray()});
+}
+void SaveReceipt(int day){
+    if(!writeReceipt)return;
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("private receipt requires Linux");
+    Need(ActualDay()==day&&receiptCases.Count==8,"actual original complete same-day receipt phases");
+    var path=Path.Combine(dir,"pixel-active-relogin-receipt.json");
+    var data=JsonSerializer.SerializeToUtf8Bytes(new{
+        SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),ServiceDay=day,
+        Scope="A095 original first own dispatch and fresh projected return only",Cases=receiptCases
+    });
+    Need(data.Length<=8192,"bounded private receipt");
+    using var receipt=new FileStream(path,new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,
+        UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+    receipt.Write(data);
+}
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -91,6 +128,10 @@ async Task SelectAndReady(Peer peer,string stage,bool enabled=false, int pixelSt
     if(enabled)Need(panels.Length>=1&&panels.All(f=>f.AsSpan(16).SequenceEqual(PixelView(pixelStage))),"actual original selected owner's canonical Pixel view");
     else Need(panels.Length==0,"closed pixel view absent");
     Same(before,Capture());
+    if(enabled&&stage=="fresh-enabled-entry"&&reloginOnly){
+        RecordReceipt("fresh-c4-projection",select,true);
+        RecordReceipt("fresh-ready-projection",ready,true);
+    }
 }
 int ActualDay(){
     var now=DateTimeOffset.UtcNow;
@@ -133,6 +174,7 @@ async Task Pulse(Peer peer,string stage,bool visible,bool changed,int pixelStage
     else Need(panels.Length==0,"no absent or duplicate pixel window");
     Need(frames.Any(f=>Key(f,0,108))==changed,"actual source visibility change");
     Same(before,Capture());
+    if(stage=="enabled-prior-view")RecordReceipt(stage,frames,true);
 }
 async Task<JsonNode> ReadExactSource(string method, params object[] args){
     // Read-only original source routine after the current owner has passed
@@ -187,6 +229,7 @@ async Task<byte[]> Enter(Peer peer,int day){
     Need(JsonNode.DeepEquals(sourceAuction,actual),"whole original auction state unchanged except own canonical entry");
     var reread=await ReadExactSource("ReadSide03Async",actor,PixelEvent);Need(JsonNode.DeepEquals(reread,expected),"exact actual source visible own persisted entry");
     Same(after,Capture());
+    RecordReceipt("actual-entry",frames);
     return panels[0][16..];
 }
 async Task Exit(Peer peer){
@@ -249,6 +292,7 @@ async Task<byte[]> ActualAction(Peer peer,int day,string label,byte[] body,JsonN
     Need(actual["Mails"]!.AsArray().Count==0&&actual["Festivals"]!.AsObject().Count==1&&JsonNode.DeepEquals(original,actual),"exact complete original document only intended own change");
     Need(JsonNode.DeepEquals(expectedBook,await ReadExactSource("ReadSide03Async",actor,PixelEvent)),"actual original persisted own state");
     Same(after,Capture());
+    if(label is "actual-dispatch" or "fresh-ordinary-entry")RecordReceipt(label,frames);
     return panels[0][16..];
 }
 async Task Deny(Peer peer,string label,byte[] body){
@@ -257,6 +301,7 @@ async Task Deny(Peer peer,string label,byte[] body){
     var frames=await peer.Exchange(681,body);RequireAck(frames,body,false);
     Need(!frames.Any(f=>Key(f,0,1940))&&ReferenceEquals(Current(),actor),"denied original action no town update");
     Same(before,Capture());
+    if(label is "fresh-projected-return-denied" or "duplicate-return-denied")RecordReceipt(label,frames);
 }
 async Task<JsonNode> ActualOriginalDefaultHero(GameSession actor){
     var task=(Task)typeof(GameServer).GetMethod("ReadSide03Async",Private)!.Invoke(game,[actor,PixelEvent])!;
@@ -344,6 +389,7 @@ try{
             Same(committed,Capture());await Exit(fresh);Same(committed,Capture());
         }
         Need(online.Count==0,"all generated owner sockets retired");
+        SaveReceipt(day);
         Console.WriteLine("CSHARP_PIXEL_ACTIVE_RELOGIN_PASS real_auth=2 original_entry=1 original_dispatch=1 active_exit_no_write=1 fresh_projected_return=1 fresh_durable_active=1 duplicate_projected_return_denied=1 actual_next_entry=1 persisted_returned=1 exact_own_doc_commits=3 no_battle_asset_reward=1");
     }else{
     int day=ActualDay();JsonNode? retained=null;

@@ -2,6 +2,8 @@
 //! No building, sale, trip, claim or reward route.
 //! A094 permits only the first natural visitor after actual own entry;
 //! later guest-dependent actions remain conservatively blocked.
+#[path = "game_pixel_dispatch.rs"]
+pub(crate) mod dispatch_delivery;
 #[path = "pixel_market_observed.rs"]
 mod first_market;
 
@@ -123,13 +125,22 @@ pub(super) struct State {
     // C4/C7 and confirmed closure, not across actual different actor/new socket.
     first_market: first_market::Market,
     market_selection: Option<u16>,
+    // Genuine one-use auth marker, preserved only through first completed C4.
+    auth_observed: bool,
+    fresh_auth: Option<dispatch_delivery::FreshConnection>,
+    first_dispatch: Option<dispatch_delivery::FirstEntry>,
+    fresh_shown: Option<dispatch_delivery::FreshShown>,
 }
 impl State {
     pub(super) fn completed_selection(&mut self, id: u16, captured: Option<ExactProfile>) {
         let mut first_market = std::mem::take(&mut self.first_market);
         first_market.clear_confirmed_view();
+        let fresh_auth = self.fresh_auth.take();
+        let auth_observed = self.auth_observed;
         *self = Self::default();
         self.first_market = first_market;
+        self.auth_observed = auth_observed;
+        self.fresh_auth = fresh_auth;
         self.market_selection = Some(id);
         self.pending = captured.map(|p| (id, p));
     }
@@ -138,10 +149,26 @@ impl State {
         // connection clock's counter. A real new socket initializes default.
         let mut first_market = std::mem::take(&mut self.first_market);
         first_market.clear_confirmed_view();
+        let auth_observed = self.auth_observed;
         *self = Self::default();
         self.first_market = first_market;
+        self.auth_observed = auth_observed;
     }
     fn observe(&mut self, profile: Option<&ExactProfile>) {
+        if self
+            .first_dispatch
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.first_dispatch = None;
+        }
+        if self
+            .fresh_shown
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.fresh_shown = None;
+        }
         if self
             .pending
             .as_ref()
@@ -188,6 +215,24 @@ impl ExactProfile {
 }
 pub(super) fn observe_profile(state: &mut State, observed: Option<&ExactProfile>) {
     state.observe(observed);
+}
+
+// Actual successful C1 after existing one-use login and ACK. Repeated C1,
+// C4 or C7 can never mint a new fresh connection marker.
+pub(super) fn observe_authenticated(session: &Session, state: &mut State) {
+    if !state.auth_observed {
+        state.auth_observed = true;
+        state.fresh_auth = dispatch_delivery::capture_new_auth(session);
+    }
+}
+pub(super) fn apply_dispatch(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<()> {
+    dispatch_delivery::apply_dispatch(writer, session, services, state, request)
 }
 
 fn now_seconds(services: &Services) -> io::Result<i64> {
@@ -410,7 +455,10 @@ pub(crate) fn exact_current_archive(
         && raw == normalized
         && crate::journey::service_day(seconds)
             .ok()
-            .is_some_and(|day| pixel_entry::exact_entered_archive(raw, day))
+            .is_some_and(|day| {
+                pixel_entry::exact_entered_archive(raw, day)
+                    || pixel_entry::dispatch::exact_relogin_archive(raw, day, row.id)
+            })
 }
 fn cache_equal(saved: &JourneyDocument, shared: &Option<JourneyDocument>) -> bool {
     shared.as_ref().is_none_or(|cache| {
@@ -513,7 +561,13 @@ pub(super) fn publish_selection(
     services: &Services,
     state: &mut State,
 ) -> io::Result<()> {
+    let actual_completed = state.market_selection.is_some();
     observe_market_selection(session, services, state);
+    let fresh_auth = if actual_completed {
+        state.fresh_auth.take()
+    } else {
+        None
+    };
     let Some((id, captured)) = state.pending.take() else {
         return Ok(());
     };
@@ -549,6 +603,18 @@ pub(super) fn publish_selection(
         state.closed_selection = Some((identity, initial));
         return Ok(());
     }
+    // Active trip archive can only create next-entry proof from a genuine
+    // fresh auth/first C4 read publication. Same-connection reselect never
+    // mints this cutoff or new write authority.
+    if let Some(fresh_auth) = fresh_auth
+        && let Some(shown) = dispatch_delivery::publish_fresh_returned_view(
+            writer, session, services, fresh_auth, id, &initial,
+        )?
+    {
+        state.active_selection = Some(identity);
+        state.fresh_shown = Some(shown);
+        return Ok(());
+    }
     let shared = services
         .auction
         .lock()
@@ -566,9 +632,23 @@ pub(super) fn publish_selection(
     if !cache_equal(&saved, &shared) {
         return Ok(());
     }
-    let Some(body) = pixel_entry::projection(&saved, &row.account_id, identity.day).map_err(db)?
-    else {
-        return Ok(());
+    let body = match pixel_entry::projection(&saved, &row.account_id, identity.day).map_err(db)? {
+        Some(body) => body,
+        None => {
+            // Exact retained returned archive is read-only; no third C4
+            // positive mutation authority or generic activity exemption.
+            let Some(body) = pixel_entry::dispatch::persisted_return_projection(
+                &saved,
+                &row.account_id,
+                row.id,
+                identity.day,
+            )
+            .map_err(db)?
+            else {
+                return Ok(());
+            };
+            body
+        }
     };
     if !current(session, services, &initial, &row, &identity, true)? {
         return Ok(());
@@ -679,6 +759,13 @@ pub(super) fn publish_ready(
         state.visitor_due_unverified = true;
     }
     if state.active_seen {
+        // Actual C1715 has now completed real ready. A source fresh C4
+        // projection alone never permits next ordinary entry.
+        if let Some(shown) = state.fresh_shown.as_mut()
+            && !dispatch_delivery::observe_actual_ready(shown, session, services).unwrap_or(false)
+        {
+            state.fresh_shown = None;
+        }
         if state.visitor_due_unverified {
             let mut market = std::mem::take(&mut state.first_market);
             let result = market.tick_first_actual_ready(writer, session, services, state);
@@ -906,6 +993,9 @@ pub(super) fn apply_entry(
     state: &mut State,
     body: &[u8],
 ) -> io::Result<()> {
+    if dispatch_delivery::apply_projected_entry(writer, session, services, state, body)? {
+        return Ok(());
+    }
     let outcome = commit_current_entry(session, services, state, body)?;
     let packets = match outcome {
         EntryOutcome::Silent => return Ok(()),
@@ -955,7 +1045,20 @@ pub(super) fn apply_entry(
             // is armed; the original due obligation still conservatively blocks.
             let _ = market.start_after_commit(session, services, state, &committed);
             state.first_market = market;
-            committed.packets
+            // Only after actual successful own N1940 and ACK can the
+            // first canonical entry mint the private dispatch observation.
+            for packet in &committed.packets {
+                writer.write_packet(
+                    MessageKey {
+                        class: packet.class,
+                        opcode: packet.opcode,
+                    },
+                    &packet.body,
+                    packet.compressed,
+                )?;
+            }
+            state.first_dispatch = dispatch_delivery::remember_published_first_entry(&committed);
+            return Ok(());
         }
     };
     for packet in packets {
