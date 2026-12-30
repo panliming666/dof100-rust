@@ -1,7 +1,7 @@
 name: Original own Wuling read-only area preview
 on:
   push:
-    branches: ['draft/prd-d097-wuling-preview-source-20261230']
+    branches: ['hold/prd-d097-wuling-preview-source']
     paths:
       - 'tools/csharp-wuling-preview-source-oracle/**'
       - '.github/workflows/csharp-wuling-preview-source.yml'
