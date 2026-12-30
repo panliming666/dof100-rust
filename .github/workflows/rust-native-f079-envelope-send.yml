@@ -155,14 +155,7 @@ jobs:
             grep -Ex 'F079_NATIVE_STAGE:(create-quote|create|unheld-send|buy-rollback|buy|buy-depleted|invalid-shares|send-rollback|send|send-repeat|fresh-list|fresh-history|fresh-repeat)' "$private/native.log" | tail -2 || true
             fail native
           fi
-          grep -Eq '^(test actual_fd72_first_guild_envelope_send \.\.\. )?NATIVE_F079_ENVELOPE_SEND_PASS paid=5000 held-debit=1 shares=5 locked=4000 writes=3 rollback=2 recipient-claim=false legacy-spent=0 only this run's disposable MySQL
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          label="f079-envelope-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then docker rm -fv "$label" >/dev/null 2>&1; fi
- "$private/native.log" || fail native-marker
+          grep -Eq '^(test actual_fd72_first_guild_envelope_send \.\.\. )?NATIVE_F079_ENVELOPE_SEND_PASS paid=5000 held-debit=1 shares=5 locked=4000 writes=3 rollback=2 recipient-claim=false legacy-spent=0$' "$private/native.log" || fail native-marker
           grep -q '^test result: ok\. 1 passed; 0 failed;' "$private/native.log" || fail native-result
           echo 'NATIVE_F079_ENVELOPE_SEND_PASS paid=5000 held-debit=1 shares=5 locked=4000 writes=3 rollback=2 recipient-claim=false legacy-spent=0'
       - name: Recover only this run's disposable MySQL
