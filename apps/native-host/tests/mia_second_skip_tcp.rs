@@ -1,4 +1,8 @@
-// Actual original initial actor through verified native faction hand-in;\n// only then compute and save the second original manual past operation.\ninclude!("mia_faction_native_tcp.rs");\n\n#[test]
+// Actual original initial actor through verified native faction hand-in;
+// only then compute and save the second original manual past operation.
+include!("mia_faction_native_tcp.rs");
+
+#[test]
 #[ignore = "actual original initial owner native genuine faction then second manual skip local isolated MySQL"]
 fn source_mia_second_skip_native() {
     let source: Value = serde_json::from_slice(
