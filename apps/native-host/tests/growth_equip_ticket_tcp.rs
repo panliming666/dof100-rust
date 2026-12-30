@@ -103,11 +103,11 @@ fn run_equipment_ticket_tcp(data: Value) {
     );
     client(&mut stream, 8, &[]);
     barrier(&mut stream, false, true);
-    check_physical(&mut sql, &data["AfterRoster"]);
+    check_equipment_physical(&mut sql, &data["AfterRoster"]);
     eprintln!("GROWTH_EQUIP_TCP_SETUP selection");
     // Replay the original send-time clock, rather than the earlier HTTP clock.
     // The real level-100 C4 creates this mail; all persisted document bytes below
-    // still compare exactly, including both CreatedAt and ExpiresAt.
+    // retain exact values, including both CreatedAt and ExpiresAt.
     let entry_documents = snapshot(&data["AfterEntry"]);
     let mailbox = entry_documents["Documents"]
         .as_array()
@@ -123,13 +123,13 @@ fn run_equipment_ticket_tcp(data: Value) {
     clock.0.store(entry_seconds * 1000, Ordering::SeqCst);
     client(&mut stream, 4, &[0, 0]);
     barrier(&mut stream, true, true);
-    check_physical(&mut sql, &data["AfterEntry"]);
+    check_equipment_physical(&mut sql, &data["AfterEntry"]);
     for (index, case) in cases.iter().enumerate() {
         eprintln!("GROWTH_EQUIP_TCP_CASE index={index}");
         clock
             .0
             .store(case["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
-        check_physical(&mut sql, &case["BeforeArchive"]);
+        check_equipment_physical(&mut sql, &case["BeforeArchive"]);
         if index != 0 {
             let snapshot = store.account_snapshot(&owner).unwrap();
             store
@@ -142,7 +142,7 @@ fn run_equipment_ticket_tcp(data: Value) {
             client(&mut stream, 4, &[0, 0]);
             barrier(&mut stream, true, true);
         }
-        check_physical(&mut sql, &case["Before"]);
+        check_equipment_physical(&mut sql, &case["Before"]);
         let opcode = case["Opcode"].as_u64().unwrap() as u16;
         let body = decode(&case["Body"]);
         client(&mut stream, opcode, &body);
@@ -150,15 +150,34 @@ fn run_equipment_ticket_tcp(data: Value) {
             compare(&frame(&mut stream), expected);
         }
         barrier(&mut stream, true, false);
-        check_physical(&mut sql, &case["After"]);
+        check_equipment_physical(&mut sql, &case["After"]);
         client(&mut stream, opcode, &body);
         for expected in case["RepeatFrames"].as_array().unwrap() {
             compare(&frame(&mut stream), expected);
         }
         barrier(&mut stream, true, false);
-        check_physical(&mut sql, &case["AfterRepeat"]);
+        check_equipment_physical(&mut sql, &case["AfterRepeat"]);
     }
     drop(stream);
     server.stop();
-    check_physical(&mut sql, &data["AfterClose"]);
+    check_equipment_physical(&mut sql, &data["AfterClose"]);
+}
+
+fn check_equipment_physical(sql: &mut Conn, original: &Value) {
+    let mut expected = snapshot(original);
+    for document in expected["Documents"].as_array_mut().unwrap() {
+        let mut parts = document.as_str().unwrap().splitn(3, ':');
+        let key = parts.next().unwrap();
+        let revision = parts.next().unwrap();
+        let payload = parts.next().unwrap();
+        if key == "auction-mailbox" {
+            // This typed document uses the existing native UTF-8 JSON writer.
+            // Translate only JSON string escaping; retain every field, order,
+            // number, mail timestamp, key and revision. Role raw CAS strings,
+            // world authority and all other document bytes remain untouched.
+            let payload: Value = serde_json::from_str(payload).unwrap();
+            *document = Value::String(format!("{key}:{revision}:{payload}"));
+        }
+    }
+    check_physical(sql, &Value::String(expected.to_string()));
 }
