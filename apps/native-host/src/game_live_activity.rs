@@ -75,6 +75,17 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .knight_history
         .observe_profile(knight_profile.as_ref());
+    let elf_song_profile = if view.schedule.elf_song_default_profile
+        != crate::elf_song_default_display::ElfSongDefaultProfile::Unsupported
+    {
+        super::elf_song_default_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session
+        .elf_song_default
+        .observe_profile(elf_song_profile.as_ref());
     if session.live_activity.observe(&view) {
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.
