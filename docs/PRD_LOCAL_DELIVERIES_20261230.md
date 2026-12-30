@@ -1,5 +1,16 @@
 # 2026-12-30后续交付与实际范围
 
+## 最新专项 #493 / #492 / #499 / #498
+
+业务dev `adc268942addd9fe0fbe4873ec3a3b411824b578`，固定 C# `fd72e69992bcdf9cf46257469944832420df8a28`。
+
+- [#493](https://github.com/panliming666/dof100-rust/pull/493) head `2f0da8196d292e1f7092523b4b7b9067ca74f52c`：F115 原配方2600074真实制作2600020两件、当前本人普通使用一件、冷却354+1200000ms、称号6579进度1；真实原版与原生TCP/SQL [52675003121](https://github.com/panliming666/dof100-rust/actions/runs/52675003121)/job163015081979全绿，保存失败回滚、取消选择及入场等待拒绝、立即重复和重选拒绝。不含其他药剂/战斗增益、称号发放；组件→窄范围。
+- [#492](https://github.com/panliming666/dof100-rust/pull/492) F127 同一当前角色超量入库拒绝 C19、主包 N13、仓库 N13，真实原版/Native零写 [52674528928](https://github.com/panliming666/dof100-rust/actions/runs/52674528928)/job163013520136；并发守卫仅辅助测试，既有叶。
+- [#499](https://github.com/panliming666/dof100-rust/pull/499) F184 既有原真实引导券实际普通C1801招募，10→9、一写、4拒绝、合法随机与重选 [52674842114](https://github.com/panliming666/dof100-rust/actions/runs/52674842114)/job163014546753，既有叶。
+- [#498](https://github.com/panliming666/dof100-rust/pull/498) F159 受控3150原相邻第二格76172、五敌人、移动及加载零写、非相邻拒绝、未完成回城与恢复600 [52674776356](https://github.com/panliming666/dof100-rust/actions/runs/52674776356)/job163014331596；无战斗结算奖励，既有叶。#495/#496源专项不增原生叶。
+
+613唯一叶16卡级/204实际窄范围/49组件/341未闭环/3历史失败，220项（35.9%）有实际范围证据，不等于整项完成率；未执行全量回归。
+
 ## 最新专项 #491 / #489
 
 业务dev `81f124498889ecf79cdf149549256e157a53a6ff`，固定 C# `fd72e69992bcdf9cf46257469944832420df8a28`。
