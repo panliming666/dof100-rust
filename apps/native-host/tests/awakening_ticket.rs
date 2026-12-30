@@ -78,3 +78,49 @@ fn actual_fd72_awakening_ticket_catalog_and_skill_inputs() {
         "\nNATIVE_FD72_AWAKENING_TICKET_METADATA_PASS rules=9 profiles=195 initial=693 branches=96 host=false no-mysql=true"
     );
 }
+
+#[test]
+#[ignore = "original nine awakening tickets, real first-awakening prerequisites and exact committed raw state"]
+fn actual_fd72_awakening_ticket_plan_and_skill_grants() {
+    let bytes =
+        std::fs::read(std::env::var("CSHARP_AWAKENING_TICKET_STORE_JSON").unwrap()).unwrap();
+    assert!(bytes.len() < 67_108_864);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&bytes)),
+        std::env::var("CSHARP_AWAKENING_TICKET_STORE_SHA256").unwrap()
+    );
+    let source: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "fd72e69992bcdf9cf46257469944832420df8a28"
+    );
+    assert_eq!(source["Host"], false);
+    assert_eq!(source["PrerequisiteSaves"], 10);
+    let cases = source["Cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 18);
+    for (index, case) in cases.iter().enumerate() {
+        eprintln!("AWAKENING_TICKET_PLAN_CASE index={index}");
+        let before: dof100_native_host::store::CharacterRecord =
+            serde_json::from_value(case["Before"].clone()).unwrap();
+        let expected: dof100_native_host::store::CharacterRecord =
+            serde_json::from_value(case["After"].clone()).unwrap();
+        let plan = awakening_ticket::plan(
+            &before,
+            case["Slot"].as_i64().unwrap() as i32,
+            case["Item"].as_i64().unwrap(),
+            case["Now"].as_i64().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(json!(plan.route), case["Route"]);
+        assert_eq!(json!(plan.remaining), case["Remaining"]);
+        assert_eq!(plan.character.state().unwrap(), expected.state().unwrap());
+        assert_eq!(
+            plan.character, expected,
+            "all original character fields and exact raw StateJson"
+        );
+    }
+    println!(
+        "\nNATIVE_FD72_AWAKENING_TICKET_PLAN_PASS rules=9 cases=18 first-prerequisites=10 raw-state=true host=false no-mysql=true"
+    );
+}
