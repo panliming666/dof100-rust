@@ -58,6 +58,8 @@ mod jar_contract_delivery;
 mod live_activity_delivery;
 #[path = "game_nested_selection_gift.rs"]
 mod nested_selection_gift_delivery;
+#[path = "game_ordinary_horn.rs"]
+mod ordinary_horn_delivery;
 #[path = "ordinary_quality_window.rs"]
 mod ordinary_quality_window;
 #[path = "game_private_chat.rs"]
@@ -589,6 +591,7 @@ struct Session {
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
     last_chat_tick: Option<i64>,
+    last_ordinary_horn: Option<(u16, i32, String, i64)>,
     friend_presence: Option<u16>,
     rename_replay: Option<crate::character_rename::Replay>,
     order_replay: Option<crate::character_order::Replay>,
@@ -5502,6 +5505,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         previous_event_skill: None,
         recent_emotes: Vec::new(),
         last_chat_tick: None,
+        last_ordinary_horn: None,
         friend_presence: None,
         rename_replay: None,
         order_replay: None,
@@ -5686,20 +5690,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 drop(command_guard.take());
                 continue;
             }
-            // Exactly one current second-room original event, followed
-            // only by its genuine duplicate observation or safe retreat.
+            // Only current second-room original events, exact duplicate
+            // observations, adjacent movement and safe retreat.
             // Do not run generic daily/activity or post-dispatch writes.
             if crate::story3150_entry::first_slice_active(&session.room_runtime)
                 && packet.key.opcode == 39
             {
-                let closed_modifiers = session.room_runtime.story3150_event.is_some()
-                    || (services.activity_file.as_ref().is_none_or(|path| {
-                        crate::activity_control::ActivityControl::new(path)
-                            .read()
-                            .is_ok_and(|activity| !activity.master_enabled)
-                    }) && !services.journey_schedule.current().enabled);
-                let authorized = if closed_modifiers
-                    && story3147_current_town_owner(&session, services)?
+                let closed_modifiers = services.activity_file.as_ref().is_none_or(|path| {
+                    crate::activity_control::ActivityControl::new(path)
+                        .read()
+                        .is_ok_and(|activity| !activity.master_enabled)
+                }) && !services.journey_schedule.current().enabled;
+                let authorized = if story3147_current_town_owner(&session, services)?
                     && session.scene_guild == 0
                     && session.scene_circle == 0
                     && let Some(row) = session.selected.as_ref()
@@ -5708,7 +5710,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .store
                         .account_snapshot(&row.account_id)
                         .map_err(db)?;
-                    let isolated_owner = session.room_runtime.story3150_event.is_some() || {
+                    let duplicate = crate::story3150_entry::observed_duplicate(
+                        &physical,
+                        row,
+                        &session.room_runtime,
+                        &packet.body,
+                        (now / 1000) as i64,
+                        true,
+                    )
+                    .map_err(db)?;
+                    let isolated_owner = duplicate || {
                         let online = services
                             .online
                             .lock()
@@ -5719,6 +5730,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .any(|other| other.id != row.id && online.contains_key(&other.id))
                     };
                     isolated_owner
+                        && (duplicate || closed_modifiers)
                         && crate::story3150_entry::event_request_scope(
                             &physical,
                             row,
@@ -7771,6 +7783,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    if crate::ordinary_horn::purchase(&packet.body) {
+                        ordinary_horn_delivery::buy(&mut writer, &mut session, services, now)?;
+                        continue;
+                    }
                     if guild_application_delivery::first_envelope_purchase(
                         &mut writer,
                         &mut session,
@@ -9897,7 +9913,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 true,
                             )
                         } else if packet.key.opcode == 37 {
-                            crate::story3150_entry::first_room_scope(
+                            crate::story3150_entry::loading_scope(
                                 &physical,
                                 row,
                                 &session.room_runtime,
@@ -12012,6 +12028,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                17 | 416 if packet.body.first() == Some(&crate::ordinary_horn::KIND) => {
+                    ordinary_horn_delivery::speech(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 17 if crate::private_chat::is_named(&packet.body) => {
                     private_chat_delivery::run(
                         &mut writer,
@@ -12490,6 +12516,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 44 => {
+                    if ordinary_horn_delivery::wrong_use(
+                        &mut writer,
+                        &session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if golden_capsule_delivery::apply(
                         &mut writer,
                         &mut session,

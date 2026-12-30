@@ -1073,16 +1073,17 @@ fn story3150_event_maps() -> &'static CombatMaps {
             map: 76172,
             room_monster_count: 5,
             boss_room: false,
-            // Other four original enemies remain unsupported. No map
-            // completion is inferred from this one verified placement.
-            actors: vec![Monster {
-                id: 404,
-                code: 4,
-                level: 15,
-                kind: 0,
-                special: 0,
-                friend: false,
-            }],
+            // Actual original five source-listed placements, #531.
+            actors: (404..=408)
+                .map(|id| Monster {
+                    id,
+                    code: if id <= 406 { 4 } else { 7 },
+                    level: 15,
+                    kind: 0,
+                    special: 0,
+                    friend: false,
+                })
+                .collect(),
         }],
     })
 }
@@ -1411,7 +1412,7 @@ fn plan39_core(
                     actor,
                 )?,
                 CombatRoute::Story3150OneEvent => {
-                    actor == 404
+                    crate::story3150_entry::second_room_actor(actor)
                         && crate::story3150_entry::event_request_scope(
                             snapshot,
                             row,
@@ -1806,7 +1807,12 @@ pub(crate) fn plan39_story3150_one_event(
         context,
         CombatRoute::Story3150OneEvent,
         |monster| {
-            if (monster.id, monster.code, monster.level, monster.kind) != (404, 4, 15, 0) {
+            // #531 proved the exact same level15 grade0 pure source table
+            // and absent extra providers for both 4 and 7 placements.
+            if !matches!(
+                (monster.id, monster.code, monster.level, monster.kind),
+                (404..=406, 4, 15, 0) | (407..=408, 7, 15, 0)
+            ) {
                 return Err(invalid());
             }
             roll_loot_data(
@@ -1814,8 +1820,8 @@ pub(crate) fn plan39_story3150_one_event(
                 &LootContext {
                     dungeon: 8,
                     map: 76172,
-                    actor: 404,
-                    monster: 4,
+                    actor: monster.id,
+                    monster: monster.code,
                     level: 15,
                     kind: 0,
                     difficulty: 0,

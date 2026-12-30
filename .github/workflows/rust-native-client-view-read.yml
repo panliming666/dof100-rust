@@ -1,0 +1,126 @@
+name: Native explicit local client view settings read
+on:
+  push:
+    branches: ['hold/prd-g003-local-client-view-read-20261230']
+    paths:
+      - 'apps/native-host/src/main.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/client_view_settings.rs'
+      - 'apps/native-host/tests/native_client_view_read.rs'
+      - '.github/workflows/rust-native-client-view-read.yml'
+permissions:
+  contents: read
+concurrency:
+  group: local-client-view-read-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  native-local-client-view-read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - name: Verify fixed original typed client view source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          e3cbadd58b5e6376a4364aa49831151b853ec9ba ClientViewSettings.cs
+          c09c1f7b0741349068f3d3eeaa341c968ed99b9c GmApplication.cs
+          BLOBS
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/main.rs apps/native-host/src/lib.rs apps/native-host/src/client_view_settings.rs apps/native-host/tests/native_client_view_read.rs
+          git diff --check
+      - name: Compile only local client view read CLI test
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          private_log="$(mktemp "$RUNNER_TEMP/local-client-view-read-compile-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test native_client_view_read --no-run > "$private_log" 2>&1; then
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(tests/native_client_view_read|src/main|src/client_view_settings|src/lib)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_log" | head -n 12 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_log"; then echo 'NATIVE_CLIENT_VIEW_READ_COMPILE:sigkill'; fi
+            echo 'NATIVE_CLIENT_VIEW_READ_COMPILE:failed'
+            exit 1
+          fi
+          echo 'NATIVE_CLIENT_VIEW_READ_COMPILE:passed'
+      - name: Actual isolated two-field client view read only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="local-client-view-read-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/local-client-view-read-XXXXXX")"
+          cid=''
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$private_dir"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          sql_password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          database="dnf100_g003_native_$suffix"
+          for value in "$root_password" "$sql_password" "$db_user" "$database"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/container.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$sql_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          export CLIENT_VIEW_TEST_DATABASE="$database" CLIENT_VIEW_TEST_SQL_USER="$db_user" CLIENT_VIEW_TEST_SQL_PASSWORD="$sql_password"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test native_client_view_read actual_local_client_view_read -- --ignored --exact --nocapture > "$private_dir/native.log" 2>&1; then
+            grep -E '^(test actual_local_client_view_read \.\.\. )?NATIVE_CLIENT_VIEW_READ_STAGE:(empty-schema|source-default|source-persisted|malformed-refusal)$' "$private_dir/native.log" | tail -n 6 || true
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(tests/native_client_view_read|src/main|src/client_view_settings|src/lib)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/native.log" | head -n 10 || true
+            echo 'Native explicit local client view read failed (private log withheld)'
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/native.log"
+          grep -Eq '^(test actual_local_client_view_read \.\.\. )?NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=9 invalid_json_storage_refusal=1 no_writes=true no_auto_schema=true exact_two_fields=true$' "$private_dir/native.log"
+          echo 'NATIVE_CLIENT_VIEW_READ_PASS source_default=1 persisted=6 malformed_refusals=9 invalid_json_storage_refusal=1 no_writes=true no_auto_schema=true exact_two_fields=true'
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="local-client-view-read-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          fi
