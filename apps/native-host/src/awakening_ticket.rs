@@ -8,6 +8,9 @@ use dof100_domain::native_awakening_source_metadata::raw_awakening_profile;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeSet, sync::OnceLock};
+mod service;
+pub use crate::growth_equip_ticket::Context;
+pub use service::{Outcome, execute, publish};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
