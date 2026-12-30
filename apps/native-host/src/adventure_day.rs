@@ -14,12 +14,17 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+mod warm_arad_first_floor;
 mod warm_arad_recruit;
 mod warm_arad_reward;
 mod warm_box_shop;
 mod warm_gem_shop;
 mod warm_growth_capsule;
 mod warm_region_view;
+pub use warm_arad_first_floor::{
+    FirstFloorScope, pending_first_floor_owner, prepare_first_floor_connection_cleanup,
+    prepare_first_floor_start, prepare_first_floor_stop,
+};
 pub use warm_arad_recruit::{WarmAradRecruitScope, warm_arad_recruit};
 pub use warm_arad_reward::{WarmAradRewardScope, warm_arad_reward};
 pub use warm_box_shop::{WarmBoxShopScope, ordinary_box_request, warm_box_shop};
