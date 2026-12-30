@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/native-host/src/adventure_day.rs'
       - 'apps/native-host/src/adventure_day/warm_arad_recruit.rs'
+      - 'apps/native-host/tests/arad_intro_reward_tcp.rs'
       - 'apps/native-host/src/adventure_day/warm_arad_reward.rs'
       - 'apps/native-host/src/challenges.rs'
       - 'apps/native-host/src/game.rs'
@@ -24,7 +25,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_BUILD_JOBS: '2'
   RUST_COMMIT: ${{ github.sha }}
-  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  ARAD_INTRO_SOURCE_MODE: fd72
 
 jobs:
   isolated-arad-recruit:
@@ -35,11 +37,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # Reuse the existing pinned source warm-entry/intro producer.
+      # Opt into the existing warm-entry/intro producer at the exact
+      # current fd72 reference; the historical 68 workflow is unchanged.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: panliming666/dof100
-          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
           path: .csharp-reference
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
@@ -132,7 +135,8 @@ jobs:
           export RUST_ARAD_RECRUIT_DATABASE="$rust_db"
           export CSHARP_ARAD_INTRO_REWARD_JSON="$private_dir/source.json"
           if ! dotnet run --project tools/csharp-arad-intro-reward-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$CSHARP_ARAD_INTRO_REWARD_JSON" > "$private_dir/source.log" 2>&1; then
-            echo 'Pinned source warm intro producer failed (private fixture log withheld)'
+            echo 'Pinned fd72 source warm intro producer failed (private fixture log withheld)'
+            grep -oE 'error CS[0-9]{4}' "$private_dir/source.log" | sort -u | head -20 || true
             exit 1
           fi
           grep -Fq 'CSHARP_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true' "$private_dir/source.log"

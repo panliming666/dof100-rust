@@ -582,12 +582,15 @@ mod tests {
             &std::fs::read(std::env::var("CSHARP_ARAD_INTRO_REWARD_JSON").unwrap()).unwrap(),
         )
         .unwrap();
-        // The existing source oracle's Arad introductory producer is byte
-        // identical at fd72; its warm C4 trace precedes the first actual gift.
-        assert_eq!(
-            source["SourceCommit"],
-            "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
-        );
+        // Business intro is source-identical, but the complete account
+        // projection must use the selected exact source pin, including C4.
+        // Historical fixtures retain their default 68 mode.
+        let expected_source = match std::env::var("ARAD_INTRO_SOURCE_MODE") {
+            Err(std::env::VarError::NotPresent) => "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+            Ok(mode) if mode == "fd72" => "fd72e69992bcdf9cf46257469944832420df8a28",
+            _ => panic!("unsupported Arad intro source mode"),
+        };
+        assert_eq!(source["SourceCommit"], expected_source);
         assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
         assert_eq!(source["Complete"], true);
         eprintln!("ARAD_RECRUIT_STAGE:fixture-pin");
