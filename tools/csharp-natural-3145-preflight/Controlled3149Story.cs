@@ -168,7 +168,7 @@ internal static class Controlled3149Story
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
         bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
-        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false, bool observeNext3150MiddleCells = false)
+        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false, bool observeNext3150OneEvent = false, bool observeNext3150Effects = false, bool observeNext3150WholeCell = false, bool observeNext3150MiddleCells = false, bool observeNext3150Terminal = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -454,7 +454,7 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(store, game, final, capture, role, current, step,
-                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell, observeNext3150MiddleCells)
+                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent, observeNext3150OneEvent, observeNext3150Effects, observeNext3150WholeCell, observeNext3150MiddleCells, observeNext3150Terminal)
         };
     }
 
@@ -462,7 +462,7 @@ internal static class Controlled3149Story
         CharStore store, GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move, Action<string> phase,
-        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell, bool observeMiddleCells)
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent, bool observeOneEvent, bool observeEffects, bool observeWholeCell, bool observeMiddleCells, bool observeTerminal)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -572,6 +572,7 @@ internal static class Controlled3149Story
         object? effects=null;
         object? wholeCell=null;
         object? middleCells=null;
+        object? terminalObservation=null;
         if(observeFirstReturn)
         {
             // Actual source first-room loading is not the target ready/clear.
@@ -966,6 +967,178 @@ internal static class Controlled3149Story
                             }
                             Require(middleTotalKilled==19&&Live().MapId==76175&&Live().RoomKills.Count==0);
                             middleCells=new {ActualEvents=14,PriorActualEvents=5,NextMap=76175,Cells=middleMiddle,NoSettlement=true,NoPickup=true};
+                            if(observeTerminal)
+                            {
+                                // Actual original fifth cell and true boss
+                                // target, after 19 real prior events. Observe
+                                // terminal readiness only. No C46/card/pickup,
+                                // no return or hand-in, and no repeat RNG.
+                                var terminalCells=new List<object>();
+                                var terminalAllKilled=middleAllKilled.ToDictionary(p=>p.Key,p=>new HashSet<uint>(p.Value));
+                                int terminalTotalKilled=middleTotalKilled;
+                                foreach(var (terminalMap,terminalCount) in new[]{(76175u,6),(76176u,1)})
+                                {
+                                    var terminalBeforeRoom=Live();
+                                    bool terminalBoss=terminalMap==76176;
+                                    Require(terminalBeforeRoom.MapId==terminalMap&&terminalBeforeRoom.Phase=="Dungeon"
+                                        && terminalBeforeRoom.RoomKills.Count==0&&terminalBeforeRoom.Kills==terminalTotalKilled
+                                        && terminalAllKilled.All(p=>terminalBeforeRoom.KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true)
+                                        && terminalBeforeRoom.KilledByMap.Count==terminalAllKilled.Count
+                                        && !terminalBeforeRoom.SettlementStarted&&!terminalBeforeRoom.SettlementPublished
+                                        && !CharStore.WisdomReady(Row(),Next)&&!StoryFullClear.Required(Next));
+                                    var terminalEnemies=Packets.BaseRoomMonsters(terminalMap).Where(m=>!Packets.IsExtendedFriend(terminalMap,m.Item1)).ToArray();
+                                    Require(terminalEnemies.Length==terminalCount&&Packets.RoomMonsterCount(terminalMap)==terminalCount);
+                                    var terminalCurrentKilled=new HashSet<uint>();var terminalEvents=new List<object>();
+                                    foreach(var terminalActor in terminalEnemies)
+                                    {
+                                        var terminalOldRole=Row();var terminalOldLive=Live();var terminalOldProgress=terminalOldLive.Adventure;
+                                        Require(terminalOldLive.Account==final.AccountId&&terminalOldLive.Selected?.Id==final.Id
+                                            && terminalOldLive.MapId==terminalMap&&terminalOldLive.Phase=="Dungeon"
+                                            && terminalOldLive.DungeonEnteredAt.UtcTicks==ticks&&!terminalOldLive.PlayerDead
+                                            && terminalOldLive.Kills==terminalTotalKilled&&terminalOldLive.RoomKills.SetEquals(terminalCurrentKilled)
+                                            && !terminalCurrentKilled.Contains(terminalActor.Item1)&&terminalOldLive.ElfRing==null
+                                            && !terminalOldLive.SettlementStarted&&!terminalOldLive.SettlementPublished
+                                            && !CharStore.WisdomReady(terminalOldRole,Next)&&terminalOldRole.Level<70);
+                                        phase("controlled-3150-terminal-provider");
+                                        var terminalProvider=ObserveEventProvider(game,terminalOldLive,terminalOldRole,
+                                            terminalActor.Item1,terminalActor.Item2,terminalActor.Item3,terminalActor.Item4,wholeCell:true,finalCells:true);
+                                        uint terminalBasis=checked(Packets.MonsterKillExp(terminalActor.Item3,terminalOldRole.Level,1.0,terminalOldLive.DungeonDifficulty)*2);
+                                        uint terminalXp=store.GrowthContractExp(terminalOldRole,terminalBasis,quest:false);
+                                        var terminalPriorPhysical=capture();
+                                        var terminalRetained=terminalOldLive.GroundDrops.ToDictionary(p=>p.Key,p=>p.Value);
+                                        bool terminalFirst=terminalCurrentKilled.Count==0;
+                                        byte[] terminalReport=new byte[38];BitConverter.GetBytes((uint)terminalActor.Item1).CopyTo(terminalReport,0);
+                                        phase(terminalBoss?"controlled-3150-real-terminal-event":"controlled-3150-fifth-event");
+                                        var terminalFrames=await step("controlled-3150-terminal-event-"+terminalTotalKilled,39,terminalReport,false);
+                                        var terminalNewRole=Row();var terminalNewLive=Live();var terminalPhysical=capture();
+                                        terminalTotalKilled++;
+                                        Require(terminalCurrentKilled.Add(terminalActor.Item1)&&terminalNewLive.Kills==terminalTotalKilled
+                                            && terminalNewLive.RoomKills.SetEquals(terminalCurrentKilled)
+                                            && terminalNewLive.KilledByMap.GetValueOrDefault(terminalMap)?.SetEquals(terminalCurrentKilled)==true
+                                            && terminalAllKilled.All(p=>terminalNewLive.KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true)
+                                            && terminalNewLive.KilledByMap.Count==terminalAllKilled.Count+1
+                                            && terminalNewLive.MapId==terminalMap&&terminalNewLive.Phase=="Dungeon"
+                                            && terminalNewLive.DungeonEnteredAt.UtcTicks==ticks&&!terminalNewLive.PlayerDead
+                                            && !terminalNewLive.SettlementPublished&&Notice(terminalFrames,38)&&Notice(terminalFrames,37)
+                                            && !Notice(terminalFrames,34)&&!Notice(terminalFrames,35)
+                                            && (terminalFirst||!Notice(terminalFrames,14))
+                                            && terminalRetained.All(p=>terminalNewLive.GroundDrops.TryGetValue(p.Key,out var d)&&d==p.Value)
+                                            && CharStore.GetFatigue(terminalNewRole)==CharStore.GetFatigue(entered)
+                                            && terminalNewRole.Level<70&&SameBag(Bag(final),terminalNewRole)
+                                            && CharStore.GetGold(terminalNewRole)==CharStore.GetGold(final)&&CharStore.GetCera(terminalNewRole)==CharStore.GetCera(final));
+                                        var terminalFreshGround=terminalNewLive.GroundDrops.Where(p=>!terminalRetained.ContainsKey(p.Key)).Select(p=>p.Value).OrderBy(d=>d.Scene).ToArray();
+                                        Require(terminalFreshGround.All(d=>d.Map==terminalMap));
+                                        var terminalGroundFrame=terminalFrames.Single(f=>f[0]==0&&Opcode(f)==38);
+                                        Require(terminalGroundFrame.Length>=16&&terminalGroundFrame[15] is 0 or 1);
+                                        var terminalGroundBody=terminalGroundFrame[15]==1?Wire.ZlibDecompress(terminalGroundFrame[16..]):terminalGroundFrame[16..];
+                                        Require(terminalGroundBody.SequenceEqual(Packets.GroundDeath(terminalActor.Item1,0,terminalFreshGround)));
+                                        observedEventRow=terminalNewRole;
+                                        if(!terminalBoss)
+                                        {
+                                            SameClosedHistory(terminalNewRole);
+                                            Require(!terminalNewLive.SettlementStarted&&!Notice(terminalFrames,31)&&!Notice(terminalFrames,561));
+                                        }
+                                        else
+                                        {
+                                            // Original RecordStoryRoom commits
+                                            // only wisdom_map_ready[3150], then
+                                            // sends N561 before true boss N31.
+                                            // This is not C46 settlement or a
+                                            // quest hand-in/receipt.
+                                            var terminalState=State(terminalNewRole);
+                                            int terminalReadyAt=Array.FindIndex(terminalFrames,f=>f[0]==0&&Opcode(f)==561);
+                                            int terminalClearAt=Array.FindIndex(terminalFrames,f=>f[0]==0&&Opcode(f)==31);
+                                            Require(layout.Target==terminalMap&&GameServer.StoryRoomCleared(terminalNewLive,terminalMap)
+                                                && terminalActor.Item1==429&&terminalActor.Item2==62523
+                                                && CharStore.WisdomReady(terminalNewRole,Next)&&CharStore.QuestRemaining(terminalNewRole,Next)==0
+                                                && CharStore.GetCompletedQuests(terminalNewRole).SequenceEqual(CharStore.GetCompletedQuests(final))
+                                                && CharStore.GetAcceptedQuests(terminalNewRole).SequenceEqual(new[]{Next})
+                                                && terminalState["story_clear_entry"]?.GetValue<long>()==previous
+                                                && JsonNode.DeepEquals(terminalState["dungeon_reward_receipts"],receipts)
+                                                && Empty(terminalState,"pending_story_cards")&&Empty(terminalState,"pending_story_card_mail")
+                                                && terminalReadyAt>=0&&terminalClearAt>terminalReadyAt
+                                                && terminalFrames.Count(f=>f[0]==0&&Opcode(f)==561)==1
+                                                && terminalFrames.Count(f=>f[0]==0&&Opcode(f)==31)==1
+                                                && terminalNewLive.SettlementStarted&&!terminalNewLive.SettlementPublished);
+                                            var terminalReadyFrame=terminalFrames[terminalReadyAt];var terminalClearFrame=terminalFrames[terminalClearAt];
+                                            Require(terminalReadyFrame.Length>16&&terminalReadyFrame[15] is 0 or 1
+                                                && terminalClearFrame.Length==17&&terminalClearFrame[15]==0&&terminalClearFrame[16]==0);
+                                            var terminalReadyBody=terminalReadyFrame[15]==1?Wire.ZlibDecompress(terminalReadyFrame[16..]):terminalReadyFrame[16..];
+                                            Require(terminalReadyBody.SequenceEqual(Packets.ActiveQuestList(
+                                                QuestCatalog.EffectiveAccepted(terminalNewRole,terminalNewLive.AcceptedQuests),terminalNewRole)));
+                                        }
+                                        phase("controlled-3150-terminal-effects");
+                                        var terminalProgress=store.AdventureFor(terminalNewRole.AccountId);
+                                        Require(terminalNewLive.AdventureOwner==terminalNewRole.Id&&terminalNewLive.Adventure==terminalProgress);
+                                        string? terminalProgressHash=null;
+                                        if(terminalProgress!=terminalOldProgress)
+                                        {
+                                            var terminalProgressFrame=terminalFrames.Single(f=>f[0]==0&&Opcode(f)==1337);
+                                            Require(terminalProgressFrame.Length>16&&terminalProgressFrame[15] is 0 or 1);
+                                            var terminalProgressBody=terminalProgressFrame[15]==1?Wire.ZlibDecompress(terminalProgressFrame[16..]):terminalProgressFrame[16..];
+                                            Require(terminalProgressBody.SequenceEqual(Packets.AdventureUpdate((ushort)terminalNewRole.Id,terminalProgress)));
+                                            terminalProgressHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(terminalProgressBody)).ToLowerInvariant();
+                                        }
+                                        else Require(!Notice(terminalFrames,1337));
+                                        bool terminalProgressOnly=terminalProgress.Points==terminalOldProgress.Points&&terminalProgress.Level==terminalOldProgress.Level
+                                            && terminalProgress.Glory==terminalOldProgress.Glory&&terminalProgress.Coins==terminalOldProgress.Coins
+                                            && terminalProgress.Materials==terminalOldProgress.Materials
+                                            && !new ushort[]{1331,1878,1763,1765,2,13}.Any(op=>Notice(terminalFrames,op));
+                                        var terminalExact=ObserveEventEffects(terminalProvider,terminalPriorPhysical,terminalPhysical,terminalOldRole,terminalNewRole,
+                                            terminalXp,terminalNewLive,terminalProgressHash,adventureProgressOnly:terminalProgressOnly,wearAllowed:terminalFirst,
+                                            duplicateWireProven:false,terminalReady:terminalBoss,freshGround:terminalFreshGround.Select(d=>d.Key).ToHashSet());
+                                        terminalEvents.Add(new {Ordinal=terminalCurrentKilled.Count,GroundCount=terminalFreshGround.Length,
+                                            RevisionDelta=terminalPhysical.Revision-terminalPriorPhysical.Revision,
+                                            ExpDelta=CharStore.GetExp(terminalNewRole)-CharStore.GetExp(terminalOldRole),Effects=terminalExact,EventOps=PacketKeys(terminalFrames)});
+                                        loaded=terminalNewRole;
+                                    }
+                                    terminalAllKilled.Add(terminalMap,terminalCurrentKilled);
+                                    Require(terminalCurrentKilled.SetEquals(terminalEnemies.Select(a=>(uint)a.Item1))
+                                        && GameServer.StoryRoomCleared(Live(),terminalMap));
+                                    if(terminalBoss)
+                                    {
+                                        terminalCells.Add(new {Map=terminalMap,ActualEvents=terminalCount,Events=terminalEvents,Ready=1,Clear=1});
+                                        continue;
+                                    }
+                                    var terminalDestination=layout.Rooms.Single(r=>r.Id==76176);
+                                    Require(!StoryFullClear.Required(Next)&&StoryFullClear.CanMove(Live(),terminalDestination.Id)
+                                        && StoryRouteDoors.CanMove(Live(),layout,terminalDestination));
+                                    phase("controlled-3150-final-move");
+                                    var terminalMoveFrames=await step("controlled-3150-final-move",45,move(terminalDestination.X,terminalDestination.Y),true);
+                                    var terminalPending=Live();
+                                    Require(Reply(terminalMoveFrames,45)&&Notice(terminalMoveFrames,29)&&terminalPending.Phase=="DungeonSelect"
+                                        && terminalPending.MapId==76176&&terminalPending.DungeonEnteredAt.UtcTicks==ticks
+                                        && terminalPending.Kills==terminalTotalKilled&&!terminalPending.SettlementStarted
+                                        && terminalAllKilled.All(p=>terminalPending.KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true));
+                                    var terminalMapFrame=terminalMoveFrames.Single(f=>f[0]==0&&Opcode(f)==29);
+                                    Require(terminalMapFrame.Length>16&&terminalMapFrame[15] is 0 or 1);
+                                    var terminalMapBody=terminalMapFrame[15]==1?Wire.ZlibDecompress(terminalMapFrame[16..]):terminalMapFrame[16..];
+                                    Require(terminalMapBody.SequenceEqual(Packets.StartMap(76176,523124044u))&&Packets.RoomMonsterCount(76176)==1);
+                                    phase("controlled-3150-final-load");
+                                    var terminalLoadFrames=await step("controlled-3150-final-load",37,[],true);
+                                    Require(Reply(terminalLoadFrames,37)&&!Notice(terminalLoadFrames,31)&&!Notice(terminalLoadFrames,34)&&!Notice(terminalLoadFrames,35)
+                                        && Live().Phase=="Dungeon"&&Live().MapId==76176&&Live().PendingRoom==null
+                                        && Live().LoadedRooms.TryGetValue((terminalDestination.X,terminalDestination.Y),out uint terminalCached)&&terminalCached==76176
+                                        && Live().DungeonEnteredAt.UtcTicks==ticks&&Live().Kills==terminalTotalKilled
+                                        && terminalAllKilled.All(p=>Live().KilledByMap.GetValueOrDefault(p.Key)?.SetEquals(p.Value)==true)
+                                        && !Live().SettlementStarted&&!Live().SettlementPublished);
+                                    SameClosedHistory(Row());Require(JsonNode.DeepEquals(State(Row()),State(loaded)));
+                                    terminalCells.Add(new {Map=terminalMap,ActualEvents=terminalCount,Events=terminalEvents,
+                                        NextMap=76176,MoveZero=1,LoadZero=1,Body29Length=terminalMapBody.Length,
+                                        Body29Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(terminalMapBody)).ToLowerInvariant(),
+                                        MoveOps=PacketKeys(terminalMoveFrames),LoadOps=PacketKeys(terminalLoadFrames)});
+                                }
+                                Require(terminalTotalKilled==26&&Live().MapId==76176&&CharStore.WisdomReady(Row(),Next)
+                                    && Live().SettlementStarted&&!Live().SettlementPublished);
+                                terminalObservation=new {PriorActualEvents=19,ActualEvents=7,CurrentMap=76176,Cells=terminalCells,Ready=1,Clear=1,
+                                    SettlementStarted=true,SettlementPublished=false,NoPickup=true,NoCard=true,NoHandIn=true};
+                                // Isolated source-only proof stops at the
+                                // true terminal. Do not execute C46/C42/C34.
+                                return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout.Rooms.Length,
+                                    Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,WrongGateZero=1,FreshEntry=1,
+                                    EntryDebit=1,ArchivePreserved=true,Directory=directory,Adjacent=adjacent,OneEvent=oneEvent,Effects=effects,
+                                    WholeCell=wholeCell,MiddleCells=middleCells,Terminal=terminalObservation};
+                            }
                         }
                     }
                 }
@@ -1045,36 +1218,80 @@ internal static class Controlled3149Story
     // no random draws, new drops, gameplay effects, or base route fallback.
     sealed record EventProvider(HashSet<long> Items,int GoldBase,int GoldRange,object Facts);
     static EventProvider ObserveEventProvider(GameServer game,GameSession live,CharRow row,
-        ushort actor,uint code,byte level,byte wireType,bool wholeCell=false,bool middleCells=false)
+        ushort actor,uint code,byte level,byte wireType,bool wholeCell=false,bool middleCells=false,bool finalCells=false)
     {
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         const BindingFlags InstancePrivate=BindingFlags.Instance|BindingFlags.NonPublic;
-        Require(live.DungeonId==8&&(middleCells?live.MapId is 76173 or 76174:live.MapId==76172)&&live.SirocoChainQuest==3150
-            && live.Phase=="Dungeon"&&live.PartyId==0&&live.DungeonDifficulty==0
+        bool terminalBoss=finalCells&&live.MapId==76176;
+        Require(live.DungeonId==8&&(finalCells?live.MapId is 76175 or 76176:middleCells?live.MapId is 76173 or 76174:live.MapId==76172)
+            && live.SirocoChainQuest==3150&&live.Phase=="Dungeon"&&live.PartyId==0&&live.DungeonDifficulty==0
             && (wholeCell?row.Level<70:row.Level<17)
-            && (wholeCell?(middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))&&Packets.BaseRoomMonsters(live.MapId).Any(m=>m.Item1==actor&&m.Item2==code&&m.Item3==level&&m.Item4==wireType&&m.Item5!=1)
+            && (wholeCell?(finalCells?(terminalBoss?actor==429&&code==62523:code is 4 or 7 or 12)
+                :middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))
+                && Packets.BaseRoomMonsters(live.MapId).Any(m=>m.Item1==actor&&m.Item2==code&&m.Item3==level&&m.Item4==wireType&&m.Item5!=1)
                 :actor==404&&code==4)
-            && level==15&&wireType==0&&!Packets.IsExtendedFriend(live.MapId,actor)
-            && !Packets.IsRoomBossActor(live.MapId,actor)&&GmPanelRates.World==100&&GmPanelRates.Equipment==100);
+            && level==15&&wireType==(terminalBoss?3:0)&&!Packets.IsExtendedFriend(live.MapId,actor)
+            && Packets.IsRoomBossActor(live.MapId,actor)==terminalBoss&&GmPanelRates.World==100&&GmPanelRates.Equipment==100);
         // The original C39 also calls BrokenJarDrop03, RollDust and
         // EnemyGround's optional MOD coins. Prove these providers disabled
         // before the event, not merely absent from one random outcome.
         Require(!game.Activities.Read().MasterEnabled
             && (ModCatalog.Data.Coins is not {} coins || coins.Values.All(coin=>coin.DropPerTenThousand<=0)));
         Require((bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[live])!
-            && (int)typeof(GameServer).GetMethod("StoryDropGrade",StaticPrivate)!.Invoke(null,[live.MapId,actor,code,wireType])! == 0
+            && (int)typeof(GameServer).GetMethod("StoryDropGrade",StaticPrivate)!.Invoke(null,[live.MapId,actor,code,wireType])! == (terminalBoss?3:0)
             && !(bool)typeof(GameServer).GetMethod("EligibleJewelPouch",InstancePrivate)!.Invoke(game,[live])!);
         var type=typeof(DungeonRewards);
         var independent=(System.Collections.IDictionary)type.GetField("IndependentByMonster",StaticPrivate)!.GetValue(null)!;
         var books=(System.Collections.IDictionary)type.GetField("StoryBookSources",StaticPrivate)!.GetValue(null)!;
         var fragment=type.GetMethod("StoryFragmentAt",StaticPrivate)!.Invoke(null,[code,live.MapId])!;
-        Require(!independent.Contains(code)&&!books.Contains((false,code))
-            && (long)fragment.GetType().GetProperty("Id")!.GetValue(fragment)! == 0
+        Require((long)fragment.GetType().GetProperty("Id")!.GetValue(fragment)! == 0
             && !(bool)type.GetMethod("StoryInvitationSource",StaticPrivate)!.Invoke(null,[live.DungeonId,3150u,live.MapId,code])!);
-        // Source AppendIndependentMaterials only allows its exact separate
-        // code list; confirmed code 4 is not an eligible source. Nonboss
-        // original placement also excludes growth material/seed paths.
-        Require((middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))&&QuestCollectionDrops.Get(3150)==null&&EpicQuests.GetHunt(3150)==null);
+        // Exact source dictionary membership/weights; observe current actual
+        // generated loot once, never invoke a second RNG draw to force a drop.
+        var extraItems=new HashSet<long>();
+        int bookSourceCount=0,independentSourceCount=0;
+        bool bookExpected=finalCells&&(code is 12 or 62523);
+        if(bookExpected)
+        {
+            var sources=(Array)books[(false,code)]!;
+            Require(sources.Length==1);
+            var sourceBook=sources.GetValue(0)!;
+            Require((int)sourceBook.GetType().GetProperty("Rate")!.GetValue(sourceBook)! == 2300
+                && (int)sourceBook.GetType().GetProperty("Pool")!.GetValue(sourceBook)! == 0
+                && !(bool)type.GetMethod("BookScenery",StaticPrivate)!.Invoke(null,[live.MapId,code])!
+                && !(bool)type.GetMethod("NonCombatSlot",StaticPrivate)!.Invoke(null,[live.MapId,code])!);
+            var pools=(Array)type.GetField("StoryBookPools",StaticPrivate)!.GetValue(null)!;
+            var pool=pools.GetValue(0)!;
+            Require((int)pool.GetType().GetField("Item1")!.GetValue(pool)! == 100000);
+            var choices=(Array)pool.GetType().GetField("Item2")!.GetValue(pool)!;
+            Require(choices.Length==8);
+            foreach(var choice in choices)
+            {
+                long item=(long)choice!.GetType().GetProperty("Item")!.GetValue(choice)!;
+                int weight=(int)choice.GetType().GetProperty("Weight")!.GetValue(choice)!;
+                Require(item is >=10149045 and <=10149052&&weight==12500&&extraItems.Add(item));
+            }
+            Require(extraItems.Count==8);bookSourceCount=1;
+        }
+        else Require(!books.Contains((false,code)));
+        if(terminalBoss)
+        {
+            var rows=(Array)independent[code]!;
+            Require(rows.Length==1);
+            var independentRow=rows.GetValue(0)!;
+            Require((long)independentRow.GetType().GetProperty("Id")!.GetValue(independentRow)! == 3604
+                && Enumerable.Range(0,5).All(i=>(int)independentRow.GetType().GetProperty("R"+i)!.GetValue(independentRow)! == 150)
+                && !(bool)type.GetMethod("NonCombatSlot",StaticPrivate)!.Invoke(null,[live.MapId,code])!
+                && extraItems.Add(3604));
+            independentSourceCount=1;
+            Require((int)typeof(GameServer).GetMethod("OriginalGrowthDrop",StaticPrivate)!.Invoke(null,[live])! == 0
+                && (int)typeof(GameServer).GetMethod("MetroQuestSeeds",StaticPrivate)!.Invoke(null,[live])! == 0);
+        }
+        else Require(!independent.Contains(code));
+        // AppendIndependentMaterials has its own disjoint original code
+        // list; the exact ordinary placements here never qualify.
+        Require((finalCells?(code is 4 or 7 or 12 or 62523):middleCells?(code is 7 or 11 or 13 or 5002 or 5003):(code is 4 or 7))
+            && QuestCollectionDrops.Get(3150)==null&&EpicQuests.GetHunt(3150)==null);
 
         using var raw=type.Assembly.GetManifestResourceStream("FreshRoot.story-drops.json.gz")!;
         using var gzip=new System.IO.Compression.GZipStream(raw,System.IO.Compression.CompressionMode.Decompress);
@@ -1107,15 +1324,18 @@ internal static class Controlled3149Story
         Require(ids.All(id=>frozenItems.TryGetValue(id,out var node)
             && node!["Durability"]!.GetValue<int>()==RepairCatalog.MaxDurability(checked((int)id))));
         var rulesHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(rules))).ToLowerInvariant();
-        return new(ids,gold[1],gold[2],new {Map=live.MapId,Level=15,Grade=0,Solo=true,
+        int pureItemCount=ids.Count;
+        ids.UnionWith(extraItems);
+        return new(ids,gold[1],gold[2],new {Map=live.MapId,Level=15,Grade=terminalBoss?3:0,Solo=true,
             PureRuleTableEqual=true,StaticMaterialTableEqual=true,StaticItemMetadataEqual=true,RulesSha256=rulesHash,
             GearRows=gear.Length,StackRows=stacks.Length,MaterialRows=materials.Length,ItemCount=ids.Count,
-            ExtraProviderZero=true,ModifiersDisabled=true,QuestCollectionZero=true,EpicHuntZero=true,AdventureMonsterZero=true});
+            ExtraProviderZero=extraItems.Count==0,BookSources=bookSourceCount,IndependentSources=independentSourceCount,PureItemCount=pureItemCount,ExtraItemCount=extraItems.Count,
+            ModifiersDisabled=true,QuestCollectionZero=true,EpicHuntZero=true,AdventureMonsterZero=true});
     }
 
     static object ObserveEventEffects(EventProvider provider,Physical before,Physical after,
         CharRow oldRow,CharRow newRow,ulong expectedXp,GameSession live,string? adventureWireSha256,
-        bool adventureProgressOnly=true,bool wearAllowed=true,bool duplicateWireProven=true,bool middleCells=false)
+        bool adventureProgressOnly=true,bool wearAllowed=true,bool duplicateWireProven=true,bool middleCells=false,bool terminalReady=false,IReadOnlySet<uint>? freshGround=null)
     {
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         JsonObject State(CharRow row)=>JsonNode.Parse(row.StateJson)!.AsObject();
@@ -1133,6 +1353,12 @@ internal static class Controlled3149Story
             && CharStore.GetExp(newRow)==expected.Item2);
         string[] growth=Changed(oldState,projected);
         Require(growth.All(k=>k is "exp" or "level" or "skills" or "sp_spent" or "expert_job"));
+        if(terminalReady)
+        {
+            Require(!CharStore.WisdomReady(oldRow,3150)&&CharStore.WisdomReady(newRow,3150));
+            if(projected["wisdom_map_ready"] is not JsonObject)projected["wisdom_map_ready"]=new JsonObject();
+            projected["wisdom_map_ready"]!["3150"]=true;
+        }
         string[] rest=Changed(projected,newState);
         Require(rest.All(k=>k=="durability"));
         int wearCount=0,armorCount=0;
@@ -1160,10 +1386,14 @@ internal static class Controlled3149Story
         }
         Require(JsonNode.DeepEquals(projected,newState)&&(wearAllowed||wearCount==0));
         long revisionDelta=after.Revision-before.Revision;
-        Require(revisionDelta==(growth.Length>0?1:0)+(wearCount>0?1:0));
+        Require(revisionDelta==(growth.Length>0?1:0)+(wearCount>0?1:0)+(terminalReady?1:0));
         foreach(var (drop,index) in live.GroundDrops.Values.Select((drop,index)=>(drop,index)))
         {
-            Require((middleCells?drop.Map is 76172 or 76173 or 76174:drop.Map==76172)&&drop.Scene==2000+index&&drop.Key==200000u+drop.Scene
+            // For terminal cells, every retained earlier ground row was
+            // checked in its own event and proven unchanged; only fresh
+            // current-map drops use this actor's exact provider set.
+            if(freshGround!=null&&!freshGround.Contains(drop.Key))continue;
+            Require((freshGround!=null?drop.Map==live.MapId:middleCells?drop.Map is 76172 or 76173 or 76174:drop.Map==76172)&&drop.Scene==2000+index&&drop.Key==200000u+drop.Scene
                 && !drop.Picked&&drop.Slot==-1&&drop.Raw==null&&drop.CoinSource==null);
             if(drop.Item==0)
             {
@@ -1178,7 +1408,7 @@ internal static class Controlled3149Story
             LevelChanged=oldRow.Level!=newRow.Level,SkillChanged=growth.Contains("skills"),
             SpChanged=growth.Contains("sp_spent"),ExpertChanged=growth.Contains("expert_job"),
             GrowthFields=growth.Length,DurabilityChanges=wearCount,RevisionDelta=revisionDelta,
-            GroundChecked=live.GroundDrops.Count,GroundWireExact=true,DuplicateGroundWireExact=duplicateWireProven,
+            GroundChecked=freshGround?.Count??live.GroundDrops.Count,GroundWireExact=true,DuplicateGroundWireExact=duplicateWireProven,TerminalReady=terminalReady,
             AdventureProgressOnly=adventureProgressOnly,AdventureWireSha256=adventureWireSha256,
             NoPickup=true,NoSettlement=true};
     }
