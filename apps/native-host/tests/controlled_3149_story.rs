@@ -2321,6 +2321,7 @@ fn source3150_add_items(before: &Value, actual: &Value, expected: &mut Value, it
 }
 
 fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: CompletionEvidence<'_>) {
+    use sha2::{Digest, Sha256};
     let CompletionEvidence {
         source,
         clock,
@@ -2443,7 +2444,6 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
             pool["Items"].as_array().unwrap().iter().any(|v| v == item)
                 && pool["Items"].as_array().unwrap().iter().any(|v| v == paid)
         );
-        use sha2::{Digest, Sha256};
         assert!(
             settlement["PreClearLevel"] == current.level
                 && settlement["CardPoolSha256"]
