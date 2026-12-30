@@ -131,6 +131,7 @@ pub(crate) mod instant_emotes;
 pub mod inventory;
 pub mod item_options_source_read;
 pub mod jar_contract;
+mod jar_free_wood;
 mod jar_progress_panel;
 mod jar_shop_display;
 mod jar_shop_quote_refusal;
@@ -327,6 +328,7 @@ mod watcher_balance;
 mod weekly_display;
 pub mod worn_inventory;
 
+mod pixel_daily_side_claim;
 mod pixel_default_refusal;
 mod pixel_entry;
 mod pixel_free_shop_model;

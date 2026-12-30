@@ -323,6 +323,8 @@ fn prepare_mail_inner(
             {
                 if !crate::airship_first_fleet::exact_first_fleet_archive(
                     row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::formation::exact_formed_archive(
+                    row, raw_owner, &festival, now,
                 ) {
                     return Err(invalid());
                 }
@@ -373,9 +375,15 @@ fn prepare_mail_inner(
                     .get("Pixel")
                     .is_some_and(|v| v != &defaults["Pixel"])
             {
-                if !crate::game::pixel_entry_delivery::exact_current_archive(
+                // A144 only the exact whole raw same-day unclaimed daily archive.
+                // This affects the selection support clone, never C95 or durable state.
+                let supported = crate::game::pixel_entry_delivery::exact_current_archive(
                     row, raw_owner, &festival, now,
-                ) {
+                ) || (raw_owner == &festival
+                    && document.is_some_and(|raw| {
+                        crate::pixel_daily_side_claim::exact_claimed_archive(raw, row, now)
+                    }));
+                if !supported {
                     return Err(invalid());
                 }
                 support["Town601"] = defaults["Town601"].clone();
@@ -418,6 +426,24 @@ fn prepare_mail_inner(
                     return Err(invalid());
                 }
                 support["Panda03"] = defaults["Panda03"].clone();
+            }
+        }
+        // A072 exact existing same-day current own first free wood archive.
+        // Validate the original whole document, not a merged/normalized
+        // substitute. Only temporary support projection changes; the stored
+        // Jars and unclaimed one source mail remain untouched.
+        if let Some(raw) = saved_festival.and_then(|saved| saved.get("Jars")) {
+            let defaults = catalog.normalize_account(None)?;
+            if raw != &defaults["Jars"] {
+                if festival.get("Jars") != Some(raw)
+                    || !document.is_some_and(|original| {
+                        original == &doc
+                            && crate::jar_free_wood::readable_archive(row, original, now)
+                    })
+                {
+                    return Err(invalid());
+                }
+                support["Jars"] = defaults["Jars"].clone();
             }
         }
         // Retain the prior unsupported-activity gate for every other field.

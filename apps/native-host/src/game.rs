@@ -34,6 +34,7 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
+pub(crate) use airship_first_fleet_delivery::FormationWrite;
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -72,6 +73,8 @@ mod guild_hall_delivery;
 mod honey_first_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
+#[path = "game_jar_free_wood.rs"]
+mod jar_free_wood_delivery;
 #[path = "game_jar_quote_refusal.rs"]
 mod jar_quote_delivery;
 #[path = "game_jewel_refusal.rs"]
@@ -619,6 +622,7 @@ struct Session {
     jar_quote: jar_quote_delivery::State,
     honey_first: honey_first_delivery::State,
     flower_default: flower_default_delivery::State,
+    jar_free_wood: jar_free_wood_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -2956,7 +2960,7 @@ fn aura_travel(
     sync_town_presence(session, services, 36, &[], now, false)
 }
 
-// Private tuple alias for the same twelve optional source observation profiles.
+// Private tuple alias for the same thirteen optional source observation profiles.
 type SelectionActivityProfiles<'a> = (
     &'a Option<world_tree_delivery::Profile>,
     &'a Option<pixel_entry_delivery::ExactProfile>,
@@ -2969,6 +2973,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<honey_first_delivery::Profile>,
     &'a Option<flower_default_delivery::Profile>,
     &'a Option<airship_first_fleet_delivery::SelectionProfile>,
+    &'a Option<jar_free_wood_delivery::Profile>,
     &'a Option<forest_first_display_delivery::Profile>,
 );
 
@@ -2995,6 +3000,7 @@ fn try_staged_selection(
         honey_profile,
         flower_profile,
         airship_profile,
+        wood_profile,
         forest_display_profile,
     ) = activity_profiles;
     use crate::selection_session::{
@@ -3435,6 +3441,9 @@ fn try_staged_selection(
             session
                 .airship_first_fleet
                 .completed_selection(row.id, airship_profile.as_ref().cloned());
+            session
+                .jar_free_wood
+                .completed_selection(row.id, wood_profile.as_ref().cloned());
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -5703,6 +5712,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         jar_quote: Default::default(),
         honey_first: Default::default(),
         flower_default: Default::default(),
+        jar_free_wood: Default::default(),
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5797,6 +5807,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let mut honey = std::mem::take(&mut session.honey_first);
                     honey_first_delivery::publish_selection(&session, services, &mut honey);
                     session.honey_first = honey;
+                    let mut wood = std::mem::take(&mut session.jar_free_wood);
+                    jar_free_wood_delivery::publish_selection(&session, services, &mut wood);
+                    session.jar_free_wood = wood;
                     let mut portal = std::mem::take(&mut session.world_tree_portal);
                     world_tree_portal_delivery::publish_selection(&session, services, &mut portal);
                     session.world_tree_portal = portal;
@@ -5872,6 +5885,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 let mut honey = std::mem::take(&mut session.honey_first);
                 honey_first_delivery::observe_current_owner(&session, services, &mut honey);
                 session.honey_first = honey;
+                let mut wood = std::mem::take(&mut session.jar_free_wood);
+                jar_free_wood_delivery::observe_current_owner(&session, services, &mut wood);
+                session.jar_free_wood = wood;
                 sync_town_presence(&session, services, post.opcode, &post.body, post.now, false)?;
                 drop(command_guard.take());
             }
@@ -5891,6 +5907,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 let mut honey = std::mem::take(&mut session.honey_first);
                 honey_first_delivery::observe_current_owner(&session, services, &mut honey);
                 session.honey_first = honey;
+                let mut wood = std::mem::take(&mut session.jar_free_wood);
+                jar_free_wood_delivery::observe_current_owner(&session, services, &mut wood);
+                session.jar_free_wood = wood;
                 sync_town_presence(&session, services, 0, &[], now, false)?;
             }
             let wait = crate::town_movement::held_wait_millis(
@@ -7803,6 +7822,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                // A144 only fixed current-own first daily source claim/refusal.
+                680 if packet.key.class == 1
+                    && crate::pixel_daily_side_claim::exact_request(&packet.body)
+                    && {
+                        let mut pixel = std::mem::take(&mut session.pixel_entry);
+                        let result = pixel_entry_delivery::try_daily_claim(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut pixel,
+                            &packet.body,
+                        );
+                        session.pixel_entry = pixel;
+                        result?
+                    } => {}
                 // A074 exact current-owner nonfree zero-coin refusal only.
                 // No generic C680 route or positive jar purchase is added.
                 680 if crate::jar_shop_quote_refusal::requested(&packet.body)
@@ -7812,6 +7846,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &packet.body,
                     )? => {}
+                // A072 source-proven isolated first free wood slot0, current own quote only.
+                // The existing A074 paid slot1 refusal stays independent.
+                680 if packet.key.class == 1
+                    && crate::jar_free_wood::exact_request(&packet.body)
+                    && {
+                        let mut wood = std::mem::take(&mut session.jar_free_wood);
+                        let result = jar_free_wood_delivery::try_request(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut wood,
+                            &packet.body,
+                        );
+                        session.jar_free_wood = wood;
+                        result?
+                    } => {}
                 // A040 isolated first-tier current-owner real elapsed only.
                 680 if crate::honey_first_claim::exact_request(&packet.body) && {
                     let mut honey = std::mem::take(&mut session.honey_first);
@@ -7967,6 +8017,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                // A104 only the four proven first formation choices on
+                // an actual current A103 published-and-ready own fleet.
+                681 if packet.key.class == 1
+                    && crate::airship_first_fleet::formation::exact_request(&packet.body)
+                    && {
+                        let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                        let result = airship_first_fleet_delivery::try_formation(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut fleet,
+                            &packet.body,
+                        );
+                        session.airship_first_fleet = fleet;
+                        result?
+                    } => {}
                 // A092 exact original current owner first free placement only.
                 681 if packet.key.class == 1
                     && crate::pixel_entry::free_shop::exact_free_shop_request(&packet.body)
@@ -8111,6 +8177,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.jewel_refusal.retire();
                         session.honey_first.retire();
                         session.flower_default.retire();
+                        session.jar_free_wood.retire();
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -10102,6 +10169,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let airship_profile = airship_first_fleet_delivery::capture_selection(
                         &session, services, &selected,
                     );
+                    let wood_profile = jar_free_wood_delivery::capture_profile(services);
                     if try_staged_selection(
                         &mut writer,
                         &mut session,
@@ -10121,6 +10189,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &honey_profile,
                             &flower_profile,
                             &airship_profile,
+                            &wood_profile,
                             &forest_display_profile,
                         ),
                     )? {
@@ -10251,6 +10320,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .airship_first_fleet
                             .completed_selection(row.id, airship_profile);
+                        session
+                            .jar_free_wood
+                            .completed_selection(row.id, wood_profile);
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -13169,6 +13241,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         now,
                     )?;
+                    let mut wood = std::mem::take(&mut session.jar_free_wood);
+                    let result = jar_free_wood_delivery::publish_used_panel(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut wood,
+                    );
+                    session.jar_free_wood = wood;
+                    result?;
                     live_activity_delivery::publish_jar_progress_default(
                         &mut writer,
                         &mut session,
@@ -13278,6 +13359,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal.retire();
                     session.honey_first.retire();
                     session.flower_default.retire();
+                    session.jar_free_wood.retire();
                     panda_delivery::clear_selection(&mut session);
                     session.selected = None;
                     session.selected_resume_view = None;
@@ -15840,6 +15922,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
     session.honey_first.retire();
     session.flower_default.retire();
+    session.jar_free_wood.retire();
     let invitation_cleanup = guild_application_delivery::clear_invites(services, &session);
     let _ = live_activity_delivery::refresh(&mut session, services);
     let _ = services

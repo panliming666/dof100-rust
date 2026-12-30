@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 
 mod adventure_name;
 mod airship_first_fleet;
+pub(crate) use airship_first_fleet::formation_evidence::{FormationEvidence, KnownFormation};
 mod arad;
 pub(crate) mod arad_conquest_no_run_refusal;
 mod assault_gift;
@@ -15,6 +16,8 @@ pub(crate) mod epic_choice_refusal;
 pub(crate) mod forest_display_evidence;
 mod growth_gate_denial;
 mod honey_first;
+mod jar_free_wood;
+pub(crate) use jar_free_wood::WoodOwnerView;
 mod jar_quote;
 pub(crate) use jar_quote::JarQuoteOwnerView;
 pub(crate) mod jewel_refusal;
@@ -28,6 +31,8 @@ mod panda;
 mod rename;
 mod role_delete;
 pub(crate) use role_delete::DeleteRequest;
+mod pixel_daily_claim;
+pub(crate) use pixel_daily_claim::{DailyClaimRead, KnownDailyClaim};
 mod pixel_entry;
 mod pixel_held_product;
 mod pixel_product_preview;
