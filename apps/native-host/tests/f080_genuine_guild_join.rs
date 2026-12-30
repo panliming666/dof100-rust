@@ -61,6 +61,109 @@ fn guild_state(store: &NativeMysqlStore) -> Value {
     store.world_globals().unwrap()["Guilds"].clone()
 }
 
+// Only fixed source schema labels are emitted on a mismatch; no dynamic
+// account/guild/character key, source value, or physical snapshot is printed.
+fn guild_structure_diagnostic(actual: &Value, expected: &Value) {
+    if actual == expected {
+        return;
+    }
+    for field in [
+        "Serial",
+        "Groups",
+        "People",
+        "Applications",
+        "EnvelopeAccounts",
+    ] {
+        if actual.get(field) != expected.get(field) {
+            println!("F080_JOIN_GUILD_DIFF:top.{field}");
+        }
+    }
+    const GROUP: &[&str] = &[
+        "Id",
+        "Name",
+        "Leader",
+        "Created",
+        "Notice",
+        "Xp",
+        "Funds",
+        "Crystals",
+        "Tier",
+        "Promotion",
+        "Wins",
+        "Introduction",
+        "JoinMode",
+        "Tags",
+        "Extension",
+    ];
+    const MEMBER: &[&str] = &[
+        "Guild",
+        "Left",
+        "Login",
+        "Speech",
+        "Week",
+        "Points",
+        "Month",
+        "Monthly",
+        "ClaimedMonth",
+        "Due",
+        "LastClear",
+        "SoloGoal",
+        "Memo",
+        "Bought",
+        "ScrollDay",
+        "Scrolls",
+        "ElixirUntil",
+        "ElixirNext",
+        "HallDay",
+        "Timed",
+        "Total",
+    ];
+    const EXTENSION: &[&str] = &[
+        "Revision",
+        "Grades",
+        "GradeNames",
+        "Permissions",
+        "Facilities",
+        "Circles",
+        "NextCircle",
+        "Envelopes",
+        "NextEnvelope",
+        "Benefits",
+        "Receipts",
+        "Trainer",
+    ];
+    for (tag, section, fields) in [("group", "Groups", GROUP), ("member", "People", MEMBER)] {
+        let (Some(a), Some(b)) = (
+            actual.get(section).and_then(Value::as_object),
+            expected.get(section).and_then(Value::as_object),
+        ) else {
+            println!("F080_JOIN_GUILD_DIFF:{tag}.shape");
+            continue;
+        };
+        if a.keys().ne(b.keys()) {
+            println!("F080_JOIN_GUILD_DIFF:{tag}.keys");
+        }
+        for (key, left) in a {
+            let Some(right) = b.get(key) else {
+                continue;
+            };
+            for field in fields {
+                if left.get(*field) != right.get(*field) {
+                    println!("F080_JOIN_GUILD_DIFF:{tag}.{field}");
+                }
+            }
+            if tag == "group" {
+                let (left, right) = (&left["Extension"], &right["Extension"]);
+                for field in EXTENSION {
+                    if left.get(*field) != right.get(*field) {
+                        println!("F080_JOIN_GUILD_DIFF:extension.{field}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn source_guild<'a>(case: &'a Value, moment: &str) -> &'a Value {
     &case[moment]["Globals"]["Guilds"]
 }
@@ -248,6 +351,10 @@ fn actual_native_source_guild_join_prerequisite() {
     sender.exchange(17, &source_body(source_case(&source, "create")));
     let after = snapshot(&mut sql);
     assert!(after["Revision"].as_i64().unwrap() == before["Revision"].as_i64().unwrap() + 1);
+    guild_structure_diagnostic(
+        &guild_state(&store),
+        source_guild(source_case(&source, "create"), "After"),
+    );
     assert!(
         guild_state(&store) == *source_guild(source_case(&source, "create"), "After"),
         "actual native founder source state"

@@ -168,6 +168,7 @@ jobs:
           export F080_NATIVE_DATABASE="$native_db" F080_SQL_USER="$user" F080_SQL_PASSWORD="$password"
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test f080_genuine_guild_join actual_native_source_guild_join_prerequisite -- --ignored --exact --nocapture >"$private/native.log" 2>&1; then
             grep -Ex 'NATIVE_F080_JOIN_STAGE:(founder|current-owners|rollback|accepted|reselect)' "$private/native.log" | tail -4 || true
+            grep -Eo 'F080_JOIN_GUILD_DIFF:(top\.(Serial|Groups|People|Applications|EnvelopeAccounts)|group\.(shape|keys|Id|Name|Leader|Created|Notice|Xp|Funds|Crystals|Tier|Promotion|Wins|Introduction|JoinMode|Tags|Extension)|member\.(shape|keys|Guild|Left|Login|Speech|Week|Points|Month|Monthly|ClaimedMonth|Due|LastClear|SoloGoal|Memo|Bought|ScrollDay|Scrolls|ElixirUntil|ElixirNext|HallDay|Timed|Total)|extension\.(Revision|Grades|GradeNames|Permissions|Facilities|Circles|NextCircle|Envelopes|NextEnvelope|Benefits|Receipts|Trainer))' "$private/native.log" | sort -u | head -32 || true
             grep -Eo '(apps/native-host/)?tests/(f080_genuine_guild_join|ordinary_owned_reconnect_tcp)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private/native.log" | tail -6 || true
             fail native-join
           fi
