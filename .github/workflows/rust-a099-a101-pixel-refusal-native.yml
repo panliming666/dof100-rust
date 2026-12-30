@@ -1,0 +1,272 @@
+name: Native isolated own Pixel missing jar and no active trip refusals
+on:
+  push:
+    branches: ['hold/prd-a099-a101-pixel-refusal-native']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/game_pixel_entry.rs'
+      - 'apps/native-host/src/game_pixel_dispatch.rs'
+      - 'apps/native-host/src/game_pixel_jar_down_refusal.rs'
+      - 'apps/native-host/src/pixel_jar_down_refusal.rs'
+      - 'apps/native-host/tests/pixel_jar_down_refusal_tcp.rs'
+      - '.github/workflows/rust-a099-a101-pixel-refusal-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a099-a101-pixel-refusal-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A099_JAR_REFUSAL_SOURCE_ACTUAL_HEAD: c91f0afef2d11ac63f9d1af2e284e458210d721f
+  A099_JAR_REFUSAL_SOURCE_ACTUAL_RUN: '52767451773'
+  A099_JAR_REFUSAL_SOURCE_ACTUAL_JOB: '163323347013'
+  A101_DOWN_REFUSAL_SOURCE_ACTUAL_HEAD: 42a0de3591acf5774d0871fe9be9abec88049cf7
+  A101_DOWN_REFUSAL_SOURCE_ACTUAL_RUN: '52768212744'
+  A101_DOWN_REFUSAL_SOURCE_ACTUAL_JOB: '163325946104'
+jobs:
+  native-pixel-jar-down-refusal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c91f0afef2d11ac63f9d1af2e284e458210d721f
+          path: .a099-jar-source-proof
+          sparse-checkout: |
+            tools/csharp-pixel-jar-refusal-source-oracle/Program.cs
+            tools/csharp-pixel-jar-refusal-source-oracle/Oracle.csproj
+            .github/workflows/csharp-a099-pixel-jar-refusal-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 42a0de3591acf5774d0871fe9be9abec88049cf7
+          path: .a101-down-source-proof
+          sparse-checkout: |
+            tools/csharp-pixel-down-refusal-source-oracle/Program.cs
+            tools/csharp-pixel-down-refusal-source-oracle/Oracle.csproj
+            .github/workflows/csharp-a101-pixel-down-refusal-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify fixed original source and prior actual fixed jar/down refusal evidence without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          49ae1c0eb202782d53af1b915be63b5c1d5cf615 Activities03/GameServer.PixelTown.cs
+          dfa0854365e2c78e86d8c7f703b321ddc0b8c78c Activities03/GameServer.PixelView03.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          212811d32e14204227625f76cadda2375f905804 Activities03/GameServer.PixelExpedition03.cs
+          3ba19c8ead248a85f191dc1da3f69569f6d22321 Activities03/GameServer.PixelCustomers03.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          0a5c71035d4340701855f28001c46f865c32e720 AuctionSettlement.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          1ac77d1846d738065287867019f7e218a9286715 Activities03/GameServer.PixelDecoration03.cs
+          7c58154b39a4673ed7b85aa92e5a615ce841569f Activities03/GameServer.PixelEquipment03.cs
+          028c5615ec2dbee1f4f948f75f17030525da482e Activities03/PixelGoods03.Pvf.cs
+          fea931d8da70e586f8f776618250db3d06f8b32d GameServer.BladeSong.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          BLOBS
+          # Exact prior original actual source only; no rerun or import.
+          test "$(git -C .a099-jar-source-proof rev-parse HEAD)" = "$A099_JAR_REFUSAL_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .a099-jar-source-proof rev-parse 'HEAD:tools/csharp-pixel-jar-refusal-source-oracle/Program.cs')" = 3241a4ab7cb9008770faec6b7385eaf1add9f840
+          test "$(git -C .a099-jar-source-proof rev-parse 'HEAD:tools/csharp-pixel-jar-refusal-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a099-jar-source-proof rev-parse 'HEAD:.github/workflows/csharp-a099-pixel-jar-refusal-source.yml')" = 364b2b0d66aab6ea6f1943bbbd4a512dca1b5c33
+          # Exact prior original actual source only; no rerun or import.
+          test "$(git -C .a101-down-source-proof rev-parse HEAD)" = "$A101_DOWN_REFUSAL_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .a101-down-source-proof rev-parse 'HEAD:tools/csharp-pixel-down-refusal-source-oracle/Program.cs')" = aebd3bee80e250d5966eb66ba10cf282d32a6747
+          test "$(git -C .a101-down-source-proof rev-parse 'HEAD:tools/csharp-pixel-down-refusal-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a101-down-source-proof rev-parse 'HEAD:.github/workflows/csharp-a101-pixel-down-refusal-source.yml')" = 953d7e3f476cae80fbd178931c0c2cd7a84a71eb
+          git diff --check
+      - name: Exact current native jar/down refusal guards and fixture preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a099-a101-refusal-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A099/A101 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/src/game_pixel_entry.rs apps/native-host/src/game_pixel_dispatch.rs apps/native-host/src/game_pixel_jar_down_refusal.rs apps/native-host/src/pixel_jar_down_refusal.rs apps/native-host/tests/pixel_jar_down_refusal_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A099/A101 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test pixel_jar_down_refusal_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|game_pixel_jar_down_refusal|pixel_jar_down_refusal_tcp|pixel_jar_down_refusal|game)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A099/A101 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          for full in pixel_jar_down_refusal::tests::fixed_missing_jar_and_no_owned_trip_refusal_shapes; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(pixel_jar_down_refusal|game_pixel_jar_down_refusal|game_pixel_entry)\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+              echo 'A099/A101 exact source jar/down refusal guard failed (private log withheld)'
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+            echo "A099/A101 guard $full pass=1"
+          done
+          target=native_pixel_jar_down_refusal_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_jar_down_refusal_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A099/A101 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A099/A101 actual fixture name pass=1'
+      - name: Actual two independent native owned refusal cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a099-a101-pixel-refusal-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          logs="$(mktemp -d "$RUNNER_TEMP/a099-a101-refusal-logs-XXXXXX")"
+          live_private=''
+          recovery_private=''
+          cid=''
+          cleanup() {
+            local status=$? found observed
+            trap - EXIT
+            set +e
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -z "$found" ]]; then
+              [[ -z "$cid" ]] || status=1
+            elif [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$cid" || "$found" == "$cid" ) ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+              docker rm -fv "$found" >/dev/null 2>&1 || status=1
+            else
+              status=1
+            fi
+            if [[ -n "$live_private" ]]; then rm -rf -- "$live_private" || status=1; fi
+            if [[ -n "$recovery_private" ]]; then rm -rf -- "$recovery_private" || status=1; fi
+            rm -rf -- "$logs" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          live_private="$(mktemp -d "$RUNNER_TEMP/pixel-jar-refusal-native-XXXXXX")"
+          recovery_private="$(mktemp -d "$RUNNER_TEMP/pixel-down-refusal-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          live_user="audit_$(openssl rand -hex 6)"
+          live_sql_password="$(openssl rand -hex 24)"
+          live_owner="fixture_$(openssl rand -hex 6)"
+          live_game_password="$(openssl rand -hex 24)"
+          live_mac="$(openssl rand -hex 6)"
+          recovery_user="audit_$(openssl rand -hex 6)"
+          recovery_sql_password="$(openssl rand -hex 24)"
+          recovery_owner="fixture_$(openssl rand -hex 6)"
+          recovery_game_password="$(openssl rand -hex 24)"
+          recovery_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          live_db="dnf100_a099_jar_refusal_$suffix"
+          recovery_db="dnf100_a101_down_refusal_$suffix"
+          [[ "$live_user" != "$recovery_user" && "$live_sql_password" != "$recovery_sql_password" &&
+             "$live_owner" != "$recovery_owner" && "$live_game_password" != "$recovery_game_password" &&
+             "$live_mac" != "$recovery_mac" && "$live_db" != "$recovery_db" ]]
+          for value in "$root_password" "$live_user" "$live_sql_password" "$live_owner" "$live_game_password" "$live_mac" "$live_db" "$recovery_user" "$recovery_sql_password" "$recovery_owner" "$recovery_game_password" "$recovery_mac" "$recovery_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$logs/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$logs/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$live_user" "$live_sql_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$live_db" "$live_db" "$live_user"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$recovery_user" "$recovery_sql_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$recovery_db" "$recovery_db" "$recovery_user"
+          } | sql >"$logs/setup.log" 2>&1
+          owns_schema() {
+            docker exec -e "MYSQL_PWD=$2" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$1" --database="$3" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          }
+          owns_schema "$live_user" "$live_sql_password" "$live_db"
+          owns_schema "$recovery_user" "$recovery_sql_password" "$recovery_db"
+          if owns_schema "$live_user" "$live_sql_password" "$recovery_db" || owns_schema "$recovery_user" "$recovery_sql_password" "$live_db"; then
+            echo 'A099/A101 isolated per-schema grant boundary failed'
+            exit 1
+          fi
+          unset MYSQL_ROOT_PASSWORD root_password
+          run_one() {
+            local target="$1" marker="$2" log="$3"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_jar_down_refusal_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(game|game_pixel_entry|game_pixel_jar_down_refusal|pixel_entry|pixel_jar_down_refusal|pixel_jar_down_refusal_tcp)\.rs:[0-9]{1,5}' "$log" | sort -u | head -8 || true
+              echo "A099/A101 exact native $target failed (private log withheld)"
+              return 1
+            fi
+            if ! grep -Eq "^(test $target \.\.\. )?$marker$" "$log" ||
+               ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$log"; then
+              echo "A099/A101 exact native $target marker mismatch (private log withheld)"
+              return 1
+            fi
+            echo "$marker"
+          }
+          result=0
+          export A099_JAR_REFUSAL_DB_USER="$live_user" A099_JAR_REFUSAL_DB_PASSWORD="$live_sql_password"
+          export A099_JAR_REFUSAL_DATABASE="$live_db" A099_JAR_REFUSAL_OWNER="$live_owner" A099_JAR_REFUSAL_PASSWORD="$live_game_password" A099_JAR_REFUSAL_MAC="$live_mac" A099_JAR_REFUSAL_PRIVATE="$live_private"
+          if ! run_one actual_native_own_pixel_missing_jar_refusals 'NATIVE_A099_PIXEL_JAR_REFUSAL_PASS original_source_run=52767451773 actual_auth=2 actual_entry=1 source_C681=4 closed=2 missing_jar_insufficient_coin=2 exact_own_doc_commits=1 no_rng_draw_debit_reward_asset=true all_refusal_no_write=4' "$live_private/native.log"; then result=1; fi
+          unset A099_JAR_REFUSAL_DB_USER A099_JAR_REFUSAL_DB_PASSWORD A099_JAR_REFUSAL_DATABASE A099_JAR_REFUSAL_OWNER A099_JAR_REFUSAL_PASSWORD A099_JAR_REFUSAL_MAC A099_JAR_REFUSAL_PRIVATE
+          unset live_user live_sql_password live_owner live_game_password live_mac
+          export A101_DOWN_REFUSAL_DB_USER="$recovery_user" A101_DOWN_REFUSAL_DB_PASSWORD="$recovery_sql_password"
+          export A101_DOWN_REFUSAL_DATABASE="$recovery_db" A101_DOWN_REFUSAL_OWNER="$recovery_owner" A101_DOWN_REFUSAL_PASSWORD="$recovery_game_password" A101_DOWN_REFUSAL_MAC="$recovery_mac" A101_DOWN_REFUSAL_PRIVATE="$recovery_private"
+          if ! run_one actual_native_own_pixel_no_trip_refusals 'NATIVE_A101_PIXEL_DOWN_REFUSAL_PASS original_source_run=52768212744 actual_auth=2 actual_entry=1 source_C681=4 closed=2 no_active_owned_trip=2 exact_own_doc_commits=1 no_injury_recovery_battle_reward_asset=true all_refusal_no_write=4' "$recovery_private/native.log"; then result=1; fi
+          unset A101_DOWN_REFUSAL_DB_USER A101_DOWN_REFUSAL_DB_PASSWORD A101_DOWN_REFUSAL_DATABASE A101_DOWN_REFUSAL_OWNER A101_DOWN_REFUSAL_PASSWORD A101_DOWN_REFUSAL_MAC A101_DOWN_REFUSAL_PRIVATE
+          exit "$result"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a099-a101-pixel-refusal-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A099/A101 exact isolated cleanup failed'
+            exit 1
+          fi

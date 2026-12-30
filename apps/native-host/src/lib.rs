@@ -335,6 +335,7 @@ mod pixel_daily_side_claim;
 mod pixel_default_refusal;
 mod pixel_entry;
 mod pixel_free_shop_model;
+mod pixel_jar_down_refusal;
 pub(crate) mod sale;
 pub(crate) mod temporary_relic_sale;
 pub mod weekly_attendance;
