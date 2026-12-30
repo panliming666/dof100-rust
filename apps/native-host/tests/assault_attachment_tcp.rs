@@ -770,11 +770,32 @@ fn actual_native_own_assault_attachment_once() {
             && u32::from_le_bytes(f[18..22].try_into().unwrap()) == 38
             && f[22] == 1));
         panel(&frames, expected);
+        // Pixel is closed throughout this ordinary two-role fixture, even
+        // though its factory config entry is present. No optional Pixel
+        // publication can interrupt the genuine C4/C1715 barrier above.
+        assert!(!frames.iter().any(|f| f[0] == 0 && op(f) == 1940));
     };
     println!("A026_NATIVE_STAGE:first-auth");
     let mut first = join();
+    let before_first_selection = capture(&mut sql);
     selected(&mut first, 0, None);
     let closed = capture(&mut sql);
+    assert_eq!((closed.accounts.len(), closed.roles.len()), (1, 2));
+    assert_eq!(
+        (role(&closed, 0).id, role(&closed, 1).id),
+        (row.id, second.id)
+    );
+    assert_eq!(role(&closed, 0).account_id, owner);
+    assert_eq!(role(&closed, 1).account_id, owner);
+    // Initial C4 may perform other normal source selection updates. The
+    // unrelated optional Pixel observer must not invent a Town601 fact.
+    let pixel_book = |image: &Snapshot| {
+        durable(image)
+            .map(|(_, doc)| doc["Festivals"][&owner]["Town601"].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(pixel_book(&before_first_selection), pixel_book(&closed));
+    println!("A026_NATIVE_STAGE:two-role-ready");
     configure(&control, true);
     println!("A026_NATIVE_STAGE:active-ready");
     panel(&first.ready(), Some(0));

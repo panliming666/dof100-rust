@@ -1,7 +1,7 @@
 name: Original and native isolated current-owner earned Assault attachment
 on:
   push:
-    branches: ['draft/prd-a026-assault-attachment-native-20261230']
+    branches: ['feat/prd-a026-assault-attachment-native-20261230']
     paths:
       - 'tools/csharp-assault-held-gift-oracle/**'
       - 'apps/native-host/src/assault_attachment_evidence.rs'
@@ -10,6 +10,7 @@ on:
       - 'apps/native-host/src/game_assault_gift.rs'
       - 'apps/native-host/src/store/assault_gift.rs'
       - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_pixel_entry.rs'
       - 'apps/native-host/src/lib.rs'
       - 'apps/native-host/tests/assault_attachment_tcp.rs'
       - '.github/workflows/rust-native-assault-attachment.yml'
@@ -80,7 +81,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
           cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
-          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/assault_attachment_evidence.rs apps/native-host/src/game_assault_gift/attachment.rs apps/native-host/src/store/assault_gift/attachment.rs apps/native-host/src/game_assault_gift.rs apps/native-host/src/store/assault_gift.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/tests/assault_attachment_tcp.rs
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/assault_attachment_evidence.rs apps/native-host/src/game_assault_gift/attachment.rs apps/native-host/src/store/assault_gift/attachment.rs apps/native-host/src/game_assault_gift.rs apps/native-host/src/store/assault_gift.rs apps/native-host/src/game.rs apps/native-host/src/game_pixel_entry.rs apps/native-host/src/lib.rs apps/native-host/tests/assault_attachment_tcp.rs
           cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test assault_attachment_tcp --locked --offline -- -D warnings
           umask 077
           private="$(mktemp -d "$RUNNER_TEMP/a026-preflight-XXXXXX")"
@@ -88,7 +89,7 @@ jobs:
           run_unit() {
             local full="$1"
             if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 > "$private/unit.log" 2>&1; then
-              grep -oE 'error\[E[0-9]{4}\]|assault_attachment_evidence\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              grep -oE 'error\[E[0-9]{4}\]|(assault_attachment_evidence|game_pixel_entry)\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
               echo 'phase=attachment-core-unit pass=0 fail=1'; exit 1
             fi
             grep -Fxq "test $full ... ok" "$private/unit.log"
@@ -100,13 +101,16 @@ jobs:
           run_unit assault_attachment_evidence::detached_plan_tests::exact_visible_synthetic_plan_is_one_box_and_existing_receipt_only
           run_unit assault_attachment_evidence::detached_plan_tests::synthetic_unsupported_protection_replay_never_admits_attachment
           run_unit assault_attachment_evidence::detached_plan_tests::synthetic_wrong_mixed_stale_and_replayed_views_never_prepare
+          run_unit game::pixel_entry_delivery::tests::optional_pixel_projection_requires_current_own_singleton_before_read
+          run_unit game::pixel_entry_delivery::tests::optional_pixel_projection_only_read_revision_conflict_is_noop
+          run_unit game::pixel_entry_delivery::tests::observed_close_reopen_never_clears_unverified_visitor_due
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test assault_attachment_tcp --locked --offline native_assault_attachment_fixture_names_preflight -- --exact > "$private/name.log" 2>&1; then
             grep -oE 'error\[E[0-9]{4}\]|assault_attachment_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
             echo 'phase=fixture-name pass=0 fail=1'; exit 1
           fi
           grep -Fxq 'test native_assault_attachment_fixture_names_preflight ... ok' "$private/name.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
-          echo 'A026_PREFLIGHT_PASS exact_pure=6 real_name_constructor=1 no_sql=true'
+          echo 'A026_PREFLIGHT_PASS exact_pure=9 real_name_constructor=1 no_sql=true'
       - name: Actual same-run original mail response and native earned own attachment only
         shell: bash
         run: |
@@ -197,7 +201,7 @@ jobs:
           echo 'CSHARP_A026_MAIL_RECEIPT_PASS original_full_oracle=1 actual_mail_cases=4 no_physical_import=true'
           unset CN100_MYSQL_CONNECTION CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test assault_attachment_tcp --locked --offline actual_native_own_assault_attachment_once -- --exact --ignored --nocapture > "$native_private/native.log" 2>&1; then
-            grep -Ex 'A026_NATIVE_STAGE:(first-auth|auth-greeting|auth-login|auth-roster|selection|selection-ready|active-ready|earned-gift|visible-mail|wrong-claim|role-fault|doc-fault|actual-claim|same-repeat|first-exit|sibling-auth|sibling-visible|sibling-refusal|sibling-exit|fresh-auth|fresh-repeat|fresh-exit)|A026_NATIVE_IO:(header|body):(eof|timeout|would-block|reset|aborted|broken-pipe|other)' "$native_private/native.log" | tail -16 || true
+            grep -Ex 'A026_NATIVE_STAGE:(first-auth|auth-greeting|auth-login|auth-roster|selection|selection-ready|two-role-ready|active-ready|earned-gift|visible-mail|wrong-claim|role-fault|doc-fault|actual-claim|same-repeat|first-exit|sibling-auth|sibling-visible|sibling-refusal|sibling-exit|fresh-auth|fresh-repeat|fresh-exit)|A026_NATIVE_IO:(header|body):(eof|timeout|would-block|reset|aborted|broken-pipe|other)' "$native_private/native.log" | tail -16 || true
             grep -oE 'error\[E[0-9]{4}\]|(assault_attachment_tcp|assault_attachment_evidence|attachment)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
             echo 'Native own earned attachment failed (private log withheld)'
             exit 1

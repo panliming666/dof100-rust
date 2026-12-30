@@ -26,6 +26,16 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
             None
         };
     super::pixel_entry_delivery::observe_profile(&mut session.pixel_entry, pixel_profile.as_ref());
+    let portal_profile =
+        if view.schedule.portal_isolated_active || view.schedule.portal_isolated_closed {
+            super::world_tree_portal_delivery::capture_profile(services)
+                .filter(|p| p.matches_view(&view))
+        } else {
+            None
+        };
+    session
+        .world_tree_portal
+        .observe_profile(portal_profile.as_ref());
     if session.live_activity.observe(&view) {
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.
