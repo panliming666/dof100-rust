@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original Danjin jar shop display invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool revisionOnly=args.Length==2&&args[1]=="--revision-only";
+Need((args.Length==1||revisionOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -132,10 +133,19 @@ try{
     await Refresh(peer,"enabled-heartbeat",true,true,open.Revision);
     int day=Current().JarsShown!.Day;
     await Refresh(peer,"same-day-heartbeat",true,false,open.Revision,day);
+    if(revisionOnly){
+        var sameActor=Current();
+        var renewed=Configure(true);
+        Need(renewed.Revision==open.Revision+1&&renewed.Events.SequenceEqual(open.Events),"actual same enabled source profile new revision only");
+        await Refresh(peer,"new-revision-heartbeat",true,true,renewed.Revision,day);
+        await Refresh(peer,"same-new-revision-heartbeat",true,false,renewed.Revision,day);
+        Need(ReferenceEquals(sameActor,Current()),"same actual ready original owner through revision-only update");
+    }
     var closed=Configure(false);
     await Refresh(peer,"reclosed-heartbeat",false,false,closed.Revision);
     await Exit(peer);
-    Console.WriteLine("CSHARP_JAR_SHOP_PANEL_PASS real_auth=1 original_operator_updates=2 closed_absent=2 enabled_n2134=true source_pools=4 free_available=true paid=0 energy=0 same_day_suppressed=true no_player_write=true no_buy_draw_reward=true");
+    if(revisionOnly)Console.WriteLine("CSHARP_JAR_SHOP_REVISION_PASS real_auth=1 original_operator_updates=3 closed_absent=2 n2134_exact=2 same_day_suppressed=2 revision_only_refresh=true no_player_write=true no_buy_draw_reward=true");
+    else Console.WriteLine("CSHARP_JAR_SHOP_PANEL_PASS real_auth=1 original_operator_updates=2 closed_absent=2 enabled_n2134=true source_pools=4 free_available=true paid=0 energy=0 same_day_suppressed=true no_player_write=true no_buy_draw_reward=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
