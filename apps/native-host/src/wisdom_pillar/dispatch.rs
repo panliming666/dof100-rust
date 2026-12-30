@@ -17,6 +17,62 @@ pub struct SettlementResult {
     pub ordinary: OrdinarySessionResult,
     pub read_current: bool,
 }
+/// Original self-revival commits before ACK41 and then uses the same common
+/// mail/205/adventure suffix. C40 itself has no storage stage.
+pub fn execute_factory_life(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    mut clock: impl FnMut() -> i64,
+    mut publisher: impl FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+) -> OrdinarySessionResult {
+    let before = state.character.clone();
+    let mut result = OrdinarySessionResult {
+        state,
+        close_transport: false,
+        failure: None,
+        caught: vec![],
+    };
+    let core = super::life::execute(
+        store,
+        State {
+            snapshot: result.state.snapshot.clone(),
+            selected: result.state.character.clone(),
+            runtime: result.state.runtime.clone(),
+        },
+        context.opcode,
+        context.body,
+        context.current_owner,
+        clock(),
+        |publication| {
+            result.state.snapshot = publication.state.snapshot;
+            result.state.character = publication.state.selected;
+            result.state.runtime = publication.state.runtime;
+            publisher(OrdinaryPublication {
+                stage: OrdinaryStage::RoomClear,
+                state: result.state.clone(),
+                packets: vec![publication.packet],
+            })
+        },
+    );
+    result.state.snapshot = core.state.snapshot;
+    result.state.character = core.state.selected;
+    result.state.runtime = core.state.runtime;
+    result.close_transport = core.transport_failed || core.error.is_some();
+    if let Some(error) = core.error {
+        result.failure = Some(OrdinaryServiceFault {
+            stage: OrdinaryStage::RoomClear,
+            error,
+        });
+    }
+    if core.caught_save {
+        result.caught.push(OrdinaryServiceFault {
+            stage: OrdinaryStage::RoomClear,
+            error: StoreError::Unavailable,
+        });
+    }
+    finish_pickup(store, result, &before, context, &mut clock, &mut publisher)
+}
 /// Same common suffix as C39, after the three original explicit-clear stages.
 /// The extra read marker is an adoption boundary, never an extra SQL request.
 pub fn execute_factory46(
