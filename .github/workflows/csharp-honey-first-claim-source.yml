@@ -55,6 +55,8 @@ jobs:
           de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
           ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
           47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          b37a3cf3d66c6dd4010b708a6ddad915bc7b5031 Activities03/GameServer.RewardMail03.cs
           BLOBS
           git diff --check
       - name: Actual original natural 30-minute own daily first claim

@@ -168,10 +168,21 @@ void FirstMail(JsonNode image,DateTimeOffset before,DateTimeOffset after){
         m["ToAccount"]!.GetValue<string>()==owner&&Number(m,"ToCharId")==role.Id&&Number(m,"Gold")==0&&Number(m,"Cera")==0&&
         !m["Read"]!.GetValue<bool>()&&!m["Claimed"]!.GetValue<bool>()&&!m["GoldClaimed"]!.GetValue<bool>()&&!m["Saved"]!.GetValue<bool>(),"exact original own unclaimed mail");
     long created=Number(m,"CreatedAt");
-    Need(created>=before.ToUnixTimeSeconds()&&created<=after.ToUnixTimeSeconds()&&Number(m,"ExpiresAt")==created+30*86400,"actual mail time and expiry");
+    long expiryBase=Number(m,"ExpiresAt")-30*86400;
+    Need(created>=before.ToUnixTimeSeconds()&&created<=after.ToUnixTimeSeconds()&&expiryBase>=created&&expiryBase<=after.ToUnixTimeSeconds(),"actual mail time and independently sampled source expiry");
     Need(m["Items"]!.AsArray().Count==1,"one original attachment");
     var item=m["Items"]![0]!;
     Need(Number(item,"ItemId")==490021322&&Number(item,"Count")==1&&!item["Claimed"]!.GetValue<bool>(),"source first slot exact item only");
+    var proof=m["OnlineProof"]!;
+    Need(Number(proof,"Event")==HoneyEvent&&Number(proof,"MailId")==Number(m,"Id")&&Number(proof,"Created")==created&&
+        Number(proof,"Character")==role.Id&&proof["Account"]!.GetValue<string>()==owner&&
+        Number(proof,"Item")==490021322&&Number(proof,"Quantity")==1,"exact original durable online delivery proof");
+    var raw=Convert.FromBase64String(item["RawItem"]!.GetValue<string>());
+    var expectedRaw=new byte[153];
+    BinaryPrimitives.WriteUInt32LittleEndian(expectedRaw.AsSpan(2),490021322);
+    BinaryPrimitives.WriteUInt32LittleEndian(expectedRaw.AsSpan(6),1);
+    BinaryPrimitives.WriteUInt16LittleEndian(expectedRaw.AsSpan(11),45);
+    Need(raw.AsSpan().SequenceEqual(expectedRaw),"exact original fresh stackable attachment row");
 }
 try{
     using(var peer=await Authenticate("closed-auth")){
@@ -189,6 +200,19 @@ try{
         var first=await peer.Exchange(680,Request(0));Ack(first,true);
         var baseline=Capture();var book=Book(baseline);
         SamePhysical(closed,baseline);
+        // Compare newly materialized source default account/auction metadata
+        // to the original passive constructors or actual prior durable data.
+        // No constructor output enters storage or controls eligibility.
+        JsonNode SourceDefault(string name)=>JsonSerializer.SerializeToNode(Activator.CreateInstance(
+            typeof(GameServer).GetNestedType(name,BindingFlags.NonPublic)!,nonPublic:true)!)!;
+        var closedAuction=Auction(closed)??SourceDefault("AuctionState");
+        var freshAuction=Auction(baseline)!;
+        var priorFestival=closedAuction["Festivals"]?[owner]?.DeepClone()??SourceDefault("Festival");
+        var currentFestival=freshAuction["Festivals"]![owner]!.DeepClone();
+        priorFestival.AsObject().Remove("HoneyTime");currentFestival.AsObject().Remove("HoneyTime");
+        Same(priorFestival,currentFestival);
+        closedAuction["Festivals"]!.AsObject().Remove(owner);freshAuction["Festivals"]!.AsObject().Remove(owner);
+        Same(closedAuction,freshAuction);
         Need(Number(book,"Elapsed")>0&&Number(book,"Elapsed")<10000&&Number(book,"Day")==Day(started)&&
             Number(book,"DailyTaken")==0&&Number(book,"Days")==0&&Number(book,"PeriodTaken")==0&&
             book["DailyRecipients"]==null&&book["PeriodRecipients"]==null&&Auction(baseline)!["Mails"]!.AsArray().Count==0,"actual first natural timer sample only");
