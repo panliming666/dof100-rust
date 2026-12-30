@@ -302,6 +302,23 @@ fn has_current_first_contract(current: &Current, now: i64) -> Result<bool, Store
     Ok(false)
 }
 
+/// The actual source hall proof is limited to the same genuine first
+/// ordinary sole founder and still-valid original level-one contract. This
+/// checks only current persisted state; it never changes membership or money.
+pub(crate) fn first_hall_owner(
+    store: &NativeMysqlStore,
+    scope: &Scope<'_>,
+) -> Result<bool, StoreError> {
+    let current = match fresh(store, scope)? {
+        Ok(v) => v,
+        Err(_) => return Ok(false),
+    };
+    Ok(n(&current.group, "Tier")? == 1
+        && n(&current.group, "Promotion")? == 0
+        && n(&current.group, "Funds")? == DONATION - COST
+        && has_current_first_contract(&current, scope.now)?)
+}
+
 /// Source GuildBenefits 1004: one genuine founder-funded common crystal
 /// production and its explicit cancellation before any delivery. No crystal
 /// or item is granted, and no refund or other benefit can be selected.

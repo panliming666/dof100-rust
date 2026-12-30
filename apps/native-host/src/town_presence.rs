@@ -27,7 +27,10 @@ pub(crate) struct Member {
 }
 impl Member {
     fn public(&self) -> bool {
-        !(self.town == 38 && self.area == 1)
+        // The only supported native hall is the sole-founder scoped visit.
+        // It is private: never let same Town8/area0 alone publish a peer of
+        // another guild, or enable public chat/trade/profile visibility.
+        !(self.town == 38 && self.area == 1 || self.town == 8 && self.area == 0)
     }
     fn current(&self) -> bool {
         matches!(self.endpoint.binding(), Ok(Some(binding)) if binding == self.binding)
