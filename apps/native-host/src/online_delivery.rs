@@ -464,6 +464,55 @@ impl PeerEndpoint {
         )?;
         Ok(true)
     }
+    /// Only the verified ordinary horn Town recipient on this local server.
+    /// No generic opcode, cross-server endpoint or external publication API.
+    pub(crate) fn ordinary_horn_binding(&self) -> Result<Option<OwnerBinding>, StoreError> {
+        let state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
+        Ok(state
+            .binding
+            .as_ref()
+            .filter(|binding| {
+                state.chat_ready
+                    && !self.writer.retired()
+                    && state.adventure_actor.as_ref().is_some_and(|view| {
+                        view.phase == "Town"
+                            && view.selected.id == binding.character
+                            && view.selected.account_id == binding.account
+                    })
+            })
+            .cloned())
+    }
+    pub(crate) fn publish_ordinary_horn(
+        &self,
+        binding: &OwnerBinding,
+        body: &[u8],
+    ) -> io::Result<bool> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| io::Error::other("online horn state"))?;
+        if body.first() != Some(&crate::ordinary_horn::KIND)
+            || !state.chat_ready
+            || state.binding.as_ref() != Some(binding)
+            || self.writer.retired()
+            || !state.adventure_actor.as_ref().is_some_and(|view| {
+                view.phase == "Town"
+                    && view.selected.id == binding.character
+                    && view.selected.account_id == binding.account
+            })
+        {
+            return Ok(false);
+        }
+        self.writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 118,
+            },
+            body,
+            false,
+        )?;
+        Ok(true)
+    }
     pub(crate) fn publish_guild(
         &self,
         binding: &OwnerBinding,

@@ -58,6 +58,8 @@ mod jar_contract_delivery;
 mod live_activity_delivery;
 #[path = "game_nested_selection_gift.rs"]
 mod nested_selection_gift_delivery;
+#[path = "game_ordinary_horn.rs"]
+mod ordinary_horn_delivery;
 #[path = "ordinary_quality_window.rs"]
 mod ordinary_quality_window;
 #[path = "game_private_chat.rs"]
@@ -588,6 +590,7 @@ struct Session {
     previous_event_skill: Option<crate::event_skill::Previous>,
     recent_emotes: Vec<i32>,
     last_chat_tick: Option<i64>,
+    last_ordinary_horn: Option<(u16, i32, String, i64)>,
     friend_presence: Option<u16>,
     rename_replay: Option<crate::character_rename::Replay>,
     order_replay: Option<crate::character_order::Replay>,
@@ -5500,6 +5503,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         previous_event_skill: None,
         recent_emotes: Vec::new(),
         last_chat_tick: None,
+        last_ordinary_horn: None,
         friend_presence: None,
         rename_replay: None,
         order_replay: None,
@@ -7768,6 +7772,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     send(&mut writer, 1, 64, &reply)?;
                 }
                 64 => {
+                    if crate::ordinary_horn::purchase(&packet.body) {
+                        ordinary_horn_delivery::buy(&mut writer, &mut session, services, now)?;
+                        continue;
+                    }
                     // Exact #511 paid ordinary grade-one avatar; the existing
                     // generic family deliberately continues to reject SKU120038.
                     if let Some(request) =
@@ -11991,6 +11999,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                17 | 416 if packet.body.first() == Some(&crate::ordinary_horn::KIND) => {
+                    ordinary_horn_delivery::speech(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        packet.key.opcode,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 17 if crate::private_chat::is_named(&packet.body) => {
                     private_chat_delivery::run(
                         &mut writer,
@@ -12469,6 +12487,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 44 => {
+                    if ordinary_horn_delivery::wrong_use(
+                        &mut writer,
+                        &session,
+                        services,
+                        &packet.body,
+                        now,
+                    )? {
+                        continue;
+                    }
                     if golden_capsule_delivery::apply(
                         &mut writer,
                         &mut session,

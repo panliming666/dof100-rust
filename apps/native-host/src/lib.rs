@@ -59,6 +59,7 @@ pub mod coin_cash_purchase;
 mod collect_box;
 pub mod dark_remodel;
 pub(crate) mod ordinary_grade_one_avatar_disjoint;
+pub(crate) mod ordinary_horn;
 pub mod wisdom_pillar;
 pub use collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonus};
 mod compass_display;
