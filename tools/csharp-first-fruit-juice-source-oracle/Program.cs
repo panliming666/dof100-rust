@@ -281,9 +281,23 @@ void OtherDocuments(JsonNode before,JsonNode after){
     var b=after["Documents"]!.AsArray().Where(x=>x!["Key"]!.GetValue<string>()!="auction-mailbox").ToArray();
     Need(a.Length==b.Length&&a.Zip(b).All(pair=>JsonNode.DeepEquals(pair.First,pair.Second)),"no other physical source document");
 }
-void RoleOnly(JsonNode before,JsonNode after){
+void RoleOnly(JsonNode before,JsonNode after,bool recipeReceipt=false){
     Need(Number(after,"Revision")==Number(before,"Revision")+1,"exact one original role/world commit");
-    Same(before["Accounts"]!,after["Accounts"]!);Same(before["Globals"]!,after["Globals"]!);
+    Same(before["Accounts"]!,after["Accounts"]!);
+    if(recipeReceipt){
+        // CommitAuctionChange(edit) first saves the pending document,
+        // CommitAuctionEdits stores one matching roster receipt, then
+        // SaveAuctionState flattens the document. No other globals may change.
+        var oldGlobals=JsonNode.Parse(before["Globals"]!.GetValue<string>())!;
+        var newGlobals=JsonNode.Parse(after["Globals"]!.GetValue<string>())!;
+        Guid oldKey=Guid.ParseExact(oldGlobals["LatestAuctionChange"]!.GetValue<string>(),"D");
+        Guid newKey=Guid.ParseExact(newGlobals["LatestAuctionChange"]!.GetValue<string>(),"D");
+        Need(newKey!=Guid.Empty&&newKey!=oldKey&&store.HasAuctionReceipt(newKey)&&!store.HasAuctionReceipt(oldKey),
+            "exact new original roster auction receipt");
+        oldGlobals["LatestAuctionChange"]=newGlobals["LatestAuctionChange"]!.DeepClone();
+        Same(oldGlobals,newGlobals);
+    }
+    else Same(before["Globals"]!,after["Globals"]!);
     var old=RoleImage(before);var current=RoleImage(after);
     old["StateJson"]=current["StateJson"]!.DeepClone();Same(old,current);OtherDocuments(before,after);
 }
@@ -409,7 +423,7 @@ async Task<JsonNode> ClaimAndMakeFirstJuice(Peer peer,JsonNode natural,int day,l
         Need(exact.Length==1&&exact[0]>preceding,"actual exact ordered source private recipe feedback");
         preceding=exact[0];
     }
-    var afterRole=Current().Selected!;var after=Capture();RoleOnly(fruitImage,after);HeldFruit(Current(),7);
+    var afterRole=Current().Selected!;var after=Capture();RoleOnly(fruitImage,after,recipeReceipt:true);HeldFruit(Current(),7);
     var oldBag=CharStore.GetInventory(fruitRole).OrderBy(i=>i.Slot).ToArray();
     var newBag=CharStore.GetInventory(afterRole).OrderBy(i=>i.Slot).ToArray();
     var originalFruit=oldBag.Single(i=>i.ItemId==fruit);var remainingFruit=newBag.Single(i=>i.ItemId==fruit);
@@ -419,8 +433,9 @@ async Task<JsonNode> ClaimAndMakeFirstJuice(Peer peer,JsonNode natural,int day,l
     var expectedState=StateImage(fruitImage);var finalState=StateImage(after);
     expectedState["inventory"]=finalState["inventory"]!.DeepClone();Same(expectedState,finalState);
     var expectedMarket=MailMarket(fruitImage);var actualMarket=MailMarket(after);
-    Need(actualMarket["Mails"]!.AsArray().Count==2&&Number(expectedMarket,"NextId")==2&&MailRevision(after)==MailRevision(fruitImage)+1,
-         "one actual source recipe document commit and one new own mail");
+    Need(actualMarket["Mails"]!.AsArray().Count==2&&Number(expectedMarket,"NextId")==2&&MailRevision(after)==MailRevision(fruitImage)+2&&
+         expectedMarket["Pending"]==null&&actualMarket["Pending"]==null,
+         "exact original pending and flattened recipe document commits and one new own mail");
     var juice=actualMarket["Mails"]![1]!;
     long created=Number(juice,"CreatedAt"),expiryBase=Number(juice,"ExpiresAt")-30*86400;
     Need(created>=began&&created<=ended&&expiryBase>=created&&expiryBase<=ended,"actual source creation/expiry");
