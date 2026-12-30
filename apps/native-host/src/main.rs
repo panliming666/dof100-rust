@@ -363,6 +363,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!(
             "Local backup-mysql --output <absolute private new .zip> (Linux; existing local schema and private runtime lock; no restore)."
         );
+        println!(
+            "Local --quest-ticket-list (supported static completion-ticket catalogue; no database or item issuance)."
+        );
         return Ok(());
     }
     match args.as_slice() {
@@ -399,6 +402,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             {
                 return Err("native managed runtime: unsupported platform".into());
             }
+        }
+        [command] if command == "--quest-ticket-list" => {
+            let catalog = dof100_native_host::completion_ticket_catalog::catalog()?;
+            println!("{}", serde_json::to_string(&catalog)?);
+            return Ok(());
         }
         [command] if command == "--read-operating-profile" => {
             return local_operating_profile_read();

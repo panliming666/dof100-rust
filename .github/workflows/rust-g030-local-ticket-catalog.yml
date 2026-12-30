@@ -1,0 +1,123 @@
+name: G030 original and native local supported completion-ticket catalogue
+on:
+  push:
+    branches: ['feat/prd-g030-local-ticket-catalog-20261230']
+    paths:
+      - 'apps/native-host/src/completion_ticket_catalog.rs'
+      - 'apps/native-host/src/main.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'tools/csharp-completion-ticket-catalog-oracle/**'
+      - '.github/workflows/rust-g030-local-ticket-catalog.yml'
+permissions:
+  contents: read
+concurrency:
+  group: g030-local-ticket-catalog-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  local-static-ticket-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Fixed original pure catalogue and actual local native CLI
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          4302ea2db0a0d855a211dfce6ed0467f008bbd12 CompletionTickets.Pvf.cs
+          c09c1f7b0741349068f3d3eeaa341c968ed99b9c GmApplication.cs
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          BLOBS
+          git diff --check
+          private="$(mktemp -d "$RUNNER_TEMP/g030-ticket-catalog-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          fail() { printf 'G030_TICKET_CATALOG_FAIL stage=%s\n' "$1"; exit 1; }
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/$prefix"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" >"$private/NuGet.Config"
+          if ! env -u CN100_MYSQL_CONNECTION dotnet run --project tools/csharp-completion-ticket-catalog-oracle/Oracle.csproj "-p:CSharpSourceRoot=$source_root" "-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" -p:NuGetAudit=false -p:RestoreAdditionalProjectSources= -p:RestoreFallbackFolders= -- "$private/source.json" >"$private/original.log" 2>&1; then
+            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private/original.log" | sort -u | head -8 || true
+            fail original
+          fi
+          grep -Fxq 'CSHARP_G030_TICKET_CATALOG_PASS source_active=27 static_read=true no_db=true no_grant=true' "$private/original.log" || fail original-marker
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/completion_ticket_catalog.rs apps/native-host/src/main.rs apps/native-host/src/lib.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --bin dof100-native-host --locked --offline -- -D warnings
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline completion_ticket_catalog::tests::supported_completion_catalog_is_sorted_finite_and_never_offers_unsupported -- --exact >"$private/unit.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|completion_ticket_catalog.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+            fail unit
+          fi
+          grep -Eq 'test result: ok\. 1 passed; 0 failed;' "$private/unit.log" || fail unit-count
+          if ! cargo +1.88.0 build --manifest-path apps/native-host/Cargo.toml --bin dof100-native-host --locked --offline >"$private/native-build.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]' "$private/native-build.log" | sort -u | head -8 || true
+            fail native-build
+          fi
+          binary="$GITHUB_WORKSPACE/apps/native-host/target/debug/dof100-native-host"
+          test -x "$binary" || fail binary
+          mkdir "$private/native-cwd" "$private/native-home"
+          native_cli() (
+            cd "$private/native-cwd"
+            # The actual public static CLI must work without any DB account,
+            # listener, runtime lock, activities file or usable environment.
+            env -i PATH="$PATH" HOME="$private/native-home" DNF100_DB_ADDRESS=invalid-local-config DNF100_AUTH_BIND=invalid-local-config DNF100_GAME_BIND=invalid-local-config DNF100_RUNTIME_DIR="$private/never-runtime" DNF100_ACTIVITIES_FILE="$private/never-activities.json" "$binary" "$@"
+          )
+          native_cli --quest-ticket-list >"$private/native.json" 2>"$private/native.err" || fail native-cli
+          test ! -s "$private/native.err" || fail native-stderr
+          # The source catalogue is an argument-free static list. This is
+          # not an item query, send or action interface, including for the
+          # deliberately unsupported story ticket.
+          if native_cli --quest-ticket-list 490025838 >"$private/reject.out" 2>"$private/reject.err"; then fail extra-argument; fi
+          test ! -s "$private/reject.out" || fail rejection-output
+          grep -Fq 'use --help for native host configuration' "$private/reject.err" || fail rejection-category
+          test ! -e "$private/never-runtime" && test ! -e "$private/never-activities.json" || fail runtime-state
+          test -z "$(find "$private/native-cwd" "$private/native-home" -mindepth 1 -print -quit)" || fail filesystem-state
+          export G030_SOURCE_RECEIPT="$private/source.json" G030_NATIVE_RECEIPT="$private/native.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          source = json.loads(Path(os.environ["G030_SOURCE_RECEIPT"]).read_text())
+          native = json.loads(Path(os.environ["G030_NATIVE_RECEIPT"]).read_text())
+          assert source["SourceCommit"] == os.environ["SOURCE_COMMIT"]
+          assert source["RustCommit"] == os.environ["RUST_COMMIT"]
+          assert source["Scope"] == "source-static-completion-ticket-catalogue"
+          original = source["Catalog"]
+          assert len(original) == 27 and len(native) == 26
+          keys = {"itemId", "name", "level", "stage", "single"}
+          for entries in (original, native):
+              assert all(set(e) == keys for e in entries)
+              assert all(type(e["itemId"]) is int and type(e["level"]) is int and type(e["stage"]) is int and type(e["single"]) is bool and type(e["name"]) is str and e["name"] for e in entries)
+              assert len({e["itemId"] for e in entries}) == len(entries)
+              assert entries == sorted(entries, key=lambda e: (e["level"], e["stage"], e["itemId"]))
+          expected = [e for e in original if e["itemId"] != 490025838]
+          assert len(expected) == 26 and native == expected
+          assert {e["itemId"] for e in original}-{e["itemId"] for e in native} == {490025838}
+          assert all(e["itemId"] != 10005434 for e in native)
+          PY
+          echo 'G030_LOCAL_TICKET_CATALOG_PASS original_active=27 native_supported=26 exact_named_sorted_intersection=true unsupported_excluded=1 extra_arg_refused=true no_db=true no_runtime_state=true no_grant=true'
