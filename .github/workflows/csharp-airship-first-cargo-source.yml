@@ -1,7 +1,7 @@
 name: Original own Airship first ordinary current-port cargo purchase
 on:
   push:
-    branches: ['hold/prd-a109-airship-first-cargo-source-20261230']
+    branches: ['draft/prd-a109-airship-first-cargo-source-20261230']
     paths:
       - 'tools/csharp-airship-first-cargo-source-oracle/**'
       - '.github/workflows/csharp-airship-first-cargo-source.yml'
