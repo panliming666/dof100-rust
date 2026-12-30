@@ -202,10 +202,17 @@ pub fn reward_counts_body(
     }
     let completed = crate::quests::ids(&state, "completed_quests")?;
     if row.level >= 100 && completed.contains(&12217) {
-        let used = match state.get("dark_trace_special_reward") {
-            None => 0,
-            Some(raw) => raw
-                .as_array()
+        // Original DarkUsed uses the raw ordinal substring as a fast path.
+        // After that precheck, a missing or malformed decoded field is
+        // exhausted. This distinction matters for legacy raw escapes and
+        // unknown fields; it affects the display only, not admission.
+        let key = "dark_trace_special_reward";
+        let used = if !row.state_json.contains(key) {
+            0
+        } else {
+            state
+                .get(key)
+                .and_then(Value::as_array)
                 .filter(|v| v.len() == 2)
                 .and_then(|v| Some((v[0].as_i64()?, v[1].as_i64()?)))
                 .filter(|&(stamp, count)| {
@@ -214,7 +221,7 @@ pub fn reward_counts_body(
                 .map_or(
                     5,
                     |(stamp, count)| if stamp == day_number { count } else { 0 },
-                ),
+                )
         };
         upsert(&mut rows, 9650, (5 - used) as u8);
     }
