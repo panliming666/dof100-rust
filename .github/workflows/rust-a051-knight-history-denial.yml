@@ -1,7 +1,7 @@
 name: Original and native isolated current-own Lv1 Knight history denial
 on:
   push:
-    branches: ['draft/prd-a051-knight-history-denial']
+    branches: ['hold/prd-a051-knight-history-denial']
     paths:
       - 'tools/csharp-knight-history-denial-source-oracle/**'
       - 'apps/native-host/src/knight_history_denial.rs'

@@ -1,0 +1,245 @@
+name: Original and native isolated current owner first Pixel dispatch and fresh return
+on:
+  push:
+    branches: ['draft/prd-a095-first-dispatch-relogin']
+    paths:
+      - 'tools/csharp-pixel-dispatch-return-source-oracle/**'
+      - 'apps/native-host/tests/pixel_entry_source_receipt.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_pixel_entry.rs'
+      - 'apps/native-host/src/game_pixel_dispatch.rs'
+      - 'apps/native-host/src/pixel_entry.rs'
+      - 'apps/native-host/src/pixel_entry_dispatch.rs'
+      - '.github/workflows/rust-a095-first-dispatch-relogin.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a095-first-dispatch-relogin-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  source-native-first-own-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs and prior actual relogin source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          49ae1c0eb202782d53af1b915be63b5c1d5cf615 Activities03/GameServer.PixelTown.cs
+          dfa0854365e2c78e86d8c7f703b321ddc0b8c78c Activities03/GameServer.PixelView03.cs
+          f1fa8bfdab0b64f266f11002966a8f4d2b5c941f Activities03/GameServer.SideMissions.cs
+          3eaa6fbc7910d11805a3ae8451fbed4b613ece30 Activities03/SideMissions.Pvf.cs
+          ad345f84b5baab707a6558e4b6f4abfe665889a5 Activities03/FestivalPlay.Pvf.cs
+          212811d32e14204227625f76cadda2375f905804 Activities03/GameServer.PixelExpedition03.cs
+          3ba19c8ead248a85f191dc1da3f69569f6d22321 Activities03/GameServer.PixelCustomers03.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          4f9c3b5db29552c0ce6791f5e4b66d5ff98128ba Activities03/GameServer.WorldTreeDisplay.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          63ed21d77027ca092b34a26bc76bee5dce8d02ff GameServer.ElfProgress.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          0a5c71035d4340701855f28001c46f865c32e720 AuctionSettlement.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          1ac77d1846d738065287867019f7e218a9286715 Activities03/GameServer.PixelDecoration03.cs
+          7c58154b39a4673ed7b85aa92e5a615ce841569f Activities03/GameServer.PixelEquipment03.cs
+          028c5615ec2dbee1f4f948f75f17030525da482e Activities03/PixelGoods03.Pvf.cs
+          BLOBS
+          # Original actual #612 run52705241345/job163114010031.
+          # Optional same-run digest below observes only this same original flow.
+          git diff --check
+      - name: Targeted native dispatch/return and affected existing guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a095-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A095 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_pixel_entry.rs apps/native-host/src/game_pixel_dispatch.rs apps/native-host/src/pixel_entry.rs apps/native-host/src/pixel_entry_dispatch.rs apps/native-host/tests/pixel_entry_source_receipt.rs >"$private/fmt.log" 2>&1; then
+            echo 'A095 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test pixel_entry_source_receipt --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game|game_pixel_entry|game_pixel_dispatch|pixel_entry|pixel_entry_dispatch|pixel_entry_source_receipt)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A095 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          for full in pixel_entry::dispatch::tests::source_first_dispatch_shape_only pixel_entry::dispatch::tests::source_fresh_relogin_and_next_entry_shape_only pixel_entry::tests::checked_repeat_version_three_and_overflow_only game::pixel_entry_delivery::tests::observed_close_reopen_never_clears_unverified_visitor_due game::pixel_entry_delivery::tests::optional_pixel_projection_requires_current_own_singleton_before_read game::pixel_entry_delivery::tests::optional_pixel_projection_only_read_revision_conflict_is_noop; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|game_pixel_dispatch|pixel_entry|pixel_entry_dispatch)\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+              echo 'A095 exact pure guard failed (private log withheld)'
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+            echo "A095 guard $full pass=1"
+          done
+          target=native_pixel_entry_service_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A095 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A095 actual fixture name pass=1'
+      - name: Actual original and independent native own first dispatch fresh return, separate disposable schemas
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a095-first-dispatch-relogin-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          source_private="$(mktemp -d "$RUNNER_TEMP/pixel-active-relogin-source-XXXXXX")"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "/$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$source_private" || status=1
+            if [[ -n "$native_private" ]] && ! rm -rf -- "$native_private"; then status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/pixel-dispatch-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          source_password="$(openssl rand -hex 24)"
+          source_user="audit_$(openssl rand -hex 6)"
+          native_password="$(openssl rand -hex 24)"
+          native_user="audit_$(openssl rand -hex 6)"
+          source_owner="fixture_$(openssl rand -hex 6)"
+          source_game_password="$(openssl rand -hex 24)"
+          source_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_pixel_active_relogin_source_$suffix"
+          export A095_LIVE_DATABASE="dnf100_a095_live_$suffix" A095_LIVE_OWNER="fixture_$(openssl rand -hex 6)" A095_LIVE_PASSWORD="$(openssl rand -hex 24)" A095_LIVE_MAC="$(openssl rand -hex 6)" A095_LIVE_PRIVATE="$native_private"
+          [[ "$source_user" != "$native_user" && "$source_password" != "$native_password" && "$source_owner" != "$A095_LIVE_OWNER" && "$source_game_password" != "$A095_LIVE_PASSWORD" && "$source_mac" != "$A095_LIVE_MAC" ]]
+          for value in "$root_password" "$source_password" "$source_user" "$native_password" "$native_user" "$source_owner" "$source_game_password" "$source_mac" "$source_db" "$A095_LIVE_DATABASE" "$A095_LIVE_OWNER" "$A095_LIVE_PASSWORD" "$A095_LIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$source_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$source_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$source_user" "$source_password"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$native_user" "$native_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$source_user"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A095_LIVE_DATABASE" "$A095_LIVE_DATABASE" "$native_user"
+          } | sql >"$source_private/setup.log" 2>&1
+          owns_schema() {
+            docker exec -e "MYSQL_PWD=$2" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$1" --database="$3" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          }
+          owns_schema "$source_user" "$source_password" "$source_db"
+          owns_schema "$native_user" "$native_password" "$A095_LIVE_DATABASE"
+          if owns_schema "$source_user" "$source_password" "$A095_LIVE_DATABASE" || owns_schema "$native_user" "$native_password" "$source_db"; then
+            echo 'A095 isolated own-schema grant boundary failed'
+            exit 1
+          fi
+          unset MYSQL_ROOT_PASSWORD root_password
+          export RUST_AUTH_TEST_USER="$source_user" RUST_AUTH_TEST_PASSWORD="$source_password"
+          export CN100_TEST_GAME_OWNER="$source_owner" CN100_TEST_GAME_PASSWORD="$source_game_password" CN100_TEST_GAME_MAC="$source_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$source_user;Password=$source_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export PIXEL_ACTIVE_RELOGIN_ONLY=1 PIXEL_ACTIVE_RELOGIN_RECEIPT=1
+          if ! dotnet run --project tools/csharp-pixel-dispatch-return-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$source_private" >"$source_private/source.log" 2>&1; then
+            grep -Ex 'CSHARP_PIXEL_DISPATCH_RETURN_STAGE:(closed-auth|closed-entry|closed-pulse|operator-enable|enabled-prior-view|actual-entry|actual-dispatch|fresh-enabled-auth|fresh-enabled-entry|fresh-projected-return-denied|fresh-ordinary-entry|duplicate-return-denied|operator-close|closed-again-pulse)' "$source_private/source.log" | tail -12 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$source_private/source.log" | sort -u | tail -8 || true
+            echo 'Original own Pixel first dispatch/fresh return failed (private log withheld)'
+            exit 1
+          fi
+          source_marker='CSHARP_PIXEL_ACTIVE_RELOGIN_PASS real_auth=2 original_entry=1 original_dispatch=1 active_exit_no_write=1 fresh_projected_return=1 fresh_durable_active=1 duplicate_projected_return_denied=1 actual_next_entry=1 persisted_returned=1 exact_own_doc_commits=3 no_battle_asset_reward=1'
+          grep -Fxq "$source_marker" "$source_private/source.log"
+          echo "$source_marker"
+          receipt="$source_private/pixel-active-relogin-receipt.json"
+          test -f "$receipt" && test -s "$receipt"
+          test ! -L "$receipt"
+          test "$(stat -c '%a' "$receipt")" = 600
+          test "$(stat -c '%h' "$receipt")" = 1
+          test "$(stat -c '%s' "$receipt")" -le 8192
+          read -r A095_SOURCE_RECEIPT_SHA256 _ < <(sha256sum "$receipt")
+          [[ "$A095_SOURCE_RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          export A095_SOURCE_RECEIPT_SHA256 A095_SOURCE_PRIVATE="$source_private"
+          unset CN100_MYSQL_CONNECTION CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD PIXEL_ACTIVE_RELOGIN_ONLY
+          unset source_password source_game_password source_mac source_user source_owner
+          export RUST_AUTH_TEST_USER="$native_user" RUST_AUTH_TEST_PASSWORD="$native_password"
+          # Receipt mode stays explicitly required. Native fixture constructs
+          # all prior physical state independently via actual native owner commands.
+          target=actual_live::actual_native_own_pixel_first_dispatch_relogin_return
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_entry_source_receipt --locked --offline "$target" -- --exact --ignored --nocapture >"$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_pixel_entry|game_pixel_dispatch|pixel_entry|pixel_entry_dispatch|pixel_entry_source_receipt)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | head -8 || true
+            echo 'A095 actual native first dispatch/fresh return failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A095_OWN_DISPATCH_RELOGIN_PASS actual_auth=2 entry_once=1 dispatch_once=1 active_exit_no_write=1 fresh_projection_no_write=1 pre_ready_denied=1 actual_next_entry=1 persisted_returned=1 definite_fault_no_write=2 explicit_projected_return_denied=1 duplicate_return_denied=1 exact_own_doc_commits=3 no_visitor_battle_asset_reward=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$native_private/native.log"
+          read -r checked _ < <(sha256sum "$receipt")
+          [[ "$checked" =~ ^[0-9a-f]{64}$ && "$checked" == "$A095_SOURCE_RECEIPT_SHA256" ]]
+          echo "$marker"
+      - name: Remove only this run's isolated container and anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a095-first-dispatch-relogin-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A095 exact isolated cleanup failed'
+            exit 1
+          fi

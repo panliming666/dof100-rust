@@ -5871,6 +5871,51 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     continue;
                 }
             }
+            // Actual original 3151 north edge only, with the same paid
+            // selected owner and physical row. No generic refresh, mutation,
+            // route fallback, activity or post-command processing for C45.
+            if crate::story3151_entry::first_slice_active(&session.room_runtime)
+                && packet.key.opcode == 45
+            {
+                if packet.key.class == 1
+                    && story3147_current_town_owner(&session, services)?
+                    && session.scene_guild == 0
+                    && session.scene_circle == 0
+                    && let Some(row) = session.selected.as_ref()
+                {
+                    let physical = services
+                        .store
+                        .account_snapshot(&row.account_id)
+                        .map_err(db)?;
+                    let plan = crate::story3151_entry::plan_move(
+                        &physical,
+                        row,
+                        &packet.body,
+                        &session.room_runtime,
+                        (now / 1000) as i64,
+                        true,
+                    )
+                    .map_err(db)?;
+                    if plan.character != *row {
+                        return Err(db(StoreError::InvalidRecord));
+                    }
+                    session.room_runtime = plan.runtime;
+                    for output in plan.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: output.class,
+                                opcode: output.opcode,
+                            },
+                            &output.body,
+                            output.compressed,
+                        )?;
+                    }
+                } else {
+                    send(&mut writer, 1, 45, &[0, 20, 0])?;
+                }
+                drop(command_guard.take());
+                continue;
+            }
             // The proven C45 one-edge move has no durable writes. Handle
             // it before generic refresh/journey/post hooks, including day
             // rollover; only current physical state and runtime are read.
@@ -7734,6 +7779,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     );
                     session.jewel_refusal = jewel;
                     let _ = result?;
+                }
+                681 if crate::pixel_entry::dispatch::exact_dispatch_request(&packet.body)
+                    || crate::pixel_entry::dispatch::exact_projected_return_request(
+                        &packet.body,
+                    ) =>
+                {
+                    let mut pixel = std::mem::take(&mut session.pixel_entry);
+                    let result = pixel_entry_delivery::apply_dispatch(
+                        &mut writer,
+                        &session,
+                        services,
+                        &mut pixel,
+                        &packet.body,
+                    );
+                    session.pixel_entry = pixel;
+                    result?;
                 }
                 681 if crate::pixel_entry::exact_entry_request(&packet.body) => {
                     let mut pixel = std::mem::take(&mut session.pixel_entry);
@@ -9637,6 +9698,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         break;
                     }
                     send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+                    let mut pixel = std::mem::take(&mut session.pixel_entry);
+                    pixel_entry_delivery::observe_authenticated(&session, &mut pixel);
+                    session.pixel_entry = pixel;
                     if session.list_due.is_some() {
                         session.list_due = None;
                         publish_roster(&mut writer, &mut session, services, now)?;
