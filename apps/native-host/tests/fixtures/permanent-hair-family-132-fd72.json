@@ -1,0 +1,3060 @@
+{
+  "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "source_blob_ids": {
+    "CashShopCatalog.cs": "894dd655b8cf18c6de77276e1e83b88f58f05e6f",
+    "avatar-option-rules.json": "3fe5187db0d42c68add3104f27480f9b747afb01",
+    "avatar-model-jobs.json.gz": "9b8813adc2bd914e85fbde083b0aceed80b570d3",
+    "equipment-kinds.json.gz": "6efd417a711d8fe198f70443bfc681e7b66d75be",
+    "AvatarOptionRules.cs": "880c0452132d4ccf44723e378e9a8a35d4bfbd82",
+    "GiftCatalog.cs": "e0916ed72d44dc7a85c616514237e9dbe4743c48",
+    "NativeCashCart.cs": "f0bb794eb53357ff9485e267f5a3a88a50d7fd75",
+    "GameServer.CashCart.cs": "1cdcf2c984e8d8d5f48db4654eb21ff42758da93",
+    "GameServer.cs": "de4cea8fa043b27da61222537c6a95024a78d05a",
+    "CharStore.BagReceipts.cs": "ff372ddf4cde3a9c748c4bdb9aa696ff047b1918",
+    "CharStore.AppearanceShop.cs": "43582d86403995c17e6e942e91437da8834fc052",
+    "Packets.cs": "dc9d839474025f6e1ba04986c0215c1ce7ea3185"
+  },
+  "family": [
+    {
+      "product": 125002,
+      "item": 39484,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125005,
+      "item": 39485,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125008,
+      "item": 39486,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125011,
+      "item": 39487,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125014,
+      "item": 39488,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125017,
+      "item": 39489,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125020,
+      "item": 39490,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125023,
+      "item": 39491,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125026,
+      "item": 39492,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125029,
+      "item": 39493,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125032,
+      "item": 39494,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125035,
+      "item": 39495,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125098,
+      "item": 39500,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125101,
+      "item": 39501,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125104,
+      "item": 39502,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125107,
+      "item": 39503,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125122,
+      "item": 39512,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125125,
+      "item": 39513,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125128,
+      "item": 39514,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125131,
+      "item": 39515,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125146,
+      "item": 39508,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125149,
+      "item": 39509,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125152,
+      "item": 39510,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125155,
+      "item": 39511,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125170,
+      "item": 39516,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125173,
+      "item": 39517,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125176,
+      "item": 39518,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125179,
+      "item": 39519,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125194,
+      "item": 39504,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125197,
+      "item": 39505,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125200,
+      "item": 39506,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125203,
+      "item": 39507,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125218,
+      "item": 39525,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125221,
+      "item": 39526,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125224,
+      "item": 39527,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125227,
+      "item": 39528,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125242,
+      "item": 39529,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125245,
+      "item": 39530,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125248,
+      "item": 39531,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125251,
+      "item": 39532,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125266,
+      "item": 39542,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125269,
+      "item": 39543,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125272,
+      "item": 39544,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125275,
+      "item": 39545,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125302,
+      "item": 39533,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125305,
+      "item": 39534,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125308,
+      "item": 39535,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125311,
+      "item": 39536,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125326,
+      "item": 39520,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125329,
+      "item": 39521,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125332,
+      "item": 39522,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125335,
+      "item": 39523,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125338,
+      "item": 2684122,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125341,
+      "item": 2684123,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125344,
+      "item": 2684124,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125347,
+      "item": 2684125,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125374,
+      "item": 39561,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125377,
+      "item": 39562,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125380,
+      "item": 39563,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125383,
+      "item": 39564,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125386,
+      "item": 39555,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125389,
+      "item": 39556,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125392,
+      "item": 39557,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125395,
+      "item": 39558,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125422,
+      "item": 39588,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125425,
+      "item": 39589,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125428,
+      "item": 39590,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125431,
+      "item": 39591,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125434,
+      "item": 39567,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125437,
+      "item": 39568,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125440,
+      "item": 39569,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125443,
+      "item": 39570,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125458,
+      "item": 39574,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125461,
+      "item": 39575,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125464,
+      "item": 39576,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125467,
+      "item": 39577,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125482,
+      "item": 39594,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125485,
+      "item": 39595,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125488,
+      "item": 39596,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125491,
+      "item": 39597,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125494,
+      "item": 39609,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125497,
+      "item": 39610,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125500,
+      "item": 39611,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125503,
+      "item": 39612,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125518,
+      "item": 39619,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125521,
+      "item": 39620,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125524,
+      "item": 39621,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125527,
+      "item": 39622,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125542,
+      "item": 39628,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125545,
+      "item": 39629,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125548,
+      "item": 39630,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125551,
+      "item": 39631,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125566,
+      "item": 2684174,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125569,
+      "item": 2684175,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125572,
+      "item": 2684176,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125575,
+      "item": 2684177,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125578,
+      "item": 2684178,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125581,
+      "item": 2684179,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125584,
+      "item": 2684180,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125587,
+      "item": 2684181,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125602,
+      "item": 2684196,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125605,
+      "item": 2684197,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125608,
+      "item": 2684198,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125611,
+      "item": 2684199,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125626,
+      "item": 2684210,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125629,
+      "item": 2684211,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125632,
+      "item": 2684212,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125635,
+      "item": 2684213,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125650,
+      "item": 2684223,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125653,
+      "item": 2684224,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125656,
+      "item": 2684225,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125659,
+      "item": 2684226,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125662,
+      "item": 101560678,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125665,
+      "item": 101560679,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125668,
+      "item": 101560680,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125671,
+      "item": 101560681,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125686,
+      "item": 101560703,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125689,
+      "item": 101560704,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125692,
+      "item": 101560705,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125695,
+      "item": 101560706,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125710,
+      "item": 101560722,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125713,
+      "item": 101560723,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125716,
+      "item": 101560724,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125719,
+      "item": 101560725,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125734,
+      "item": 101560832,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125737,
+      "item": 101560831,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125740,
+      "item": 101560830,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125743,
+      "item": 101560829,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125746,
+      "item": 401560059,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125749,
+      "item": 401560060,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125752,
+      "item": 401560061,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 125755,
+      "item": 401560062,
+      "price_cera": 6200,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[hair avatar]",
+      "worn_kind_index": 1,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    }
+  ],
+  "family_count": 132,
+  "excluded_original_timed_product_count": 264,
+  "cart_scope": "ordinary plain current-Town one-line purchase, no special/mixed/timed products",
+  "fixture_scope": "source metadata only; not application/transport/SQL verification",
+  "test_plan": "1320 pure combinations; two separate disposable synthetic owner cases of 66 paid hairstyles each, independently preexisting 409200 Cera wallets; no capacity extension"
+}

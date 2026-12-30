@@ -1,4 +1,4 @@
-//! Fixed ordinary C64 single-style purchase; twelve permanent hats only.
+//! Fixed ordinary C64 single-style purchase; 132 fixed permanent hats and 132 fixed permanent hairstyles only.
 //! Source fd72: CashShopCatalog, AvatarOptionRules, PlanPurchaseItem and
 //! ordinary homogeneous CashCart. Durable writes use the existing owner,
 //! selected-row CAS and account Cera debit transaction only.
@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 // Exact original permanent hat catalog, not a product-ID range or generic
 // avatar allowlist. All entries share price, period, jobs and options.
-const HATS: [(u32, i64); 12] = [
+const HATS: [(u32, i64); 132] = [
     (120002, 39032),
     (120005, 39033),
     (120008, 39034),
@@ -29,12 +29,289 @@ const HATS: [(u32, i64); 12] = [
     (120029, 39045),
     (120032, 39047),
     (120035, 39046),
+    (120086, 39052),
+    (120089, 39053),
+    (120092, 39054),
+    (120095, 39055),
+    (120110, 39067),
+    (120113, 39068),
+    (120116, 39069),
+    (120119, 39070),
+    (120122, 39060),
+    (120125, 39061),
+    (120128, 39062),
+    (120131, 39063),
+    (120134, 39076),
+    (120137, 39077),
+    (120140, 39078),
+    (120143, 39079),
+    (120146, 39056),
+    (120149, 39057),
+    (120152, 39058),
+    (120155, 39059),
+    (120158, 39086),
+    (120161, 39087),
+    (120164, 39088),
+    (120167, 39089),
+    (120170, 39093),
+    (120173, 39094),
+    (120176, 39095),
+    (120179, 39096),
+    (120194, 39109),
+    (120197, 39110),
+    (120200, 39111),
+    (120203, 39112),
+    (120230, 39097),
+    (120233, 39098),
+    (120236, 39099),
+    (120239, 39100),
+    (120242, 39081),
+    (120245, 39082),
+    (120248, 39083),
+    (120251, 39084),
+    (120254, 2683992),
+    (120257, 2683993),
+    (120260, 2683994),
+    (120263, 2683995),
+    (120290, 39134),
+    (120293, 39135),
+    (120296, 39136),
+    (120299, 39137),
+    (120302, 39123),
+    (120305, 39124),
+    (120308, 39125),
+    (120311, 39126),
+    (120338, 39160),
+    (120341, 39161),
+    (120344, 39162),
+    (120347, 39163),
+    (120350, 39140),
+    (120353, 39141),
+    (120356, 39142),
+    (120359, 39143),
+    (120374, 39146),
+    (120377, 39147),
+    (120380, 39148),
+    (120383, 39149),
+    (120398, 39168),
+    (120401, 39169),
+    (120404, 39170),
+    (120407, 39171),
+    (120410, 39188),
+    (120413, 39189),
+    (120416, 39190),
+    (120419, 39191),
+    (120434, 39198),
+    (120437, 39199),
+    (120440, 39200),
+    (120443, 39201),
+    (120458, 39207),
+    (120461, 39208),
+    (120464, 39209),
+    (120467, 39210),
+    (120482, 2684050),
+    (120485, 2684051),
+    (120488, 2684052),
+    (120491, 2684053),
+    (120494, 2684054),
+    (120497, 2684055),
+    (120500, 2684056),
+    (120503, 2684057),
+    (120518, 2684069),
+    (120521, 2684070),
+    (120524, 2684071),
+    (120527, 2684072),
+    (120542, 2684083),
+    (120545, 2684084),
+    (120548, 2684085),
+    (120551, 2684086),
+    (120566, 2744118),
+    (120569, 2744119),
+    (120572, 2744120),
+    (120575, 2744121),
+    (120578, 101550512),
+    (120581, 101550513),
+    (120584, 101550514),
+    (120587, 101550515),
+    (120602, 101550543),
+    (120605, 101550544),
+    (120608, 101550545),
+    (120611, 101550546),
+    (120629, 101550564),
+    (120632, 101550565),
+    (120635, 101550566),
+    (120638, 101550567),
+    (120653, 101550683),
+    (120656, 101550682),
+    (120659, 101550681),
+    (120662, 101550680),
+    (120665, 401550102),
+    (120668, 401550103),
+    (120671, 401550104),
+    (120674, 401550105),
 ];
 
-fn source_item(product: u32) -> Option<i64> {
-    HATS.iter()
+// Explicit native permanent hairstyle table, separately priced at 6200.
+// Neither family is matched by a range or caller-provided item/price.
+const HAIR: [(u32, i64); 132] = [
+    (125002, 39484),
+    (125005, 39485),
+    (125008, 39486),
+    (125011, 39487),
+    (125014, 39488),
+    (125017, 39489),
+    (125020, 39490),
+    (125023, 39491),
+    (125026, 39492),
+    (125029, 39493),
+    (125032, 39494),
+    (125035, 39495),
+    (125098, 39500),
+    (125101, 39501),
+    (125104, 39502),
+    (125107, 39503),
+    (125122, 39512),
+    (125125, 39513),
+    (125128, 39514),
+    (125131, 39515),
+    (125146, 39508),
+    (125149, 39509),
+    (125152, 39510),
+    (125155, 39511),
+    (125170, 39516),
+    (125173, 39517),
+    (125176, 39518),
+    (125179, 39519),
+    (125194, 39504),
+    (125197, 39505),
+    (125200, 39506),
+    (125203, 39507),
+    (125218, 39525),
+    (125221, 39526),
+    (125224, 39527),
+    (125227, 39528),
+    (125242, 39529),
+    (125245, 39530),
+    (125248, 39531),
+    (125251, 39532),
+    (125266, 39542),
+    (125269, 39543),
+    (125272, 39544),
+    (125275, 39545),
+    (125302, 39533),
+    (125305, 39534),
+    (125308, 39535),
+    (125311, 39536),
+    (125326, 39520),
+    (125329, 39521),
+    (125332, 39522),
+    (125335, 39523),
+    (125338, 2684122),
+    (125341, 2684123),
+    (125344, 2684124),
+    (125347, 2684125),
+    (125374, 39561),
+    (125377, 39562),
+    (125380, 39563),
+    (125383, 39564),
+    (125386, 39555),
+    (125389, 39556),
+    (125392, 39557),
+    (125395, 39558),
+    (125422, 39588),
+    (125425, 39589),
+    (125428, 39590),
+    (125431, 39591),
+    (125434, 39567),
+    (125437, 39568),
+    (125440, 39569),
+    (125443, 39570),
+    (125458, 39574),
+    (125461, 39575),
+    (125464, 39576),
+    (125467, 39577),
+    (125482, 39594),
+    (125485, 39595),
+    (125488, 39596),
+    (125491, 39597),
+    (125494, 39609),
+    (125497, 39610),
+    (125500, 39611),
+    (125503, 39612),
+    (125518, 39619),
+    (125521, 39620),
+    (125524, 39621),
+    (125527, 39622),
+    (125542, 39628),
+    (125545, 39629),
+    (125548, 39630),
+    (125551, 39631),
+    (125566, 2684174),
+    (125569, 2684175),
+    (125572, 2684176),
+    (125575, 2684177),
+    (125578, 2684178),
+    (125581, 2684179),
+    (125584, 2684180),
+    (125587, 2684181),
+    (125602, 2684196),
+    (125605, 2684197),
+    (125608, 2684198),
+    (125611, 2684199),
+    (125626, 2684210),
+    (125629, 2684211),
+    (125632, 2684212),
+    (125635, 2684213),
+    (125650, 2684223),
+    (125653, 2684224),
+    (125656, 2684225),
+    (125659, 2684226),
+    (125662, 101560678),
+    (125665, 101560679),
+    (125668, 101560680),
+    (125671, 101560681),
+    (125686, 101560703),
+    (125689, 101560704),
+    (125692, 101560705),
+    (125695, 101560706),
+    (125710, 101560722),
+    (125713, 101560723),
+    (125716, 101560724),
+    (125719, 101560725),
+    (125734, 101560832),
+    (125737, 101560831),
+    (125740, 101560830),
+    (125743, 101560829),
+    (125746, 401560059),
+    (125749, 401560060),
+    (125752, 401560061),
+    (125755, 401560062),
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct SourceOffer {
+    item: i64,
+    cost: i64,
+}
+
+fn source_offer(product: u32) -> Option<SourceOffer> {
+    if let Some((_, item)) = HATS.iter().find(|(id, _)| *id == product) {
+        return Some(SourceOffer {
+            item: *item,
+            cost: COST,
+        });
+    }
+    HAIR.iter()
         .find(|(id, _)| *id == product)
-        .map(|(_, item)| *item)
+        .map(|(_, item)| SourceOffer {
+            item: *item,
+            cost: HAIR_COST,
+        })
+}
+
+#[cfg(test)]
+fn source_item(product: u32) -> Option<i64> {
+    source_offer(product).map(|offer| offer.item)
 }
 
 #[cfg(test)]
@@ -43,6 +320,7 @@ const PRODUCT: u32 = 120002;
 const ITEM: i64 = 39032;
 const PERIOD: i32 = 3;
 const COST: i64 = 4500;
+const HAIR_COST: i64 = 6200;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Request {
@@ -62,7 +340,7 @@ pub fn parse_request(body: &[u8]) -> Option<Request> {
         return None;
     }
     let product = u32::from_le_bytes(body[7..11].try_into().ok()?);
-    source_item(product)?;
+    source_offer(product)?;
     Some(Request {
         product,
         period: body[6],
@@ -81,6 +359,7 @@ pub struct Plan {
     pub character: CharacterRecord,
     product: u32,
     item: i64,
+    cost: i64,
     slot: i32,
     purchased_at: i64,
     ability: i32,
@@ -117,7 +396,7 @@ fn existing_rows(state: &Value) -> Option<Vec<Value>> {
     Some(result)
 }
 
-/// Plan one of twelve paid permanent swordman/demonic-swordman hats. The SKU, price,
+/// Plan one of the fixed paid permanent swordman/demonic-swordman hats/hairstyles. The SKU, price,
 /// eligible jobs and options are fixed by the source, never supplied by a
 /// caller. This requires the exact already owned physical role and wallet.
 pub fn plan(
@@ -126,14 +405,14 @@ pub fn plan(
     request: Request,
     now: i64,
 ) -> Result<Option<Plan>, StoreError> {
-    let Some(item) = source_item(request.product) else {
+    let Some(offer) = source_offer(request.product) else {
         return Ok(None);
     };
     let amount = cera(Some(row));
     if row.account_id != snapshot.account.id
         || !snapshot.characters.iter().any(|existing| existing == row)
         || snapshot.globals["AccountCera"][row.account_id.as_str()].as_i64() != Some(amount)
-        || amount < COST
+        || amount < offer.cost
         || request.period != PERIOD as u8
         || !matches!(row.job, 0 | 9)
         || request.ability > 4
@@ -158,17 +437,18 @@ pub fn plan(
         return Ok(None);
     };
     let ability = i32::from(request.ability);
-    items.push(json!([slot, item, PERIOD, now, 1, ability]));
+    items.push(json!([slot, offer.item, PERIOD, now, 1, ability]));
     items.sort_by_key(|row| row[0].as_i64().expect("validated slot"));
     state["avatar_inventory"] = Value::Array(items);
-    state["cera"] = json!(amount - COST);
+    state["cera"] = json!(amount - offer.cost);
     let mut next = row.clone();
     next.state_json = crate::source_state_json::state(&state)?;
     let character = commit_projection(snapshot, row, &next, now)?;
     Ok(Some(Plan {
         character,
         product: request.product,
-        item,
+        item: offer.item,
+        cost: offer.cost,
         slot,
         purchased_at: now,
         ability,
@@ -224,7 +504,7 @@ fn success_packets(planned: &Plan, amount: i64) -> Result<Vec<EntryPacket>, Stor
     Ok(vec![
         packet(1, 64, ack),
         packet(0, 916, body),
-        wallet(amount - COST),
+        wallet(amount - planned.cost),
     ])
 }
 
@@ -240,9 +520,9 @@ pub fn execute(
     request: Request,
     now: i64,
 ) -> Result<Outcome, StoreError> {
-    if source_item(request.product).is_none() {
+    let Some(offer) = source_offer(request.product) else {
         return Ok(reject(request.product, 20, 0));
-    }
+    };
     // Current-owner/phase and the cached physical authority are checked
     // before any wallet-dependent response. A rejected old or foreign view
     // never receives an account balance from this new handler.
@@ -279,7 +559,7 @@ pub fn execute(
     if request.period != PERIOD as u8 || request.ability == 255 {
         return Ok(reject(request.product, 20, amount));
     }
-    if amount < COST {
+    if amount < offer.cost {
         return Ok(reject(request.product, 11, amount));
     }
     let planned = match plan(&snapshot, &physical, request, now) {
@@ -289,11 +569,12 @@ pub fn execute(
         }
         Err(error) => return Err(error),
     };
-    let saved = match store.save_native_cera_debit_stage(&snapshot, &planned.character, COST) {
-        Ok(saved) => saved,
-        Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
-        Err(_) => return Ok(reject(request.product, 20, amount)),
-    };
+    let saved =
+        match store.save_native_cera_debit_stage(&snapshot, &planned.character, planned.cost) {
+            Ok(saved) => saved,
+            Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
+            Err(_) => return Ok(reject(request.product, 20, amount)),
+        };
     // Publish only after the durable transaction, retaining its committed row
     // if preparing the display fails. A permanent row has no time-dependent
     // serialization failure for its exact valid source metadata.
@@ -431,6 +712,13 @@ mod tests {
         .unwrap()
     }
 
+    fn full_source_fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../tests/fixtures/permanent-hat-family-132-fd72.json"
+        ))
+        .unwrap()
+    }
+
     fn plain_body(product: u32, ability: u8) -> Vec<u8> {
         let mut body = vec![0, 0, 1, 0, 0, ability, 3];
         body.extend(product.to_le_bytes());
@@ -440,16 +728,23 @@ mod tests {
 
     #[test]
     fn every_fixed_source_option_and_job_preserves_exact_permanent_display() {
-        let fixture = source_fixture();
+        let fixture = full_source_fixture();
         assert_eq!(
             fixture["source_commit"],
             "fd72e69992bcdf9cf46257469944832420df8a28"
         );
         let family = fixture["family"].as_array().unwrap();
-        assert_eq!(family.len(), 12);
+        assert_eq!(family.len(), 132);
+        assert_eq!(fixture["remaining_family_count"], 120);
+        assert_eq!(fixture["excluded_original_timed_product_count"], 264);
+        let old_fixture = source_fixture();
+        assert_eq!(
+            &family[..12],
+            old_fixture["family"].as_array().unwrap().as_slice()
+        );
         let mut exact = Vec::new();
         // Compare the full source metadata and layouts rather than selected
-        // byte substrings. 12 named products x 2 source jobs x 5 options.
+        // byte substrings. 132 named products x 2 source jobs x 5 options.
         for entry in family {
             let product = entry["product"].as_u64().unwrap() as u32;
             let item = entry["item"].as_i64().unwrap();
@@ -464,7 +759,7 @@ mod tests {
             assert_eq!(entry["ordinary_offer_overlap"], false);
             assert_eq!(entry["package_commodity"], false);
             assert_eq!(source_item(product), Some(item));
-            for unrelated in [product - 2, product - 1, 120038, 120086, 105522, 999999] {
+            for unrelated in [product - 2, product - 1, 120038, 120077, 105522, 999999] {
                 assert!(parse_request(&plain_body(unrelated, 0)).is_none());
             }
             for job in [0, 9] {
@@ -528,6 +823,129 @@ mod tests {
             );
         }
         assert_eq!(exact.as_slice(), &HATS);
+    }
+
+    fn hair_source_fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../tests/fixtures/permanent-hair-family-132-fd72.json"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn permanent_hairstyles_use_exact_source_price_options_and_separate_instances() {
+        let fixture = hair_source_fixture();
+        assert_eq!(
+            fixture["source_commit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        let family = fixture["family"].as_array().unwrap();
+        assert_eq!(family.len(), 132);
+        assert_eq!(fixture["excluded_original_timed_product_count"], 264);
+        let mut mapped = Vec::new();
+        for entry in family {
+            let product = entry["product"].as_u64().unwrap() as u32;
+            let item = entry["item"].as_i64().unwrap();
+            mapped.push((product, item));
+            assert_eq!(entry["price_cera"], 6200);
+            assert_eq!(entry["period"], 3);
+            assert_eq!(entry["quantity"], 1);
+            assert_eq!(entry["jobs"], json!([0, 9]));
+            assert_eq!(entry["options"], json!([0, 1, 2, 3, 4]));
+            assert_eq!(entry["native_model_job_mask"], 513);
+            assert_eq!(entry["equipment_kind"], "[hair avatar]");
+            assert_eq!(entry["worn_kind_index"], 1);
+            assert_eq!(entry["ordinary_offer_overlap"], false);
+            assert_eq!(entry["package_commodity"], false);
+            assert_eq!(
+                source_offer(product),
+                Some(SourceOffer { item, cost: 6200 })
+            );
+            assert!(
+                HATS.iter()
+                    .all(|(hat, hat_item)| *hat != product && *hat_item != item)
+            );
+            for unrelated in [product - 2, product - 1, 125038, 125041, 105522, 999999] {
+                assert!(parse_request(&plain_body(unrelated, 0)).is_none());
+            }
+
+            for job in [0, 9] {
+                for ability in 0..=4 {
+                    let owned = row(
+                        1,
+                        "fixture",
+                        job,
+                        6200,
+                        json!([[0, item, 3, NOW - 10, 1, 0]]),
+                    );
+                    let selected = parse_request(&plain_body(product, ability)).unwrap();
+                    let planned = plan(&snapshot(&owned), &owned, selected, NOW)
+                        .unwrap()
+                        .unwrap();
+                    let state = planned.character.state().unwrap();
+                    assert_eq!(
+                        state["avatar_inventory"],
+                        json!([[0, item, 3, NOW - 10, 1, 0], [1, item, 3, NOW, 1, ability]])
+                    );
+                    assert_eq!(state["cera"], 0);
+                    assert_eq!(state["inventory"], owned.state().unwrap()["inventory"]);
+                    let packets = success_packets(&planned, 6200).unwrap();
+                    let mut expected_ack = [0_u8; 24];
+                    expected_ack[0] = 1;
+                    expected_ack[2..6].copy_from_slice(&u32::MAX.to_le_bytes());
+                    expected_ack[6..10].copy_from_slice(&product.to_le_bytes());
+                    let mut expected_avatar = [0_u8; 168];
+                    expected_avatar[0] = 1;
+                    expected_avatar[1] = 1;
+                    expected_avatar[3..5].copy_from_slice(&1_u16.to_le_bytes());
+                    expected_avatar[5..9].copy_from_slice(&(item as u32).to_le_bytes());
+                    expected_avatar[14] = ability;
+                    assert_eq!(
+                        packets
+                            .iter()
+                            .map(|p| (p.class, p.opcode, p.compressed))
+                            .collect::<Vec<_>>(),
+                        [(1, 64, false), (0, 916, false), (0, 53, false)]
+                    );
+                    assert_eq!(packets[0].body, expected_ack);
+                    assert_eq!(packets[1].body, expected_avatar);
+                    assert_eq!(packets[2].body, wallet(0).body);
+                }
+            }
+            let req = parse_request(&plain_body(product, 0)).unwrap();
+            let hat_budget = row(1, "fixture", 0, 4500, json!([]));
+            let short = row(1, "fixture", 0, 6199, json!([]));
+            let wrong_job = row(1, "fixture", 1, 6200, json!([]));
+            for row in [&hat_budget, &short, &wrong_job] {
+                assert!(plan(&snapshot(row), row, req, NOW).unwrap().is_none());
+            }
+            let legitimate = row(1, "fixture", 0, 6200, json!([]));
+            let bad_option = parse_request(&plain_body(product, 5)).unwrap();
+            assert!(
+                plan(&snapshot(&legitimate), &legitimate, bad_option, NOW)
+                    .unwrap()
+                    .is_none()
+            );
+            let mut wrong_period = plain_body(product, 0);
+            wrong_period[6] = 2;
+            assert!(
+                plan(
+                    &snapshot(&legitimate),
+                    &legitimate,
+                    parse_request(&wrong_period).unwrap(),
+                    NOW
+                )
+                .unwrap()
+                .is_none()
+            );
+        }
+        assert_eq!(mapped.as_slice(), &HAIR);
+        for (product, item) in HATS {
+            assert_eq!(
+                source_offer(product),
+                Some(SourceOffer { item, cost: 4500 })
+            );
+        }
     }
 
     #[test]
@@ -1050,5 +1468,566 @@ mod tests {
             foreign_after.globals["AccountCera"]["fixture-hats-foreign"],
             7777
         );
+    }
+
+    #[test]
+    #[ignore = "fresh dedicated loopback MySQL remaining permanent hats family test schema"]
+    fn actual_isolated_permanent_hats_remaining_family_paid_120() {
+        use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+        let database = std::env::var("RUST_AVATAR_PURCHASE_DATABASE").unwrap();
+        assert!(
+            database
+                .strip_prefix("dnf100_avatar_purchase_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let user = std::env::var("RUST_AVATAR_PURCHASE_SQL_USER").unwrap();
+        assert!(
+            user.strip_prefix("cn100_audit_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+        assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
+        let store = NativeMysqlStore::initialize_empty(
+            NativeMysqlConfig::local(
+                "127.0.0.1:33360".parse().unwrap(),
+                &database,
+                &user,
+                password.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database))
+                .user(Some(user))
+                .pass(Some(password)),
+        )
+        .unwrap();
+
+        let owners = ["fixture-remaining-hats-a", "fixture-remaining-hats-b"];
+        let old_hats = json!([
+            [0, 39032, 3, NOW - 100, 1, 0],
+            [2, 39033, 3, NOW - 200, 1, 1]
+        ]);
+        // Two ordinary source jobs, each with their independently preexisting
+        // synthetic wallet and sixty paid copies. No capacity expansion or
+        // fund reset after starting a group.
+        let primary = [
+            row(1, owners[0], 0, 270_000, old_hats.clone()),
+            row(3, owners[1], 9, 270_000, old_hats.clone()),
+        ];
+        let siblings = [
+            row(
+                2,
+                owners[0],
+                9,
+                270_000,
+                json!([[0, 39032, 3, NOW - 300, 1, 0]]),
+            ),
+            row(4, owners[1], 0, 270_000, json!([])),
+        ];
+        let foreign = row(5, "fixture-remaining-hats-foreign", 0, 7777, json!([]));
+        for (ordinal, role) in [&primary[0], &primary[1], &foreign].into_iter().enumerate() {
+            sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:owner,:ordinal,:json)",
+                params!{"owner"=>&role.account_id,"ordinal"=>ordinal,"json"=>serde_json::to_string(&account(&role.account_id)).unwrap()}).unwrap();
+        }
+        for (ordinal, role) in [
+            &primary[0],
+            &siblings[0],
+            &primary[1],
+            &siblings[1],
+            &foreign,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:json)",
+                params!{"id"=>role.id,"owner"=>&role.account_id,"slot"=>role.slot,"name"=>&role.name,"ordinal"=>ordinal,"json"=>serde_json::to_string(role).unwrap()}).unwrap();
+        }
+        sql.exec_drop("UPDATE cn100_world SET globals_json=:globals WHERE singleton=1",
+            params!{"globals"=>json!({"AccountCera":{(owners[0]):270000,(owners[1]):270000,"fixture-remaining-hats-foreign":7777},
+                "AccountFixedMaterials":{(owners[0]):empty_material_view(),(owners[1]):empty_material_view(),
+                    "fixture-remaining-hats-foreign":empty_material_view()}}).to_string()}).unwrap();
+        let fixture = full_source_fixture();
+        let family = fixture["family"].as_array().unwrap();
+        assert_eq!(family.len(), 132);
+        let foreign_before = store.account_snapshot(&foreign.account_id).unwrap();
+        for (group, entries) in family[12..].chunks_exact(60).enumerate() {
+            let owner = owners[group];
+            let other = owners[1 - group];
+            let initial = store.account_snapshot(owner).unwrap();
+            let initial_authority =
+                RequestedRoster::from_physical(&initial, &primary[group]).unwrap();
+            let other_before = store.account_snapshot(other).unwrap();
+            let other_balance = other_before.globals["AccountCera"][other].clone();
+            let mut current = primary[group].clone();
+            let mut balance = 270_000_i64;
+            let mut expected_hats = old_hats.as_array().unwrap().clone();
+            for (index, entry) in entries.iter().enumerate() {
+                let product = entry["product"].as_u64().unwrap() as u32;
+                let item = entry["item"].as_i64().unwrap();
+                let ability = (index % 5) as u8;
+                let request = parse_request(&plain_body(product, ability)).unwrap();
+                let before = store.account_snapshot(owner).unwrap();
+                let authority = RequestedRoster::from_physical(&before, &current).unwrap();
+                if index == 0 || index == 30 {
+                    for (allowed, phase) in [(false, "Town"), (true, "Dungeon")] {
+                        let denied = execute(
+                            &store,
+                            Some(&current),
+                            Some(&authority),
+                            allowed,
+                            phase,
+                            request,
+                            NOW,
+                        )
+                        .unwrap();
+                        assert!(denied.prepared.is_none());
+                        assert_eq!(denied.packets[0].body[8..12], product.to_le_bytes());
+                        assert_eq!(denied.packets[1].body, wallet(0).body);
+                    }
+                    let mut stale = authority.clone();
+                    stale.fixed_revision = Some(42);
+                    let denied = execute(
+                        &store,
+                        Some(&current),
+                        Some(&stale),
+                        true,
+                        "Town",
+                        request,
+                        NOW,
+                    )
+                    .unwrap();
+                    assert!(denied.prepared.is_none());
+                    assert_eq!(denied.packets[1].body, wallet(0).body);
+                    sql.query_drop("CREATE TRIGGER remaining_hat_family_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated remaining hat family fault'").unwrap();
+                    let denied = execute(
+                        &store,
+                        Some(&current),
+                        Some(&authority),
+                        true,
+                        "Town",
+                        request,
+                        NOW,
+                    )
+                    .unwrap();
+                    sql.query_drop("DROP TRIGGER remaining_hat_family_fault")
+                        .unwrap();
+                    assert!(denied.prepared.is_none());
+                    assert_eq!(denied.packets[0].body[8..12], product.to_le_bytes());
+                    let unchanged = store.account_snapshot(owner).unwrap();
+                    assert_eq!(unchanged.revision, before.revision);
+                    assert_eq!(unchanged.globals, before.globals);
+                    assert_eq!(unchanged.characters, before.characters);
+                }
+                let result = execute(
+                    &store,
+                    Some(&current),
+                    Some(&authority),
+                    true,
+                    "Town",
+                    request,
+                    NOW,
+                )
+                .unwrap();
+                assert!(result.publication_failure.is_none());
+                let saved = result.prepared.unwrap();
+                balance -= COST;
+                let slot = if index == 0 { 1_u16 } else { index as u16 + 2 };
+                expected_hats.push(json!([slot, item, 3, NOW, 1, ability]));
+                expected_hats.sort_by_key(|row| row[0].as_u64().unwrap());
+                let mut expected_ack = [0_u8; 24];
+                expected_ack[0] = 1;
+                expected_ack[2..6].copy_from_slice(&u32::MAX.to_le_bytes());
+                expected_ack[6..10].copy_from_slice(&product.to_le_bytes());
+                let mut expected_avatar = [0_u8; 168];
+                expected_avatar[0] = 1;
+                expected_avatar[1] = 1;
+                expected_avatar[3..5].copy_from_slice(&slot.to_le_bytes());
+                expected_avatar[5..9].copy_from_slice(&(item as u32).to_le_bytes());
+                expected_avatar[14] = ability;
+                assert_eq!(
+                    result
+                        .packets
+                        .iter()
+                        .map(|p| (p.class, p.opcode, p.compressed))
+                        .collect::<Vec<_>>(),
+                    [(1, 64, false), (0, 916, false), (0, 53, false)]
+                );
+                assert_eq!(result.packets[0].body, expected_ack);
+                assert_eq!(result.packets[1].body, expected_avatar);
+                assert_eq!(result.packets[2].body, wallet(balance).body);
+                assert_eq!(
+                    saved.character.state().unwrap()["avatar_inventory"],
+                    json!(expected_hats)
+                );
+                assert_eq!(saved.character.state().unwrap()["cera"], balance);
+                let after = store.account_snapshot(owner).unwrap();
+                assert_eq!(after.revision, before.revision + 1);
+                assert_eq!(after.characters, saved.snapshot.characters);
+                assert_eq!(after.globals["AccountCera"][owner], balance);
+                assert_eq!(after.globals["AccountCera"][other], other_balance);
+                assert_eq!(
+                    after.globals["AccountCera"]["fixture-remaining-hats-foreign"],
+                    7777
+                );
+                assert_eq!(
+                    after.globals["AccountFixedMaterials"],
+                    initial.globals["AccountFixedMaterials"]
+                );
+                assert!(
+                    after
+                        .characters
+                        .iter()
+                        .all(|row| cera(Some(row)) == balance)
+                );
+                let sibling = after
+                    .characters
+                    .iter()
+                    .find(|r| r.id == siblings[group].id)
+                    .unwrap();
+                assert_eq!(
+                    sibling.state().unwrap()["avatar_inventory"],
+                    siblings[group].state().unwrap()["avatar_inventory"]
+                );
+                current = saved.character;
+            }
+            assert_eq!(balance, 0);
+            let reloaded = store.account_snapshot(owner).unwrap();
+            assert_eq!(
+                reloaded.characters.iter().find(|r| r.id == current.id),
+                Some(&current)
+            );
+            assert_eq!(
+                current.state().unwrap()["avatar_inventory"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                62
+            );
+            let request = parse_request(&plain_body(PRODUCT, 0)).unwrap();
+            let stale = execute(
+                &store,
+                Some(&primary[group]),
+                Some(&initial_authority),
+                true,
+                "Town",
+                request,
+                NOW,
+            )
+            .unwrap();
+            assert!(stale.prepared.is_none());
+            assert_eq!(stale.packets[1].body, wallet(0).body);
+            let authority = RequestedRoster::from_physical(&reloaded, &current).unwrap();
+            let insufficient = execute(
+                &store,
+                Some(&current),
+                Some(&authority),
+                true,
+                "Town",
+                request,
+                NOW,
+            )
+            .unwrap();
+            assert!(insufficient.prepared.is_none());
+            assert_eq!(insufficient.packets[0].body[1], 11);
+            let unchanged = store.account_snapshot(owner).unwrap();
+            assert_eq!(unchanged.revision, reloaded.revision);
+            assert_eq!(unchanged.globals, reloaded.globals);
+            assert_eq!(unchanged.characters, reloaded.characters);
+            let other_after = store.account_snapshot(other).unwrap();
+            assert_eq!(other_after.characters, other_before.characters);
+            assert_eq!(other_after.globals["AccountCera"][other], other_balance);
+            let foreign_after = store.account_snapshot(&foreign.account_id).unwrap();
+            assert_eq!(foreign_after.characters, foreign_before.characters);
+            assert_eq!(
+                foreign_after.globals["AccountCera"]["fixture-remaining-hats-foreign"],
+                7777
+            );
+        }
+    }
+    #[test]
+    #[ignore = "fresh dedicated loopback MySQL permanent hairstyle family test schema"]
+    fn actual_isolated_permanent_hairstyles_family_paid_132() {
+        use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+        let database = std::env::var("RUST_AVATAR_PURCHASE_DATABASE").unwrap();
+        assert!(
+            database
+                .strip_prefix("dnf100_avatar_purchase_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let user = std::env::var("RUST_AVATAR_PURCHASE_SQL_USER").unwrap();
+        assert!(
+            user.strip_prefix("cn100_audit_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+        assert!(password.len() == 48 && password.bytes().all(|b| b.is_ascii_hexdigit()));
+        let store = NativeMysqlStore::initialize_empty(
+            NativeMysqlConfig::local(
+                "127.0.0.1:33360".parse().unwrap(),
+                &database,
+                &user,
+                password.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database))
+                .user(Some(user))
+                .pass(Some(password)),
+        )
+        .unwrap();
+
+        let owners = ["fixture-permanent-hair-a", "fixture-permanent-hair-b"];
+        let old_styles = json!([
+            [0, 39032, 3, NOW - 100, 1, 0],
+            [2, 39484, 3, NOW - 200, 1, 1]
+        ]);
+        // Two ordinary source jobs, each with their independently preexisting
+        // synthetic wallet and sixty-six paid copies. No capacity expansion or
+        // fund reset after starting a group.
+        let primary = [
+            row(1, owners[0], 0, 409_200, old_styles.clone()),
+            row(3, owners[1], 9, 409_200, old_styles.clone()),
+        ];
+        let siblings = [
+            row(
+                2,
+                owners[0],
+                9,
+                409_200,
+                json!([[0, 39032, 3, NOW - 300, 1, 0]]),
+            ),
+            row(4, owners[1], 0, 409_200, json!([])),
+        ];
+        let foreign = row(5, "fixture-permanent-hair-foreign", 0, 7777, json!([]));
+        for (ordinal, role) in [&primary[0], &primary[1], &foreign].into_iter().enumerate() {
+            sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:owner,:ordinal,:json)",
+                params!{"owner"=>&role.account_id,"ordinal"=>ordinal,"json"=>serde_json::to_string(&account(&role.account_id)).unwrap()}).unwrap();
+        }
+        for (ordinal, role) in [
+            &primary[0],
+            &siblings[0],
+            &primary[1],
+            &siblings[1],
+            &foreign,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ordinal,:json)",
+                params!{"id"=>role.id,"owner"=>&role.account_id,"slot"=>role.slot,"name"=>&role.name,"ordinal"=>ordinal,"json"=>serde_json::to_string(role).unwrap()}).unwrap();
+        }
+        sql.exec_drop("UPDATE cn100_world SET globals_json=:globals WHERE singleton=1",
+            params!{"globals"=>json!({"AccountCera":{(owners[0]):409200,(owners[1]):409200,"fixture-permanent-hair-foreign":7777},
+                "AccountFixedMaterials":{(owners[0]):empty_material_view(),(owners[1]):empty_material_view(),
+                    "fixture-permanent-hair-foreign":empty_material_view()}}).to_string()}).unwrap();
+        let fixture = hair_source_fixture();
+        let family = fixture["family"].as_array().unwrap();
+        assert_eq!(family.len(), 132);
+        let foreign_before = store.account_snapshot(&foreign.account_id).unwrap();
+        for (group, entries) in family.chunks_exact(66).enumerate() {
+            let owner = owners[group];
+            let other = owners[1 - group];
+            let initial = store.account_snapshot(owner).unwrap();
+            let initial_authority =
+                RequestedRoster::from_physical(&initial, &primary[group]).unwrap();
+            let other_before = store.account_snapshot(other).unwrap();
+            let other_balance = other_before.globals["AccountCera"][other].clone();
+            let mut current = primary[group].clone();
+            let mut balance = 409_200_i64;
+            let mut expected_styles = old_styles.as_array().unwrap().clone();
+            for (index, entry) in entries.iter().enumerate() {
+                let product = entry["product"].as_u64().unwrap() as u32;
+                let item = entry["item"].as_i64().unwrap();
+                let ability = (index % 5) as u8;
+                let request = parse_request(&plain_body(product, ability)).unwrap();
+                let before = store.account_snapshot(owner).unwrap();
+                let authority = RequestedRoster::from_physical(&before, &current).unwrap();
+                if index == 0 || index == 30 {
+                    for (allowed, phase) in [(false, "Town"), (true, "Dungeon")] {
+                        let denied = execute(
+                            &store,
+                            Some(&current),
+                            Some(&authority),
+                            allowed,
+                            phase,
+                            request,
+                            NOW,
+                        )
+                        .unwrap();
+                        assert!(denied.prepared.is_none());
+                        assert_eq!(denied.packets[0].body[8..12], product.to_le_bytes());
+                        assert_eq!(denied.packets[1].body, wallet(0).body);
+                    }
+                    let mut stale = authority.clone();
+                    stale.fixed_revision = Some(42);
+                    let denied = execute(
+                        &store,
+                        Some(&current),
+                        Some(&stale),
+                        true,
+                        "Town",
+                        request,
+                        NOW,
+                    )
+                    .unwrap();
+                    assert!(denied.prepared.is_none());
+                    assert_eq!(denied.packets[1].body, wallet(0).body);
+                    sql.query_drop("CREATE TRIGGER permanent_hair_family_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated permanent hair family fault'").unwrap();
+                    let denied = execute(
+                        &store,
+                        Some(&current),
+                        Some(&authority),
+                        true,
+                        "Town",
+                        request,
+                        NOW,
+                    )
+                    .unwrap();
+                    sql.query_drop("DROP TRIGGER permanent_hair_family_fault")
+                        .unwrap();
+                    assert!(denied.prepared.is_none());
+                    assert_eq!(denied.packets[0].body[8..12], product.to_le_bytes());
+                    let unchanged = store.account_snapshot(owner).unwrap();
+                    assert_eq!(unchanged.revision, before.revision);
+                    assert_eq!(unchanged.globals, before.globals);
+                    assert_eq!(unchanged.characters, before.characters);
+                }
+                let result = execute(
+                    &store,
+                    Some(&current),
+                    Some(&authority),
+                    true,
+                    "Town",
+                    request,
+                    NOW,
+                )
+                .unwrap();
+                assert!(result.publication_failure.is_none());
+                let saved = result.prepared.unwrap();
+                balance -= HAIR_COST;
+                let slot = if index == 0 { 1_u16 } else { index as u16 + 2 };
+                expected_styles.push(json!([slot, item, 3, NOW, 1, ability]));
+                expected_styles.sort_by_key(|row| row[0].as_u64().unwrap());
+                let mut expected_ack = [0_u8; 24];
+                expected_ack[0] = 1;
+                expected_ack[2..6].copy_from_slice(&u32::MAX.to_le_bytes());
+                expected_ack[6..10].copy_from_slice(&product.to_le_bytes());
+                let mut expected_avatar = [0_u8; 168];
+                expected_avatar[0] = 1;
+                expected_avatar[1] = 1;
+                expected_avatar[3..5].copy_from_slice(&slot.to_le_bytes());
+                expected_avatar[5..9].copy_from_slice(&(item as u32).to_le_bytes());
+                expected_avatar[14] = ability;
+                assert_eq!(
+                    result
+                        .packets
+                        .iter()
+                        .map(|p| (p.class, p.opcode, p.compressed))
+                        .collect::<Vec<_>>(),
+                    [(1, 64, false), (0, 916, false), (0, 53, false)]
+                );
+                assert_eq!(result.packets[0].body, expected_ack);
+                assert_eq!(result.packets[1].body, expected_avatar);
+                assert_eq!(result.packets[2].body, wallet(balance).body);
+                assert_eq!(
+                    saved.character.state().unwrap()["avatar_inventory"],
+                    json!(expected_styles)
+                );
+                assert_eq!(saved.character.state().unwrap()["cera"], balance);
+                let after = store.account_snapshot(owner).unwrap();
+                assert_eq!(after.revision, before.revision + 1);
+                assert_eq!(after.characters, saved.snapshot.characters);
+                assert_eq!(after.globals["AccountCera"][owner], balance);
+                assert_eq!(after.globals["AccountCera"][other], other_balance);
+                assert_eq!(
+                    after.globals["AccountCera"]["fixture-permanent-hair-foreign"],
+                    7777
+                );
+                assert_eq!(
+                    after.globals["AccountFixedMaterials"],
+                    initial.globals["AccountFixedMaterials"]
+                );
+                assert!(
+                    after
+                        .characters
+                        .iter()
+                        .all(|row| cera(Some(row)) == balance)
+                );
+                let sibling = after
+                    .characters
+                    .iter()
+                    .find(|r| r.id == siblings[group].id)
+                    .unwrap();
+                assert_eq!(
+                    sibling.state().unwrap()["avatar_inventory"],
+                    siblings[group].state().unwrap()["avatar_inventory"]
+                );
+                current = saved.character;
+            }
+            assert_eq!(balance, 0);
+            let reloaded = store.account_snapshot(owner).unwrap();
+            assert_eq!(
+                reloaded.characters.iter().find(|r| r.id == current.id),
+                Some(&current)
+            );
+            assert_eq!(
+                current.state().unwrap()["avatar_inventory"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                68
+            );
+            let request = parse_request(&plain_body(125002, 0)).unwrap();
+            let stale = execute(
+                &store,
+                Some(&primary[group]),
+                Some(&initial_authority),
+                true,
+                "Town",
+                request,
+                NOW,
+            )
+            .unwrap();
+            assert!(stale.prepared.is_none());
+            assert_eq!(stale.packets[1].body, wallet(0).body);
+            let authority = RequestedRoster::from_physical(&reloaded, &current).unwrap();
+            let insufficient = execute(
+                &store,
+                Some(&current),
+                Some(&authority),
+                true,
+                "Town",
+                request,
+                NOW,
+            )
+            .unwrap();
+            assert!(insufficient.prepared.is_none());
+            assert_eq!(insufficient.packets[0].body[1], 11);
+            let unchanged = store.account_snapshot(owner).unwrap();
+            assert_eq!(unchanged.revision, reloaded.revision);
+            assert_eq!(unchanged.globals, reloaded.globals);
+            assert_eq!(unchanged.characters, reloaded.characters);
+            let other_after = store.account_snapshot(other).unwrap();
+            assert_eq!(other_after.characters, other_before.characters);
+            assert_eq!(other_after.globals["AccountCera"][other], other_balance);
+            let foreign_after = store.account_snapshot(&foreign.account_id).unwrap();
+            assert_eq!(foreign_after.characters, foreign_before.characters);
+            assert_eq!(
+                foreign_after.globals["AccountCera"]["fixture-permanent-hair-foreign"],
+                7777
+            );
+        }
     }
 }
