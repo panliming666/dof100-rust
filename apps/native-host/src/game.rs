@@ -12378,6 +12378,39 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         continue;
                     }
+                    if let Some(request) = crate::ordinary_session_potion::parse(&packet.body) {
+                        let context = crate::ordinary_session_potion::Context {
+                            current: story3147_current_town_owner(&session, services)?,
+                            legal: crate::ordinary_kept_potion::legal_room(
+                                &session.room_runtime,
+                                session.entry_quest_pending,
+                            ),
+                            now_ms: now,
+                            tick: services.clock.monotonic_millis()?,
+                            fixed_revision: session
+                                .selected
+                                .as_ref()
+                                .and_then(|r| session.roster_authority.get(&r.id))
+                                .and_then(|v| v.fixed_revision),
+                        };
+                        let outcome = crate::ordinary_session_potion::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            request,
+                            context,
+                            &mut session.ordinary_recovery_ready,
+                        )
+                        .map_err(db)?;
+                        if let Some(saved) = outcome.prepared {
+                            session.selected = Some(saved.character);
+                            session.owner_snapshot = Some(saved.snapshot.clone());
+                            session.adopt_roster_snapshot(&saved.snapshot);
+                        }
+                        for packet in outcome.packets {
+                            send(&mut writer, packet.class, packet.opcode, &packet.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(request) = crate::ordinary_fatigue_416::parse(&packet.body) {
                         let context = crate::ordinary_fatigue_416::Context {
                             current: story3147_current_town_owner(&session, services)?,
