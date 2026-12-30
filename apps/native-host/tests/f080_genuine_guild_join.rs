@@ -600,18 +600,16 @@ fn actual_join(paid_send: bool, recipient_claim: bool) {
         retire(sender, &game, founder.id, 0);
         sender = authenticated(auth_address, address, &owner, &owner_password, &owner_mac);
         select(&mut sender, &game, founder.id);
-        two_member_send(
-            &mut sql,
-            &store,
-            &mut sender,
-            &mut receiver,
-            &source,
-            &birth,
-            &owner,
-            &recipient,
-            &founder,
-            &member,
-        );
+        let pair = F080Pair {
+            store: &store,
+            source: &source,
+            birth: &birth,
+            owner: &owner,
+            recipient: &recipient,
+            founder: &founder,
+            member: &member,
+        };
+        two_member_send(&mut sql, &mut sender, &mut receiver, &pair);
         println!("NATIVE_F080_SEND_STAGE:fresh-reselect");
         let committed = snapshot(&mut sql);
         pending_peer(&mut receiver);
@@ -639,18 +637,7 @@ fn actual_join(paid_send: bool, recipient_claim: bool) {
                 && cera(&fixture_row(&store, &recipient, member.id)) == 0
         );
         if recipient_claim {
-            let amount = first_recipient_claim(
-                &mut sql,
-                &store,
-                &mut sender,
-                &mut receiver,
-                &source,
-                &birth,
-                &owner,
-                &recipient,
-                &founder,
-                &member,
-            );
+            let amount = first_recipient_claim(&mut sql, &mut sender, &mut receiver, &pair);
             println!("NATIVE_F080_CLAIM_STAGE:fresh-reselect");
             let claimed = snapshot(&mut sql);
             pending_peer(&mut receiver);
@@ -761,18 +748,32 @@ fn same_sender_delta(before: &Value, after: &Value, owner: &str, paid: bool) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct F080Pair<'a> {
+    store: &'a NativeMysqlStore,
+    source: &'a Value,
+    birth: &'a GuildBirth,
+    owner: &'a str,
+    recipient: &'a str,
+    founder: &'a CharacterRecord,
+    member: &'a CharacterRecord,
+}
+
 fn two_member_send(
     sql: &mut Conn,
-    store: &NativeMysqlStore,
     sender: &mut Client,
     receiver: &mut Client,
-    source: &Value,
-    birth: &GuildBirth,
-    owner: &str,
-    recipient: &str,
-    founder: &CharacterRecord,
-    member: &CharacterRecord,
+    pair: &F080Pair<'_>,
 ) {
+    let F080Pair {
+        store,
+        source,
+        birth,
+        owner,
+        recipient,
+        founder,
+        member,
+    } = *pair;
     let buy = source_case(source, "buy");
     let give = source_case(source, "send");
     let before = snapshot(sql);
@@ -866,7 +867,7 @@ fn two_member_send(
     let peer = pending_peer(receiver);
     assert!(
         peer.iter()
-            .all(|f| !(f[0] == 0 && matches!(op(f), 53 | 14)) && !(f[0] == 1 && op(f) == 1298))
+            .all(|f| !(f[0] == 0 && matches!(op(f), 53 | 14) || f[0] == 1 && op(f) == 1298))
     );
     assert!(cera(&fixture_row(store, recipient, member.id)) == 0);
     let repeat = sender.exchange(1297, &source_body(give));
@@ -889,17 +890,25 @@ fn guild_normalized_receipts(ext: &mut Value) {
     }
     ext["Receipts"] = Value::Object(vals);
 }
+struct ClaimObserved {
+    amount: i64,
+    start: u64,
+    end: u64,
+}
 fn verify_claim_source_book(
     actual: &Value,
     original: &Value,
     old: &Value,
-    birth: &GuildBirth,
-    owner: &str,
-    amount: i64,
-    start: u64,
-    end: u64,
+    pair: &F080Pair<'_>,
+    observed: ClaimObserved,
     original_case: &Value,
 ) {
+    let F080Pair {
+        birth,
+        recipient: owner,
+        ..
+    } = *pair;
+    let ClaimObserved { amount, start, end } = observed;
     let mut a = actual.clone();
     let mut b = original.clone();
     let ae = &mut a["Groups"][&birth.key]["Extension"];
@@ -916,6 +925,7 @@ fn verify_claim_source_book(
         .unwrap()
         .1;
     assert!(added["Value"] == amount && added["Message"] == "红包奖励已保存到账号点券。");
+    let source_input = added["Input"].as_str().unwrap().to_owned();
     let t = &mut ae["Envelopes"][0]["Takes"];
     let st = &be["Envelopes"][0]["Takes"];
     assert!(t.as_array().unwrap().len() == 1 && st.as_array().unwrap().len() == 1);
@@ -929,7 +939,6 @@ fn verify_claim_source_book(
     );
     assert!((1..1600).contains(&amount) && (1..1600).contains(&source_amount));
     assert!(t[0]["Amount"] == amount && t[0]["Account"] == owner);
-    let source_input = added["Input"].as_str().unwrap().to_owned();
     t[0]["At"] = json!(source_at);
     t[0]["Amount"] = json!(source_amount);
     // Ends independently validated during actual paid send; conserve exact
@@ -943,16 +952,19 @@ fn verify_claim_source_book(
 
 fn first_recipient_claim(
     sql: &mut Conn,
-    store: &NativeMysqlStore,
     sender: &mut Client,
     receiver: &mut Client,
-    source: &Value,
-    birth: &GuildBirth,
-    owner: &str,
-    recipient: &str,
-    founder: &CharacterRecord,
-    member: &CharacterRecord,
+    pair: &F080Pair<'_>,
 ) -> i64 {
+    let F080Pair {
+        store,
+        source,
+        birth,
+        owner,
+        recipient,
+        founder,
+        member,
+    } = *pair;
     let before = snapshot(sql);
     let old_book = guild_state(store);
     let case = source_case(source, "claim");
@@ -1013,11 +1025,8 @@ fn first_recipient_claim(
         &saved_book,
         source_guild(case, "After"),
         &old_book,
-        birth,
-        recipient,
-        amount,
-        start,
-        end,
+        pair,
+        ClaimObserved { amount, start, end },
         case,
     );
     let mut actual_ack = payload(select_frame(&frames, 1, 1298));
@@ -1057,7 +1066,7 @@ fn first_recipient_claim(
     let peer = pending_peer(sender);
     assert!(
         peer.iter()
-            .all(|f| !(f[0] == 0 && matches!(op(f), 14 | 53)) && !(f[0] == 1 && op(f) == 1298))
+            .all(|f| !(f[0] == 0 && matches!(op(f), 14 | 53) || f[0] == 1 && op(f) == 1298))
     );
     let repeat = source_case(source, "repeat-claim");
     verify_refusal(&receiver.exchange(1298, &source_body(repeat)), repeat);
