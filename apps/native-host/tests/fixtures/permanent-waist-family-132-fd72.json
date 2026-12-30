@@ -1,0 +1,3192 @@
+{
+  "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "source_blob_ids": {
+    "CashShopCatalog.cs": "894dd655b8cf18c6de77276e1e83b88f58f05e6f",
+    "avatar-option-rules.json": "3fe5187db0d42c68add3104f27480f9b747afb01",
+    "avatar-model-jobs.json.gz": "9b8813adc2bd914e85fbde083b0aceed80b570d3",
+    "equipment-kinds.json.gz": "6efd417a711d8fe198f70443bfc681e7b66d75be",
+    "AvatarOptionRules.cs": "880c0452132d4ccf44723e378e9a8a35d4bfbd82",
+    "GiftCatalog.cs": "e0916ed72d44dc7a85c616514237e9dbe4743c48",
+    "NativeCashCart.cs": "f0bb794eb53357ff9485e267f5a3a88a50d7fd75",
+    "GameServer.CashCart.cs": "1cdcf2c984e8d8d5f48db4654eb21ff42758da93",
+    "GameServer.cs": "de4cea8fa043b27da61222537c6a95024a78d05a",
+    "CharStore.BagReceipts.cs": "ff372ddf4cde3a9c748c4bdb9aa696ff047b1918",
+    "CharStore.AppearanceShop.cs": "43582d86403995c17e6e942e91437da8834fc052",
+    "Packets.cs": "dc9d839474025f6e1ba04986c0215c1ce7ea3185"
+  },
+  "family": [
+    {
+      "product": 150002,
+      "item": 41440,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150005,
+      "item": 41441,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150008,
+      "item": 41442,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150011,
+      "item": 41443,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150014,
+      "item": 41432,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150017,
+      "item": 41433,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150020,
+      "item": 41434,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150023,
+      "item": 41435,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150026,
+      "item": 41436,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150029,
+      "item": 41437,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150032,
+      "item": 41438,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150035,
+      "item": 41439,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150074,
+      "item": 41444,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150077,
+      "item": 41445,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150080,
+      "item": 41446,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150083,
+      "item": 41447,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150086,
+      "item": 41456,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150089,
+      "item": 41457,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150092,
+      "item": 41458,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150095,
+      "item": 41459,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150098,
+      "item": 41452,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150101,
+      "item": 41453,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150104,
+      "item": 41454,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150107,
+      "item": 41455,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150110,
+      "item": 41460,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150113,
+      "item": 41461,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150116,
+      "item": 41462,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150119,
+      "item": 41463,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150122,
+      "item": 41448,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150125,
+      "item": 41449,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150128,
+      "item": 41450,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150131,
+      "item": 41451,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150134,
+      "item": 41469,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150137,
+      "item": 41470,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150140,
+      "item": 41471,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150143,
+      "item": 41472,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150146,
+      "item": 41473,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150149,
+      "item": 41474,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150152,
+      "item": 41475,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150155,
+      "item": 41476,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150170,
+      "item": 41487,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150173,
+      "item": 41488,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150176,
+      "item": 41489,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150179,
+      "item": 41490,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150206,
+      "item": 41477,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150209,
+      "item": 41478,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150212,
+      "item": 41479,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150215,
+      "item": 41480,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150218,
+      "item": 41464,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150221,
+      "item": 41465,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150224,
+      "item": 41466,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150227,
+      "item": 41467,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150230,
+      "item": 2684772,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150233,
+      "item": 2684773,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150236,
+      "item": 2684774,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150239,
+      "item": 2684775,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150266,
+      "item": 41505,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150269,
+      "item": 41506,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150272,
+      "item": 41507,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150275,
+      "item": 41508,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150278,
+      "item": 41499,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150281,
+      "item": 41500,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150284,
+      "item": 41501,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150287,
+      "item": 41502,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150314,
+      "item": 41530,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150317,
+      "item": 41531,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150320,
+      "item": 41532,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150323,
+      "item": 41533,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150326,
+      "item": 41511,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150329,
+      "item": 41512,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150332,
+      "item": 41513,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150335,
+      "item": 41514,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150350,
+      "item": 41517,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150353,
+      "item": 41518,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150356,
+      "item": 41519,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150359,
+      "item": 41520,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150374,
+      "item": 41536,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150377,
+      "item": 41537,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150380,
+      "item": 41538,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150383,
+      "item": 41539,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150386,
+      "item": 41550,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150389,
+      "item": 41551,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150392,
+      "item": 41552,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150395,
+      "item": 41553,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150410,
+      "item": 41559,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150413,
+      "item": 41560,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150416,
+      "item": 41561,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150419,
+      "item": 41562,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150434,
+      "item": 41563,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150437,
+      "item": 41564,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150440,
+      "item": 41565,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150443,
+      "item": 41566,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150458,
+      "item": 2684825,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150461,
+      "item": 2684826,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150464,
+      "item": 2684827,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150467,
+      "item": 2684828,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150470,
+      "item": 2684829,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150473,
+      "item": 2684830,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150476,
+      "item": 2684831,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150479,
+      "item": 2684832,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150494,
+      "item": 2684846,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150497,
+      "item": 2684847,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150500,
+      "item": 2684848,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150503,
+      "item": 2684849,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150518,
+      "item": 2684860,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150521,
+      "item": 2684861,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150524,
+      "item": 2684862,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150527,
+      "item": 2684863,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150542,
+      "item": 2684877,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150545,
+      "item": 2684878,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150548,
+      "item": 2684879,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150551,
+      "item": 2684880,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150554,
+      "item": 101530462,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150557,
+      "item": 101530463,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150560,
+      "item": 101530464,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150563,
+      "item": 101530465,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150578,
+      "item": 101530486,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150581,
+      "item": 101530487,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150584,
+      "item": 101530488,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150587,
+      "item": 101530489,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150602,
+      "item": 101530502,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150605,
+      "item": 101530503,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150608,
+      "item": 101530504,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150611,
+      "item": 101530505,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150626,
+      "item": 101530599,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150629,
+      "item": 101530598,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150632,
+      "item": 101530597,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150635,
+      "item": 101530596,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150638,
+      "item": 401530040,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150641,
+      "item": 401530041,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150644,
+      "item": 401530042,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 150647,
+      "item": 401530043,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[waist avatar]",
+      "worn_kind_index": 7,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    }
+  ],
+  "family_count": 132,
+  "excluded_original_timed_product_count": 264,
+  "cart_scope": "ordinary plain current-Town one-line purchase, no special/mixed/timed products",
+  "fixture_scope": "source metadata only; not application/transport/SQL verification",
+  "test_plan": "1584 pure combinations; two separate disposable synthetic owner cases of 66 paid waist avatars each, independently preexisting 297000 Cera wallets; no capacity extension"
+}
