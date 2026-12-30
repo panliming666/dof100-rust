@@ -1,7 +1,7 @@
 name: Original current own Flower daily reward unqualified refusal
 on:
   push:
-    branches: ['hold/prd-a057-flower-daily-refusal-source']
+    branches: ['draft/prd-a057-flower-daily-refusal-source']
     paths:
       - 'tools/csharp-flower-progress-pulse-source-oracle/**'
       - '.github/workflows/csharp-a057-flower-daily-refusal-source.yml'
