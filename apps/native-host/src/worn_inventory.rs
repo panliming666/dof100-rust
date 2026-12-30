@@ -71,6 +71,9 @@ pub fn ordinary_worn13_and_weapon14(
     row: &CharacterRecord,
     now: i64,
 ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
+    Ok((ordinary_worn13(row, now)?, ordinary_weapon14(row, now)?))
+}
+pub(crate) fn ordinary_worn13(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, StoreError> {
     let state = row.state()?;
     let mut equipment = equipment_for_client(&state, now)?
         .into_iter()
@@ -99,6 +102,12 @@ pub fn ordinary_worn13_and_weapon14(
     for pet in pet_rows {
         out.extend(pet);
     }
+    crate::craft::NativeCraftView::read(&state)?.project_packet(0, 13, &mut out)?;
+    Ok(out)
+}
+pub(crate) fn ordinary_weapon14(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, StoreError> {
+    let state = row.state()?;
+    let equipment = equipment_for_client(&state, now)?;
     let weapon = equipment
         .iter()
         .find(|&&(actor, _)| actor == 12)
@@ -106,7 +115,6 @@ pub fn ordinary_worn13_and_weapon14(
     let mut update = vec![3, 1, 0];
     update.extend(row153(&state, 12, 11, weapon)?);
     let craft = crate::craft::NativeCraftView::read(&state)?;
-    craft.project_packet(0, 13, &mut out)?;
     craft.project_packet(0, 14, &mut update)?;
-    Ok((out, update))
+    Ok(update)
 }

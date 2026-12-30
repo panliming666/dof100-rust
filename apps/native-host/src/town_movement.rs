@@ -211,7 +211,11 @@ fn supported_with_resume(town: u32, area: u32, authority: Option<ResumeAuthority
         || authority.is_some_and(|a| {
             a.policy.channel_type == 22
                 && a.policy.special_run_kind == 0
-                && a.catalog.contains_public_region(town, area)
+                && (a.catalog.contains_public_region(town, area)
+                    // Original C36 reaches this dungeon entrance without
+                    // making it a resumable public town. C16 owns its real
+                    // level, quest, fatigue and material admission checks.
+                    || town == 78 && area == 0)
         })
 }
 fn invalid() -> StoreError {

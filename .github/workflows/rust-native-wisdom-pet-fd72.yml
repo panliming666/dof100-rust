@@ -1,0 +1,37 @@
+name: Native fd72 paid Wisdom pet growth
+on:
+  push:
+    branches: ['feat/prd-wisdom-pickup-fd72-20261230', 'feat/prd-wisdom-pet-candidate-20261230', 'feat/prd-wisdom-host-candidate-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-wisdom-pillar-oracle/**', '.github/workflows/rust-native-wisdom-pet-fd72.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-wisdom-pet-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  entry-source-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Source6834 and paid pet flow4, SQL12, TCP4, IO15 and failed save6
+        shell: bash
+        run: bash tools/csharp-wisdom-pillar-oracle/ci-pet.sh

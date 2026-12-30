@@ -142,6 +142,20 @@ fn actual_fd72_wisdom_paid_entry_state_and_complete_packets() {
             "entry N1774 does not initialize the boss-room pillar"
         );
         assert!(!plan.runtime.wisdom.as_ref().unwrap().loot_granted);
+        assert!(
+            !plan.runtime.material_run_paid,
+            "Core does not run the Dispatch fatigue tail"
+        );
+        let mut post = plan.runtime.clone();
+        entry::after_dispatch_fatigue(&mut post, &row, &next, now).unwrap();
+        assert_eq!(
+            post.material_run_paid,
+            case["RuntimeAfter"]["MaterialRunPaid"].as_bool().unwrap()
+        );
+        assert_eq!(
+            i64::from(post.pet_fatigue_paid),
+            case["RuntimeAfter"]["PetFatiguePaid"].as_i64().unwrap()
+        );
     }
     assert_eq!(frames, 86);
     println!("NATIVE_FD72_WISDOM_ENTRY_PASS families=2 frames=86 source-candidate=true host=false");

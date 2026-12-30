@@ -682,7 +682,14 @@ where
     } else if story3146_pickup {
         pickup_story3146(store, &mut result, context, &mut clock, &mut publisher)
     } else if context.opcode == 43 {
-        pickup(store, &mut result, context, &mut clock, &mut publisher)
+        pickup(
+            store,
+            &mut result,
+            context,
+            &mut clock,
+            &mut publisher,
+            None,
+        )
     } else {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
     };
@@ -2024,6 +2031,7 @@ fn pickup<P, C>(
     context: &OrdinaryCommandContext<'_>,
     clock: &mut C,
     publisher: &mut P,
+    mut observed_options: Option<&mut dyn FnMut(i64) -> Result<String, StoreError>>,
 ) -> Result<(), OrdinaryServiceFault>
 where
     P: FnMut(OrdinaryPublication) -> Result<(), StoreError>,
@@ -2046,7 +2054,37 @@ where
         pickup_rules: context.pickup_rules,
         store_ok: selected_current,
     };
-    let mut plan = plan43_grant(
+    let wisdom = original_runtime.dungeon_id == crate::wisdom_pillar::DUNGEON;
+    let mut memo = std::collections::BTreeMap::<i64, String>::new();
+    let mut entropy = |item| {
+        if let Some(value) = memo.get(&item) {
+            return Ok(value.clone());
+        }
+        let value = if let Some(source) = observed_options.as_mut() {
+            source(item)?
+        } else {
+            crate::wisdom_pillar::pickup::myth_options(item, &mut TrustedLootRandom)?
+        };
+        memo.insert(item, value.clone());
+        Ok(value)
+    };
+    let mut plan_for = |snapshot: &NativeAccountSnapshot,
+                        row: &CharacterRecord,
+                        body: &[u8],
+                        planning: &OrdinaryPickupContext<'_>| {
+        if wisdom {
+            crate::ordinary3_pickup::plan43_wisdom_grant(
+                snapshot,
+                row,
+                body,
+                planning,
+                &mut entropy,
+            )
+        } else {
+            plan43_grant(snapshot, row, body, planning)
+        }
+    };
+    let mut plan = plan_for(
         &result.state.snapshot,
         &original_row,
         context.body,
@@ -2100,7 +2138,7 @@ where
                     current,
                 )
                 .map_err(|error| failure(OrdinaryStage::Guard, error))?;
-                plan = plan43_grant(
+                plan = plan_for(
                     &result.state.snapshot,
                     &returned,
                     context.body,
@@ -2133,7 +2171,7 @@ where
                             })?;
                         restored_drop.picked = true;
                         restored_drop.slot = first.0;
-                        plan = plan43_grant(
+                        plan = plan_for(
                             &result.state.snapshot,
                             &returned,
                             context.body,
@@ -2220,7 +2258,7 @@ where
                 result
                     .caught
                     .push(failure(OrdinaryStage::PickupSave, error));
-                plan = plan43_grant(
+                plan = plan_for(
                     &result.state.snapshot,
                     &original_row,
                     context.body,
@@ -2287,6 +2325,66 @@ where
         }
     }
     publish(result, OrdinaryStage::Core43, plan.packets, publisher)
+}
+
+/// Wisdom's original ground grant uses the same receipt, raw CAS, independent
+/// Journey document and publication stages. No ordinary-dungeon identity is
+/// substituted. The caller owns the common full-Dispatch suffix.
+pub fn execute_wisdom_pickup_core(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    mut clock: impl FnMut() -> i64,
+    mut publisher: impl FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+) -> OrdinarySessionResult {
+    wisdom_pickup_core(store, state, context, &mut clock, &mut publisher, None)
+}
+/// Trusted actual-Source entropy only; production always calls the function
+/// above and owns the system draws. This cannot supply stored role/world data.
+pub fn execute_wisdom_pickup_core_observed(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    mut clock: impl FnMut() -> i64,
+    mut publisher: impl FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    options: &mut dyn FnMut(i64) -> Result<String, StoreError>,
+) -> OrdinarySessionResult {
+    wisdom_pickup_core(
+        store,
+        state,
+        context,
+        &mut clock,
+        &mut publisher,
+        Some(options),
+    )
+}
+fn wisdom_pickup_core(
+    store: &NativeMysqlStore,
+    state: OrdinarySessionState,
+    context: &OrdinaryCommandContext<'_>,
+    clock: &mut impl FnMut() -> i64,
+    publisher: &mut impl FnMut(OrdinaryPublication) -> Result<(), StoreError>,
+    options: Option<&mut dyn FnMut(i64) -> Result<String, StoreError>>,
+) -> OrdinarySessionResult {
+    let mut result = OrdinarySessionResult {
+        state,
+        close_transport: false,
+        failure: None,
+        caught: Vec::new(),
+    };
+    let outcome = if context.opcode != 43
+        || result.state.runtime.dungeon_id != crate::wisdom_pillar::DUNGEON
+        || result.state.runtime.wisdom.is_none()
+    {
+        Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
+    } else {
+        pickup(store, &mut result, context, clock, publisher, options)
+    };
+    if let Err(error) = outcome {
+        result.close_transport = true;
+        result.failure = Some(error);
+    }
+    result
 }
 
 /// Common original full-Dispatch suffix after a normally completed core. The
