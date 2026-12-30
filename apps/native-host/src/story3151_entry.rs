@@ -249,11 +249,19 @@ fn unprotected_rest_zero(
 
 /// This owner/role/entry proof is minted only after the actual ordinary
 /// entry CAS returns this exact candidate; it is not a clearance/receipt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedStory3151Entry {
     revision: i64,
     entered_ticks: i64,
     physical: Value,
+}
+
+impl std::fmt::Debug for VerifiedStory3151Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The exact physical row includes private persisted character data.
+        f.debug_struct("VerifiedStory3151Entry")
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) fn after_saved(
@@ -302,6 +310,10 @@ pub(super) fn loading_scope(
     let Some(proof) = runtime.story3151_entry.as_ref() else {
         return Ok(false);
     };
+    // Other owners may advance the world revision. This is a read-only
+    // current-entry observation, not mutation authority: require the exact
+    // same physical row and live owner/tick, never an older revision.
+    // C42 still commits the retreat against its fresh current snapshot CAS.
     if !current_owner
         || snapshot.account.id != row.account_id
         || snapshot.revision < proof.revision
