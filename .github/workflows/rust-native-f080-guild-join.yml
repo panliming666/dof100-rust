@@ -1,7 +1,7 @@
 name: Original and native actual ordinary guild join prerequisite
 on:
   push:
-    branches: ['feat/prd-f080-native-guild-join-20261230']
+    branches: ['hold/prd-f080-native-guild-join-20261230']
     paths:
       - 'tools/csharp-guild-envelope-claim-oracle/**'
       - '.github/workflows/rust-native-f080-guild-join.yml'
