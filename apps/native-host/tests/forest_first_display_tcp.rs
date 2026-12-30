@@ -61,7 +61,7 @@ fn fixture_name() -> NativeEncodedRoleName {
     let profile = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
     let name = NativeEncodedRoleName::from_decoded(profile, "森林显示验").unwrap();
     assert_eq!(name.raw().len(), 10);
-    assert!(name.decoded() == "像素拒绝验");
+    assert!(name.decoded() == "森林显示验");
     name
 }
 
