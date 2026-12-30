@@ -1,7 +1,7 @@
 name: Original and native current-owner Pixel entry parity
 on:
   push:
-    branches: ['feat/prd-a091-pixel-entry-live-held']
+    branches: ['draft/prd-a091-pixel-entry-live']
     paths:
       - 'tools/csharp-pixel-town-entry-source-oracle/**'
       - 'apps/native-host/tests/pixel_entry_source_receipt.rs'
