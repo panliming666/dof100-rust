@@ -70,6 +70,8 @@ mod ordinary_horn_delivery;
 mod ordinary_quality_window;
 #[path = "game_panda.rs"]
 mod panda_delivery;
+#[path = "game_pixel_entry.rs"]
+pub(crate) mod pixel_entry_delivery;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 #[path = "game_random_gift.rs"]
@@ -88,8 +90,6 @@ mod unique_avatar_delivery;
 mod wisdom_delivery;
 #[path = "game_world_tree.rs"]
 pub(crate) mod world_tree_delivery;
-#[path = "game_pixel_entry.rs"]
-pub(crate) mod pixel_entry_delivery;
 
 #[derive(Clone)]
 pub struct NativeGameConfig {
