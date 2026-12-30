@@ -475,7 +475,7 @@ pub(crate) fn wrong_use(
     };
     let slot = i32::from(u16::from_le_bytes([body[0], body[1]]));
     let state = selected.state()?;
-    if !canonical_bag(&state, now).is_some_and(|rows| rows.iter().any(|r| *r == (slot, HORN, 1))) {
+    if !canonical_bag(&state, now).is_some_and(|rows| rows.contains(&(slot, HORN, 1))) {
         return Ok(None);
     };
     let mut packets = vec![packet(1, 44, crate::pet_rename::item_use_rejection(body))];

@@ -194,6 +194,21 @@ fn actual_source_controlled_3150_whole_cell() {
     controlled_3149_story(true, true, true, true);
 }
 
+#[test]
+#[ignore = "actual fd72 ordinary third/fourth cells and next fifth-cell load/retreat in isolated DB"]
+fn actual_source_controlled_3150_middle_cells() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(
+            std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
+                .expect("private middle-cell source fixture"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(source["Next3150"]["MiddleCells"]["ActualEvents"] == 14);
+    controlled_3149_story(true, true, true, true);
+}
+
 fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool, one_event: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
@@ -822,6 +837,7 @@ fn observe_next3150_entry(
 ) {
     use sha2::{Digest, Sha256};
     let whole_cell = source["WholeCell"].is_object();
+    let middle_cells = source["MiddleCells"].is_object();
     let directory = &source["Directory"];
     let cleanup = &source["Cleanup"];
     let first_return = &source["FirstReturn"];
@@ -1456,11 +1472,300 @@ fn observe_next3150_entry(
                         && !controlled_notice(&loaded, 35)
                         && snapshot(sql) == after
                 );
-                controlled_reply(&client.exchange(39, &other), 39, false);
+                // #538 admits third/fourth actors and the next adjacent
+                // fourth cell. The fifth actor/nonadjacent cell are still
+                // rejected from this actual current third room.
+                let mut fifth_actor = event;
+                fifth_actor[..4].copy_from_slice(&423u32.to_le_bytes());
+                controlled_reply(&client.exchange(39, &fifth_actor), 39, false);
                 controlled_reply(&client.exchange(39, &event), 39, false);
                 controlled_reply(&client.exchange(43, &[]), 43, false);
-                require_move_rejection(&client.exchange(45, &unsupported));
+                let mut nonadjacent = [0u8; 64];
+                nonadjacent[0] = 2;
+                nonadjacent[1] = 2;
+                require_move_rejection(&client.exchange(45, &nonadjacent));
                 assert!(snapshot(sql) == after);
+                if middle_cells {
+                    let middle = &source["MiddleCells"];
+                    assert!(
+                        middle["ActualEvents"] == 14
+                            && middle["PriorActualEvents"] == 5
+                            && middle["NextMap"] == 76175
+                            && middle["NoSettlement"] == true
+                            && middle["NoPickup"] == true
+                    );
+                    let cells = middle["Cells"].as_array().unwrap();
+                    assert_eq!(cells.len(), 2);
+                    for (room_index, cell) in cells.iter().enumerate() {
+                        let source_index = room_index + 2;
+                        let raw = &static_maps[source_index]["Room"];
+                        let next_raw = &static_maps[source_index + 1]["Room"];
+                        let sources = cell["Events"].as_array().unwrap();
+                        let count = if room_index == 0 { 6 } else { 8 };
+                        assert!(
+                            cell["Map"] == raw["Id"]
+                                && cell["ActualEvents"] == count
+                                && sources.len() == count
+                                && cell["SourceFullClearRequired"] == false
+                                && cell["NextMap"] == next_raw["Id"]
+                                && cell["MoveZero"] == 1
+                                && cell["LoadZero"] == 1
+                        );
+                        for (index, original) in sources.iter().enumerate() {
+                            println!(
+                                "NATIVE_CONTROLLED_3150_ENTRY_CASE middle-cell-{}-{}",
+                                source_index + 1,
+                                index + 1
+                            );
+                            let facts = &original["Effects"];
+                            assert!(
+                                original["Ordinal"] == index + 1
+                                    && facts["Provider"]["Map"] == raw["Id"]
+                                    && facts["Provider"]["PureRuleTableEqual"] == true
+                                    && facts["Provider"]["StaticMaterialTableEqual"] == true
+                                    && facts["Provider"]["StaticItemMetadataEqual"] == true
+                                    && facts["Provider"]["ExtraProviderZero"] == true
+                                    && facts["Provider"]["ModifiersDisabled"] == true
+                                    && facts["Provider"]["RulesSha256"]
+                                        == effects["Provider"]["RulesSha256"]
+                                    && facts["ExactCharacterProjection"] == true
+                                    && facts["AccountsUnchanged"] == true
+                                    && facts["OtherRowsUnchanged"] == true
+                                    && facts["GlobalsUnchanged"] == true
+                                    && facts["DocumentsUnchanged"] == true
+                                    && facts["GroundWireExact"] == true
+                                    && facts["NoPickup"] == true
+                                    && facts["NoSettlement"] == true
+                                    && (index == 0 || facts["DurabilityChanges"] == 0)
+                            );
+                            if facts["AdventureProgressOnly"] != true {
+                                println!("NATIVE_CONTROLLED_3150_MIDDLE_PROGRESS_UNSUPPORTED");
+                            }
+                            assert!(
+                                facts["AdventureProgressOnly"] == true,
+                                "source profile suffix outside current ordinary scope"
+                            );
+                            let actor =
+                                u16::try_from(raw["Enemies"][index].as_u64().unwrap()).unwrap();
+                            let mut report = [0u8; 38];
+                            report[..4].copy_from_slice(&u32::from(actor).to_le_bytes());
+                            let hit = client.exchange(39, &report);
+                            let physical = snapshot(sql);
+                            let role = story_role(&physical);
+                            observed.next_accepted(&role);
+                            controlled_unchanged_other(&after, &physical);
+                            let total = current.effective_experience().unwrap()
+                                + original["ExpDelta"].as_u64().unwrap();
+                            let level =
+                                dof100_domain::native_level_progression::level_for_experience(
+                                    total,
+                                );
+                            let projected =
+                                dof100_native_host::premium_reconcile::grant_growth_experience(
+                                    &current, total, level,
+                                )
+                                .unwrap();
+                            let mut expected = projected.state().unwrap();
+                            let actual = role.state().unwrap();
+                            let old_dur = expected["durability"]
+                                .as_object()
+                                .cloned()
+                                .unwrap_or_default();
+                            let new_dur = actual["durability"]
+                                .as_object()
+                                .cloned()
+                                .unwrap_or_default();
+                            let changed = old_dur
+                                .keys()
+                                .chain(new_dur.keys())
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .into_iter()
+                                .filter(|k| old_dur.get(*k) != new_dur.get(*k))
+                                .collect::<Vec<_>>();
+                            // Independent original/native wear RNG is not
+                            // forced equal. Only first actual event per room
+                            // may wear: exact legal slot decrement and at most
+                            // one armor slot, with actual physical stage delta.
+                            assert!(
+                                changed.len() <= 3
+                                    && (index == 0 || changed.is_empty())
+                                    && changed
+                                        .iter()
+                                        .filter(|k| matches!(
+                                            k.parse::<i32>().unwrap() - 65536,
+                                            12..=16
+                                        ))
+                                        .count()
+                                        <= 1
+                            );
+                            for key in &changed {
+                                let part = key.parse::<i32>().unwrap() - 65536;
+                                assert!(matches!(part, 11 | 12..=16 | 25));
+                                let value = new_dur[*key].as_i64().unwrap();
+                                assert!(value > 0);
+                                if let Some(before) = old_dur.get(*key).and_then(Value::as_i64) {
+                                    assert_eq!(value, before - 1);
+                                }
+                            }
+                            if !changed.is_empty() {
+                                expected["durability"] = actual["durability"].clone();
+                            }
+                            let mut identity = projected.clone();
+                            identity.state_json = role.state_json.clone();
+                            assert!(
+                                identity == role
+                                    && expected == actual
+                                    && controlled_revision(&physical)
+                                        == controlled_revision(&after)
+                                            + i64::from(projected != current)
+                                            + i64::from(!changed.is_empty())
+                                    && (index == 0
+                                        || controlled_revision(&physical)
+                                            == controlled_revision(&after)
+                                                + original["RevisionDelta"].as_i64().unwrap())
+                                    && role.effective_experience().unwrap() == total
+                                    && role.level == level
+                                    && controlled_fatigue(&role, clock)
+                                        == controlled_fatigue(&current, clock)
+                                    && story_assets(&role) == story_assets(&current)
+                                    && controlled_wallet(&role, "gold")
+                                        == controlled_wallet(&current, "gold")
+                                    && controlled_wallet(&role, "cera")
+                                        == controlled_wallet(&current, "cera")
+                            );
+                            assert_eq!(facts["LevelChanged"], json!(role.level != current.level));
+                            assert_eq!(
+                                facts["SkillChanged"],
+                                json!(current.state().unwrap()["skills"] != actual["skills"])
+                            );
+                            assert_eq!(
+                                facts["SpChanged"],
+                                json!(current.state().unwrap()["sp_spent"] != actual["sp_spent"])
+                            );
+                            assert_eq!(
+                                facts["ExpertChanged"],
+                                json!(
+                                    current.state().unwrap()["expert_job"] != actual["expert_job"]
+                                )
+                            );
+                            let core = hit
+                                .iter()
+                                .filter(|f| !(f[0] == 0 && op(f) == 14))
+                                .cloned()
+                                .collect::<Vec<_>>();
+                            let mut expected_ops = original["EventOps"].as_array().unwrap().clone();
+                            expected_ops.retain(|k| k != &json!([0, 14]));
+                            require_order("middle-cell-event", &core, &json!(expected_ops));
+                            assert_eq!(
+                                hit.iter().filter(|f| f[0] == 0 && op(f) == 14).count(),
+                                changed.len()
+                            );
+                            let exp = controlled_view(&hit, 37);
+                            assert_eq!(exp[0], role.level);
+                            assert_eq!(u64::from_le_bytes(exp[1..9].try_into().unwrap()), total);
+                            if facts["AdventureWireSha256"].is_null() {
+                                assert!(!controlled_notice(&hit, 1337));
+                            } else {
+                                assert!(
+                                    facts["AdventureWireSha256"]
+                                        == format!(
+                                            "{:x}",
+                                            Sha256::digest(controlled_view(&hit, 1337))
+                                        )
+                                );
+                            }
+                            let drops = controlled_ground(&hit, actor);
+                            for (ordinal, (key, item, count)) in drops.iter().enumerate() {
+                                assert_eq!(
+                                    *key,
+                                    202000 + u32::try_from(ground_count + ordinal).unwrap()
+                                );
+                                if *item == 0 {
+                                    let base = provider["Rules"]["Gold"][1].as_u64().unwrap();
+                                    let range = provider["Rules"]["Gold"][2].as_u64().unwrap();
+                                    assert!(
+                                        (base * (100 - range) / 100).max(1) <= u64::from(*count)
+                                            && u64::from(*count)
+                                                <= (base * (100 + range) / 100).max(1)
+                                    );
+                                } else {
+                                    assert!(
+                                        *count == 1
+                                            && provider["Items"]
+                                                .as_array()
+                                                .unwrap()
+                                                .iter()
+                                                .any(|r| r["Item"] == *item)
+                                    );
+                                }
+                            }
+                            ground_count += drops.len();
+                            assert!(
+                                !controlled_notice(&hit, 31)
+                                    && !controlled_notice(&hit, 34)
+                                    && !controlled_notice(&hit, 35)
+                            );
+                            if index + 1 == count {
+                                let duplicate = client.exchange(39, &report);
+                                require_order(
+                                    "middle-cell-duplicate",
+                                    &duplicate,
+                                    &one["DuplicateOps"],
+                                );
+                                assert!(
+                                    controlled_ground(&duplicate, actor).is_empty()
+                                        && snapshot(sql) == physical
+                                );
+                            }
+                            current = role;
+                            after = physical;
+                        }
+                        println!(
+                            "NATIVE_CONTROLLED_3150_ENTRY_CASE middle-move-{}",
+                            source_index + 2
+                        );
+                        let mut move_next = [0u8; 64];
+                        move_next[0] = u8::try_from(next_raw["X"].as_u64().unwrap()).unwrap();
+                        move_next[1] = u8::try_from(next_raw["Y"].as_u64().unwrap()).unwrap();
+                        let moved = client.exchange(45, &move_next);
+                        controlled_reply(&moved, 45, true);
+                        require_order("middle-move", &moved, &cell["MoveOps"]);
+                        let map = controlled_view(&moved, 29);
+                        assert!(
+                            cell["Body29Length"] == map.len()
+                                && map.len()
+                                    == 23 + 22 * next_raw["Monsters"].as_array().unwrap().len()
+                                && u32::from_le_bytes(map[14..18].try_into().unwrap())
+                                    == u32::try_from(next_raw["Id"].as_u64().unwrap()).unwrap()
+                                && cell["Body29Sha256"] == format!("{:x}", Sha256::digest(&map))
+                                && snapshot(sql) == after
+                        );
+                        require_move_rejection(&client.exchange(45, &move_next));
+                        println!(
+                            "NATIVE_CONTROLLED_3150_ENTRY_CASE middle-load-{}",
+                            source_index + 2
+                        );
+                        let loaded = client.exchange(37, &[]);
+                        controlled_reply(&loaded, 37, true);
+                        require_order("middle-load", &loaded, &cell["LoadOps"]);
+                        assert!(
+                            !controlled_notice(&loaded, 31)
+                                && !controlled_notice(&loaded, 34)
+                                && !controlled_notice(&loaded, 35)
+                                && snapshot(sql) == after
+                        );
+                    }
+                    // Fifth cell is presentation/retreat only. The real
+                    // book-bearing actors and terminal route are not opened.
+                    controlled_reply(&client.exchange(39, &fifth_actor), 39, false);
+                    controlled_reply(&client.exchange(39, &event), 39, false);
+                    controlled_reply(&client.exchange(43, &[]), 43, false);
+                    let mut next_terminal = [0u8; 64];
+                    next_terminal[0] = 3;
+                    next_terminal[1] = 2;
+                    require_move_rejection(&client.exchange(45, &next_terminal));
+                    assert!(snapshot(sql) == after);
+                }
             }
         }
     }
@@ -1513,6 +1818,11 @@ fn observe_next3150_entry(
             && controlled_wallet(&restored, "gold") == controlled_wallet(&current, "gold")
             && controlled_wallet(&restored, "cera") == controlled_wallet(&current, "cera")
     );
+    if middle_cells {
+        println!(
+            "NATIVE_CONTROLLED_3150_MIDDLE_CELLS_PASS middle-events=14 prior-events=5 next-map=76175 physical-exact=1 move-zero=2 load-zero=2 no-settlement=1 incomplete-return=1 rest=600"
+        );
+    }
     if one_event {
         // A genuine prior event has already completed and returned. Its
         // original report cannot establish another event in the reselected
