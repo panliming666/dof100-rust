@@ -1,0 +1,148 @@
+name: Native own guild first crystal work actual entry
+
+on:
+  push:
+    branches: ['feat/prd-guild-crystal-work-*']
+    paths:
+      - 'apps/native-host/src/guild_facility.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_guild_application.rs'
+      - 'apps/native-host/src/guild_applications.rs'
+      - 'apps/native-host/tests/guild_create.rs'
+      - 'tools/csharp-guild-create-oracle/**'
+      - '.github/workflows/rust-native-guild-crystal-work-host.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-guild-crystal-work-host-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  RUST_COMMIT: ${{ github.sha }}
+  GUILD_FACILITY_SOURCE_MODE: fd72
+  GUILD_CRYSTAL_SOURCE_MODE: '1'
+
+jobs:
+  actual-own-guild-crystal-work:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile exact existing guild creation host with scoped facility tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/game.rs apps/native-host/src/game_guild_application.rs apps/native-host/src/guild_applications.rs apps/native-host/src/guild_facility.rs apps/native-host/tests/guild_create.rs
+          private_log="$(mktemp "$RUNNER_TEMP/guild-crystal-work-host-compile-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test guild_create --no-run > "$private_log" 2>&1; then
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(src/(game|game_guild_application|guild_applications|guild_facility)|tests/guild_create)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_log" | head -n 12 || true
+            if grep -Fq 'signal: 9, SIGKILL' "$private_log"; then echo 'GUILD_FACILITY_HOST_COMPILE:sigkill'; fi
+            echo 'GUILD_FACILITY_HOST_COMPILE:failed'
+            exit 1
+          fi
+          echo 'GUILD_FACILITY_HOST_COMPILE:passed'
+      - name: Actual source transactions and native own guild creation donation contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="native-guild-crystal-work-host-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dir="$(mktemp -d "$RUNNER_TEMP/guild-crystal-work-host-XXXXXX")"
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -f "$target" >/dev/null 2>&1 || true
+            fi
+            rm -rf -- "$private_dir"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          game_password="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_guild_create_source_$suffix"
+          rust_db="dnf100_guild_facility_host_rust_$suffix"
+          for secret in "$root_password" "$password" "$game_password" "$source_db" "$rust_db"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$database" "$database"
+            done
+          } | sql > "$private_dir/setup.log" 2>&1
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          test -f "$source_root/FreshRoot.csproj"
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export GUILD_FACILITY_TEST_GAME_PASSWORD="$game_password"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export CSHARP_GUILD_CREATE_JSON="$private_dir/source.json"
+          export RUST_GUILD_FACILITY_HOST_DATABASE="$rust_db"
+          if ! dotnet run --project tools/csharp-guild-create-oracle/Oracle.csproj -p:CSharpSourceRoot="$source_root" -- "$CSHARP_GUILD_CREATE_JSON" > "$private_dir/source.log" 2>&1; then
+            grep -Eo 'error CS[0-9]{4}' "$private_dir/source.log" | sort -u | head -n 12 || true
+            echo 'GUILD_FACILITY_HOST_SOURCE:failed'
+            exit 1
+          fi
+          grep -Fq 'GUILD_CREATE_SOURCE_PASS cases=13' "$private_dir/source.log"
+          grep -Fq 'GUILD_FIRST_CONTRACT_SOURCE_PASS cases=19' "$private_dir/source.log"
+          test -s "$CSHARP_GUILD_CREATE_JSON"
+          echo 'GUILD_FACILITY_HOST_SOURCE:passed'
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test guild_create source_guild_create_then_crystal_work -- --ignored --exact --nocapture > "$private_dir/host.log" 2>&1; then
+            grep -Ex 'GUILD_FACILITY_HOST_STAGE:(actual-founders|malformed-guard|unfunded|invalid-donation|donation-rollback|actual-donation|other-guild|contract-rollback|actual-contract|contract-replay|changed-replay|crystal-cancel-missing|crystal-start-rollback|crystal-starts|crystal-start-repeat|crystal-start-replay|crystal-start-changed|crystal-cancel-rollback|crystal-cancels|crystal-cancel-replay|crystal-cancel-repeat|complete)' "$private_dir/host.log" | tail -n 8 || true
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(src/(game|game_guild_application|guild_applications|guild_facility)|tests/guild_create)\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/host.log" | tail -n 4 || true
+            echo 'GUILD_FACILITY_HOST:failed'
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/host.log"
+          grep -Fxq 'GUILD_FACILITY_HOST_STAGE:complete' "$private_dir/host.log"
+          echo 'GUILD_FACILITY_HOST:passed'
+      - name: Recover only this run's disposable database
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="native-guild-crystal-work-host-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -f "$label" >/dev/null 2>&1
+          fi

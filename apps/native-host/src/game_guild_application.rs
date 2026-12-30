@@ -1213,12 +1213,16 @@ pub(super) fn first_contract(
     let Some(binding) = membership_town_binding(session, services)? else {
         return fail(writer);
     };
-    if body.len() < 25
-        || body[25..].iter().any(|&b| b != 0)
-        || u32::from_le_bytes(body[13..17].try_into().unwrap()) != 2
-        || u32::from_le_bytes(body[17..21].try_into().unwrap()) != 400001064
-        || u32::from_le_bytes(body[21..25].try_into().unwrap()) != 0
-    {
+    if body.len() < 25 || body[25..].iter().any(|&b| b != 0) {
+        return fail(writer);
+    }
+    let action = u32::from_le_bytes(body[13..17].try_into().unwrap());
+    let npc = u32::from_le_bytes(body[17..21].try_into().unwrap());
+    let arg = u32::from_le_bytes(body[21..25].try_into().unwrap());
+    if !matches!(
+        (action, npc, arg),
+        (2, 400001064, 0) | (4 | 5, 400001060, 1004)
+    ) {
         return fail(writer);
     }
     let Some(row) = session
@@ -1247,22 +1251,24 @@ pub(super) fn first_contract(
         phase: &session.room_runtime.phase,
         now,
     };
-    let result =
-        match guild::facility::open_first_contract(&services.store, &scope, &receipt, &input)
-            .map_err(db)?
-        {
-            Ok(result) => result,
-            Err(message) => {
-                // Original GuildExtensionPackets.Action(action,14), followed by
-                // feedback; malformed requests instead use Fail(34) above.
-                send(writer, 1, 1762, &circle_action(2, 14))?;
-                return publish(writer, &feedback(message, true).map_err(db)?);
-            }
-        };
+    let planned = if action == 2 {
+        guild::facility::open_first_contract(&services.store, &scope, &receipt, &input)
+    } else {
+        guild::facility::first_crystal_work(&services.store, &scope, &receipt, &input, action)
+    };
+    let result = match planned.map_err(db)? {
+        Ok(result) => result,
+        Err(message) => {
+            // Original GuildExtensionPackets.Action(action,14), followed by
+            // feedback; malformed requests instead use Fail(34) above.
+            send(writer, 1, 1762, &circle_action(action, 14))?;
+            return publish(writer, &feedback(message, true).map_err(db)?);
+        }
+    };
     if let Some(saved) = result.saved {
         adopt(session, saved);
     }
-    send(writer, 1, 1762, &circle_action(2, 0))?;
+    send(writer, 1, 1762, &circle_action(action, 0))?;
     // The source RefreshGuildExtensionAsync rebuilds only the current
     // guild's real online view; no other role or rank is changed.
     let committed = app::GradeOutcome {

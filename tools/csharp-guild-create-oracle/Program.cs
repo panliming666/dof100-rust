@@ -181,6 +181,38 @@ if(facilityMode)
     Contract("actual contract","guild_owner","own-contract",true);
     Contract("contract replay","guild_owner","own-contract",true,replay:true);
     Contract("contract changed replay","guild_owner","own-contract",false,changed:true);
+    if(Environment.GetEnvironmentVariable("GUILD_CRYSTAL_SOURCE_MODE")=="1")
+    {
+        void Work(string label,string account,string receipt,uint action,bool success,bool fault=false,bool replay=false,bool changed=false)
+        {
+            var prior=Capture();var row=Role(account);var body=new byte[changed?26:25];
+            BitConverter.GetBytes(action).CopyTo(body,13);BitConverter.GetBytes(400001060u).CopyTo(body,17);BitConverter.GetBytes(1004u).CopyTo(body,21);
+            if(fault)Sql("CREATE TRIGGER guild_facility_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated crystal work fault'");
+            GuildExtensionResult result;
+            try{result=store.GuildBenefitAction(row,receipt,Convert.ToHexString(body),action,400001060,1004);}
+            finally{if(fault)Sql("DROP TRIGGER guild_facility_fault");}
+            if(result.Ok!=success||result.Replayed!=replay)throw new InvalidDataException("Source crystal work result");
+            var after=Capture();var current=Role(account);var view=store.GuildFor(current,DateTimeOffset.UtcNow)!;
+            long at=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(success){
+                if(view.Group.Funds!=47000||view.Group.Crystals!=0||CharStore.GetGold(current)!=140000||current!=row)throw new InvalidDataException("Source crystal work conservation");
+                if(action==4){var work=view.Group.Extension.Benefits.Single();if(work.Id!=1004||work.Character!=0||!work.Craft||work.Value!=1)throw new InvalidDataException("Source crystal work record");if(!replay)at=work.Ends-86400;}
+                else if(view.Group.Extension.Benefits.Count!=0)throw new InvalidDataException("Source crystal work cancellation");
+            }
+            if((!success||replay)&&(prior.Revision!=after.Revision||prior.Globals!=after.Globals||!prior.Characters.SequenceEqual(after.Characters)))throw new InvalidDataException("Source crystal work rejection changed persistence");
+            facilityCases.Add(new{Label=label,Account=account,Opcode=1762,Body=body,Receipt=receipt,Success=success,Fault=fault,Replay=replay,Changed=changed,Before=prior,After=after,Now=at,Gold=CharStore.GetGold(current),Ack=GuildExtensionPackets.Action(action,result.Ok?0u:14u),MessageBytes=success?null:System.Text.Encoding.GetEncoding(54936).GetBytes(result.Message),Packets=success?ViewPackets(current,view,false,at):Array.Empty<object>(),Applications=success?GuildApplicationPackets.Applications(store.GuildApplications(current)!):null,GuildId=view.Group.Id});
+        }
+        Work("crystal cancel missing","guild_owner","missing",5,false);
+        Work("crystal start rollback","guild_owner","work-fault",4,false,true);
+        Work("crystal starts","guild_owner","own-work",4,true);
+        Work("crystal start repeat","guild_owner","duplicate-work",4,false);
+        Work("crystal start replay","guild_owner","own-work",4,true,replay:true);
+        Work("crystal start changed replay","guild_owner","own-work",4,false,changed:true);
+        Work("crystal cancel rollback","guild_owner","cancel-fault",5,false,true);
+        Work("crystal cancels","guild_owner","own-cancel",5,true);
+        Work("crystal cancel replay","guild_owner","own-cancel",5,true,replay:true);
+        Work("crystal cancel repeat","guild_owner","duplicate-cancel",5,false);
+    }
     File.WriteAllText(output,JsonSerializer.Serialize(new{SourceCommit=Pin,RustCommit=RustPin,Initial=initial,Now=now.ToUnixTimeSeconds(),Cases=cases,FacilityCases=facilityCases},new JsonSerializerOptions{WriteIndented=true}));
     Console.WriteLine("GUILD_FIRST_CONTRACT_SOURCE_PASS cases="+facilityCases.Count);
 }
