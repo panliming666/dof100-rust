@@ -58,6 +58,8 @@ mod guild_creation_delivery;
 mod guild_hall_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
+#[path = "game_jar_quote_refusal.rs"]
+mod jar_quote_delivery;
 #[path = "game_jewel_refusal.rs"]
 mod jewel_refusal_delivery;
 #[path = "game_live_activity.rs"]
@@ -590,6 +592,7 @@ struct Session {
     pixel_entry: pixel_entry_delivery::State,
     jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
+    jar_quote: jar_quote_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -3349,6 +3352,7 @@ fn try_staged_selection(
             session
                 .world_tree_portal
                 .completed_selection(row.id, portal_profile.as_ref().cloned());
+            session.jar_quote.retire();
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -5608,6 +5612,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         pixel_entry: Default::default(),
         jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
+        jar_quote: Default::default(),
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -7591,6 +7596,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                // A074 exact current-owner nonfree zero-coin refusal only.
+                // No generic C680 route or positive jar purchase is added.
+                680 if crate::jar_shop_quote_refusal::requested(&packet.body)
+                    && jar_quote_delivery::handle_refusal(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                    )? => {}
                 // fd72 HoneyTime: only the trusted default-closed ordinary
                 // current-owner refusal, before any time/book/claim service.
                 680 if crate::activity_routes::is_honey_time_request(
@@ -7773,6 +7787,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.world_tree.retire();
                         session.pixel_entry.retire();
                         session.world_tree_portal.retire();
+                        session.jar_quote.retire();
                         session.jewel_refusal.retire();
                         session.selected = None;
                         session.rename_replay = None;
@@ -9863,6 +9878,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .world_tree_portal
                             .completed_selection(row.id, portal_profile);
+                        session.jar_quote.retire();
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -12809,6 +12825,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.world_tree.retire();
                     session.pixel_entry.retire();
                     session.world_tree_portal.retire();
+                    session.jar_quote.retire();
                     session.jewel_refusal.retire();
                     panda_delivery::clear_selection(&mut session);
                     session.selected = None;
