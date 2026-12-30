@@ -13,7 +13,7 @@ on:
       - 'apps/native-host/src/lib.rs'
       - 'apps/native-host/src/store.rs'
       - 'apps/native-host/tests/fruit_welfare_natural_tcp.rs'
-      - '.github/workflows/rust-native-fruit-welfare-first.yml'
+      - '.github/workflows/rust-a046-fruit-welfare-native.yml'
 permissions:
   contents: read
 concurrency:
