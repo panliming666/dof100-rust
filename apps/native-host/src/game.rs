@@ -3716,16 +3716,18 @@ fn run_ordinary_three(
     let Some(row) = session.selected.clone() else {
         return Ok(false);
     };
-    let current_owner = if matches!(session.room_runtime.siroco_chain_quest, 3147..=3149) {
-        story3147_current_town_owner(session, services)?
-    } else {
-        services
-            .online
-            .lock()
-            .map_err(|_| io::Error::other("online session lock"))?
-            .get(&row.id)
-            == Some(&session.peer)
-    };
+    let story3150 = crate::story3150_entry::first_slice_active(&session.room_runtime);
+    let current_owner =
+        if matches!(session.room_runtime.siroco_chain_quest, 3147..=3149) || story3150 {
+            story3147_current_town_owner(session, services)?
+        } else {
+            services
+                .online
+                .lock()
+                .map_err(|_| io::Error::other("online session lock"))?
+                .get(&row.id)
+                == Some(&session.peer)
+        };
     // This independent host currently exposes the original factory-default
     // activity/rate profile: date activity master off and GM rates at 100.
     let mut context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
@@ -3783,12 +3785,17 @@ fn run_ordinary_three(
         auction: auction.clone(),
         journey_shown: session.journey_shown.clone(),
     };
-    let result = crate::ordinary3_session::execute(
+    let execute = if story3150 {
+        crate::ordinary3_session::execute_core
+    } else {
+        crate::ordinary3_session::execute
+    };
+    let result = execute(
         &services.store,
         state,
         &context,
         || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
-        |publication| {
+        |publication: crate::ordinary3_session::OrdinaryPublication| {
             adopt_ordinary(session, &publication.state)?;
             if let crate::ordinary3_session::OrdinaryStage::AdventureDay(stage) = publication.stage
             {
@@ -5677,8 +5684,70 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 drop(command_guard.take());
                 continue;
             }
-            // A live 3150 slice has no supported downstream cube payment,
-            // event skill, combat, card or settlement.
+            // Exactly one current second-room original event, followed
+            // only by its genuine duplicate observation or safe retreat.
+            // Do not run generic daily/activity or post-dispatch writes.
+            if crate::story3150_entry::first_slice_active(&session.room_runtime)
+                && packet.key.opcode == 39
+            {
+                let closed_modifiers = session.room_runtime.story3150_event.is_some()
+                    || (services.activity_file.as_ref().is_none_or(|path| {
+                        crate::activity_control::ActivityControl::new(path)
+                            .read()
+                            .is_ok_and(|activity| !activity.master_enabled)
+                    }) && !services.journey_schedule.current().enabled);
+                let authorized = if closed_modifiers
+                    && story3147_current_town_owner(&session, services)?
+                    && session.scene_guild == 0
+                    && session.scene_circle == 0
+                    && let Some(row) = session.selected.as_ref()
+                {
+                    let physical = services
+                        .store
+                        .account_snapshot(&row.account_id)
+                        .map_err(db)?;
+                    let isolated_owner = session.room_runtime.story3150_event.is_some() || {
+                        let online = services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?;
+                        !physical
+                            .characters
+                            .iter()
+                            .any(|other| other.id != row.id && online.contains_key(&other.id))
+                    };
+                    isolated_owner
+                        && crate::story3150_entry::event_request_scope(
+                            &physical,
+                            row,
+                            &session.room_runtime,
+                            &packet.body,
+                            (now / 1000) as i64,
+                            true,
+                        )
+                        .map_err(db)?
+                } else {
+                    false
+                };
+                if authorized {
+                    if !run_ordinary_three(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        39,
+                        &packet.body,
+                        now,
+                    )? {
+                        return Err(db(StoreError::InvalidRecord));
+                    }
+                } else {
+                    send(&mut writer, 1, 39, &[0, 20, 0])?;
+                }
+                drop(command_guard.take());
+                continue;
+            }
+            // A live 3150 slice has no other supported downstream cube
+            // payment, event skill, combat, card or settlement.
             // Preserve connection-local receipt rollover above, then fence
             // before generic handlers and business/post-command effects.
             if crate::story3150_entry::first_slice_active(&session.room_runtime)
@@ -9807,17 +9876,27 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .store
                             .account_snapshot(&row.account_id)
                             .map_err(db)?;
-                        if !matches!(packet.key.opcode, 37 | 42)
-                            || !crate::story3150_entry::first_room_scope(
+                        let current = if packet.key.opcode == 42 {
+                            crate::story3150_entry::retreat_scope(
+                                &physical,
+                                row,
+                                &session.room_runtime,
+                                (now / 1000) as i64,
+                                true,
+                            )
+                        } else if packet.key.opcode == 37 {
+                            crate::story3150_entry::first_room_scope(
                                 &physical,
                                 row,
                                 &session.room_runtime,
                                 true,
                                 (now / 1000) as i64,
-                                packet.key.opcode == 42,
+                                false,
                             )
-                            .map_err(db)?
-                        {
+                        } else {
+                            Ok(false)
+                        };
+                        if !current.map_err(db)? {
                             send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
                             continue;
                         }

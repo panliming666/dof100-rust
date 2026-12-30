@@ -650,6 +650,7 @@ internal static class Controlled3149Story
                     Require(currentSecond.Account==final.AccountId&&currentSecond.Selected?.Id==final.Id
                         && !currentSecond.PlayerDead&&actor.Item1==404);
                     var beforeEvent=capture();
+                    var previousAdventure=currentSecond.Adventure;
                     EventProvider? provider=null;
                     if(observeEffects)
                     {
@@ -681,15 +682,9 @@ internal static class Controlled3149Story
                     observedEventRow=afterEvent;
                     SameClosedHistory(afterEvent);
                     var groundKeys=liveEvent.GroundDrops.Keys.ToHashSet();
+                    var actualGround=liveEvent.GroundDrops.Values.OrderBy(drop=>drop.Scene).ToArray();
                     var eventPhysical=capture();
                     var eventRevisionDelta=eventPhysical.Revision-beforeEvent.Revision;
-                    if(observeEffects)
-                    {
-                        phase("controlled-3150-event-effects");
-                        Require(provider!=null&&expectedXp.HasValue);
-                        effects=ObserveEventEffects(provider!,beforeEvent,eventPhysical,secondRow,afterEvent,
-                            expectedXp!.Value,liveEvent);
-                    }
                     Require(eventRevisionDelta>=0);
                     phase("controlled-3150-one-event-duplicate");
                     var duplicate=await step("controlled-3150-one-event-duplicate",39,report,true);
@@ -698,6 +693,41 @@ internal static class Controlled3149Story
                         && Live().GroundDrops.Keys.ToHashSet().SetEquals(groundKeys));
                     SameClosedHistory(Row());
                     Require(JsonNode.DeepEquals(State(Row()),State(afterEvent)));
+                    if(observeEffects)
+                    {
+                        phase("controlled-3150-event-effects");
+                        Require(provider!=null&&expectedXp.HasValue
+                            && Live().GroundDrops.Values.OrderBy(drop=>drop.Scene).SequenceEqual(actualGround));
+                        byte[] Body38(byte[][] frames)
+                        {
+                            var original=frames.Single(f=>f[0]==0&&Opcode(f)==38);
+                            Require(original.Length>=16&&original[15] is 0 or 1);
+                            return original[15]==1?Wire.ZlibDecompress(original[16..]):original[16..];
+                        }
+                        // Compare actual source output with its own pure
+                        // serializer over the *actual* generated ground.
+                        // Never call EnemyGround or any loot RNG again.
+                        Require(Body38(hit).SequenceEqual(Packets.GroundDeath(actor.Item1,0,actualGround))
+                            && Body38(duplicate).SequenceEqual(Packets.GroundDeath(actor.Item1,0,Array.Empty<DungeonGroundDrop>())));
+                        // Original current-owner C39 suffix exposes the new
+                        // read-only adventure progress after the real XP/wear.
+                        // Compare the actual source frame with its original
+                        // serializer, not a different RNG or stored packet.
+                        var nextAdventure=store.AdventureFor(afterEvent.AccountId);
+                        Require(secondRow.Level==afterEvent.Level&&Live().AdventureOwner==afterEvent.Id
+                            && Live().Adventure==nextAdventure&&nextAdventure!=previousAdventure
+                            && nextAdventure.Points==previousAdventure.Points&&nextAdventure.Level==previousAdventure.Level
+                            && nextAdventure.Glory==previousAdventure.Glory&&nextAdventure.Coins==previousAdventure.Coins
+                            && nextAdventure.Materials==previousAdventure.Materials);
+                        var progressFrame=hit.Single(f=>f[0]==0&&Opcode(f)==1337);
+                        Require(progressFrame.Length>16&&progressFrame[15] is 0 or 1
+                            && !Notice(duplicate,1337));
+                        var progressBody=progressFrame[15]==1?Wire.ZlibDecompress(progressFrame[16..]):progressFrame[16..];
+                        Require(progressBody.SequenceEqual(Packets.AdventureUpdate((ushort)afterEvent.Id,nextAdventure)));
+                        var progressHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(progressBody)).ToLowerInvariant();
+                        effects=ObserveEventEffects(provider!,beforeEvent,eventPhysical,secondRow,afterEvent,
+                            expectedXp!.Value,liveEvent,progressHash);
+                    }
                     // Only aggregate effects; no raw actor payload, drops,
                     // current character, archive, or private packet body.
                     oneEvent=new {ActualEvent=1,DuplicateZero=1,CurrentMap=next.Id,
@@ -780,6 +810,11 @@ internal static class Controlled3149Story
             && live.Phase=="Dungeon"&&live.PartyId==0&&live.DungeonDifficulty==0&&row.Level<17
             && actor==404&&code==4&&level==15&&wireType==0&&!Packets.IsExtendedFriend(live.MapId,actor)
             && !Packets.IsRoomBossActor(live.MapId,actor)&&GmPanelRates.World==100&&GmPanelRates.Equipment==100);
+        // The original C39 also calls BrokenJarDrop03, RollDust and
+        // EnemyGround's optional MOD coins. Prove these providers disabled
+        // before the event, not merely absent from one random outcome.
+        Require(!game.Activities.Read().MasterEnabled
+            && (ModCatalog.Data.Coins is not {} coins || coins.Values.All(coin=>coin.DropPerTenThousand<=0)));
         Require((bool)typeof(GameServer).GetMethod("IsStoryDropRoom",StaticPrivate)!.Invoke(null,[live])!
             && (int)typeof(GameServer).GetMethod("StoryDropGrade",StaticPrivate)!.Invoke(null,[live.MapId,actor,code,wireType])! == 0
             && !(bool)typeof(GameServer).GetMethod("EligibleJewelPouch",InstancePrivate)!.Invoke(game,[live])!);
@@ -829,11 +864,11 @@ internal static class Controlled3149Story
         return new(ids,gold[1],gold[2],new {Map=76172,Level=15,Grade=0,Solo=true,
             PureRuleTableEqual=true,StaticMaterialTableEqual=true,StaticItemMetadataEqual=true,RulesSha256=rulesHash,
             GearRows=gear.Length,StackRows=stacks.Length,MaterialRows=materials.Length,ItemCount=ids.Count,
-            ExtraProviderZero=true,QuestCollectionZero=true,EpicHuntZero=true,AdventureMonsterZero=true});
+            ExtraProviderZero=true,ModifiersDisabled=true,QuestCollectionZero=true,EpicHuntZero=true,AdventureMonsterZero=true});
     }
 
     static object ObserveEventEffects(EventProvider provider,Physical before,Physical after,
-        CharRow oldRow,CharRow newRow,ulong expectedXp,GameSession live)
+        CharRow oldRow,CharRow newRow,ulong expectedXp,GameSession live,string adventureWireSha256)
     {
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         JsonObject State(CharRow row)=>JsonNode.Parse(row.StateJson)!.AsObject();
@@ -882,7 +917,7 @@ internal static class Controlled3149Story
         foreach(var (drop,index) in live.GroundDrops.Values.Select((drop,index)=>(drop,index)))
         {
             Require(drop.Map==76172&&drop.Scene==2000+index&&drop.Key==200000u+drop.Scene
-                && !drop.Picked&&drop.Slot==-1&&drop.Raw==null);
+                && !drop.Picked&&drop.Slot==-1&&drop.Raw==null&&drop.CoinSource==null);
             if(drop.Item==0)
             {
                 int low=Math.Max(1,provider.GoldBase*(100-provider.GoldRange)/100);
@@ -896,7 +931,9 @@ internal static class Controlled3149Story
             LevelChanged=oldRow.Level!=newRow.Level,SkillChanged=growth.Contains("skills"),
             SpChanged=growth.Contains("sp_spent"),ExpertChanged=growth.Contains("expert_job"),
             GrowthFields=growth.Length,DurabilityChanges=wearCount,RevisionDelta=revisionDelta,
-            GroundChecked=live.GroundDrops.Count,NoPickup=true,NoSettlement=true};
+            GroundChecked=live.GroundDrops.Count,GroundWireExact=true,DuplicateGroundWireExact=true,
+            AdventureProgressOnly=true,AdventureWireSha256=adventureWireSha256,
+            NoPickup=true,NoSettlement=true};
     }
 
     // Observe original serializer output only. No route, room, actor or

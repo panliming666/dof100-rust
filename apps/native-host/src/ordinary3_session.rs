@@ -2,7 +2,9 @@
 //! world gate and the shared auction-cache gate. Every publication carries its actual
 //! surviving state, including empty adoption events before an ancillary save.
 use crate::{
-    adventure_session::{AdventureCommandContext, AdventureSession, after_tutorial_command},
+    adventure_session::{
+        AdventureCommandContext, AdventureProgress, AdventureSession, after_tutorial_command,
+    },
     journey::{JourneyBook, JourneyContext, JourneyFact, JourneyView, NativeJourneyCatalog},
     mailbox::prepare_level100_mail,
     ordinary3_combat::{
@@ -658,8 +660,21 @@ where
             || selected_authority(&result.state.snapshot, &before, receipt_reader).is_ok())
         && crate::ordinary_catalog::native_ordinary(result.state.runtime.dungeon_id)
         && result.state.runtime.phase == "Dungeon";
-    let completed = if !valid {
+    let story3150 = result.state.runtime.siroco_chain_quest == 3150;
+    let completed = if !valid || (story3150 && (context.opcode != 39 || observed.is_some() || full))
+    {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
+    } else if story3150 {
+        // No generic scene-power, pickup, post-dispatch, or observed
+        // client/test loot path for this original one-event scope.
+        combat(
+            store,
+            &mut result,
+            context,
+            None,
+            &mut clock,
+            &mut publisher,
+        )
     } else if context.opcode == 39 {
         match crate::ordinary3_pickup::is_gate19_power_report(&result.state.runtime, context.body) {
             Ok(true) => scene_power(store, &mut result, context, &mut clock, &mut publisher),
@@ -709,6 +724,93 @@ where
         result.failure = Some(error);
     }
     result
+}
+
+// A caught partial failure is not a committed consequence; even an
+// already published XP frame never substitutes for the missing stage.
+fn require_one_event_commit_complete(
+    caught: &[OrdinaryServiceFault],
+    pending: &[EntryPacket],
+) -> Result<(), OrdinaryServiceFault> {
+    if let Some(fault) = caught.first() {
+        return Err(*fault);
+    }
+    if !pending.is_empty() {
+        return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn one_event_partial_wear_failure_is_not_complete() {
+    for error in [StoreError::Unavailable, StoreError::RevisionConflict] {
+        let result =
+            require_one_event_commit_complete(&[failure(OrdinaryStage::WearSave, error)], &[]);
+        assert!(result.is_err());
+    }
+}
+
+// Original C39's progress-only owner N1337; never run the mutable
+// shared full-dispatch suffix for this verified one-event slice.
+fn story3150_progress_only(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    before: &CharacterRecord,
+    runtime: &RoomRuntime,
+    cache: &AdventureSession,
+    context: &OrdinaryCommandContext<'_>,
+    now: i64,
+) -> Result<(AdventureProgress, Vec<EntryPacket>), StoreError> {
+    if cache.owner != row.id
+        || row.id != before.id
+        || row.account_id != before.account_id
+        || row.level != before.level
+        || cache.day != crate::journey::service_day(now)?
+        || (context.arad_refresh_at > 0 && now >= context.arad_refresh_at)
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    let post = after_tutorial_command(
+        snapshot,
+        row,
+        &AdventureCommandContext {
+            before,
+            runtime,
+            cache,
+            now,
+            guild: context.guild,
+        },
+    )?;
+    let next = &post.cache;
+    let progress = &next.progress;
+    let unchanged = progress == &cache.progress;
+    if post.globals != snapshot.globals
+        || next.owner != cache.owner
+        || next.day != cache.day
+        || next.challenges != cache.challenges
+        || next.mastery_level != cache.mastery_level
+        || next.last_mastery_experience != cache.last_mastery_experience
+        || next.challenge_award_pending != cache.challenge_award_pending
+        || next.last_challenge_state != cache.last_challenge_state
+        || progress.points != cache.progress.points
+        || progress.level != cache.progress.level
+        || progress.glory != cache.progress.glory
+        || progress.coins != cache.progress.coins
+        || progress.materials != cache.progress.materials
+        || if unchanged {
+            !post.packets.is_empty()
+        } else {
+            post.packets.len() != 1
+                || post.packets[0].class != 0
+                || post.packets[0].opcode != 1337
+                || post.packets[0].compressed
+                || post.packets[0].body != progress.update_body(row.id)
+        }
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    Ok((next.progress.clone(), post.packets))
 }
 
 fn verify_scene_power_authority(
@@ -816,7 +918,10 @@ where
         && original_runtime.active_dungeon_route.is_some();
     let story3149 = original_runtime.siroco_chain_quest == 3149
         && original_runtime.active_dungeon_route.is_some();
-    let before = if story3145 || story3146 || story3147 || story3148 || story3149 {
+    let story3150 = original_runtime.siroco_chain_quest == 3150
+        && original_runtime.active_dungeon_route.is_some();
+    let event_before = story3150.then(|| result.state.snapshot.clone());
+    let before = if story3145 || story3146 || story3147 || story3148 || story3149 || story3150 {
         // Only the current physical selected role and real production entropy.
         if observed.is_some() {
             return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
@@ -882,6 +987,13 @@ where
             &no_wear,
             &mut TrustedLootRandom,
         ),
+        None if story3150 => crate::ordinary3_combat::plan39_story3150_one_event(
+            &result.state.snapshot,
+            &before,
+            context.body,
+            &no_wear,
+            &mut TrustedLootRandom,
+        ),
         None => plan39(
             &result.state.snapshot,
             &before,
@@ -899,12 +1011,42 @@ where
         result.state.runtime = planned.runtime;
         return publish(result, OrdinaryStage::Ground38, planned.packets, publisher);
     };
+    // Preflight any adventure view effects before the actual event commits.
+    // Only the source-observed owner progress-only suffix is supported.
+    let event_progress = if story3150 {
+        let mut projected = result.state.snapshot.clone();
+        if projected.globals != planned.globals {
+            return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
+        }
+        let row = projected
+            .characters
+            .iter_mut()
+            .find(|r| r.id == before.id)
+            .ok_or_else(|| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?;
+        *row = planned.character.clone();
+        Some(
+            story3150_progress_only(
+                &projected,
+                &planned.character,
+                &before,
+                &planned.runtime,
+                &result.state.adventure,
+                context,
+                clock(),
+            )
+            .map_err(|error| failure(OrdinaryStage::AdventurePublish, error))?
+            .0,
+        )
+    } else {
+        None
+    };
     // Original district hunt credit is committed before N38 and experience.
     // Only the full planner's newly confirmed enemy branch may reach here.
     result.state.runtime.kills = planned.runtime.kills;
     if !story3147
         && !story3148
         && !story3149
+        && !story3150
         && let Some(district) = crate::ordinary_catalog::district(original_runtime.dungeon_id)
     {
         let actor = u32::from_le_bytes(
@@ -1005,7 +1147,7 @@ where
         selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::ExperienceSave, error))?;
     if physical_before != before {
-        if story3145 || story3146 || story3147 || story3148 || story3149 {
+        if story3145 || story3146 || story3147 || story3148 || story3149 || story3150 {
             return Err(failure(
                 OrdinaryStage::ExperienceSave,
                 StoreError::RevisionConflict,
@@ -1125,12 +1267,55 @@ where
                 }
             }
             Err(error @ (StoreError::Unavailable | StoreError::RevisionConflict)) => {
+                if story3150 {
+                    // A failed wear save cannot establish a fully observed
+                    // one-event consequence. The previous XP commit and
+                    // published frames stand; terminate this connection.
+                    return Err(failure(OrdinaryStage::WearSave, error));
+                }
                 result.caught.push(failure(OrdinaryStage::WearSave, error))
             }
             Err(error) => return Err(failure(OrdinaryStage::WearSave, error)),
         }
     }
     result.state.runtime = planned.runtime;
+    if let Some(event_before) = event_before {
+        require_one_event_commit_complete(&result.caught, &planned.packets)?;
+        let physical = selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+        let (progress, packets) = story3150_progress_only(
+            &result.state.snapshot,
+            &physical,
+            &before,
+            &result.state.runtime,
+            &result.state.adventure,
+            context,
+            clock(),
+        )
+        .map_err(|error| failure(OrdinaryStage::AdventurePublish, error))?;
+        if event_progress.as_ref() != Some(&progress) {
+            return Err(failure(
+                OrdinaryStage::AdventurePublish,
+                StoreError::InvalidRecord,
+            ));
+        }
+        // The original N1337 exposes the old cache until after publication.
+        if !packets.is_empty() {
+            publish(result, OrdinaryStage::AdventurePublish, packets, publisher)?;
+            result.state.adventure.progress = progress;
+        }
+        crate::story3150_entry::record_event_after_commit(
+            &event_before,
+            &before,
+            &original_runtime,
+            &result.state.snapshot,
+            &physical,
+            &mut result.state.runtime,
+            clock(),
+        )
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+        return Ok(());
+    }
     if story3145 {
         let current = selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
