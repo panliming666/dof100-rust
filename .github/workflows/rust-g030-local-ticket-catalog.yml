@@ -1,7 +1,7 @@
 name: G030 original and native local supported completion-ticket catalogue
 on:
   push:
-    branches: ['feat/prd-g030-local-ticket-catalog-20261230']
+    branches: ['hold/prd-g030-local-ticket-catalog-20261230']
     paths:
       - 'apps/native-host/src/completion_ticket_catalog.rs'
       - 'apps/native-host/src/main.rs'
