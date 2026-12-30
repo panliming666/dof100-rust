@@ -8227,6 +8227,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &session.pixel_entry,
                         &packet.body,
                     )? => {}
+                // A098 fixed current own missing gear/unearned point refusal only.
+                681 if packet.key.class == 1
+                    && crate::pixel_gear_point_refusal::exact_request(&packet.body).is_some()
+                    && pixel_entry_delivery::try_gear_point_refusal(
+                        &mut writer,
+                        &session,
+                        services,
+                        &session.pixel_entry,
+                        &packet.body,
+                    )? => {}
                 // A092/A093 exact original current owner no-write refusals only.
                 681 if packet.key.class == 1
                     && crate::pixel_default_refusal::exact_request(&packet.body)

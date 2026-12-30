@@ -461,6 +461,16 @@ pub(super) fn try_jar_down_refusal(
     )
 }
 
+pub(super) fn try_gear_point_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    default_refusal_delivery::try_gear_point_refusal(writer, session, services, state, body)
+}
+
 pub(super) fn try_default_refusal(
     writer: &mut SharedWriter,
     session: &Session,
@@ -1117,6 +1127,7 @@ pub(super) fn publish_ready(
             &mut state.default_refusal,
             session,
             services,
+            manual_exact_ready,
         );
         if state.visitor_due_unverified {
             let mut market = std::mem::take(&mut state.first_market);

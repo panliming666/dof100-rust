@@ -24,6 +24,14 @@ pub(super) struct FirstEntry {
 }
 
 impl FirstEntry {
+    pub(super) fn gear_refusal_prior(
+        &self,
+        identity: &Identity,
+        profile: &ExactProfile,
+    ) -> Option<(&NativeAccountSnapshot, &JourneyDocument)> {
+        (self.identity == *identity && self.profile == *profile)
+            .then_some((&self.physical, &self.committed))
+    }
     pub(super) fn matches_observed(&self, observed: Option<&ExactProfile>) -> bool {
         observed == Some(&self.profile)
     }
