@@ -1,7 +1,7 @@
 name: Original fd72 one actually revealed Panda pair
 on:
   push:
-    branches: ['feat/prd-a081-panda-match-source-20261230']
+    branches: ['draft/prd-a081-panda-match-source-20261230']
     paths:
       - 'tools/csharp-panda-match-oracle/**'
       - '.github/workflows/rust-source-a081-panda-match.yml'
