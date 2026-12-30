@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "8b0e96ee46e9dea21d26086a14fe6b5d225470da",
+  "rust_dev": "c2c93bc39688ff2c5c8cad9396ad57874cd7f5ac",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement.",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit.",
   "additional_merged_prs": [
     371,
     372,
@@ -80,13 +80,19 @@
     463,
     464,
     466,
-    467
+    467,
+    460,
+    469,
+    470,
+    471,
+    472,
+    473
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 198,
-    "open": 345,
+    "narrow_evidence": 199,
+    "open": 344,
     "component_or_static": 51,
     "card_evidence": 16,
     "historical_failure": 3
@@ -336,6 +342,21 @@
         162980948533
       ],
       "scope": "actual same-role ordinary 3149 real hand-in and original 3150 C31 acceptance duplicate no-save and same role native C4 restore of exact accepted current state. Native 3150 C16, room/settlement not yet accepted."
+    },
+    {
+      "id": "F-184",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 460,
+      "head": "8991784593e638bb53d5d3a94186a34ee89c9f7c",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52666623486
+      ],
+      "jobs": [
+        162987666939
+      ],
+      "scope": "same-pin actual original and native initial intro ticket award, original ordinary ticket first available, one native service paid draw/duplicate capsule and owner+SQL rollback. No full C1801 native TCP/other currencies or all type/roster scenarios."
     }
   ],
   "requirements": [
@@ -1073,7 +1094,7 @@
     },
     {
       "id": "F-184",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-185",
