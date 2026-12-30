@@ -4,7 +4,7 @@ on:
     branches: ['hold/prd-f080-envelope-claim-source-20261230']
     paths:
       - 'tools/csharp-guild-envelope-claim-oracle/**'
-      - '.github/workflows/rust-source-f080-envelope-send.yml'
+      - '.github/workflows/rust-source-f080-envelope-claim.yml'
 permissions:
   contents: read
 concurrency:
