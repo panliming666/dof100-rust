@@ -1,0 +1,148 @@
+name: Native fd72 ordinary awakening titles 6761 and 6762 regression
+
+on:
+  push:
+    branches: ['feat/prd-awakening-title-*']
+    paths:
+      - 'apps/native-host/src/quest_complete.rs'
+      - 'apps/native-host/src/quest_complete/title_awakening.rs'
+      - 'apps/native-host/tests/awakening_ticket_transaction.rs'
+      - 'tools/csharp-awakening-ticket-oracle/**'
+      - 'tools/csharp-growth-equip-ticket-oracle/CaptureStream.cs'
+      - '.github/workflows/rust-native-awakening-title-fd72.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-awakening-title-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '2'
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+
+jobs:
+  isolated-awakening-title:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.100'
+      - name: Verify pinned affected test and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/quest_complete/title_awakening.rs apps/native-host/tests/awakening_ticket_transaction.rs
+          git diff --check
+      - name: Original held-ticket normal fixture and isolated paid-stage title claims
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="native-awakening-title-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-awakening-title-XXXXXX")"
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -f "$target" >/dev/null 2>&1 || true
+            fi
+            if [[ "$fixture_dir" == "$RUNNER_TEMP"/native-awakening-title-* && -d "$fixture_dir" ]]; then
+              rm -rf -- "$fixture_dir"
+            fi
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          login_secret="$(openssl rand -hex 16)"
+          mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_awakening_ticket_source_$suffix"
+          rust_db="dnf100_awakening_title_rust_$suffix"
+          for secret in "$root_password" "$password" "$db_user" "$login_secret" "$mac" "$source_db" "$rust_db"; do
+            echo "::add-mask::$secret"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" > "$fixture_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" --memory=2g --cpus=2 -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$fixture_dir/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql > "$fixture_dir/setup.log" 2>&1
+          export DOTNET_CLI_HOME="$fixture_dir/dotnet-home" NUGET_PACKAGES="$fixture_dir/packages" NUGET_HTTP_CACHE_PATH="$fixture_dir/nuget-http"
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 NUGET_PLUGIN_PATHS='' NUGET_FALLBACK_PACKAGES=''
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="public-offline" value="%s"/></packageSources><packageSourceCredentials/><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>\n' "$feed" > "$fixture_dir/NuGet.Config"
+          project=tools/csharp-awakening-ticket-oracle/Oracle.csproj
+          props=("-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" '-p:UseArtifactsOutput=true' "-p:ArtifactsPath=$fixture_dir/build" '-p:NuGetAudit=false' "-p:RestoreConfigFile=$fixture_dir/NuGet.Config" "-p:RestorePackagesPath=$NUGET_PACKAGES" "-p:RestoreSources=$feed" '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          if ! dotnet build "$project" "${props[@]}" > "$fixture_dir/build.log" 2>&1; then
+            echo 'AWAKENING_TITLE_CI_FAIL stage=source-build'
+            grep -oE 'error CS[0-9]{4}' "$fixture_dir/build.log" | sort -u | head -20 || true
+            exit 1
+          fi
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          export CN100_SYNTHETIC_LOGIN_SECRET="$login_secret" CN100_BAG_PROTECTION_MAC="$mac"
+          export CSHARP_AWAKENING_TICKET_HOST_JSON="$fixture_dir/host.json"
+          # The pinned #451 oracle creates its own synthetic owner and
+          # qualified held items. Only its normal mode is required here.
+          if ! dotnet run --project "$project" "${props[@]}" --no-build --no-restore -- --host-normal "$CSHARP_AWAKENING_TICKET_HOST_JSON" > "$fixture_dir/source.log" 2>&1; then
+            echo 'AWAKENING_TITLE_CI_FAIL stage=source-normal'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9 cases=18 saves=18 frames=254 negatives=54 repeats=18 first-prerequisites=10 original-entry=true' "$fixture_dir/source.log"
+          test -s "$CSHARP_AWAKENING_TICKET_HOST_JSON"
+          digest="$(sha256sum "$CSHARP_AWAKENING_TICKET_HOST_JSON" | cut -d' ' -f1)"
+          export CSHARP_AWAKENING_TICKET_HOST_SHA256="$digest"
+          export RUST_BAG_PROTECTION_SQL_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_AWAKENING_TITLE_DATABASE="$rust_db"
+          export RUST_PROTECTION_AUTHORITY_LOGIN_PASSWORD="$login_secret" RUST_PROTECTION_AUTHORITY_MAC="$mac"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test awakening_ticket_transaction source_awakenings_then_title_claims -- --ignored --exact > "$fixture_dir/native.log" 2>&1; then
+            echo 'AWAKENING_TITLE_CI_FAIL stage=native-title'
+            grep -oE 'error\[E[0-9]{4}\]' "$fixture_dir/native.log" | sort -u | head -20 || true
+            exit 1
+          fi
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/native.log"
+          echo 'Pinned source normal held-ticket fixture and isolated awakening title service passed'
+      - name: Recover only this run's disposable MySQL container
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="native-awakening-title-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -f "$label" >/dev/null 2>&1
+          fi

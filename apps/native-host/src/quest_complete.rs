@@ -247,6 +247,12 @@ fn ordinary_class_side_witness(data: &Rewards) -> Result<OrdinaryClassSideWitnes
     Ok(witness)
 }
 
+// Frozen C# TitleBook.cs a166518f and quest-rewards.json.gz 4dedd812
+// (identical at fd72 and 68). The ordinary awakening ticket service already
+// persists these career stages; title hand-in does not create or advance them.
+const AWAKENING_TITLES: [(u32, u8, u8, i64); 2] =
+    [(6761, 50, 1, 100331608), (6762, 75, 2, 100331607)];
+
 fn catalog() -> Result<&'static Rewards, StoreError> {
     static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -294,6 +300,28 @@ fn catalog() -> Result<&'static Rewards, StoreError> {
             }),
         );
         data.item_cats.insert(26685, 1);
+        for (id, level, _, item) in AWAKENING_TITLES {
+            if data
+                .quests
+                .insert(
+                    id,
+                    Some(Reward {
+                        lv: level,
+                        exp: 0,
+                        diff: 0,
+                        epic: 0,
+                        ign: 0,
+                        gold: -1,
+                        fix: vec![vec![item, 1, -1, -1]],
+                        sel: Vec::new(),
+                    }),
+                )
+                .is_some()
+            {
+                return Err(invalid());
+            }
+            data.item_cats.insert(item, 1);
+        }
         // Frozen source Auto Daily 13050: hand-in only, no gold or choice.
         // Acceptance stays confined to the admitted district entry service.
         data.quests.insert(
@@ -583,10 +611,10 @@ fn plan(
     let quests = NativeQuestCatalog::pinned()?;
     let progress = NativeQuestProgressCatalog::pinned()?;
     let capped_daily = row.level == 100 && matches!(id, 13050 | 13053);
-    // Explicitly limited to the two independently source-backed ordinary
-    // title cases. C31 already admits 6577 through its ordinary catalog path;
-    // this does not change generic quest acceptance or open other titles.
-    let ordinary_title = matches!(id, 6577 | 6595);
+    // Exact ordinary title cases only. C31 already accepts the original
+    // title catalog through its plain path; no new generic route is opened.
+    let awakening_title = AWAKENING_TITLES.iter().find(|entry| entry.0 == id);
+    let ordinary_title = matches!(id, 6577 | 6595) || awakening_title.is_some();
     if (row.level >= 100 && !ordinary_title && !capped_daily)
         || !data.quests.contains_key(&id)
         || (!matches!(id, 13050 | 13053) && !ordinary_title && !quests.manual_acceptance_scope(id))
@@ -607,6 +635,14 @@ fn plan(
     let state = logical.state()?;
     if state.get("blade_song").is_some_and(|v| !v.is_null()) {
         return Ok(None);
+    }
+    if let Some((_, level, stage, _)) = awakening_title {
+        let Ok(grow) = crate::completion_projection::grow(&logical) else {
+            return Ok(None);
+        };
+        if row.level < *level || !(*stage..=3).contains(&(grow >> 4)) {
+            return Ok(None);
+        }
     }
     let mut active = accepted_ids(&state)?;
     let mut done = ids(&state, "completed_quests")?;
@@ -657,15 +693,23 @@ fn plan(
     let mut gold = crate::ordinary3_pickup::wallet(&state, "gold");
     let prior_gold = gold;
     let costs = progress.ordinary_finish_costs(id);
-    // Original TitleBook.CorrectReward and zero-cost check for this exact
-    // title. Existing receipt and balance logic below remains unchanged.
-    if id == 6577
+    // Original TitleBook.CorrectReward and zero-cost checks for these exact
+    // fixed titles. Existing receipt and balance logic remains unchanged.
+    let fixed_title = if id == 6577 {
+        Some(26685)
+    } else {
+        awakening_title.map(|entry| entry.3)
+    };
+    if let Some(item) = fixed_title
         && (!costs.is_empty()
             || award.exp != 0
             || award.gold != 0
-            || award.items.as_slice() != [(26685, 1)]
-            || data.item_cats.get(&26685) != Some(&1)
-            || progress.reward_equipment(26685).0 != 17)
+            || award.items.as_slice() != [(item, 1)]
+            || data.item_cats.get(&item) != Some(&1)
+            || progress
+                .reward_equipment(u32::try_from(item).map_err(|_| invalid())?)
+                .0
+                != 17)
     {
         return Ok(None);
     }
@@ -1427,5 +1471,7 @@ mod ordinary_class_side_reward_tests {
     }
 }
 
+#[cfg(test)]
+mod title_awakening;
 #[cfg(test)]
 mod title_skill_reset;
