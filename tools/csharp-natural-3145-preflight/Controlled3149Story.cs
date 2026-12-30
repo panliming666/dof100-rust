@@ -650,6 +650,7 @@ internal static class Controlled3149Story
                     Require(currentSecond.Account==final.AccountId&&currentSecond.Selected?.Id==final.Id
                         && !currentSecond.PlayerDead&&actor.Item1==404);
                     var beforeEvent=capture();
+                    var previousAdventure=currentSecond.Adventure;
                     EventProvider? provider=null;
                     if(observeEffects)
                     {
@@ -708,8 +709,24 @@ internal static class Controlled3149Story
                         // Never call EnemyGround or any loot RNG again.
                         Require(Body38(hit).SequenceEqual(Packets.GroundDeath(actor.Item1,0,actualGround))
                             && Body38(duplicate).SequenceEqual(Packets.GroundDeath(actor.Item1,0,Array.Empty<DungeonGroundDrop>())));
+                        // Original current-owner C39 suffix exposes the new
+                        // read-only adventure progress after the real XP/wear.
+                        // Compare the actual source frame with its original
+                        // serializer, not a different RNG or stored packet.
+                        var nextAdventure=store.AdventureFor(afterEvent.AccountId);
+                        Require(secondRow.Level==afterEvent.Level&&Live().AdventureOwner==afterEvent.Id
+                            && Live().Adventure==nextAdventure&&nextAdventure!=previousAdventure
+                            && nextAdventure.Points==previousAdventure.Points&&nextAdventure.Level==previousAdventure.Level
+                            && nextAdventure.Glory==previousAdventure.Glory&&nextAdventure.Coins==previousAdventure.Coins
+                            && nextAdventure.Materials==previousAdventure.Materials);
+                        var progressFrame=hit.Single(f=>f[0]==0&&Opcode(f)==1337);
+                        Require(progressFrame.Length>16&&progressFrame[15] is 0 or 1
+                            && !Notice(duplicate,1337));
+                        var progressBody=progressFrame[15]==1?Wire.ZlibDecompress(progressFrame[16..]):progressFrame[16..];
+                        Require(progressBody.SequenceEqual(Packets.AdventureUpdate((ushort)afterEvent.Id,nextAdventure)));
+                        var progressHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(progressBody)).ToLowerInvariant();
                         effects=ObserveEventEffects(provider!,beforeEvent,eventPhysical,secondRow,afterEvent,
-                            expectedXp!.Value,liveEvent);
+                            expectedXp!.Value,liveEvent,progressHash);
                     }
                     // Only aggregate effects; no raw actor payload, drops,
                     // current character, archive, or private packet body.
@@ -851,7 +868,7 @@ internal static class Controlled3149Story
     }
 
     static object ObserveEventEffects(EventProvider provider,Physical before,Physical after,
-        CharRow oldRow,CharRow newRow,ulong expectedXp,GameSession live)
+        CharRow oldRow,CharRow newRow,ulong expectedXp,GameSession live,string adventureWireSha256)
     {
         const BindingFlags StaticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
         JsonObject State(CharRow row)=>JsonNode.Parse(row.StateJson)!.AsObject();
@@ -915,6 +932,7 @@ internal static class Controlled3149Story
             SpChanged=growth.Contains("sp_spent"),ExpertChanged=growth.Contains("expert_job"),
             GrowthFields=growth.Length,DurabilityChanges=wearCount,RevisionDelta=revisionDelta,
             GroundChecked=live.GroundDrops.Count,GroundWireExact=true,DuplicateGroundWireExact=true,
+            AdventureProgressOnly=true,AdventureWireSha256=adventureWireSha256,
             NoPickup=true,NoSettlement=true};
     }
 

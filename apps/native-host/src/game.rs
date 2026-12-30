@@ -5702,15 +5702,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .store
                         .account_snapshot(&row.account_id)
                         .map_err(db)?;
-                    crate::story3150_entry::event_request_scope(
-                        &physical,
-                        row,
-                        &session.room_runtime,
-                        &packet.body,
-                        (now / 1000) as i64,
-                        true,
-                    )
-                    .map_err(db)?
+                    let isolated_owner = session.room_runtime.story3150_event.is_some() || {
+                        let online = services
+                            .online
+                            .lock()
+                            .map_err(|_| io::Error::other("online session lock"))?;
+                        !physical
+                            .characters
+                            .iter()
+                            .any(|other| other.id != row.id && online.contains_key(&other.id))
+                    };
+                    isolated_owner
+                        && crate::story3150_entry::event_request_scope(
+                            &physical,
+                            row,
+                            &session.room_runtime,
+                            &packet.body,
+                            (now / 1000) as i64,
+                            true,
+                        )
+                        .map_err(db)?
                 } else {
                     false
                 };

@@ -1117,6 +1117,7 @@ fn observe_next3150_entry(
                     && effects["Provider"]["ModifiersDisabled"] == true
                     && effects["GroundWireExact"] == true
                     && effects["DuplicateGroundWireExact"] == true
+                    && effects["AdventureProgressOnly"] == true
             );
             // The actual source current room already returned its original
             // N29; derive this event's only supported actor from that proof.
@@ -1229,6 +1230,8 @@ fn observe_next3150_entry(
                 changed.len()
             );
             let exp = controlled_view(&hit, 37);
+            let progress = controlled_view(&hit, 1337);
+            assert!(effects["AdventureWireSha256"] == format!("{:x}", Sha256::digest(&progress)));
             assert_eq!(exp[0], updated.level);
             assert_eq!(u64::from_le_bytes(exp[1..9].try_into().unwrap()), total);
             let provider: Value = serde_json::from_str(include_str!(
