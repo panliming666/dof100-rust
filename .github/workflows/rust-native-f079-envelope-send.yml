@@ -1,7 +1,7 @@
 name: Original and native fd72 ordinary paid own guild envelope send
 on:
   push:
-    branches: ['feat/prd-f079-envelope-send-native-20261230']
+    branches: ['draft/prd-f079-envelope-send-native-20261230']
     paths:
       - 'tools/csharp-guild-envelope-send-oracle/**'
       - 'apps/native-host/src/guild_envelope_send.rs'
