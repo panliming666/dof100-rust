@@ -89,7 +89,8 @@ jobs:
           printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
           source_db="dnf100_arad_intro_source_$suffix"
           rust_db="dnf100_arad_recruit_rust_$suffix"
-          for secret in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db" "$rust_db"; do
+          intro_db="dnf100_arad_intro_rust_$suffix"
+          for secret in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db" "$rust_db" "$intro_db"; do
             echo "::add-mask::$secret"
           done
           export MYSQL_ROOT_PASSWORD="$root_password"
@@ -107,7 +108,7 @@ jobs:
           test "$ready" = 1
           {
             printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
-            for database in "$source_db" "$rust_db"; do
+            for database in "$source_db" "$rust_db" "$intro_db"; do
               printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
             done
           } | sql > "$private_dir/setup.log" 2>&1
@@ -122,11 +123,25 @@ jobs:
           fi
           grep -Fq 'CSHARP_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true' "$private_dir/source.log"
           test -s "$CSHARP_ARAD_INTRO_REWARD_JSON"
+          # Existing exact ordinary warm intro regression first. This job uses
+          # its genuinely earned native ticket state, not a fabricated or
+          # reconstructed positive balance. No private artifacts are uploaded.
+          export RUST_ARAD_INTRO_REWARD_DATABASE="$intro_db"
+          export RUST_ARAD_INTRO_REWARD_EVIDENCE="$private_dir/native-intro.json"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test arad_intro_reward_tcp source_arad_intro_reward -- --ignored --exact --nocapture > "$private_dir/native-intro.log" 2>&1; then
+            echo 'Existing exact native Arad intro regression failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fq 'NATIVE_ARAD_INTRO_REWARD_PASS cases=9 ordinary-warm=true fresh-relogin=true' "$private_dir/native-intro.log"
+          grep -q '^test result: ok. 1 passed; 0 failed;' "$private_dir/native-intro.log"
+          test -s "$RUST_ARAD_INTRO_REWARD_EVIDENCE"
+          echo 'Existing exact native Arad intro regression passed'
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --lib adventure_day::warm_arad_recruit::tests::source_warm_intro_then_paid_recruit_rollback -- --ignored --exact --nocapture > "$private_dir/test.log" 2>&1; then
             # Only emit exact fixed stage tokens; never print assert values or
             # raw panic text (which could include fixture rows or credentials).
-            grep -Ex 'ARAD_RECRUIT_STAGE:(fixture-load|fixture-pin|fixture-warm-trace|schema-init|source-seed|physical-seed|owner-read|pre-gift|actual-intro|gift-after|gift-source-match|wrong-owner|rollback-fault|rollback-service|rollback-result|paid-service|paid-publication|paid-state|stale-request|duplicate-request|duplicate-state|unrelated-rows|complete)' "$private_dir/test.log" | tail -n 3 || true
-            grep -Eo 'apps/native-host/src/adventure_day/warm_arad_recruit\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/test.log" | tail -n 1 || true
+            grep -Ex 'ARAD_RECRUIT_STAGE:(fixture-load|fixture-pin|fixture-warm-trace|schema-init|source-seed|physical-seed|owner-read|native-intro-evidence|gift-source-match|paid-warm-owner|wrong-owner|rollback-fault|rollback-service|rollback-result|paid-service|paid-publication|paid-state|stale-request|duplicate-request|duplicate-state|unrelated-rows|complete)' "$private_dir/test.log" | tail -n 3 || true
+            grep -Ex 'ARAD_RECRUIT_SERVICE:(warm|paid|rollback)-(declined|Unavailable|InvalidRecord|InvalidConfig|AlreadyInitialized|RevisionConflict|CommitOutcomeUnknown)' "$private_dir/test.log" | tail -n 3 || true
+            grep -Eo '(apps/native-host/)?src/adventure_day/warm_arad_recruit\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_dir/test.log" | tail -n 1 || true
             echo 'Ordinary Arad ticket recruit SQL failed (private test log withheld)'
             exit 1
           fi

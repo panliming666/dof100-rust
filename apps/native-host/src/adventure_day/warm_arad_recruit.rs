@@ -609,7 +609,60 @@ mod tests {
             .find(|c| c["Label"] == "intro-first")
             .unwrap();
         eprintln!("ARAD_RECRUIT_STAGE:fixture-warm-trace");
-        let before = &source_case["Before"];
+        // The existing proven native test actually logs in, selects, opens
+        // the owner's Arad view, consumes the source intro command and
+        // compares its frames and world to the fixed original source. Its
+        // private native result is the only positive ticket fixture here.
+        eprintln!("ARAD_RECRUIT_STAGE:native-intro-evidence");
+        let native: Value = serde_json::from_slice(
+            &std::fs::read(std::env::var("RUST_ARAD_INTRO_REWARD_EVIDENCE").unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(native["SourceCommit"], source["SourceCommit"]);
+        assert_eq!(native["RustCommit"], source["RustCommit"]);
+        assert_eq!(native["Complete"], true);
+        assert_eq!(native["Cases"].as_array().unwrap().len(), 9);
+        let native_case = native["Cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["Label"] == "intro-first")
+            .unwrap();
+        let before = &native_case["After"];
+        let world = |state: &Value| -> Value {
+            serde_json::from_str(state["Globals"].as_str().unwrap()).unwrap()
+        };
+        let old_world = world(&native_case["Before"]);
+        let paid_world = world(before);
+        assert_eq!(old_world, world(&source_case["Before"]));
+        assert_eq!(paid_world, world(&source_case["After"]));
+        let old_data = &old_world["AdventureAccounts"][owner];
+        let paid_data = &paid_world["AdventureAccounts"][owner];
+        assert_eq!(old_data["Materials"]["Ticket"], 0);
+        assert_eq!(paid_data["Materials"]["Ticket"], 10);
+        assert!(
+            !AradAccountState::read_native(old_data["AradState"].as_str())
+                .unwrap()
+                .tutorial_gift
+        );
+        assert!(
+            AradAccountState::read_native(paid_data["AradState"].as_str())
+                .unwrap()
+                .tutorial_gift
+        );
+        for field in ["Accounts", "Characters", "Documents"] {
+            assert_eq!(before[field], native_case["Before"][field]);
+        }
+        assert!(
+            before["Revision"].as_i64().unwrap()
+                > native_case["Before"]["Revision"].as_i64().unwrap()
+        );
+        assert_eq!(
+            before["Revision"].as_i64().unwrap()
+                - native_case["Before"]["Revision"].as_i64().unwrap(),
+            source_case["After"]["Revision"].as_i64().unwrap()
+                - source_case["Before"]["Revision"].as_i64().unwrap()
+        );
         let now = (source_case["Now"].as_u64().unwrap() / 1000) as i64;
         let database = std::env::var("RUST_ARAD_RECRUIT_DATABASE").unwrap();
         assert!(
@@ -640,8 +693,8 @@ mod tests {
                 .pass(Some(password)),
         )
         .unwrap();
-        // Reuse the original actual selected-role source trace, without
-        // manufacturing an unlocked roster, a positive ticket, or a reward.
+        // Preserve the complete native post-intro physical snapshot in a
+        // separate disposable schema. No ticket/role/world field is edited.
         eprintln!("ARAD_RECRUIT_STAGE:source-seed");
         for (ordinal, raw) in before["Accounts"].as_array().unwrap().iter().enumerate() {
             let raw = raw.as_str().unwrap();
@@ -687,45 +740,29 @@ mod tests {
             ..Default::default()
         };
         let snapshot_data = |snapshot: &NativeAccountSnapshot| account(snapshot).unwrap().clone();
-        eprintln!("ARAD_RECRUIT_STAGE:pre-gift");
-        let initial_data = snapshot_data(&initial);
-        assert_eq!(initial_data["Materials"]["Ticket"], 0);
-        assert!(
-            !AradAccountState::read_native(initial_data["AradState"].as_str())
-                .unwrap()
-                .tutorial_gift
-        );
-        eprintln!("ARAD_RECRUIT_STAGE:actual-intro");
-        let gift = super::super::warm_arad_reward::warm_arad_reward(
-            &store,
-            &initial,
-            super::super::warm_arad_reward::WarmAradRewardScope {
-                row: &row,
-                cache: &cache,
-                opcode: 1800,
-                body: &[0],
-                now,
-                runtime: &runtime,
-                guild: (0, 0),
-            },
-        )
-        .unwrap()
-        .expect("existing source warm reward producer");
-        eprintln!("ARAD_RECRUIT_STAGE:gift-after");
-        let given = snapshot_data(&gift.snapshot);
+        eprintln!("ARAD_RECRUIT_STAGE:gift-source-match");
+        let given = snapshot_data(&initial);
+        assert_eq!(given, *paid_data);
         assert_eq!(given["Materials"]["Ticket"], 10);
         assert!(
             AradAccountState::read_native(given["AradState"].as_str())
                 .unwrap()
                 .tutorial_gift
         );
-        let expected_source: Value =
-            serde_json::from_str(source_case["After"]["Globals"].as_str().unwrap()).unwrap();
-        assert_eq!(
-            given["Materials"]["Ticket"],
-            expected_source["AdventureAccounts"][owner]["Materials"]["Ticket"]
-        );
-        eprintln!("ARAD_RECRUIT_STAGE:gift-source-match");
+        // Check the exact existing warm-owner proof without admitting any
+        // alternate state or changing the roster before the paid command.
+        eprintln!("ARAD_RECRUIT_STAGE:paid-warm-owner");
+        match warm_owner_overview_coin_operations(&initial, &row, &cache, now) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                eprintln!("ARAD_RECRUIT_SERVICE:warm-declined");
+                panic!("native actual post-intro warm proof declined");
+            }
+            Err(error) => {
+                eprintln!("ARAD_RECRUIT_SERVICE:warm-{error:?}");
+                panic!("native actual post-intro warm proof error");
+            }
+        }
         let paid_before = capture(&mut sql);
         fn scope<'a>(
             row: &'a CharacterRecord,
@@ -744,12 +781,12 @@ mod tests {
         }
         let make_draw = || Draws(vec![(10000, 0), (63, 0)]);
         eprintln!("ARAD_RECRUIT_STAGE:wrong-owner");
-        let mut wrong_owner = gift.cache.clone();
+        let mut wrong_owner = cache.clone();
         wrong_owner.owner = row.id.wrapping_add(1);
         assert!(
             warm_arad_recruit_with_random(
                 &store,
-                &gift.snapshot,
+                &initial,
                 scope(&row, &runtime, &wrong_owner, now),
                 &mut Draws(vec![])
             )
@@ -764,23 +801,34 @@ mod tests {
         eprintln!("ARAD_RECRUIT_STAGE:rollback-service");
         let failed = warm_arad_recruit_with_random(
             &store,
-            &gift.snapshot,
-            scope(&row, &runtime, &gift.cache, now),
+            &initial,
+            scope(&row, &runtime, &cache, now),
             &mut make_draw(),
         );
         eprintln!("ARAD_RECRUIT_STAGE:rollback-result");
-        assert!(failed.is_err());
+        match failed {
+            Err(error) => eprintln!("ARAD_RECRUIT_SERVICE:rollback-{error:?}"),
+            Ok(_) => panic!("fault unexpectedly returned a plan"),
+        }
         assert_eq!(capture(&mut sql), paid_before);
         sql.query_drop("DROP TRIGGER arad_recruit_fault").unwrap();
         eprintln!("ARAD_RECRUIT_STAGE:paid-service");
-        let result = warm_arad_recruit_with_random(
+        let result = match warm_arad_recruit_with_random(
             &store,
-            &gift.snapshot,
-            scope(&row, &runtime, &gift.cache, now),
+            &initial,
+            scope(&row, &runtime, &cache, now),
             &mut make_draw(),
-        )
-        .unwrap()
-        .unwrap();
+        ) {
+            Ok(Some(result)) => result,
+            Ok(None) => {
+                eprintln!("ARAD_RECRUIT_SERVICE:paid-declined");
+                panic!("actual native warm owner paid request declined");
+            }
+            Err(error) => {
+                eprintln!("ARAD_RECRUIT_SERVICE:paid-{error:?}");
+                panic!("actual native warm owner paid request failed");
+            }
+        };
         eprintln!("ARAD_RECRUIT_STAGE:paid-publication");
         assert_eq!(
             result
@@ -808,8 +856,8 @@ mod tests {
         eprintln!("ARAD_RECRUIT_STAGE:stale-request");
         let stale = warm_arad_recruit_with_random(
             &store,
-            &gift.snapshot,
-            scope(&row, &runtime, &gift.cache, now),
+            &initial,
+            scope(&row, &runtime, &cache, now),
             &mut make_draw(),
         )
         .unwrap()
