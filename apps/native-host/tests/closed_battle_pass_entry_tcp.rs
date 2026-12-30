@@ -167,7 +167,8 @@ fn actual_fd72_closed_battle_pass_entry_tcp() {
         );
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let server = NativeGameServer::start_with_clock_and_arad_entropy(
+        let activity = ClosedActivity::new(&data["Activity"]);
+        let server = NativeGameServer::start_with_clock_and_activity_file_and_arad_entropy(
             listener,
             store.clone(),
             pending,
@@ -177,6 +178,7 @@ fn actual_fd72_closed_battle_pass_entry_tcp() {
                 roster_slots: 50,
             },
             clock.clone(),
+            Some(activity.path.clone()),
             Arc::new(observed_arad::ObservedArad::new(&owner, &data["EntryEntropy"]).unwrap()),
         )
         .unwrap();
@@ -224,4 +226,30 @@ fn actual_fd72_closed_battle_pass_entry_tcp() {
     println!(
         "\nNATIVE_FD72_CLOSED_PASS_ENTRY_TCP_PASS sessions=3 frames={total} retained=true original-http=true"
     );
+}
+
+struct ClosedActivity {
+    path: std::path::PathBuf,
+}
+impl ClosedActivity {
+    fn new(value: &Value) -> Self {
+        let directory = std::env::temp_dir().join(format!(
+            "dof100-closed-pass-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("activities.json");
+        std::fs::write(&path, value.to_string()).unwrap();
+        Self { path }
+    }
+}
+impl Drop for ClosedActivity {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(self.path.parent().unwrap());
+    }
 }
