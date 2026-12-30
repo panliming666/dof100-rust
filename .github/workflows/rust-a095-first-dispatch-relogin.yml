@@ -1,7 +1,7 @@
 name: Original and native isolated current owner first Pixel dispatch and fresh return
 on:
   push:
-    branches: ['hold/prd-a095-first-dispatch-relogin']
+    branches: ['draft/prd-a095-first-dispatch-relogin']
     paths:
       - 'tools/csharp-pixel-dispatch-return-source-oracle/**'
       - 'apps/native-host/tests/pixel_entry_source_receipt.rs'
