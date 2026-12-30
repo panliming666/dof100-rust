@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original weekly mission default panel invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool receiptOnly=args.Length==2&&args[1]=="--native-receipt";
+Need((args.Length==1||receiptOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -109,6 +110,7 @@ void Configure(bool master){
     Same(before,Capture());
 }
 int Week()=>FestivalRules.ThursdayWeek(DateTimeOffset.UtcNow);
+var actualPanels=new List<string>();
 async Task Pulse(Peer peer,string stage,bool enabled,bool emits){
     Console.WriteLine("CSHARP_WEEKLY_DEFAULT_STAGE:"+stage);
     var actor=Current();Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"actual already ready source owner");
@@ -118,6 +120,7 @@ async Task Pulse(Peer peer,string stage,bool enabled,bool emits){
     Need(ReferenceEquals(Current(),actor)&&Week()==week&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"same actual ready source owner and week");
     var panels=frames.Where(f=>Key(f,0,2110)).ToArray();
     Need(panels.Length==(emits?1:0)&&panels.All(f=>f.AsSpan(16).SequenceEqual(expected)),"exact original weekly default or absence");
+    if(emits)actualPanels.Add(Convert.ToHexString(panels[0].AsSpan(16)));
     if(enabled)Need(actor.WeeklyView is {} view&&view.Character==role.Id&&view.Week==week&&view.Revision==game.Activities.Read().Revision,"source current own view identity/revision");
     else Need(actor.WeeklyView==null,"source closed invalidates view");
     Same(before,Capture());
@@ -138,7 +141,26 @@ try{
     Configure(false);
     await Pulse(peer,"final-close-pulse",false,false);
     Need(Week()==week,"same original actual service week");Same(baseline,Capture());
+    if(receiptOnly){
+        // WeeklyView is explicitly bound to operator revision in original
+        // RefreshWeeklyPeriodAsync. Same enabled profile Update increments
+        // revision without changing the source owner or task book.
+        Configure(true);
+        await Pulse(peer,"revision-initial",true,true);
+        Configure(true);
+        await Pulse(peer,"revision-republish",true,true);
+        await Pulse(peer,"revision-repeat",true,false);
+        Configure(false);
+        await Pulse(peer,"revision-final-close",false,false);
+        Need(Week()==week,"same original actual service week");Same(baseline,Capture());
+    }
     await Exit(peer);Need(online.Count==0,"all generated owner sockets retired");
+    if(receiptOnly){
+        Need(actualPanels.Count==4&&actualPanels.All(body=>body==actualPanels[0]),"four actually observed original default bodies");
+        using var output=new FileStream(Path.Combine(dir,"weekly-default-receipt.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(output,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),ActualPanels=actualPanels,Week=week,ReadyPulses=11,Absent=7,RevisionRepublish=1,NoPlayerWrite=true,NoLoginTaskOrClaim=true});
+        Console.WriteLine("CSHARP_WEEKLY_DEFAULT_REVISION_PASS additional_pulses=4 exact_count=2 same_active_revision_republish=1 unchanged_repeat_absent=1 no_player_write=true");
+    }
     Console.WriteLine("CSHARP_WEEKLY_DEFAULT_PASS real_auth=1 operator_updates=4 ready_pulses=7 n2110_exact=2 n2110_absent=5 task_rows=8 zero_counts=8 no_player_write=true no_login_task_or_claim=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable

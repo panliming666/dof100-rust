@@ -12,9 +12,267 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
         // across an operator switch, rollback or invalid profile.
         session.journey_sample = None;
     }
+    session
+        .weekly_mission_lifecycle
+        .observe_config(view.schedule.weekly_mission_profile());
     if !view.schedule.enabled {
         session.journey_shown = None;
     }
+    Ok(())
+}
+
+// A139: one actual original ordinary same-day owner scope, never general
+// visibility/admission/claims or unrelated weekly attendance (event2208).
+fn weekly_mission_owner(
+    session: &Session,
+    services: &Services,
+    require_login_marker: bool,
+) -> io::Result<
+    Option<(
+        crate::store::NativeAccountSnapshot,
+        crate::store::CharacterRecord,
+    )>,
+> {
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(None);
+    };
+    if session.verified_mac.is_none()
+        || (require_login_marker && session.town_login_ready_since.is_none())
+        || !session.room_runtime.backpack_init_sent
+        || session.room_runtime.phase != "Town"
+        || session.room_runtime.dungeon_id != 0
+        || session.room_runtime.map_id != 0
+        || session.room_runtime.town != 38
+        || session.room_runtime.area != 1
+        || !session.room_runtime.in_login_room
+        || session.room_runtime.player_dead
+        || session.room_runtime.room_load
+        || session.room_runtime.pending_room.is_some()
+        || session.room_runtime.wisdom.is_some()
+        || session.room_runtime.pending_story_walk.is_some()
+        || !super::current_town_owner(session, services)?
+    {
+        return Ok(None);
+    }
+    let Ok(snapshot) = services.store.account_snapshot(&row.account_id) else {
+        return Ok(None);
+    };
+    if super::sole_ordinary_hero_owner(session, services, Some(&snapshot)).is_none()
+        || snapshot.characters.as_slice() != std::slice::from_ref(row)
+    {
+        return Ok(None);
+    }
+    let physical = snapshot.characters[0].clone();
+    Ok(Some((snapshot, physical)))
+}
+
+fn weekly_mission_send(writer: &mut SharedWriter, body: &[u8; 225]) -> io::Result<()> {
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 2110,
+        },
+        body,
+        false,
+    )
+}
+
+/// Runs only after actual completed C4, physical selected role adoption
+/// and existing peer binding. First login is an isolated source event
+/// fact, not an enrollment, claim or generic activity privilege.
+pub(super) fn publish_weekly_mission_selection(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    use crate::{store::StoreError, weekly_mission_default_lifecycle::WeeklyDefaultProfile};
+    let Some((id, selected_schedule)) = session.weekly_mission_selection.take() else {
+        return Ok(());
+    };
+    let actual_schedule = services.journey_schedule.refresh()?.schedule;
+    let profile = actual_schedule.weekly_mission_profile();
+    let stable = actual_schedule == selected_schedule;
+    session
+        .weekly_mission_lifecycle
+        .selected(id, profile, stable);
+    if !stable || !matches!(profile, WeeklyDefaultProfile::Active { .. }) {
+        return Ok(());
+    }
+    let Some((snapshot, row)) = weekly_mission_owner(session, services, true)? else {
+        return Ok(());
+    };
+    if row.id != id {
+        return Ok(());
+    }
+    let seconds = (now / 1000) as i64;
+    let Ok(actual_day) = crate::journey::service_day((services.clock.unix_millis()? / 1000) as i64)
+    else {
+        return Ok(());
+    };
+    if crate::journey::service_day(seconds).ok() != Some(actual_day) {
+        return Ok(());
+    }
+    let mut auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("weekly mission auction cache"))?;
+    let Ok(before) = services.store.load_journey_document() else {
+        return Ok(());
+    };
+    if let Some(cached) = auction.as_ref() {
+        // The existing source-equivalent C4 initializes the absent market
+        // cache to the exact pinned empty default without a durable row.
+        // Accept only this precise representation; never normalize a stale
+        // or noncanonical existing document into a new task8 write.
+        let absent_default = before.revision == 0
+            && before.document.is_none()
+            && cached.revision == 0
+            && crate::journey::NativeJourneyCatalog::pinned()
+                .and_then(|catalog| catalog.document(None))
+                .ok()
+                .as_ref()
+                == cached.document.as_ref()
+            && cached.document.is_some();
+        if cached != &before && !absent_default {
+            return Ok(());
+        }
+    }
+    let Ok((week, prior)) =
+        crate::weekly_mission_login::current_view(&snapshot, &row, &before, seconds)
+    else {
+        return Ok(());
+    };
+    if services.journey_schedule.refresh()?.schedule != actual_schedule
+        || super::sole_ordinary_hero_owner(session, services, Some(&snapshot)).is_none()
+    {
+        return Ok(());
+    }
+    let result = services
+        .store
+        .commit_weekly_mission_login(&snapshot, &row, &before, seconds);
+    let (confirmed, body) = match result {
+        Ok(saved) => {
+            // Exact one original document boundary, or same-day no-op.
+            if saved.wrote != (saved.document.revision != before.revision)
+                || (saved.wrote && before.revision.checked_add(1) != Some(saved.document.revision))
+                || saved.body[97] != 1
+            {
+                return Ok(());
+            }
+            (saved.document, saved.body)
+        }
+        Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
+            // SQL failure is ancillary to C4. Only a confirmed unchanged
+            // physical owner/document may publish the real prior count.
+            // CommitOutcomeUnknown never retries or fabricates a zero result.
+            let Ok(reloaded) = services.store.load_journey_document() else {
+                return Ok(());
+            };
+            let Some((again, current)) = weekly_mission_owner(session, services, true)? else {
+                return Ok(());
+            };
+            if again.revision != snapshot.revision
+                || again.globals != snapshot.globals
+                || again.account.id != snapshot.account.id
+                || again.account.created != snapshot.account.created
+                || again.account.password_hash != snapshot.account.password_hash
+                || again.account.other != snapshot.account.other
+                || current != row
+                || reloaded != before
+            {
+                return Ok(());
+            }
+            (reloaded, prior)
+        }
+        Err(_) => return Ok(()),
+    };
+    *auction = Some(confirmed);
+    // A confirmed actual C4 is not forgotten if the operator closes
+    // before the source panel can be written. It is never shown until
+    // the next actual source-eligible read.
+    session
+        .weekly_mission_lifecycle
+        .selected_active_verified_unpublished(id);
+    if services.journey_schedule.refresh()?.schedule != actual_schedule
+        || crate::journey::service_day((services.clock.unix_millis()? / 1000) as i64).ok()
+            != Some(actual_day)
+        || super::sole_ordinary_hero_owner(session, services, Some(&snapshot)).is_none()
+    {
+        return Ok(());
+    }
+    weekly_mission_send(writer, &body)?;
+    session
+        .weekly_mission_lifecycle
+        .selected_active_verified(id, week, profile);
+    Ok(())
+}
+
+/// Source revision/role/service-week window; no login mutation on heartbeat,
+/// no changing a previously earned count on operator close/reopen.
+pub(super) fn publish_weekly_mission_ready(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    now: u64,
+) -> io::Result<()> {
+    if session.entry_quest_pending {
+        return Ok(());
+    }
+    let Some((snapshot, row)) = weekly_mission_owner(session, services, false)? else {
+        return Ok(());
+    };
+    let schedule = services.journey_schedule.current();
+    let profile = schedule.weekly_mission_profile();
+    session.weekly_mission_lifecycle.ready(row.id, profile);
+    let seconds = (now / 1000) as i64;
+    let Ok(day) = crate::journey::service_day(seconds) else {
+        return Ok(());
+    };
+    let Some(week) = day.checked_sub(3).map(|d| d / 7) else {
+        return Ok(());
+    };
+    if !session
+        .weekly_mission_lifecycle
+        .pending(row.id, week, profile)
+    {
+        return Ok(());
+    }
+    let _auction = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("weekly mission auction cache"))?;
+    let Some((current_snapshot, current_row)) = weekly_mission_owner(session, services, false)?
+    else {
+        return Ok(());
+    };
+    if current_row != row
+        || current_snapshot.revision != snapshot.revision
+        || current_snapshot.globals != snapshot.globals
+        || services.journey_schedule.refresh()?.schedule != schedule
+    {
+        return Ok(());
+    }
+    let Ok(saved) = services.store.load_journey_document() else {
+        return Ok(());
+    };
+    let Ok((actual_week, body)) =
+        crate::weekly_mission_login::current_view(&snapshot, &row, &saved, seconds)
+    else {
+        return Ok(());
+    };
+    if actual_week != week
+        || services.journey_schedule.refresh()?.schedule != schedule
+        || crate::journey::service_day((services.clock.unix_millis()? / 1000) as i64).ok()
+            != Some(day)
+        || super::sole_ordinary_hero_owner(session, services, Some(&snapshot)).is_none()
+    {
+        return Ok(());
+    }
+    weekly_mission_send(writer, &body)?;
+    session
+        .weekly_mission_lifecycle
+        .published(row.id, week, profile);
     Ok(())
 }
 

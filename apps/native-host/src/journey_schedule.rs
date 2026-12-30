@@ -27,6 +27,9 @@ pub struct JourneySchedule {
     pub(crate) jar_progress_default_read_only: bool,
     pub(crate) jar_progress_default_closed: bool,
     pub(crate) jar_progress_start: Option<(i64, u32)>,
+    /// Isolated source2615 owner status and first same-day login only.
+    pub(crate) weekly_mission_active: bool,
+    pub(crate) weekly_mission_closed: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -126,6 +129,13 @@ impl JourneySchedule {
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled),
                 jar_progress_start,
+                weekly_mission_active: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| e.id == 2615 && e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 2615),
+                weekly_mission_closed: snapshot.events.iter().any(|e| e.id == 2615 && !e.enabled)
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled),
             })
         }
     }
@@ -190,7 +200,23 @@ impl JourneySchedule {
             jar_progress_default_read_only: false,
             jar_progress_default_closed: false,
             jar_progress_start: None,
+            weekly_mission_active: false,
+            weekly_mission_closed: false,
         })
+    }
+    pub(crate) fn weekly_mission_profile(
+        &self,
+    ) -> crate::weekly_mission_default_lifecycle::WeeklyDefaultProfile {
+        use crate::weekly_mission_default_lifecycle::WeeklyDefaultProfile;
+        if self.weekly_mission_active {
+            WeeklyDefaultProfile::Active {
+                revision: self.revision,
+            }
+        } else if self.weekly_mission_closed {
+            WeeklyDefaultProfile::Closed
+        } else {
+            WeeklyDefaultProfile::Unsupported
+        }
     }
     pub fn visibility(&self) -> std::io::Result<Vec<u8>> {
         self.visibility_for_roster(false)

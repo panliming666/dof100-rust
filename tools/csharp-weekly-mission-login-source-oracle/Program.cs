@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original weekly mission first login invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool receiptOnly=args.Length==2&&args[1]=="--native-receipt";
+Need((args.Length==1||receiptOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -80,19 +81,26 @@ async Task<Peer> Authenticate(string label){
     return peer;
 }
 
-async Task SelectAndReady(Peer peer,string stage,bool enabled){
+var actualPanels=new List<string>();string? rollbackPanel=null, reopenedPanel=null;
+async Task SelectAndReady(Peer peer,string stage,bool enabled,int count=1,bool closeBeforeReady=false){
     Console.WriteLine("CSHARP_WEEKLY_LOGIN_STAGE:"+stage);
     var select=await peer.Exchange(4,[0,0]);
     Need(select.Any(f=>Key(f,1,4)&&f[16]==1)&&select.Any(f=>Key(f,0,1)),"actual original own selection");
     var actor=Current();
     Need(actor.EntryQuestSyncPending&&!actor.ChannelReconnect&&!actor.ChannelEntryAreaPending,"actual Town entry before ready");
+    if(closeBeforeReady){
+        Need(enabled&&count==1&&select.Any(f=>Key(f,0,2110)&&f.AsSpan(16).SequenceEqual(Expected(1))),"actual source task8 exists before first readiness");
+        Configure(false);
+    }
     var beforeReady=Capture();var ready=await peer.Exchange(1715,new byte[16]);
     actor=Current();
     Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"real Town ready completed");
     var panels=select.Concat(ready).Where(f=>Key(f,0,2110)).ToArray();
     if(enabled){
-        Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(Expected(1)),"original weekly first fact exact N2110");
-        Need(actor.WeeklyView is {} view&&view.Character==role.Id&&view.Week==Week()&&view.Revision==game.Activities.Read().Revision,"same owned source view");
+        Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(Expected(count)),"original weekly exact N2110");
+        if(count==0)rollbackPanel=Convert.ToHexString(panels[0].AsSpan(16));else actualPanels.Add(Convert.ToHexString(panels[0].AsSpan(16)));
+        if(closeBeforeReady)Need(actor.WeeklyView==null,"source close clears view, not physical task8");
+        else Need(actor.WeeklyView is {} view&&view.Character==role.Id&&view.Week==Week()&&view.Revision==game.Activities.Read().Revision,"same owned source view");
     }else Need(panels.Length==0&&actor.WeeklyView==null,"closed weekly not sent");
     Same(beforeReady,Capture());
 }
@@ -159,10 +167,33 @@ try{
     if(OwnAuctionDocument(baseline) is {} beforeDoc)
         Need(JsonNode.Parse(beforeDoc["Raw"]!.GetValue<string>())!["Festivals"]!.AsObject().Count==0,"closed original owner has no persisted weekly history");
     Configure(true);Same(baseline,Capture());
+    if(receiptOnly){
+        // Exact disposable source auction-document transaction failure; no
+        // source login flag or elapsed data is fabricated. Both insert and
+        // update are guarded because the original document may be absent.
+        void Sql(string text){using var q=new MySqlCommand(text,sql);q.ExecuteNonQuery();}
+        Sql("CREATE TRIGGER weekly_login_insert_fault BEFORE INSERT ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated source login rollback'; END IF; END");
+        Sql("CREATE TRIGGER weekly_login_update_fault BEFORE UPDATE ON cn100_documents FOR EACH ROW BEGIN IF NEW.document_key='auction-mailbox' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated source login rollback'; END IF; END");
+        try{
+            using var failed=await Authenticate("rollback-auth");Same(baseline,Capture());
+            await SelectAndReady(failed,"rollback-entry",true,count:0);Same(baseline,Capture());
+            await Exit(failed);Same(baseline,Capture());
+        }finally{Sql("DROP TRIGGER weekly_login_update_fault");Sql("DROP TRIGGER weekly_login_insert_fault");}
+    }
     using(var enabled=await Authenticate("first-weekly-auth")){
         Same(baseline,Capture());
-        await SelectAndReady(enabled,"first-weekly-entry",true);
+        await SelectAndReady(enabled,"first-weekly-entry",true,closeBeforeReady:receiptOnly);
         var first=Capture();CompareOnlyWeeklyDoc(baseline,first,expected,day,week);
+        if(receiptOnly){
+            // Actual source C4 committed task8 even though event closed
+            // before readiness. Reopening on the same role shows the real
+            // persisted count rather than manufacturing a zero book.
+            Configure(true);Console.WriteLine("CSHARP_WEEKLY_LOGIN_STAGE:reopen-earned");
+            var pulse=await enabled.Exchange(1715,new byte[16]);var panels=pulse.Where(f=>Key(f,0,2110)).ToArray();
+            Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(Expected(1)),"source persists task8 before readiness and reopens actual count");
+            reopenedPanel=Convert.ToHexString(panels[0].AsSpan(16));Same(first,Capture());
+            var repeat=await enabled.Exchange(1715,new byte[16]);Need(!repeat.Any(f=>Key(f,0,2110)),"source same revision suppresses earned view");Same(first,Capture());
+        }
         await ReturnRoster(enabled);Same(first,Capture());
         await SelectAndReady(enabled,"same-day-reselect",true);Same(first,Capture());
         await Exit(enabled);Same(first,Capture());
@@ -171,7 +202,13 @@ try{
         await Exit(fresh);Same(first,Capture());
     }
     Need(Day()==day&&Week()==week&&online.Count==0,"same actual service day and owner disconnected");
-    Console.WriteLine("CSHARP_WEEKLY_LOGIN_PASS real_auth=3 actual_first_weekly_login=1 task8=1 one_document_delta=1 physical_other_equal=1 same_day_reselect_zero=1 fresh_relogin_zero=1 no_claim_reward_battle=true");
+    if(receiptOnly){
+        Need(actualPanels.Count==3&&actualPanels.All(body=>body==actualPanels[0])&&reopenedPanel==actualPanels[0]&&rollbackPanel==Convert.ToHexString(Expected(0)),"actual first/reselect/relogin/reopened source and confirmed rollback views");
+        using var output=new FileStream(Path.Combine(dir,"weekly-login-receipt.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(output,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Day=day,Week=week,ActualPanels=actualPanels,RollbackPanel=rollbackPanel,ReopenedPanel=reopenedPanel,Task8=1,DocumentDelta=1,PhysicalOtherEqual=true,RepeatZero=true,RollbackZero=true,CloseBeforeReadyEarned=true,NoClaimRewardBattle=true});
+    }
+    if(receiptOnly)Console.WriteLine("CSHARP_WEEKLY_LOGIN_RECOVERY_PASS rollback=1 close_before_ready_earned=1 reopened_count1=1 repeat_zero=1");
+    Console.WriteLine($"CSHARP_WEEKLY_LOGIN_PASS real_auth={(receiptOnly?4:3)} actual_first_weekly_login=1 task8=1 one_document_delta=1 physical_other_equal=1 same_day_reselect_zero=1 fresh_relogin_zero=1 no_claim_reward_battle=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
