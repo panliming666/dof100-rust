@@ -1,7 +1,7 @@
 name: Original read-only Jar progress pulse on already-ready ordinary owner
 on:
   push:
-    branches: ['feat/prd-a068-jar-pulse-source']
+    branches: ['feat/prd-a068-jar-pulse-source-draft']
     paths:
       - 'tools/csharp-jar-progress-pulse-source-oracle/**'
       - '.github/workflows/csharp-jar-progress-pulse-source.yml'
