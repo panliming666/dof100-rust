@@ -46,6 +46,14 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .world_tree_portal
         .observe_profile(portal_profile.as_ref());
+    let honey_profile = if view.schedule.honey_first_profile
+        != crate::honey_first_claim::HoneyProfileKind::Unsupported
+    {
+        super::honey_first_delivery::capture_profile(services).filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session.honey_first.observe_profile(honey_profile.as_ref());
     let jar_quote_profile =
         if view.schedule.jar_shop_default_read_only || view.schedule.jar_shop_default_closed {
             super::jar_quote_delivery::capture_profile(services).filter(|p| p.matches_view(&view))

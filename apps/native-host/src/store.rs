@@ -10,6 +10,7 @@ mod assault_gift;
 mod backup;
 mod entry;
 mod growth_gate_denial;
+mod honey_first;
 mod jar_quote;
 pub(crate) use jar_quote::JarQuoteOwnerView;
 pub(crate) mod jewel_refusal;
