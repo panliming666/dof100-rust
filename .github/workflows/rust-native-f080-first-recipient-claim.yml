@@ -1,0 +1,188 @@
+name: Original and native actual first distinct ordinary guild envelope recipient
+on:
+  push:
+    branches: ['feat/prd-f080-native-first-recipient-claim-20261230']
+    paths:
+      - 'tools/csharp-guild-envelope-claim-oracle/**'
+      - '.github/workflows/rust-native-f080-first-recipient-claim.yml'
+      - 'apps/native-host/tests/f080_genuine_guild_join.rs'
+      - 'apps/native-host/src/guild_envelope_send.rs'
+      - 'apps/native-host/src/game_guild_application.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/store/selection.rs'
+permissions:
+  contents: read
+concurrency:
+  group: f080-native-first-recipient-claim-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  source-native-first-claim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      RUST_COMMIT: ${{ github.sha }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile exact native first-recipient claim test only
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/tests/f080_genuine_guild_join.rs apps/native-host/src/guild_envelope_send.rs apps/native-host/src/game_guild_application.rs apps/native-host/src/game.rs apps/native-host/src/store/selection.rs
+          private_log="$(mktemp "$RUNNER_TEMP/f080-native-build-XXXXXX")"
+          trap 'rm -f -- "$private_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test f080_genuine_guild_join --no-run > "$private_log" 2>&1; then
+            grep -Eo 'error\[E[0-9]{4}\]|(apps/native-host/)?(tests/(f080_genuine_guild_join|ordinary_owned_reconnect_tcp)|src/(guild_envelope_send|game_guild_application|game|store/selection))\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private_log" | head -12 || true
+            exit 1
+          fi
+      - name: Original and native actual legitimate payer send and first current recipient claim
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          63e9a865dba590f662372cbac793d098ffec236c GuildCN.cs
+          a60aa0279370ed11817d48a4247b0b4fde921fe8 CharStore.Guild.cs
+          1da75d9d34884ddfb4b395832e42a89ed5c7451c GameServer.Guild.cs
+          894dd655b8cf18c6de77276e1e83b88f58f05e6f CashShopCatalog.cs
+          f0bb794eb53357ff9485e267f5a3a88a50d7fd75 NativeCashCart.cs
+          0776e0c8fc82a76261b45740487709052811bceb CharStore.CashCart.cs
+          1cdcf2c984e8d8d5f48db4654eb21ff42758da93 GameServer.CashCart.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          ff372ddf4cde3a9c748c4bdb9aa696ff047b1918 CharStore.BagReceipts.cs
+          ff96c5f6fca763899d105ca866fca58d076339a0 CharStore.Gifts.cs
+          88c4cd51628f1fb9670d7a39c563b3dad5beff0c CharStore.GuildExtension.cs
+          b12f0115849d6d2a4d2c1ff722bb1efee962fd8b GuildExtension.cs
+          48ba412f9f4fdfa41324a342763b70640ecd60f1 GameServer.GuildExtension.cs
+          70505dbb03456ea64f9b00e20ed3d8231b7d4426 Packets.GuildExtension.cs
+          d0fc67319d0f489bcc7179b99991a00f07a9d307 CharStore.MySql.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          e0c1ddea0d6caf82cf0b32265a456344b57f9363 GameServer.GuildInvitations.cs
+          c37e45bbdcfea64a2af5c8f607606df0fc20f241 CharStore.GuildApplications.cs
+          BLOBS
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="f080-native-first-recipient-claim-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/f080-native-join-XXXXXX")"
+          cid=''
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then docker rm -fv "$target" >/dev/null 2>&1 || true; fi
+            rm -rf -- "$private"
+          }
+          trap cleanup EXIT
+          fail() { printf 'F080_ENVELOPE_SOURCE_FAIL stage=%s\n' "$1"; exit 1; }
+          run() {
+            local stage="$1"; shift
+            if ! "$@" >"$private/$stage.log" 2>&1; then
+              grep -Eo 'error CS[0-9]{4}|Source exception type: [A-Za-z0-9]+' "$private/$stage.log" | sort -u | head -6 || true
+              grep -Ex 'Source F080 stage: (preflight|actual-founder|create-quote|create|actual-two-owners|unguilded-reject|invite|join|buy|send|invalid-envelope|claim-rollback|actual-claim|claim|repeat-claim|actual-reselect|fresh-repeat|fresh-list|fresh-history)' "$private/$stage.log" | tail -1 || true
+              grep -Ex 'Source F080 check: [A-Za-z0-9 -]{1,120}' "$private/$stage.log" | tail -1 || true
+              fail "$stage"
+            fi
+          }
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/$prefix"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" >"$private/NuGet.Config"
+          props=("-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" '-p:NuGetAudit=false' '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          run original-build dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "${props[@]}"
+          project=tools/csharp-guild-envelope-claim-oracle/Oracle.csproj
+          oracle_props=("-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "${props[@]}")
+          run oracle-build dotnet build "$project" --nologo "${oracle_props[@]}"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          user="cn100_f080_$(openssl rand -hex 6)"
+          export F080_OWNER="f080_$(openssl rand -hex 6)"
+          export F080_PASSWORD="$(openssl rand -hex 24)"
+          export F080_MAC="$(openssl rand -hex 6)"
+          export F080_RECIPIENT="f080_$(openssl rand -hex 6)"
+          export F080_RECIPIENT_PASSWORD="$(openssl rand -hex 24)"
+          export F080_RECIPIENT_MAC="$(openssl rand -hex 6)"
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          [[ "$suffix" =~ ^[0-9]{23}$ ]]
+          database="dnf100_f080_envelope_source_$suffix"
+          for value in "$MYSQL_ROOT_PASSWORD" "$password" "$user" "$database" "$F080_OWNER" "$F080_PASSWORD" "$F080_MAC" "$F080_RECIPIENT" "$F080_RECIPIENT_PASSWORD" "$F080_RECIPIENT_MAC"; do echo "::add-mask::$value"; done
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1 || fail mysql-start
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$user" "$password"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$user"; } | sql >"$private/setup.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$database;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export F080_SOURCE_RECEIPT="$private/source.json"
+          run original-flow dotnet run --project "$project" --no-build --no-restore "${oracle_props[@]}" -- "$F080_SOURCE_RECEIPT"
+          marker='CSHARP_FD72_GUILD_ENVELOPE_CLAIM_PASS paid=5000 joined=1 held-debit=1 shares=5 locked=4000 claim=1 rng-observed=1 rollback=1 repeat=1 reselect=1'
+          grep -Fxq "$marker" "$private/original-flow.log" || fail marker
+          test -s "$F080_SOURCE_RECEIPT"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          raw = Path(os.environ['F080_SOURCE_RECEIPT']).read_bytes()
+          for key in ('MYSQL_ROOT_PASSWORD','F080_PASSWORD','F080_RECIPIENT_PASSWORD'):
+              if os.environ[key].encode() in raw: raise SystemExit('Unexpected plaintext fixture credential')
+          evidence = json.loads(raw)
+          assert evidence['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert evidence['RustCommit'] == os.environ['RUST_COMMIT']
+          assert evidence['Scope'] == 'original-paid-envelope-one-own-recipient'
+          assert evidence['ActualSourceTcp'] is True
+          assert evidence['ActualInvitation'] is True
+          assert evidence['ControlledPayerWallet'] == evidence['Price'] == 5000
+          assert evidence['Owner'] != evidence['Recipient']
+          assert 0 < evidence['Amount'] < min(evidence['Total']-evidence['Shares']+2,max(2,2*evidence['Total']//evidence['Shares']))
+          assert evidence['Product'] == 103941 and evidence['Item'] == 490003266
+          assert evidence['Shares'] == 5 and evidence['Total'] == 4000
+          assert evidence['Complete'] is True
+          cases = evidence['Cases']
+          assert [c['Label'] for c in cases] == ['create-quote','create','unguilded-reject','invite','join','buy','send','invalid-envelope','claim-rollback','claim','repeat-claim','fresh-repeat','fresh-list','fresh-history']
+          assert sum(c['Fault'] for c in cases) == 1
+          assert sum(c['After']['Revision']-c['Before']['Revision'] for c in cases) == 6
+          assert sum(c['Opcode']==1298 and c['After']['Revision']-c['Before']['Revision']==1 for c in cases)==1
+          PY
+          echo "$marker"
+          native_db="dnf100_f080_join_rust_$suffix"
+          echo "::add-mask::$native_db"
+          printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$native_db" "$native_db" "$user" | sql >"$private/native-setup.log" 2>&1
+          export F080_NATIVE_DATABASE="$native_db" F080_SQL_USER="$user" F080_SQL_PASSWORD="$password"
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --offline --locked --test f080_genuine_guild_join actual_native_source_first_recipient_claim -- --ignored --exact --nocapture >"$private/native.log" 2>&1; then
+            grep -Ex 'NATIVE_F080_(JOIN|SEND|CLAIM)_STAGE:(founder|current-owners|rollback|accepted|reselect|current-owner|preheld-reject|buy-rollback|paid|give-rollback|give|fresh-reselect|invalid|actual|readback)' "$private/native.log" | tail -4 || true
+            grep -Eo 'F080_JOIN_GUILD_DIFF:(top\.(Serial|Groups|People|Applications|EnvelopeAccounts)|group\.(shape|keys|Id|Name|Leader|Created|Notice|Xp|Funds|Crystals|Tier|Promotion|Wins|Introduction|JoinMode|Tags|Extension)|member\.(shape|keys|Guild|Left|Login|Speech|Week|Points|Month|Monthly|ClaimedMonth|Due|LastClear|SoloGoal|Memo|Bought|ScrollDay|Scrolls|ElixirUntil|ElixirNext|HallDay|Timed|Total)|extension\.(Revision|Grades|GradeNames|Permissions|Facilities|Circles|NextCircle|Envelopes|NextEnvelope|Benefits|Receipts|Trainer))' "$private/native.log" | sort -u | head -32 || true
+            grep -Eo '(apps/native-host/)?(tests/(f080_genuine_guild_join|ordinary_owned_reconnect_tcp)|src/(guild_envelope_send|game_guild_application|game|store/selection))\.rs:[0-9]{1,5}:[0-9]{1,5}' "$private/native.log" | tail -6 || true
+            fail native-claim
+          fi
+          native_marker='NATIVE_F080_CLAIM_PASS actual_join=1 paid=5000 held-debit=1 claim=1 rng-observed=1 rollback=3 repeat=1 reselect=1 no_other_credit=true'
+          grep -Exq "(test actual_native_source_first_recipient_claim \.\.\. )?$native_marker" "$private/native.log" || fail native-marker
+          echo "$native_marker"
+      - name: Recover only this run's disposable MySQL
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="f080-native-first-recipient-claim-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then docker rm -fv "$label" >/dev/null 2>&1; fi

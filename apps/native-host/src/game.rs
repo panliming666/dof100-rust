@@ -11872,6 +11872,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         now,
                     )?;
                 }
+                1298 => {
+                    guild_application_delivery::first_envelope_claim(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        now,
+                    )?;
+                }
                 1294 | 1296 | 1775 => {
                     guild_application_delivery::extension_readonly(
                         &mut writer,

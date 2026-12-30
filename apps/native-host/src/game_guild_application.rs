@@ -1780,6 +1780,67 @@ pub(super) fn first_envelope_send(
     refresh_grade_views(writer, session, services, &updated, (now / 1000) as i64)
 }
 
+/// F080 exact first ordinary distinct current member recipient. This route
+/// does not reuse a client-selected actor, payer wallet or grant amount.
+pub(super) fn first_envelope_claim(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    now: u64,
+) -> io::Result<()> {
+    use crate::guild::envelope_send as envelope;
+    let fail = |writer: &mut SharedWriter| send(writer, 1, 1298, &[0, 34, 0, 0, 0, 0, 0]);
+    if !envelope_warm(session)
+        || envelope::claim_body(body).is_none()
+        || membership_town_binding(session, services)?.is_none()
+        || !story3147_current_town_owner(session, services)?
+    {
+        return fail(writer);
+    }
+    let (Some(row), Some(expected)) = (session.selected.as_ref(), session.owner_snapshot.as_ref())
+    else {
+        return fail(writer);
+    };
+    if expected.globals["Guilds"]["People"][row.id.to_string()]["Guild"]
+        .as_i64()
+        .is_none_or(|id| id <= 0)
+    {
+        return fail(writer);
+    }
+    let receipt = session.guild_grade_receipts.key(row.id, 1298);
+    let input = GradeReceipts::input(body);
+    let result = envelope::claim(
+        &services.store,
+        envelope::Scope {
+            row,
+            expected,
+            now: (now / 1000) as i64,
+        },
+        body,
+        &receipt,
+        &input,
+    )
+    .map_err(db)?;
+    let result = match result {
+        Ok(v) => v,
+        Err(message) => {
+            fail(writer)?;
+            return publish(writer, &feedback(message, true).map_err(db)?);
+        }
+    };
+    adopt(session, result.saved);
+    // Original C1298 ACK followed by its normal guild refresh; Cera is
+    // persisted, not an immediate inventory/gold notification.
+    publish(writer, &result.packets)?;
+    let updated = app::GradeOutcome {
+        saved: None,
+        guild: result.guild,
+        previous_circles: result.previous_circles,
+    };
+    refresh_grade_views(writer, session, services, &updated, (now / 1000) as i64)
+}
+
 pub(super) fn extension_readonly(
     writer: &mut SharedWriter,
     session: &Session,
