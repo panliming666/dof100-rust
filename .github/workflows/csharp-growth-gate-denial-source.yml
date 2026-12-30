@@ -1,7 +1,7 @@
 name: Original read-only growth gate denial on actual ready owner
 on:
   push:
-    branches: ['feat/prd-a154-growth-gate-denial-source']
+    branches: ['draft/prd-a154-growth-gate-denial-source']
     paths:
       - 'tools/csharp-growth-gate-denial-source-oracle/**'
       - '.github/workflows/csharp-growth-gate-denial-source.yml'
