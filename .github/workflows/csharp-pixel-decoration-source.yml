@@ -1,7 +1,7 @@
 name: Original owned Pixel decoration paid placement and no-refund removal
 on:
   push:
-    branches: ['feat/prd-a100-pixel-decoration-source']
+    branches: ['feat/prd-a100-pixel-decoration-source-draft']
     paths:
       - 'tools/csharp-pixel-decoration-source-oracle/**'
       - '.github/workflows/csharp-pixel-decoration-source.yml'
