@@ -10,6 +10,7 @@ try
  const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
  if(Environment.Version.Major!=10||Environment.GetEnvironmentVariable("SOURCE_COMMIT")!=pin)throw new InvalidDataException("Explicit original fd72 reference");
  if(args.Length==2&&args[0]=="--store"){NativeGrowthEquipStore.Read(args[1]);return;}
+ if(args.Length==2&&args[0]=="--closed-pass-entry"){await NativeGrowthEquipHost.Read(args[1],closedPass:true);return;}
  if(args.Length==2&&args[0]=="--host"){await NativeGrowthEquipHost.Read(args[1]);return;}
  if(args.Length==2&&args[0]=="--pass"){NativeGrowthEquipPass.Read(args[1]);return;}
  if(args.Length==2&&args[0]=="--pass-store"){NativeGrowthEquipStore.Read(args[1],true);return;}

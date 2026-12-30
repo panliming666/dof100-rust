@@ -8,8 +8,9 @@ using System.Text.RegularExpressions;
 
 internal static class NativeGrowthEquipHost
 {
- internal static async Task Read(string output,bool passFlow=false,bool edges=false)
+ internal static async Task Read(string output,bool passFlow=false,bool edges=false,bool closedPass=false)
  {
+  if(closedPass)passFlow=true;
   string checkpoint="preflight";
   try
   {
@@ -129,6 +130,34 @@ internal static class NativeGrowthEquipHost
      if(fault!=0){checkpoint="reconnect-"+fault;var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;if(renewed.Item1!=200)throw new InvalidDataException("Original IO reconnect");stream.Dispose();stream=new GrowthTicketCaptureStream();session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());}
      checkpoint="prepare-io-"+fault;await Prepare();await Boundary("send-failure-"+fault,44,Body(10319001,44),true,fault,fault);checkpoint="unregister-io-"+fault;typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);
     }
+   }
+   if(closedPass)
+   {
+    if(cases.Count!=2||!game.Activities.Enabled(2520))throw new InvalidDataException("Original live business ledger prerequisite");
+    string book=JsonSerializer.Serialize(store.GetBattlePass(main.AccountId));
+    var configured=game.Activities.Read();var closed=game.Activities.Update(configured.Revision,false,configured.Events.ToArray());
+    if(game.Activities.Enabled(2520)||closed.MasterEnabled)throw new InvalidDataException("Original managed pass closure");
+    var closedCases=new List<object>();
+    foreach(byte index in new byte[]{0,1,0})
+    {
+     checkpoint="closed-roster-"+closedCases.Count;
+     await Call(7,[]);typeof(GameServer).GetMethod("UnregisterOnline",hidden)!.Invoke(game,[session]);stream.Dispose();
+     stream=new GrowthTicketCaptureStream();session=new GameSession{Stream=stream,IsLoopback=true,GamePort=10019,Perks=SoloPerks.Legacy};
+     string before=Physical();long millis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+     var renewed=(ValueTuple<int,object>)typeof(AuthHttpHost).GetMethod("Login",hidden)!.Invoke(auth,[JsonSerializer.SerializeToUtf8Bytes(new{account=main.AccountId,password=secret,mac}),null])!;
+     if(renewed.Item1!=200)throw new InvalidDataException("Original closed-pass HTTP login");
+     var loginFrames=await Call(585,new byte[8].Concat(Encoding.ASCII.GetBytes(mac)).ToArray());var rosterFrames=await Call(8,[]);await Call(637,[]);string afterRoster=Physical();
+     checkpoint="closed-selection-"+closedCases.Count;long entryMillis=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();long rev=Revision();
+     var entryFrames=await Call(4,[index,0]);await Call(637,[]);string after=Physical();
+     if(session.Selected?.Id!=(index==0?main.Id:peer.Id)||session.Phase!="Town"||entryFrames[0][0]!=1||BitConverter.ToUInt16(entryFrames[0],1)!=4||entryFrames[0][16]!=1||session.BattlePassView!=null||book!=JsonSerializer.Serialize(store.GetBattlePass(main.AccountId)))throw new InvalidDataException("Original closed pass retained, no projection and selected Town");
+     if(entryFrames.Any(frame=>frame[0]==0&&BitConverter.ToUInt16(frame,1) is 1850 or 1851 or 1852))throw new InvalidDataException("Original closed pass has no projection");
+     closedCases.Add(JsonSerializer.SerializeToElement(new{Index=index,Before=before,NowMillis=millis,EntryMillis=entryMillis,AfterRoster=afterRoster,After=after,Delta=Revision()-rev,LoginFrames=loginFrames,RosterFrames=rosterFrames,Frames=entryFrames,Selected=session.Selected,Cache=Cache(),BattlePass=store.GetBattlePass(main.AccountId)}));
+     Console.WriteLine($"CLOSED_PASS_ENTRY_SOURCE_CASE index={closedCases.Count-1} frames={entryFrames.Length} ledger-retained=true");
+    }
+    await Call(7,[]);
+    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",ClosedPass=true,Activity=closed,EntryEntropy=entropy,SetupCases=cases,Ledger=JsonSerializer.Deserialize<JsonElement>(book),Cases=closedCases,AfterClose=Physical()}));
+    File.WriteAllBytes(Path.Combine(directory,"login-proof.json"),JsonSerializer.SerializeToUtf8Bytes(new{Account=main.AccountId,LoginPassword=secret,Mac=mac}));
+    Console.WriteLine("CSHARP_FD72_CLOSED_PASS_ENTRY_PASS setup=2 sessions=3 retained=true original-http=true");stream.Dispose();return;
    }
    if(!edges)await Call(7,[]);
    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=true,PassFlow=passFlow,Edges=edges,ActivityAfterEntry=activity,Initial=initial,InitialMillis=initialMillis,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entropy,Cases=cases,BoundaryCases=boundaries,AfterClose=Physical()}));
