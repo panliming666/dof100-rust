@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "09599c212319c8724991f377a23ffd651c2a40d9",
+  "rust_dev": "50fa86dd0aa0315f0328571d7a5c29270068f6fa",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; F-020 F-113 F-117 F-118 F-120 F-121 explicitly mapped fd72 narrow entry evidence; historic pins retained",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only.",
   "additional_merged_prs": [
     371,
     372,
@@ -71,12 +71,12 @@
     452,
     453
   ],
-  "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves",
+  "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 192,
-    "open": 356,
-    "component_or_static": 46,
+    "narrow_evidence": 196,
+    "open": 345,
+    "component_or_static": 53,
     "card_evidence": 16,
     "historical_failure": 3
   },
@@ -178,6 +178,121 @@
       ],
       "ci_status": "bothsuccess;actualSourceNativemarkersverified",
       "scope": "ordinary8111singlepool;Rootplan8 SQL29/49 TCP26/46 independentlatecapacitySQL3/TCP3/7;CInewrandom48/45;otherfamiliesopen"
+    },
+    {
+      "id": "D-010",
+      "from": "open",
+      "to": "narrow_evidence",
+      "evidence_kind": "existing_merged_evidence_reconciliation",
+      "pr": 432,
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52645165378,
+        52652844659,
+        52656130944
+      ],
+      "scope": "Prior actual qualified paid entry, run creation and re-entry; remaining families/modes/conditions open."
+    },
+    {
+      "id": "D-011",
+      "from": "open",
+      "to": "narrow_evidence",
+      "evidence_kind": "existing_merged_evidence_reconciliation",
+      "pr": 432,
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52645165378,
+        52645165519
+      ],
+      "scope": "Prior actual room/pillar, progress and ground pickup; remaining maps/modes/combination conditions open."
+    },
+    {
+      "id": "D-012",
+      "from": "open",
+      "to": "narrow_evidence",
+      "evidence_kind": "existing_merged_evidence_reconciliation",
+      "pr": 432,
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "runs": [
+        52645165378,
+        52645165519,
+        52645165372,
+        52645165374,
+        52652844659,
+        52656130944
+      ],
+      "scope": "Prior actual explicit settlement vs direct return, pet/guild, death/revival and disconnect/reentry; not all modes/recovery."
+    },
+    {
+      "id": "F-169",
+      "from": "open",
+      "to": "narrow_evidence",
+      "evidence_kind": "existing_merged_evidence_reconciliation",
+      "head": "1d772bb70b641d789faf13d8601094294cbff093",
+      "source_commit": "68d38fbd5e2a26e6cbef6a500325a27299ddac1f",
+      "runs": [
+        52127600529
+      ],
+      "jobs": [
+        161186668221
+      ],
+      "scope": "Historical source-pinned ordinary 6595 title C31/C34 reward, premature/repeat/save-failure and reselection; not all titles/collections, not revalidated at fd72."
+    },
+    {
+      "id": "F-245",
+      "from": "open",
+      "to": "component_or_static",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "evidence_kind": "local_detached_component",
+      "scope": "Existing observed growth hint read projection; no actual shortcut, offer clock or host entry."
+    },
+    {
+      "id": "F-251",
+      "from": "open",
+      "to": "component_or_static",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "evidence_kind": "local_detached_component",
+      "scope": "Detached local quality preference document planner; no production shortcut, storage or host."
+    },
+    {
+      "id": "F-222",
+      "from": "open",
+      "to": "component_or_static",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "evidence_kind": "local_detached_component",
+      "scope": "Existing Destiny chapter display and mark-read plan; no actual event entry or save."
+    },
+    {
+      "id": "A-085",
+      "from": "open",
+      "to": "component_or_static",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "evidence_kind": "local_detached_component",
+      "scope": "Gem workshop album and current ring display component; no activity enabling or state writes."
+    },
+    {
+      "id": "A-103",
+      "from": "open",
+      "to": "component_or_static",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "evidence_kind": "local_detached_component",
+      "scope": "Read-only observed fleet panel; no live fleet creation or activity state lifecycle."
+    },
+    {
+      "id": "A-055",
+      "from": "open",
+      "to": "component_or_static",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "evidence_kind": "local_detached_component",
+      "scope": "Flower basket task panel projection; no event admission, storage, fact or claim."
+    },
+    {
+      "id": "A-142",
+      "from": "open",
+      "to": "component_or_static",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "evidence_kind": "local_detached_component",
+      "scope": "Pixel601 read-only side mission definitions and day projection; no live activity, claims or event2557."
     }
   ],
   "requirements": [
@@ -855,7 +970,7 @@
     },
     {
       "id": "F-169",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-170",
@@ -1067,7 +1182,7 @@
     },
     {
       "id": "F-222",
-      "category": "open"
+      "category": "component_or_static"
     },
     {
       "id": "F-223",
@@ -1159,7 +1274,7 @@
     },
     {
       "id": "F-245",
-      "category": "open"
+      "category": "component_or_static"
     },
     {
       "id": "F-246",
@@ -1183,7 +1298,7 @@
     },
     {
       "id": "F-251",
-      "category": "open"
+      "category": "component_or_static"
     },
     {
       "id": "A-001",
@@ -1403,7 +1518,7 @@
     },
     {
       "id": "A-055",
-      "category": "open"
+      "category": "component_or_static"
     },
     {
       "id": "A-056",
@@ -1523,7 +1638,7 @@
     },
     {
       "id": "A-085",
-      "category": "open"
+      "category": "component_or_static"
     },
     {
       "id": "A-086",
@@ -1595,7 +1710,7 @@
     },
     {
       "id": "A-103",
-      "category": "open"
+      "category": "component_or_static"
     },
     {
       "id": "A-104",
@@ -1751,7 +1866,7 @@
     },
     {
       "id": "A-142",
-      "category": "open"
+      "category": "component_or_static"
     },
     {
       "id": "A-143",
@@ -1843,15 +1958,15 @@
     },
     {
       "id": "D-010",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "D-011",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "D-012",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "D-013",
