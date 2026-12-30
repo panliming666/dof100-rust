@@ -278,6 +278,41 @@ fn actual_source_controlled_3151_first_room() {
             && entry["Dungeon"] == 1000
             && entry["First"] == 76181
             && entry["LayeredTarget"] == 76187
+            && entry.get("Adjacent").is_none()
+    );
+    controlled_3149_story(true, true, true, true);
+}
+
+#[test]
+#[ignore = "actual fd72 same-owner 3151 first north adjacent cell and incomplete return only"]
+fn actual_source_controlled_3151_adjacent_room() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(
+            std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
+                .expect("private original adjacent-room 3151 fixture"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let settlement = &source["Next3150"]["Settlement"];
+    let acceptance = &settlement["NextAcceptance"];
+    let entry = &settlement["NextEntry"];
+    let adjacent = &entry["Adjacent"];
+    assert!(
+        acceptance["Quest"] == 3151
+            && acceptance["ActualAccept"] == 1
+            && acceptance["NoEntry"] == false
+            && entry["Quest"] == 3151
+            && entry["First"] == 76181
+            && adjacent.is_object()
+            && adjacent["WrongDoorZero"] == 1
+            && adjacent["MoveZero"] == 1
+            && adjacent["SecondLoadZero"] == 1
+            && adjacent["NextCell"] == 76182
+            && adjacent["Actors"] == 7
+            && adjacent["Enemies"] == 7
+            && adjacent["NoCombat"] == true
+            && adjacent["NoLayer"] == true
     );
     controlled_3149_story(true, true, true, true);
 }
@@ -2902,6 +2937,58 @@ fn observe3151_first_room(
             && !controlled_notice(&load, 35)
             && snapshot(sql) == after
     );
+    let adjacent = &source["Adjacent"];
+    if !adjacent.is_null() {
+        assert!(
+            adjacent.is_object()
+                && adjacent["WrongDoorZero"] == 1
+                && adjacent["MoveZero"] == 1
+                && adjacent["SecondLoadZero"] == 1
+                && adjacent["NextCell"] == 76182
+                && adjacent["Actors"] == 7
+                && adjacent["Enemies"] == 7
+                && adjacent["NoCombat"] == true
+                && adjacent["NoLayer"] == true
+        );
+        println!("NATIVE_CONTROLLED_3151_ADJACENT_CASE wrong-door");
+        let mut wrong_door = [0u8; 64];
+        wrong_door[..2].copy_from_slice(&[1, 1]);
+        let denied = client.exchange(45, &wrong_door);
+        controlled_reply(&denied, 45, false);
+        assert!(
+            denied.len() == 1
+                && denied[0][0] == 1
+                && op(&denied[0]) == 45
+                && denied[0][15] == 0
+                && denied[0][16..] == [0, 20, 0]
+                && !controlled_notice(&denied, 29)
+                && snapshot(sql) == after
+        );
+        require_order("3151-wrong-door", &denied, &adjacent["RejectOps"]);
+        println!("NATIVE_CONTROLLED_3151_ADJACENT_CASE north");
+        let moved = client.exchange(45, &[0u8; 64]);
+        controlled_reply(&moved, 45, true);
+        let second_map = controlled_view(&moved, 29);
+        assert!(
+            adjacent["Body29Length"] == second_map.len()
+                && second_map[..2] == [0, 0]
+                && u32::from_le_bytes(second_map[14..18].try_into().unwrap()) == 76182
+                && second_map[18] == 7
+                && adjacent["Body29Sha256"] == format!("{:x}", Sha256::digest(second_map))
+                && snapshot(sql) == after
+        );
+        require_order("3151-north", &moved, &adjacent["MoveOps"]);
+        println!("NATIVE_CONTROLLED_3151_ADJACENT_CASE second-load");
+        let second_load = client.exchange(37, &[]);
+        controlled_reply(&second_load, 37, true);
+        assert!(
+            !controlled_notice(&second_load, 31)
+                && !controlled_notice(&second_load, 34)
+                && !controlled_notice(&second_load, 35)
+                && snapshot(sql) == after
+        );
+        require_order("3151-second-load", &second_load, &adjacent["SecondLoadOps"]);
+    }
     println!("NATIVE_CONTROLLED_3151_ENTRY_CASE incomplete-return");
     let returned = client.exchange(42, &[]);
     controlled_reply(&returned, 42, true);
@@ -2924,7 +3011,13 @@ fn observe3151_first_room(
     require_order("3151-entry", &entry, &source["EntryOps"]);
     require_order("3151-first-load", &load, &source["LoadOps"]);
     require_order("3151-incomplete-return", &returned, &source["ReturnOps"]);
-    println!(
-        "NATIVE_CONTROLLED_3151_FIRST_ROOM_PASS accepted=1 wrong-gate-zero=1 entry-debit=1 layered=1 first-load-zero=1 incomplete-return=1 rest=600 no-reward=1"
-    );
+    if adjacent.is_object() {
+        println!(
+            "NATIVE_CONTROLLED_3151_ADJACENT_PASS first-room=1 wrong-door-zero=1 move-zero=1 second-load-zero=1 map=76182 no-combat=1 rest=600 no-reward=1"
+        );
+    } else {
+        println!(
+            "NATIVE_CONTROLLED_3151_FIRST_ROOM_PASS accepted=1 wrong-gate-zero=1 entry-debit=1 layered=1 first-load-zero=1 incomplete-return=1 rest=600 no-reward=1"
+        );
+    }
 }
