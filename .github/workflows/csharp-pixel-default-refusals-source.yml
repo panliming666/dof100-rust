@@ -1,7 +1,7 @@
 name: Original owned Pixel occupied building and missing shop refusals
 on:
   push:
-    branches: ['hold/prd-a092093-pixel-default-refusals']
+    branches: ['draft/prd-a092093-pixel-default-refusals']
     paths:
       - 'tools/csharp-pixel-free-product-source-oracle/**'
       - '.github/workflows/csharp-pixel-default-refusals-source.yml'
