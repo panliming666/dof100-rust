@@ -13,6 +13,8 @@ mod entry;
 pub(crate) mod epic_choice_refusal;
 mod growth_gate_denial;
 mod honey_first;
+mod jar_free_wood;
+pub(crate) use jar_free_wood::WoodOwnerView;
 mod jar_quote;
 pub(crate) use jar_quote::JarQuoteOwnerView;
 pub(crate) mod jewel_refusal;

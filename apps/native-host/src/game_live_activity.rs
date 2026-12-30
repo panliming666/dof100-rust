@@ -63,6 +63,16 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .jar_quote
         .observe_profile(jar_quote_profile.as_ref());
+    if session.jar_free_wood.tracking() {
+        let wood_profile =
+            if view.schedule.jar_shop_default_read_only || view.schedule.jar_shop_default_closed {
+                super::jar_free_wood_delivery::capture_profile(services)
+                    .filter(|p| p.matches_view(&view))
+            } else {
+                None
+            };
+        session.jar_free_wood.observe_profile(wood_profile.as_ref());
+    }
     let miang_profile = if view.schedule.miang_refusal_profile
         != crate::miang_no_input_refusal::MiangRefusalProfile::Unsupported
     {
@@ -693,6 +703,11 @@ pub(super) fn publish_jar_shop_default(
         let mut quote = std::mem::take(&mut session.jar_quote);
         super::jar_quote_delivery::after_closed_ready(&mut quote, observation, session, services);
         session.jar_quote = quote;
+        let mut wood = std::mem::take(&mut session.jar_free_wood);
+        let result =
+            super::jar_free_wood_delivery::observe_closed_ready(session, services, &mut wood);
+        session.jar_free_wood = wood;
+        result?;
         return Ok(());
     }
     if !schedule.jar_shop_default_read_only {
@@ -727,6 +742,11 @@ pub(super) fn publish_jar_shop_default(
         return Ok(());
     }
     let observation = super::jar_quote_delivery::before_panel(session, services);
+    let wood_observation = super::jar_free_wood_delivery::before_default_panel(
+        session,
+        services,
+        &session.jar_free_wood,
+    );
     writer.write_packet(
         MessageKey {
             class: 0,
@@ -741,6 +761,15 @@ pub(super) fn publish_jar_shop_default(
     let mut quote = std::mem::take(&mut session.jar_quote);
     super::jar_quote_delivery::after_panel(&mut quote, observation, &body, session, services);
     session.jar_quote = quote;
+    let mut wood = std::mem::take(&mut session.jar_free_wood);
+    super::jar_free_wood_delivery::after_default_panel(
+        &mut wood,
+        wood_observation,
+        &body,
+        session,
+        services,
+    );
+    session.jar_free_wood = wood;
     Ok(())
 }
 
