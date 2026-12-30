@@ -13084,6 +13084,58 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                202 => {
+                    let current = story3147_current_town_owner(&session, services)?;
+                    // Exact #511/#516 ordinary current paid-avatar context;
+                    // do not enter activity/raid or other town scopes.
+                    let activities_closed = services.activity_file.as_ref().is_none_or(|path| {
+                        crate::activity_control::ActivityControl::new(path)
+                            .read()
+                            .is_ok_and(|a| !a.master_enabled)
+                    }) && !services.journey_schedule.current().enabled;
+                    let context = crate::ordinary_grade_one_avatar_disjoint::Context {
+                        current,
+                        original_town: session.room_runtime.phase == "Town"
+                            && session.room_runtime.town == 38
+                            && session.room_runtime.area == 1
+                            && session.room_runtime.backpack_init_sent
+                            && !session.entry_quest_pending
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.pending_story_walk.is_none()
+                            && session.room_runtime.siroco_chain_quest == 0
+                            && session.room_runtime.dungeon_id == 0
+                            && !session.room_runtime.player_dead,
+                        activities_closed,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|r| session.roster_authority.get(&r.id))
+                            .and_then(|v| v.fixed_revision),
+                    };
+                    let outcome = crate::ordinary_grade_one_avatar_disjoint::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        context,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
+                }
                 81 => {
                     let context = crate::ordinary_quality81::Context {
                         current: story3147_current_town_owner(&session, services)?,
