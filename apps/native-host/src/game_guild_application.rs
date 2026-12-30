@@ -1,6 +1,6 @@
 //! Native local guild application and decision dispatch, with current-bound
 //! recipient publications. No client-declared authority or external service.
-use super::{Services, Session, current_town_owner, db, send};
+use super::{Services, Session, current_town_owner, db, send, story3147_current_town_owner};
 use crate::{
     guild::{self, GuildRuntime, NativeGuildEntry, application as app, create::feedback},
     online_delivery::{GuildPeerUpdate, OwnerBinding, PeerEndpoint, SharedWriter},
