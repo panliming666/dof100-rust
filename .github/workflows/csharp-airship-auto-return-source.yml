@@ -1,7 +1,7 @@
 name: Original own Airship first natural automatic return
 on:
   push:
-    branches: ['draft/prd-a107-airship-auto-return-source-20261230']
+    branches: ['hold/prd-a107-airship-auto-return-source-20261230']
     paths:
       - 'tools/csharp-airship-auto-return-source-oracle/**'
       - '.github/workflows/csharp-airship-auto-return-source.yml'
