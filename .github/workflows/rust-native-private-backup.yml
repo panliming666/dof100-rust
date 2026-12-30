@@ -1,7 +1,7 @@
 name: Native explicit local private source-format backup
 on:
   push:
-    branches: ['feat/prd-o008-private-backup-20261230']
+    branches: ['hold/prd-o008-private-backup-20261230']
     paths:
       - 'apps/native-host/src/main.rs'
       - 'apps/native-host/src/store/backup.rs'
