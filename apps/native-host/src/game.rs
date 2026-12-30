@@ -7910,6 +7910,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.jewel_refusal = jewel;
                     let _ = result?;
                 }
+                // A092 exact original current owner first free placement only.
+                681 if packet.key.class == 1
+                    && crate::pixel_entry::free_shop::exact_free_shop_request(&packet.body)
+                    && {
+                        let mut pixel = std::mem::take(&mut session.pixel_entry);
+                        let result = pixel_entry_delivery::try_free_shop(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut pixel,
+                            &packet.body,
+                        );
+                        session.pixel_entry = pixel;
+                        result?
+                    } => {}
                 // A092/A093 exact original current owner no-write refusals only.
                 681 if packet.key.class == 1
                     && crate::pixel_default_refusal::exact_request(&packet.body)

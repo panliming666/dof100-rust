@@ -134,6 +134,8 @@ pub(super) struct State {
     fresh_auth: Option<dispatch_delivery::FreshConnection>,
     first_dispatch: Option<dispatch_delivery::FirstEntry>,
     fresh_shown: Option<dispatch_delivery::FreshShown>,
+    // Only actual known free placement plus published source N1940/ACK.
+    placed_live: Option<dispatch_delivery::free_shop::PlacedLive>,
     // A092/A093 read-only fresh proof is separate from dispatch authority.
     default_refusal: default_refusal_delivery::RefusalState,
     default_refusal_selection: Option<default_refusal_delivery::PendingFresh>,
@@ -178,6 +180,13 @@ impl State {
     fn observe(&mut self, profile: Option<&ExactProfile>) {
         self.default_refusal.observe_profile(profile);
         self.decoration.observe_profile(profile);
+        if self
+            .placed_live
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.placed_live = None;
+        }
         if profile.is_none() {
             self.default_refusal_selection = None;
         }
@@ -274,6 +283,26 @@ pub(super) fn try_decoration(
     let result =
         decoration_delivery::try_action(writer, session, services, state, &mut decoration, request);
     state.decoration = decoration;
+    result
+}
+
+pub(super) fn try_free_shop(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    let mut placed = state.placed_live.take();
+    let result = dispatch_delivery::free_shop::apply_free_shop(
+        writer,
+        session,
+        services,
+        state,
+        &mut placed,
+        body,
+    );
+    state.placed_live = placed;
     result
 }
 
@@ -518,6 +547,7 @@ pub(crate) fn exact_current_archive(
                 pixel_entry::exact_entered_archive(raw, day)
                     || pixel_entry::dispatch::exact_relogin_archive(raw, day, row.id)
                     || pixel_entry::decoration::exact_reselect_image(raw, day)
+                    || pixel_entry::free_shop::exact_placed_archive(raw, day)
             })
 }
 fn cache_equal(saved: &JourneyDocument, shared: &Option<JourneyDocument>) -> bool {
@@ -671,6 +701,17 @@ pub(super) fn publish_selection(
     }
     if initial.kind == Kind::Closed {
         state.closed_selection = Some((identity, initial));
+        return Ok(());
+    }
+    // Source #664 exact placed-only Version2 is only a fresh own read.
+    // Consume the genuine first-C4 marker already taken above; this never
+    // creates a new ready/entry/dispatch/production or visitor capability.
+    if let Some(fresh) = fresh_auth.as_ref()
+        && dispatch_delivery::free_shop::publish_fresh_placed_view(
+            writer, session, services, fresh, id, &initial,
+        )?
+    {
+        state.active_selection = Some(identity);
         return Ok(());
     }
     // Active trip archive can only create next-entry proof from a genuine

@@ -2,6 +2,9 @@
 //! No explicit manual return, repeat dispatch, battle, rewards or assets.
 //! Future caller must record only after successful actual A091 first-entry
 //! publication, and clear on selection/exit/changed profile or due visitor.
+#[path = "game_pixel_free_shop.rs"]
+pub(super) mod free_shop;
+
 use super::*;
 use std::sync::Arc;
 
