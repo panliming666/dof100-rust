@@ -124,6 +124,7 @@ pub mod mailbox;
 pub mod mailbox_commands;
 pub mod main_bag_moves;
 pub mod main_bag_sort;
+pub(crate) mod manual_past_preview;
 mod medal_gem_ordinary;
 mod medal_moves_ordinary;
 pub mod medal_rune;

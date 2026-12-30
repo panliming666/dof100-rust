@@ -100,6 +100,7 @@ byte[] AreaBody(TownResume pos){
 byte[] ActionUse(ushort slot)=>[..BitConverter.GetBytes(slot),..new byte[17]];
 var entries=new List<object>();
 var cases=new List<object>();
+var previewPlans=new List<object>();
 
 phase="source-listeners";
 AuthPending pending=new();
@@ -241,6 +242,7 @@ try{
         // cross the faction dependency. Exercise the original real partial
         // plan first instead of supplying its missing completion/answer.
         var partial=PastQuests.Plan(Row());
+        previewPlans.Add(new{Label="partial-preview",Ids=partial});
         if(!partial.Contains(question)||partial.Contains(quest)||partial.Any(FactionQuests.Handles))
             throw new InvalidDataException("Original manual plan cannot legally reach faction question");
         phase="partial-preview";
@@ -296,6 +298,7 @@ try{
         });
         phase="past-plan";
         var plan=PastQuests.Plan(Row());
+        previewPlans.Add(new{Label="past-preview",Ids=plan});
         if(!plan.Contains(quest)||!plan.Contains(boardQuest))
             throw new InvalidDataException("Ordinary source manual plan still cannot legally reach both prior quests");
         phase="preview";
@@ -355,7 +358,7 @@ try{
         await Exit(fresh);
     }
     phase="evidence";
-    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=entries,Cases=cases,Final=Capture(),ControlledLevelOnly=true,ManualPastQuest=true,ActualFactionBranch=branch,ActiveBoardQuest=false,Complete=true}));
+    File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=entries,Cases=cases,PreviewPlans=previewPlans,Final=Capture(),ControlledLevelOnly=true,ManualPastQuest=true,ActualFactionBranch=branch,ActiveBoardQuest=false,Complete=true}));
 }
 finally{
     auth.Stop();stop.Cancel();listener.Stop();

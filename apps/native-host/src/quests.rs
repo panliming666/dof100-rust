@@ -36,6 +36,8 @@ struct Quest {
     excluded: Vec<u32>,
     grow: i32,
     chain: i32,
+    #[serde(default)]
+    awakening: i32,
     targets: Option<Vec<Vec<i32>>>,
     non_targets: Option<Vec<Vec<i32>>>,
     other_previous: Option<Vec<Vec<u32>>>,
@@ -88,13 +90,13 @@ pub(crate) fn accepted_ids(state: &Value) -> Result<Vec<u32>, StoreError> {
         },
     )
 }
-fn northmyre(id: u32) -> bool {
+pub(crate) fn northmyre(id: u32) -> bool {
     matches!(id, 3357..=3424 | 6875..=6879 | 7102 | 7103 | 12462 | 12463 | 12498 | 12499)
 }
 fn blade(id: u32) -> bool {
     matches!(id, 12443..=12446 | 12450..=12461 | 12486..=12497)
 }
-fn blade_allows(state: &Value, level: u8, id: u32) -> bool {
+pub(crate) fn blade_allows(state: &Value, level: u8, id: u32) -> bool {
     if (12486..=12497).contains(&id) {
         return false;
     }
@@ -188,6 +190,12 @@ pub(crate) fn faction_visible(state: &Value, id: u32, accepted: &[u32], complete
     true
 }
 impl NativeQuestCatalog {
+    pub(crate) fn awakening(&self, id: u32) -> i32 {
+        self.rows
+            .iter()
+            .find(|q| q.id == id)
+            .map_or(0, |q| q.awakening)
+    }
     pub(crate) fn children_complete(&self, id: u32, completed: &BTreeSet<u32>) -> bool {
         self.clears.iter().find(|q| q.quest == id).is_some_and(|q| {
             !q.required.is_empty() && q.required.iter().all(|id| completed.contains(id))

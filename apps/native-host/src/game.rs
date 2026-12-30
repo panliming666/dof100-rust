@@ -10357,6 +10357,27 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 1880, &[0, 7, 0])?;
                     }
                 }
+                1422 => {
+                    // Source manual preview is read-only; C1449 remains unavailable.
+                    let current = session.room_runtime.phase == "Town"
+                        && current_town_owner(&session, services)?;
+                    let logical = if current {
+                        command_selected_view(&session).map_err(db)?
+                    } else {
+                        None
+                    };
+                    send(
+                        &mut writer,
+                        1,
+                        1422,
+                        crate::manual_past_preview::preview(
+                            logical.as_ref(),
+                            current,
+                            &session.room_runtime.phase,
+                            &packet.body,
+                        ),
+                    )?;
+                }
                 1421 => {
                     let authority = session
                         .selected
